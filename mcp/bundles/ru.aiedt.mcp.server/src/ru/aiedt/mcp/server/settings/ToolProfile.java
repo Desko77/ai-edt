@@ -475,6 +475,9 @@ public enum ToolProfile
     {
         Set<String> names = new HashSet<>(mutatingFacades());
         names.add("write_module_source"); //$NON-NLS-1$
+        // remove_method deletes through write_module_source and gates its apply on that name;
+        // its preview only reads. It stays out of this list on purpose: the gate holds the write
+        // half back under these presets while the preview stays with the readers.
         names.add("generate_event_handlers"); //$NON-NLS-1$
         names.add("extension_lifecycle"); //$NON-NLS-1$
         // The constructors group this facade lives in is the half Code Review keeps on - a

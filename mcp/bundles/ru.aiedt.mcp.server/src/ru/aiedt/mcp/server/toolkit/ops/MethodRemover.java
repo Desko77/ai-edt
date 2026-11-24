@@ -21,6 +21,7 @@ import ru.aiedt.mcp.server.wire.SchemaComposer;
 import ru.aiedt.mcp.server.wire.ToolResult;
 import ru.aiedt.mcp.server.toolkit.IMcpTool;
 import ru.aiedt.mcp.server.support.ProjectResolver;
+import ru.aiedt.mcp.server.support.ToolGate;
 import ru.aiedt.mcp.server.toolkit.ops.MethodRemovalPlans.Outcome;
 import ru.aiedt.mcp.server.toolkit.ops.MethodRemovalPlans.Plan;
 
@@ -33,9 +34,16 @@ import ru.aiedt.mcp.server.toolkit.ops.MethodRemovalPlans.Plan;
  * apply happens only when the module is byte-for-byte the snapshot the preview saw, so an
  * unrelated edit between preview and apply is a refusal, and a span that drifted is caught by the
  * writer's own expected-text net. The deletion itself is carried out by {@code write_module_source}
- * in {@code replaceLines} mode, so every guard that tool holds - the syntax balance check, the
+ * in {@code deleteLines} mode, so every guard that tool holds - the syntax balance check, the
  * editor-buffer refusal, the shrink protection, the provider's own write check - stands over this
  * removal exactly as over any other write.
+ * </p>
+ * <p>
+ * The tool sits in the BSL group the write-blocking presets keep on, because its preview belongs
+ * with the readers; its writing half is the writer the deletion goes through, and apply asks
+ * {@link ToolGate} about {@code write_module_source} before anything is read - the same line every
+ * internal caller of the writer holds, so "Read-only changes nothing" stays true through this
+ * tool too.
  * </p>
  */
 public class MethodRemover
@@ -60,7 +68,9 @@ public class MethodRemover
             + "mode=apply and that token: the module must still be exactly the snapshot the " //$NON-NLS-1$
             + "preview saw, or nothing is removed. The write itself goes through " //$NON-NLS-1$
             + "write_module_source deleteLines with the span as expectedText, so its syntax, " //$NON-NLS-1$
-            + "editor and shrink guards apply. A name the module declares twice is refused as " //$NON-NLS-1$
+            + "editor and shrink guards apply. Under a write-blocking preset the preview still " //$NON-NLS-1$
+            + "answers while apply is refused before anything is read. A name the module " //$NON-NLS-1$
+            + "declares twice is refused as " //$NON-NLS-1$
             + "ambiguous; unrelated comments, neighbors and # directives are preserved."; //$NON-NLS-1$
     }
 
@@ -126,6 +136,20 @@ public class MethodRemover
         if (!"preview".equals(mode) && !"apply".equals(mode)) //$NON-NLS-1$ //$NON-NLS-2$
         {
             return ToolResult.error("mode must be 'preview' or 'apply'").toJson(); //$NON-NLS-1$
+        }
+        // The preset gate works by tool name, and this tool sits in the reading group the
+        // write-blocking presets leave on - a reviewer under such a preset still wants the
+        // preview. So the writing MODE is gated on the canonical writer the deletion goes
+        // through, before anything is read or written. Without this, "Read-only changes
+        // nothing" would stop being true through this tool.
+        if ("apply".equals(mode)) //$NON-NLS-1$
+        {
+            String forbidden = ToolGate.gateIfPresetDisabled("write_module_source"); //$NON-NLS-1$
+            if (forbidden != null)
+            {
+                return ToolResult.error("mode=apply removes method text, and the active preset " //$NON-NLS-1$
+                    + "does not allow writing. " + forbidden).toJson(); //$NON-NLS-1$
+            }
         }
 
         IProject project = ProjectResolver.resolve(projectName);
@@ -241,23 +265,26 @@ public class MethodRemover
         if (remaining != null)
         {
             result.addProperty("remainingLines", remaining.size()); //$NON-NLS-1$
+            // The name is compared whole: after removing Foo, a surviving FooBar must not read
+            // as Foo still being there.
             result.addProperty("methodStillThere", remaining.stream() //$NON-NLS-1$
-                .anyMatch(line -> BslModuleAccess.METHOD_START_PATTERN.matcher(line).find()
-                    && methodName.regionMatches(true, 0, groupOf(line), 0, methodName.length())));
+                .anyMatch(line -> declaresMethod(line, methodName)));
         }
         result.addProperty("writeAnswer", applied); //$NON-NLS-1$
         return result.toString();
     }
 
     /**
-     * The method name a header line declares, for the fresh-read check.
+     * Whether one remaining line declares a method of exactly this name.
      *
-     * @param headerLine a line that matched the header pattern
-     * @return the declared name, or the empty string when the line declares none
+     * @param line the line as the fresh read holds it
+     * @param methodName the method that was removed
+     * @return true only when a header on the line declares that very name
      */
-    private static String groupOf(String headerLine)
+    private static boolean declaresMethod(String line, String methodName)
     {
-        java.util.regex.Matcher matcher = BslModuleAccess.METHOD_START_PATTERN.matcher(headerLine);
-        return matcher.find() && matcher.group(1) != null ? matcher.group(1) : ""; //$NON-NLS-1$
+        java.util.regex.Matcher matcher = BslModuleAccess.METHOD_START_PATTERN.matcher(line);
+        return matcher.find() && matcher.group(1) != null
+            && matcher.group(1).equalsIgnoreCase(methodName);
     }
 }
