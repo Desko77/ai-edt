@@ -234,6 +234,29 @@ public class ModuleSourceWriterTest
     }
 
     @Test
+    public void deleteLinesPassesModeGateWithoutASource()
+    {
+        // deleteLines is the one mode that takes no source at all: the gate that demands one
+        // must let it through to the range checks instead.
+        String result = run(params("projectName", "P",
+            "modulePath", "Documents/D/ObjectModule.bsl", "mode", "deleteLines"));
+        assertFalse(result, result.contains("source must be supplied")); //$NON-NLS-1$
+        assertFalse(result, result.contains("Invalid mode")); //$NON-NLS-1$
+        assertTrue(result.contains("Project not found") || result.contains("invalid line range")
+            || result.contains("bad line range"));
+    }
+
+    @Test
+    public void deleteLinesWithoutRangeReachesTheRangeCheck()
+    {
+        String result = run(params("projectName", "P",
+            "modulePath", "Documents/D/ObjectModule.bsl", "mode", "deleteLines",
+            "lineFrom", "2", "lineTo", "1"));
+        assertTrue(result, result.contains("Project not found")
+            || result.contains("bad line range"));
+    }
+
+    @Test
     public void replaceMethodWithoutNameReachesWorkspaceOrNameCheck()
     {
         String result = run(params("projectName", "P", "source", "a = 1;",
