@@ -347,6 +347,8 @@ public class TheProseOfParameterDescriptionsIsWeighedTest
         PROSE.put("support_registry", Integer.valueOf(1435));
         PROSE.put("external_object_workshop", Integer.valueOf(1429));
         PROSE.put("validate_query", Integer.valueOf(1319));
+        // Measured 24.11: the module query scanner joined BSL_CODE.
+        PROSE.put("validate_module_queries", Integer.valueOf(510));
         PROSE.put("external_data_source_workshop", Integer.valueOf(1265));
         // Raised from 1170 by 235: find_rls_violations and sensitive_data_scan advertise scope,
         // moduleFqn, methodName and subsystemName, one sentence each. The sentences that say

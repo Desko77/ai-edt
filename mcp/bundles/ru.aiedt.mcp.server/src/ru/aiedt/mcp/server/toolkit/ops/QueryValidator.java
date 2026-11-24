@@ -264,6 +264,25 @@ public class QueryValidator
         return out.toString();
     }
 
+    /**
+     * Validates one query text against an already-resolved project.
+     * <p>
+     * Package-private on purpose: the module query scanner calls it once per recovered query, so
+     * every query a module holds is checked through exactly the path {@code validate_query}
+     * checks a single one - the model choice, the guards and the settling of issues are the same
+     * code, not a copy of it.
+     * </p>
+     *
+     * @param project the resolved project
+     * @param queryText the query
+     * @param dcsMode whether to parse it as a data composition query
+     * @return the validation answer, in the tool's JSON shape
+     */
+    String validateResolved(IProject project, String queryText, boolean dcsMode)
+    {
+        return validateQuery(project, queryText, dcsMode, false);
+    }
+
     private String validateQuery(IProject project, String queryText, boolean dcsMode,
         boolean describeResult)
     {
