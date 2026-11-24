@@ -269,7 +269,9 @@ public class TheToolListHasAWeightBudgetTest
      */
     // Measured: the current Canonical catalogue occupies 188734 compact UTF-8 bytes.
     // Raised to 190177 on 24.11 for validate_module_queries (+1443).
-    private static final int DOCUMENT_BUDGET = 190177;
+    // Raised to 192355 on 24.11 for remove_method (+2088) and the deleteLines prose on
+    // write_module_source.
+    private static final int DOCUMENT_BUDGET = 192355;
 
     private LiveServer server;
 
@@ -485,6 +487,8 @@ public class TheToolListHasAWeightBudgetTest
         BUDGETS.put("validate_query", Integer.valueOf(2460)); //$NON-NLS-1$
         // Measured 24.11: the module query scanner joined BSL_CODE.
         BUDGETS.put("validate_module_queries", Integer.valueOf(1443)); //$NON-NLS-1$
+        // Measured 24.11: guarded method removal joined BSL_CODE.
+        BUDGETS.put("remove_method", Integer.valueOf(2088)); //$NON-NLS-1$
         // Raised from 2395 to 2639 for reuseRecent, its sentence, and the sentences that say the
         // infobase is updated before the launch and that a refused update starts nothing. The two
         // hidden aliases carry the same declarations and are not weighed: tools/list under the

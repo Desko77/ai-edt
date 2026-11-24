@@ -83,6 +83,8 @@ public class ModuleSourceWriter implements IMcpTool
     public static final String MODE_SEARCH_REPLACE = "searchReplace"; //$NON-NLS-1$
     /** Replace an inclusive 1-based line range. */
     public static final String MODE_REPLACE_LINES = "replaceLines"; //$NON-NLS-1$
+    /** Delete an inclusive 1-based line range; no source, guards as for any other write. */
+    public static final String MODE_DELETE_LINES = "deleteLines"; //$NON-NLS-1$
     /** Replace one method (looked up by name) end-to-end. */
     public static final String MODE_REPLACE_METHOD = "replaceMethod"; //$NON-NLS-1$
     /** Atomic replace of several methods at once; all-or-nothing. */
@@ -137,19 +139,21 @@ public class ModuleSourceWriter implements IMcpTool
                     + "FormModule, CommandModule, RecordSetModule.") //$NON-NLS-1$
             .stringProperty("source", //$NON-NLS-1$
                 "BSL text; aliases accepted: content, sourceCode, code, text. " //$NON-NLS-1$
-                    + "Needed for every mode EXCEPT replaceMethods; methods carry source inside " //$NON-NLS-1$
-                    + "the methods[] array. For replace: the module's entire new content. " //$NON-NLS-1$
-                    + "For searchReplace: what to put in place of oldSource. For append: the text being " //$NON-NLS-1$
-                    + "added. For replaceMethod/replaceMethods: the full method. A leading // header " //$NON-NLS-1$
-                    + "comment replaces the old one, never leaving a duplicate; without one the old " //$NON-NLS-1$
-                    + "header is left alone. To drop a header, use searchReplace instead.") //$NON-NLS-1$
+                    + "Needed for every mode EXCEPT replaceMethods and deleteLines; methods carry " //$NON-NLS-1$
+                    + "source inside the methods[] array. For replace: the module's entire new " //$NON-NLS-1$
+                    + "content. For searchReplace: what to put in place of oldSource. For append: " //$NON-NLS-1$
+                    + "the text being added. For replaceMethod/replaceMethods: the full method. " //$NON-NLS-1$
+                    + "A leading // header comment replaces the old one, never leaving a duplicate; " //$NON-NLS-1$
+                    + "without one the old header is left alone. To drop a header, use " //$NON-NLS-1$
+                    + "searchReplace instead.") //$NON-NLS-1$
             .stringProperty("oldSource", //$NON-NLS-1$
                 "Fragment to find and swap (required for searchReplace mode); " //$NON-NLS-1$
                     + "it must match exactly one spot, proof you actually read the current file contents.") //$NON-NLS-1$
             .stringProperty("mode", //$NON-NLS-1$
                 "'searchReplace' (find oldSource, swap in source; the default), " //$NON-NLS-1$
                     + "'replace' (overwrite the entire file), 'append' (add text at the end), " //$NON-NLS-1$
-                    + "'replaceLines' (overwrite a range of lines), " //$NON-NLS-1$
+                    + "'replaceLines' (overwrite a range of lines), 'deleteLines' " //$NON-NLS-1$
+                    + "(delete an inclusive range of lines; no source), " //$NON-NLS-1$
                     + "'replaceMethod' (one named method), " //$NON-NLS-1$
                     + "'replaceMethods' (atomic multi-method; every target must be found, " //$NON-NLS-1$
                     + "or nothing gets written), 'insertBefore' (ahead of line N), " //$NON-NLS-1$
@@ -196,7 +200,8 @@ public class ModuleSourceWriter implements IMcpTool
             .booleanProperty("confirmFullReplace", //$NON-NLS-1$
                 "Has to be true when a write would strip away more than 50% of a module's lines, " //$NON-NLS-1$
                     + "so a stray edit cannot wipe a large module. Removals above 30% proceed with " //$NON-NLS-1$
-                    + "a non-blocking 'protection' warning. searchReplace, replaceLines, replaceMethod, " //$NON-NLS-1$
+                    + "a non-blocking 'protection' warning. searchReplace, replaceLines, " //$NON-NLS-1$
+                    + "deleteLines, replaceMethod, " //$NON-NLS-1$
                     + "replaceMethods and replace (a replace that strips more than half needs confirmation) " //$NON-NLS-1$
                     + "can remove lines; append, insertBefore and insertAfter only add lines and are " //$NON-NLS-1$
                     + "never gated.") //$NON-NLS-1$
@@ -242,7 +247,7 @@ public class ModuleSourceWriter implements IMcpTool
         // --- step 2: validate required parameters ---
         if (projectName == null || projectName.isEmpty())
             return "Error: projectName must be supplied"; //$NON-NLS-1$
-        if (source == null && !MODE_REPLACE_METHODS.equals(mode))
+        if (source == null && !MODE_REPLACE_METHODS.equals(mode) && !MODE_DELETE_LINES.equals(mode))
             return "Error: source must be supplied - put the module text in the 'source' field " //$NON-NLS-1$
                 + "(aliases also accepted: content, sourceCode, code, text). Keys received: [" //$NON-NLS-1$
                 + String.join(", ", params.keySet()) + "]."; //$NON-NLS-1$ //$NON-NLS-2$
@@ -257,8 +262,8 @@ public class ModuleSourceWriter implements IMcpTool
         {
             return "Error: " + TextSuggest.invalidValue("mode", mode, //$NON-NLS-1$ //$NON-NLS-2$
                 Arrays.asList(MODE_SEARCH_REPLACE, MODE_REPLACE, MODE_APPEND, MODE_REPLACE_LINES,
-                    MODE_REPLACE_METHOD, MODE_REPLACE_METHODS, MODE_INSERT_BEFORE,
-                    MODE_INSERT_AFTER));
+                    MODE_DELETE_LINES, MODE_REPLACE_METHOD, MODE_REPLACE_METHODS,
+                    MODE_INSERT_BEFORE, MODE_INSERT_AFTER));
         }
         if (MODE_SEARCH_REPLACE.equals(mode) && (oldSource == null || oldSource.isEmpty()))
             return "Error: oldSource must be supplied for searchReplace mode"; //$NON-NLS-1$
@@ -481,6 +486,33 @@ public class ModuleSourceWriter implements IMcpTool
                     newLines = new ArrayList<>();
                     newLines.addAll(originalLines.subList(0, lineFrom - 1));
                     newLines.addAll(splitSourceLines(source));
+                    if (lineTo < totalOriginal)
+                        newLines.addAll(originalLines.subList(lineTo, totalOriginal));
+                    break;
+                }
+                case MODE_DELETE_LINES:
+                {
+                    // The same range contract and the same expectedText net as replaceLines, with
+                    // no replacement text: the range leaves and its neighbors close ranks. The
+                    // shrink and syntax guards below apply to it as to any other write.
+                    if (lineFrom < 1 || lineTo < lineFrom)
+                    {
+                        return "Error: bad line range: lineFrom=" + lineFrom + ", lineTo=" //$NON-NLS-1$ //$NON-NLS-2$
+                            + lineTo + ". lineFrom has to be at least 1, and lineTo has to be at least lineFrom"; //$NON-NLS-1$
+                    }
+                    if (lineTo > totalOriginal)
+                        return "Error: lineTo (" + lineTo + ") falls past the end of the file (" //$NON-NLS-1$ //$NON-NLS-2$
+                            + totalOriginal + " lines)"; //$NON-NLS-1$
+                    if (expectedText != null && !expectedText.isEmpty())
+                    {
+                        String actualBlock = String.join("\n", //$NON-NLS-1$
+                            originalLines.subList(lineFrom - 1, lineTo));
+                        String expectedBlock = normalizeForCompare(expectedText);
+                        if (!actualBlock.equals(expectedBlock))
+                            return lineDriftError(lineFrom, lineTo, expectedBlock, actualBlock);
+                    }
+                    newLines = new ArrayList<>();
+                    newLines.addAll(originalLines.subList(0, lineFrom - 1));
                     if (lineTo < totalOriginal)
                         newLines.addAll(originalLines.subList(lineTo, totalOriginal));
                     break;
@@ -809,6 +841,7 @@ public class ModuleSourceWriter implements IMcpTool
     {
         return MODE_REPLACE.equals(token) || MODE_APPEND.equals(token)
             || MODE_SEARCH_REPLACE.equals(token) || MODE_REPLACE_LINES.equals(token)
+            || MODE_DELETE_LINES.equals(token)
             || MODE_REPLACE_METHOD.equals(token) || MODE_REPLACE_METHODS.equals(token)
             || MODE_INSERT_BEFORE.equals(token) || MODE_INSERT_AFTER.equals(token);
     }

@@ -127,6 +127,7 @@ public class ToolRegistrationTest
         // On 2026-10-06 the two merge restore point doors joined the declaration list (+2 -> 147).
         // On 2026-10-08 the tag facade and its five doors joined it too (+6 -> 153).
         // On 2026-11-24 validate_module_queries joined BSL_CODE (+1 -> 154).
-        assertEquals(154, declared.size());
+        // On 2026-11-24 remove_method joined BSL_CODE (+1 -> 155).
+        assertEquals(155, declared.size());
     }
 }
