@@ -41,6 +41,27 @@ public class ModuleQueryValidator
 {
     public static final String NAME = "validate_module_queries"; //$NON-NLS-1$
 
+    /** The single-query tool every recovered query is checked through. */
+    private final QueryValidator validator;
+
+    /** The tool as the server registers it: every query goes to a fresh single-query check. */
+    public ModuleQueryValidator()
+    {
+        this(new QueryValidator());
+    }
+
+    /**
+     * Package-private for the tests that pin the verdict mapping: a recording validator answers
+     * for the queries, so the three verdicts and the per-query independence can be asserted on
+     * module text alone.
+     *
+     * @param validator the single-query validator to check each recovered text through
+     */
+    ModuleQueryValidator(QueryValidator validator)
+    {
+        this.validator = validator;
+    }
+
     /** How much of a recovered query text the answer carries; the module is the full text's home. */
     private static final int QUERY_TEXT_LIMIT = 2000;
 
@@ -179,7 +200,6 @@ public class ModuleQueryValidator
             entries = narrowed;
         }
 
-        QueryValidator validator = new QueryValidator();
         JsonArray queries = new JsonArray();
         int valid = 0;
         int invalid = 0;

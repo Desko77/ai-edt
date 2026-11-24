@@ -63,6 +63,10 @@ public class AGuardedMethodRemovalRefusesAStaleTokenTest
         "// Чужой комментарий перед соседом.", //$NON-NLS-1$
         "Процедура СоседняяСнизу()", //$NON-NLS-1$
         "    Возврат;", //$NON-NLS-1$
+        "КонецПроцедуры", //$NON-NLS-1$
+        "", //$NON-NLS-1$
+        "Процедура УдаляемаяЕщё()", //$NON-NLS-1$
+        "    Возврат;", //$NON-NLS-1$
         "КонецПроцедуры")); //$NON-NLS-1$
 
     private static final class Probe implements IModuleSourceProvider, IModuleSource
@@ -247,13 +251,16 @@ public class AGuardedMethodRemovalRefusesAStaleTokenTest
         JsonObject applied = call("mode", "apply", "token", token); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         assertTrue(applied.toString(), applied.get("success").getAsBoolean());
         assertEquals("removed", applied.get("status").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
-        assertTrue(PROBE.lines.stream().noneMatch(l -> l.contains("Удаляемая"))); //$NON-NLS-1$
+        assertTrue(PROBE.lines.stream().noneMatch(l -> l.contains("Удаляемая(Параметр)"))); //$NON-NLS-1$
         assertTrue(PROBE.lines.stream().noneMatch(l -> l.contains("&НаСервере"))); //$NON-NLS-1$
         assertTrue(PROBE.lines.stream().anyMatch(l -> l.contains("СоседняяСверху"))); //$NON-NLS-1$
         assertTrue(PROBE.lines.stream().anyMatch(l -> l.contains("СоседняяСнизу"))); //$NON-NLS-1$
         assertTrue(PROBE.lines.stream().anyMatch(l -> l.contains("// Чужой комментарий перед соседом."))); //$NON-NLS-1$
         // The apply answers with the line count a fresh read would show.
         assertTrue(applied.get("remainingLines").getAsInt() == PROBE.lines.size()); //$NON-NLS-1$
+        // A surviving method whose name only shares a prefix must not read as the removed one
+        // still being there.
+        assertTrue(applied.toString(), !applied.get("methodStillThere").getAsBoolean()); //$NON-NLS-1$
     }
 
     /** A stale token - any edit anywhere between preview and apply - leaves the module intact. */
