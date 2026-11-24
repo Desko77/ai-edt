@@ -162,7 +162,8 @@ public class ToolCategoryTest
         // writes a ref or a copy beside the workspace and dropping one discards the way back from
         // a merge, so each is a door a read-only preset switches off by name.
         // On 2026-10-08 the tag facade and its five doors joined TAGS (+6 -> 153).
-        assertEquals(153, ToolCategory.getTotalToolCount());
+        // On 2026-11-24 validate_module_queries joined BSL_CODE (+1 -> 154).
+        assertEquals(154, ToolCategory.getTotalToolCount());
     }
 
     @Test

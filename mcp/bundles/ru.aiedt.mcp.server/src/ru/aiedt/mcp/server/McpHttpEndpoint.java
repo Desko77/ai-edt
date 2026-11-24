@@ -190,6 +190,7 @@ import ru.aiedt.mcp.server.toolkit.ops.LaunchTerminator;
 import ru.aiedt.mcp.server.toolkit.ops.UninstallExtensionTool;
 import ru.aiedt.mcp.server.toolkit.ops.DatabaseUpdater;
 import ru.aiedt.mcp.server.toolkit.ops.ValidateForExportTool;
+import ru.aiedt.mcp.server.toolkit.ops.ModuleQueryValidator;
 import ru.aiedt.mcp.server.toolkit.ops.QueryValidator;
 import ru.aiedt.mcp.server.toolkit.ops.VanessaTool;
 import ru.aiedt.mcp.server.toolkit.ops.SuspendWaiter;
@@ -1608,6 +1609,7 @@ public class McpHttpEndpoint
             new ExportExtensionTool(),
             new InstallExtensionTool(),
             new QueryValidator(),
+            new ModuleQueryValidator(),
             new DiffModuleTool(),
             new AiContextTool(),
             new MetadataObjectRenamer(),

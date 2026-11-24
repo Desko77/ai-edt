@@ -173,7 +173,8 @@ Constructors are called directly, not through a facade: `dcs_workshop` (data com
 `external_data_source_workshop`.
 
 So are the everyday reading and writing tools: `write_module_source`, `read_module_source`,
-`read_method_source`, `get_module_structure`, `list_modules`, `validate_query`, `ai_context`,
+`read_method_source`, `get_module_structure`, `list_modules`, `validate_query`,
+`validate_module_queries`, `ai_context`,
 `diff_module`, `get_form_structure`, `get_form_screenshot`, `code_review`, `get_edt_version`.
 
 `ordinary_forms` is one too, with its own `operation` catalogue and a JSON answer. It reads and
@@ -208,7 +209,12 @@ EDT runtime supports.
    at the end. For data composition queries pass `dcsMode=true`. Add `describeResult=true` before
    you write code against the result: it reports the columns and their types, so you stop reading
    them off the query text. Before writing the query, `insights operation=describe_db_tables` tells
-   you which tables the object has and what may be selected from each.
+   you which tables the object has and what may be selected from each. To check a whole module at
+   once - before touching an infobase, or when auditing code you did not write - call
+   `validate_module_queries` with the module address (and optionally `methodName`): it reads one
+   snapshot and reports each recoverable query with its place and one of three verdicts
+   (`valid`, `invalid`, `notChecked`); a dynamically built query is reported `notChecked` with a
+   reason, and an empty scan is not a pass.
 4. **Run `validate_for_export` before writing the configuration into an infobase** and before
    building artifacts. This includes the implicit update that `yaxunit_tests` performs. Findings
    block the operation: fix them first.

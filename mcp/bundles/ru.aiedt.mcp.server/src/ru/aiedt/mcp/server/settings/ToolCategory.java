@@ -178,6 +178,7 @@ public enum ToolCategory
         "go_to_definition", //$NON-NLS-1$
         "get_symbol_info", //$NON-NLS-1$
         "validate_query", //$NON-NLS-1$
+        "validate_module_queries", //$NON-NLS-1$
         "code_search"), //$NON-NLS-1$
 
     /** Changing what a metadata object is called, whether it exists, and what it holds. */
