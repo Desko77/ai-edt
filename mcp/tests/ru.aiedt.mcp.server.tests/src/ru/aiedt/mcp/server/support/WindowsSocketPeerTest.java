@@ -4,6 +4,26 @@ import java.net.*;
 import org.junit.Test;
 import org.junit.Assume;
 public class WindowsSocketPeerTest {
+ @Test public void ownedFactoryRefusesMissingContainment() throws Exception {
+  try { WindowsSocketPeer.retainIn(null,ProcessHandle.current()); fail("missing ownership"); }
+  catch(java.io.IOException expected) { }
+ }
+
+ @Test public void exactJobMembershipRejectsForeignProcessAndClosedJob() throws Exception {
+  Assume.assumeTrue(System.getProperty("os.name").startsWith("Windows"));
+  java.nio.file.Path source=java.nio.file.Files.createTempDirectory("owned-peer-").resolve("OwnedChild.java");
+  java.nio.file.Files.writeString(source,"class OwnedChild { public static void main(String[] a) throws Exception {Thread.sleep(30000);} }");
+  try(OwnedProcessContainment job=WindowsJobContainment.spawn(java.util.List.of(System.getProperty("java.home")+"/bin/java.exe",source.toString()),null)) {
+   ProcessHandle root=ProcessHandle.of(job.pid()).orElseThrow();
+   try(WindowsSocketPeer peer=WindowsSocketPeer.retainIn(job,root)) {
+    try { WindowsSocketPeer.retainIn(job,ProcessHandle.current()); fail("foreign process admitted"); }
+    catch(java.io.IOException expected) { }
+    job.close();
+    try { WindowsSocketPeer.retainIn(job,root); fail("closed job admitted"); }
+    catch(java.io.IOException expected) { }
+   }
+  }
+ }
  public static void main(String[] args) throws Exception {
   try(ServerSocket server=new ServerSocket(0,2,InetAddress.getByName("127.0.0.1"))) {
    System.out.println(server.getLocalPort()); System.out.flush();

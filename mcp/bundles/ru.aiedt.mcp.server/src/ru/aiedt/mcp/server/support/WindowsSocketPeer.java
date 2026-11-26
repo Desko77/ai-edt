@@ -26,6 +26,17 @@ final class WindowsSocketPeer implements OwnedLoopbackRelay.PeerGate, AutoClosea
     private final long created;
     private final BooleanSupplier ownership;
     private Pointer handle;
+    private WindowsJobContainment containment;
+    /** Retains only a process whose native handle belongs to the exact run job. */
+    static WindowsSocketPeer retainIn(OwnedProcessContainment owner, ProcessHandle process) throws IOException
+    {
+        if (!(owner instanceof WindowsJobContainment)) throw new IOException("Native ownership unavailable.");
+        WindowsJobContainment job=(WindowsJobContainment)owner;
+        WindowsSocketPeer peer=retainOwned(process,job::established);
+        peer.containment=job;
+        if (!job.ownsRetainedProcess(peer.handle)) { peer.close(); throw new IOException("Process is not owned by this run."); }
+        return peer;
+    }
     static WindowsSocketPeer retainOwned(ProcessHandle process, BooleanSupplier ownership) throws IOException
     {
         if (!System.getProperty("os.name", "").startsWith("Windows") || process == null || ownership == null
@@ -54,7 +65,8 @@ final class WindowsSocketPeer implements OwnedLoopbackRelay.PeerGate, AutoClosea
     @Override public synchronized boolean permits(Socket socket)
     {
         try {
-            if (handle==null || !ownership.getAsBoolean() || kernel.WaitForSingleObject(handle,0)!=258
+            if (handle==null || (containment!=null && !containment.ownsRetainedProcess(handle))
+                || !ownership.getAsBoolean() || kernel.WaitForSingleObject(handle,0)!=258
                 || creation(kernel,handle)!=created || socket.isClosed() || !socket.isConnected()
                 || !socket.getInetAddress().isLoopbackAddress() || !socket.getLocalAddress().isLoopbackAddress()) return false;
             IntByReference size=new IntByReference();
