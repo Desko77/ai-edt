@@ -633,16 +633,34 @@ class TestRunner:
         project = self.config.scratch_project
         name = "PreviewCommandGroup"
         target = {"projectName": project, "objectFqn": f"CommandGroup.{name}"}
+
+        def lookup():
+            return self._get_result_text(self._call("get_metadata_objects", {
+                "projectName": project, "metadataType": "commandGroups", "nameFilter": name}))
+
+        empty = "**Object count:** 0 objects"
+        row = f"| {name} |"
+        before = lookup()
+        assert empty in before, before
         created = self._get_structured_content(self._call("edit_metadata", {
             "projectName": project, "operation": "create_object", "objectType": "CommandGroup", "name": name}))
         assert created.get("success"), created
-        for operation in ("remove_object", "delete_metadata_object"):
+        listed = lookup()
+        assert row in listed, listed
+
+        confirmed_dry_run = {"confirm": True, "dryRun": True}
+        for operation, flags in (("remove_object", {}),
+                                 ("remove_object", confirmed_dry_run),
+                                 ("delete_metadata_object", confirmed_dry_run)):
             preview = self._get_structured_content(self._call("edit_metadata", {
-                **target, "operation": operation, "confirm": True, "dryRun": True}))
-            assert preview.get("action") == "preview", preview
+                **target, "operation": operation, **flags}))
+            listed = lookup()
+            assert preview.get("action") == "preview" and row in listed, (operation, flags, preview, listed)
+
         deleted = self._get_structured_content(self._call("edit_metadata", {
             **target, "operation": "remove_object", "confirm": True}))
-        assert deleted.get("action") == "executed", deleted
+        after = lookup()
+        assert deleted.get("action") == "executed" and empty in after, (deleted, after)
 
     def test_table_defaults_are_infobase_safe(self):
         """A generated table must not carry values the infobase rejects.
