@@ -5091,6 +5091,7 @@ public class BmFormHelper
         else
         {
             extInfo = ffClass.getMethod("createInputFieldExtInfo").invoke(formFactory); //$NON-NLS-1$
+            extInfo.getClass().getMethod("setTextEdit", boolean.class).invoke(extInfo, true); //$NON-NLS-1$
         }
 
         if (extInfo != null)
