@@ -203,6 +203,7 @@ class TestRunner:
         if self.config.write_phase:
             self._section("Infobase & Write Path")
             self._test("create_project_really_creates", self.test_create_project_really_creates)
+            self._test("confirmed_dry_run_preserves_object", self.test_confirmed_dry_run_preserves_object)
             self._test("table_defaults_are_infobase_safe", self.test_table_defaults_are_infobase_safe)
             self._test("external_object_project_really_creates",
                        self.test_external_object_project_really_creates)
@@ -627,6 +628,39 @@ class TestRunner:
         listed = self._get_result_text(self._call("list_projects", {}, timeout=120))
         assert self.config.scratch_project in listed, \
             "create_project reported success but the project is not in the workspace"
+
+    def test_confirmed_dry_run_preserves_object(self):
+        project = self.config.scratch_project
+        name = "PreviewCommandGroup"
+        target = {"projectName": project, "objectFqn": f"CommandGroup.{name}"}
+
+        def lookup():
+            return self._get_result_text(self._call("get_metadata_objects", {
+                "projectName": project, "metadataType": "commandGroups", "nameFilter": name}))
+
+        empty = "**Object count:** 0 objects"
+        row = f"| {name} |"
+        before = lookup()
+        assert empty in before, before
+        created = self._get_structured_content(self._call("edit_metadata", {
+            "projectName": project, "operation": "create_object", "objectType": "CommandGroup", "name": name}))
+        assert created.get("success"), created
+        listed = lookup()
+        assert row in listed, listed
+
+        confirmed_dry_run = {"confirm": True, "dryRun": True}
+        for operation, flags in (("remove_object", {}),
+                                 ("remove_object", confirmed_dry_run),
+                                 ("delete_metadata_object", confirmed_dry_run)):
+            preview = self._get_structured_content(self._call("edit_metadata", {
+                **target, "operation": operation, **flags}))
+            listed = lookup()
+            assert preview.get("action") == "preview" and row in listed, (operation, flags, preview, listed)
+
+        deleted = self._get_structured_content(self._call("edit_metadata", {
+            **target, "operation": "remove_object", "confirm": True}))
+        after = lookup()
+        assert deleted.get("action") == "executed" and empty in after, (deleted, after)
 
     def test_table_defaults_are_infobase_safe(self):
         """A generated table must not carry values the infobase rejects.
