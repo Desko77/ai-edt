@@ -2801,7 +2801,7 @@ final class ObjectOps
      *
      * <p>Operation parameters (forwarded as-is):
      * {@code projectName}, {@code objectFqn} (or {@code ownerFqn}),
-     * {@code dryRun}, {@code force}.
+     * {@code dryRun}, {@code confirm}.
      */
     String opRemoveObject(Map<String, String> params)
     {

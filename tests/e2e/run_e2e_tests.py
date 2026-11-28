@@ -203,6 +203,7 @@ class TestRunner:
         if self.config.write_phase:
             self._section("Infobase & Write Path")
             self._test("create_project_really_creates", self.test_create_project_really_creates)
+            self._test("confirmed_dry_run_preserves_object", self.test_confirmed_dry_run_preserves_object)
             self._test("table_defaults_are_infobase_safe", self.test_table_defaults_are_infobase_safe)
             self._test("external_object_project_really_creates",
                        self.test_external_object_project_really_creates)
@@ -627,6 +628,21 @@ class TestRunner:
         listed = self._get_result_text(self._call("list_projects", {}, timeout=120))
         assert self.config.scratch_project in listed, \
             "create_project reported success but the project is not in the workspace"
+
+    def test_confirmed_dry_run_preserves_object(self):
+        project = self.config.scratch_project
+        name = "PreviewCommandGroup"
+        target = {"projectName": project, "objectFqn": f"CommandGroup.{name}"}
+        created = self._get_structured_content(self._call("edit_metadata", {
+            "projectName": project, "operation": "create_object", "objectType": "CommandGroup", "name": name}))
+        assert created.get("success"), created
+        for operation in ("remove_object", "delete_metadata_object"):
+            preview = self._get_structured_content(self._call("edit_metadata", {
+                **target, "operation": operation, "confirm": True, "dryRun": True}))
+            assert preview.get("action") == "preview", preview
+        deleted = self._get_structured_content(self._call("edit_metadata", {
+            **target, "operation": "remove_object", "confirm": True}))
+        assert deleted.get("action") == "executed", deleted
 
     def test_table_defaults_are_infobase_safe(self):
         """A generated table must not carry values the infobase rejects.

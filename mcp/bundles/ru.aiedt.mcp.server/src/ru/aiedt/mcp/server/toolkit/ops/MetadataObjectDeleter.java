@@ -51,9 +51,9 @@ import ru.aiedt.mcp.server.support.TextSuggest;
  * Removes a metadata object - or one of its nested children - and lets EDT's refactoring clean up
  * everything that pointed at it: BSL code, forms, other metadata.
  * <p>
- * It runs in two beats. Without {@code confirm} it only reports what the deletion would touch, so a
- * caller can look before it leaps; with {@code confirm=true} it carries the deletion out. Either way
- * the work happens on the SWT thread, because EDT's refactoring machinery is not safe off it.
+ * By default this previews the refactoring. Applying it requires {@code confirm=true};
+ * {@code dryRun=true} always selects the preview. Both paths run on the SWT thread because
+ * EDT's refactoring machinery requires it.
  * </p>
  */
 public class MetadataObjectDeleter implements IMcpTool
@@ -89,6 +89,7 @@ public class MetadataObjectDeleter implements IMcpTool
                 "FQN identifying the object to remove " //$NON-NLS-1$
                     + "(for example 'Catalog.Products', 'Document.SalesOrder.Attribute.Amount'). " //$NON-NLS-1$
                     + "Russian type names are accepted too.", true) //$NON-NLS-1$
+            .booleanProperty("dryRun", "Preview only, even when confirm is true.") //$NON-NLS-1$ //$NON-NLS-2$
             .booleanProperty("confirm", //$NON-NLS-1$
                 "Pass true to actually perform the deletion. " //$NON-NLS-1$
                     + "Defaults to false, which only previews the effect.") //$NON-NLS-1$
@@ -106,7 +107,8 @@ public class MetadataObjectDeleter implements IMcpTool
     {
         String projectName = JsonUtils.extractStringArgument(params, "projectName"); //$NON-NLS-1$
         String objectFqn = JsonUtils.extractStringArgument(params, "objectFqn"); //$NON-NLS-1$
-        boolean confirm = JsonUtils.extractBooleanArgument(params, "confirm", false); //$NON-NLS-1$ //$NON-NLS-2$
+        boolean applyDeletion = JsonUtils.extractBooleanArgument(params, "confirm", false) //$NON-NLS-1$
+            && !JsonUtils.extractBooleanArgument(params, "dryRun", false); //$NON-NLS-1$
 
         if (projectName == null || projectName.isEmpty())
         {
@@ -127,7 +129,7 @@ public class MetadataObjectDeleter implements IMcpTool
         {
             try
             {
-                outcome.set(run(projectName, objectFqn, confirm));
+                outcome.set(run(projectName, objectFqn, applyDeletion));
             }
             catch (Exception e)
             {
@@ -240,7 +242,7 @@ public class MetadataObjectDeleter implements IMcpTool
             .put("affectedReferencesCount", references.size()) //$NON-NLS-1$
             .put("message", "This is a preview of the delete refactoring. " //$NON-NLS-1$ //$NON-NLS-2$
                 + "The references shown above would be cleaned up. " //$NON-NLS-1$
-                + "Re-call with confirm=true to actually apply it.") //$NON-NLS-1$
+                + "To apply it, call again with confirm=true and dryRun=false.") //$NON-NLS-1$
             .toJson();
     }
 
