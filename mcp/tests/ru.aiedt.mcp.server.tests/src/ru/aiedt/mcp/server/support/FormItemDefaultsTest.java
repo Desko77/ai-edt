@@ -49,6 +49,16 @@ public class FormItemDefaultsTest
     }
 
     @Test
+    public void aNewStandaloneInputFieldAcceptsText() throws Exception
+    {
+        BmFormHelper helper = new BmFormHelper();
+        assertTrue(helper.init());
+        Object field = helper.createFormField("Address", "Address", "InputField"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        Object extInfo = field.getClass().getMethod("getExtInfo").invoke(field); //$NON-NLS-1$
+        assertEquals(Boolean.TRUE, extInfo.getClass().getMethod("isTextEdit").invoke(extInfo)); //$NON-NLS-1$
+    }
+
+    @Test
     public void aNewTableSelectsWholeRowsRatherThanAuto()
     {
         assertEquals("Row", valueOf(BmFormHelper.TABLE_RENDER_DEFAULTS, "rowSelectionMode")); //$NON-NLS-1$ //$NON-NLS-2$
