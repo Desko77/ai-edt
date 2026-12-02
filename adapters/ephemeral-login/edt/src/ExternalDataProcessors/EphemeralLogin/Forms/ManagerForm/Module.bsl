@@ -12,11 +12,13 @@
 //
 // The only platform API it uses is the documented testing API: the tested application
 // constructor with an explicit host and port, УстановитьСоединение, ПолучитьПодчиненныеОбъекты,
-// ОжидатьОтображенияОбъекта, РазорватьСоединение and the window's Основное property, plus the
-// main window's ВыполнитьКоманду for the one controlled action. Displayed windows are
-// evidence, never verdicts: a main window does not prove access, and a non-main window is
-// not identified as a login dialog. The only transition to action is the operator pressing
-// the confirm command of this form.
+// РазорватьСоединение and the window's Основное property, plus the main window's ВыполнитьКоманду
+// for the one controlled action. Displayed windows are evidence, never verdicts: a main window
+// does not prove access, and a non-main window is not identified as a login dialog. The only
+// transition to action is the operator pressing the confirm command of this form, and the
+// confirmation is taken only on a main window observed at that very moment. The action is
+// dispatched once per run, in the same handler, on that same window - never by a later tick,
+// never again after a lost connection or a refused command.
 //
 // One deliberate style deviation: the loopback address is a pinned IPv4 literal by design, so
 // the hardcode-network-address diagnostic is accepted for it and documented here.
@@ -35,10 +37,12 @@
 // The last state reported, so a state is written when it changes.
 Перем ПоследнееСостояние;
 
-// The operator confirmed the tested client is ready to act.
+// The operator confirmed on the current connection. It is evidence for the state report only:
+// no tick acts on it, and a lost connection forgets it.
 Перем ОператорПодтвердил;
 
-// The one controlled action has run; it never runs twice in a run.
+// The one controlled action was dispatched (or refused) in this run. It never runs twice,
+// whatever happens to the connection afterwards.
 Перем ДействиеВыполнено;
 
 #КонецОбласти
@@ -72,8 +76,10 @@
 КонецПроцедуры
 
 &НаКлиенте
-Процедура ПередЗакрытием(Отказ, Завершение, СтандартнаяОбработка)
-	// Closing the form by hand is also a stop request: the state says so and the client exits.
+Процедура ПередЗакрытием(Отказ, ЗавершениеРаботы, ТекстПредупреждения, СтандартнаяОбработка)
+	// Closing the form by hand is a stop request, recorded as evidence, and the tested
+	// application is disconnected. Whether the manager process then exits is not claimed
+	// here: that is the owned containment's guarantee on the Java side, not this form's.
 	ОтключитьОбработчикОжидания("ШагСостояния");
 	Если ПоследнееСостояние <> "closed" Тогда
 		ЗаписатьСостояние("closed", "the manager form was closed");
@@ -83,12 +89,29 @@
 
 &НаКлиенте
 Процедура ПодтвердитьГотовность(Команда)
+	// The confirmation is taken only on a main window displayed at the very moment of the
+	// click, observed by this handler itself. Consent is never stored for a later tick, and a
+	// window that appears later never inherits it: a confirmation pressed while a login window
+	// or nothing is displayed is refused, and the operator confirms again once the main window
+	// is there. The one action is dispatched here, on that same window, and nowhere else.
 	Если ПриложениеТеста = Неопределено Тогда
-		ЗаписатьСостояние(ПоследнееСостояние, "no tested application is connected yet; nothing to confirm");
+		ЗаписатьСостояние("confirmRefused", "no tested application is connected; nothing to confirm");
+		Возврат;
+	КонецЕсли;
+	Окна = НаблюдатьОкна();
+	Если Окна = Неопределено Тогда
+		ЗаписатьСостояние("confirmRefused", "the tested application did not answer; nothing was confirmed");
+		Возврат;
+	КонецЕсли;
+	ГлавноеОкно = НайтиГлавноеОкно(Окна);
+	Если ГлавноеОкно = Неопределено Тогда
+		ЗаписатьСостояние("confirmRefused",
+			"no main window of the tested application is displayed now; confirm again when it is");
 		Возврат;
 	КонецЕсли;
 	ОператорПодтвердил = Истина;
-	ЗаписатьСостояние("operatorConfirmed", "the operator confirmed the tested client is ready to act");
+	ЗаписатьСостояние("operatorConfirmed", "the operator confirmed on the main window displayed now");
+	ШагДействия(ГлавноеОкно);
 КонецПроцедуры
 
 #КонецОбласти
@@ -128,31 +151,39 @@
 КонецПроцедуры
 
 &НаКлиенте
-Процедура ШагНаблюдения()
-	Окна = Неопределено;
+Функция НаблюдатьОкна()
+	// One observation of the tested application's windows, or Неопределено when it did not
+	// answer. A lost connection is handled here once, for the tick and the confirm command
+	// alike: the reference is dropped, the connection-level confirmation is forgotten and the
+	// run reconnects to the same pinned endpoint. The one action is NOT replayed after that:
+	// ДействиеВыполнено survives the reconnect.
 	Попытка
-		Окна = ПриложениеТеста.ПолучитьПодчиненныеОбъекты();
+		Возврат ПриложениеТеста.ПолучитьПодчиненныеОбъекты();
 	Исключение
-		// The tested application is gone. Reconnect to the same pinned endpoint only;
-		// no other endpoint exists in this contract and no client is relaunched here.
 		РазорватьСоединениеБезОшибок();
 		ПопытокСоединения = 0;
 		ОператорПодтвердил = Ложь;
+		Возврат Неопределено;
+	КонецПопытки;
+КонецФункции
+
+&НаКлиенте
+Процедура ШагНаблюдения()
+	Окна = НаблюдатьОкна();
+	Если Окна = Неопределено Тогда
 		ЗаписатьСостояние("unknown", "connection to the tested application was lost; reconnecting to the pinned endpoint");
 		Возврат;
-	КонецПопытки;
+	КонецЕсли;
 	ГлавноеОкно = НайтиГлавноеОкно(Окна);
 	Если ГлавноеОкно = Неопределено Тогда
 		ЗаписатьСостояниеБезГлавногоОкна(Окна);
 		Возврат;
 	КонецЕсли;
 	// The main window is displayed. That is display evidence only: it does not prove the
-	// client is authenticated or ready to act, and nothing acts on it alone.
+	// client is authenticated or ready to act, and this tick never acts on it. Only the
+	// operator's confirmation does, and the confirm command takes it on its own observation.
 	Если ПоследнееСостояние <> "mainWindowShown" И НЕ ОператорПодтвердил Тогда
 		ЗаписатьСостояние("mainWindowShown", "the main window of the tested application is displayed");
-	КонецЕсли;
-	Если ОператорПодтвердил Тогда
-		ШагДействия(ГлавноеОкно);
 	КонецЕсли;
 КонецПроцедуры
 
@@ -183,30 +214,33 @@
 
 &НаКлиенте
 Процедура ШагДействия(ГлавноеОкно)
+	// Called only by the confirm command, on the main window it observed at the moment of the
+	// click. Never by the state tick, never on a window found later.
 	Если ДействиеВыполнено Тогда
+		ЗаписатьСостояние("replayRefused",
+			"the one controlled action of this run was already dispatched; nothing is replayed");
 		Возврат;
 	КонецЕсли;
 	Если НЕ КонтрактЭкспорт.Свойство("Действие") Тогда
-		Если ПоследнееСостояние <> "operatorConfirmed" Тогда
-			ЗаписатьСостояние("operatorConfirmed", "no controlled action was requested; waiting for the stop file");
-		КонецЕсли;
+		ЗаписатьСостояние("operatorConfirmed", "no controlled action was requested; waiting for the stop file");
 		Возврат;
 	КонецЕсли;
+	// The flag goes up before the dispatch: whatever the client answers, this run dispatches
+	// once. A refused command is not retried, and a reconnect never leads here again.
 	ДействиеВыполнено = Истина;
-	// Exactly one controlled action per run, only after the operator confirmed it: open one
-	// list form in the tested client through the documented navigation command. No scenario,
-	// no step library, no window content is read back.
 	Попытка
 		ГлавноеОкно.ВыполнитьКоманду(НавигационнаяСсылкаСписка(КонтрактЭкспорт.Действие));
-		ФормаОтобразилась = ПриложениеТеста.ОжидатьОтображенияОбъекта(
-			Тип("ТестируемаяФорма"), , , ПределОжиданияДействия());
-		Если ФормаОтобразилась Тогда
-			ЗаписатьСостояние("actionDone", "one list form of the requested object is displayed in the tested client");
-		Иначе
-			ЗаписатьСостояние("actionFailed", "the requested list form did not appear within the wait");
-		КонецЕсли;
+		// The honest endpoint of this adapter: the navigation command was accepted by the
+		// tested client. Which form the client then displays is not attested here - the testing
+		// API offers only a wait on any tested form, which proves nothing about the requested
+		// list - so no state claims the list opened. The live check confirms the list
+		// independently. No scenario, no step library, no window content is read back.
+		ЗаписатьСостояние("actionDispatched",
+			"one list-navigation command was accepted by the tested client; "
+			+ "the displayed form is not verified here");
 	Исключение
-		ЗаписатьСостояние("actionFailed", "the navigation command was refused by the tested client");
+		ЗаписатьСостояние("actionFailed",
+			"the navigation command was refused by the tested client; it is not replayed in this run");
 	КонецПопытки;
 КонецПроцедуры
 
@@ -230,12 +264,6 @@
 Функция ПределПопытокСоединения()
 	// Two minutes of one-second retries, then the run reports a transport failure.
 	Возврат 120;
-КонецФункции
-
-&НаКлиенте
-Функция ПределОжиданияДействия()
-	// Seconds the one controlled action may wait for its form to display.
-	Возврат 60;
 КонецФункции
 
 &НаКлиенте
@@ -307,8 +335,15 @@
 	Контракт = Новый Структура;
 	Для Индекс = 1 По Части.Количество() - 1 Цикл
 		Пара = СтрРазделить(Части[Индекс], "=", Ложь);
-		Если Пара.Количество() <> 2
-			ИЛИ НЕ ДобавитьПаруКонтракта(Контракт, СокрЛП(Пара[0]), Пара[1]) Тогда
+		Если Пара.Количество() <> 2 Тогда
+			Возврат Неопределено;
+		КонецЕсли;
+		Ключ = СокрЛП(Пара[0]);
+		// A key appearing twice is ambiguous, not a chance to overwrite: refuse it.
+		Если Контракт.Свойство(КлючКонтракта(Ключ)) Тогда
+			Возврат Неопределено;
+		КонецЕсли;
+		Если НЕ ДобавитьПаруКонтракта(Контракт, Ключ, Пара[1]) Тогда
 			// An unknown or malformed key is not part of the contract: refuse, never ignore.
 			Возврат Неопределено;
 		КонецЕсли;
@@ -317,6 +352,28 @@
 		Возврат Неопределено;
 	КонецЕсли;
 	Возврат Контракт;
+КонецФункции
+
+&НаКлиенте
+Функция КлючКонтракта(Знач Ключ)
+	// The contract-internal name of a key, for the duplicate check. An unknown key maps to
+	// its own spelling, so the insert below refuses it rather than colliding.
+	Если Ключ = "Port" Тогда
+		Возврат "Порт";
+	КонецЕсли;
+	Если Ключ = "Key" Тогда
+		Возврат "КлючПрогона";
+	КонецЕсли;
+	Если Ключ = "Adapter" Тогда
+		Возврат "Версия";
+	КонецЕсли;
+	Если Ключ = "RunDir" Тогда
+		Возврат "КаталогПрогона";
+	КонецЕсли;
+	Если Ключ = "Action" Тогда
+		Возврат "Действие";
+	КонецЕсли;
+	Возврат Ключ;
 КонецФункции
 
 &НаКлиенте
@@ -345,12 +402,13 @@
 
 &НаКлиенте
 Функция ДобавитьПортКонтракта(Контракт, Значение)
-	// Digits only, then the number: no exception is used as a type conversion here.
+	// Digits only, then the number: no exception is used as a type conversion here. The
+	// port is a TCP port with its real ceiling, not an unbounded integer.
 	Если ПустаяСтрока(Значение) ИЛИ НЕ СтрокаТолькоЦифры(Значение) Тогда
 		Возврат Ложь;
 	КонецЕсли;
 	Порт = Число(Значение);
-	Если Порт <= 0 Тогда
+	Если Порт < 1 ИЛИ Порт > 65535 Тогда
 		Возврат Ложь;
 	КонецЕсли;
 	Контракт.Вставить("Порт", Порт);
@@ -395,14 +453,46 @@
 
 &НаКлиенте
 Функция КаталогПрогонаГоден(Знач Каталог)
-	// The run directory is the only place this run writes to. It must exist as a directory,
-	// and the state and stop file names are derived from it - the contract carries no
-	// arbitrary file paths at all.
+	// The run directory is the only place this run writes to. The launcher mints it; this side
+	// can only check its fixed shape and does: it must exist as a directory, and the state and
+	// stop file names are derived from it - the contract carries no file paths at all. A full
+	// absolute path is required, without parent-relative segments: a relative spelling could
+	// resolve somewhere else. Constant file names alone do not make a directory run-local; the
+	// minting side does.
 	Если ПустаяСтрока(Каталог) Тогда
+		Возврат Ложь;
+	КонецЕсли;
+	Если СтрНайти(Каталог, "..") > 0 Тогда
+		Возврат Ложь;
+	КонецЕсли;
+	Если НЕ ЭтоАбсолютныйПуть(Каталог) Тогда
 		Возврат Ложь;
 	КонецЕсли;
 	ПроверкаКаталога = Новый Файл(Каталог);
 	Возврат ПроверкаКаталога.Существует() И ПроверкаКаталога.ЭтоКаталог();
+КонецФункции
+
+&НаКлиенте
+Функция ЭтоАбсолютныйПуть(Знач Путь)
+	// Windows drive letter, UNC or POSIX root - anything that cannot re-anchor when the
+	// current directory changes. A relative spelling is refused.
+	Если СтрДлина(Путь) < 3 Тогда
+		Возврат Ложь;
+	КонецЕсли;
+	Первая = Сред(Путь, 1, 1);
+	Вторая = Сред(Путь, 2, 1);
+	Третья = Сред(Путь, 3, 1);
+	Буква = (Первая >= "A" И Первая <= "Z") ИЛИ (Первая >= "a" И Первая <= "z");
+	Если Буква И Вторая = ":" И (Третья = "\" ИЛИ Третья = "/") Тогда
+		Возврат Истина;
+	КонецЕсли;
+	Если Лев(Путь, 2) = "\\" ИЛИ Лев(Путь, 2) = "//" Тогда
+		Возврат Истина;
+	КонецЕсли;
+	Если Первая = "\" ИЛИ Первая = "/" Тогда
+		Возврат Истина;
+	КонецЕсли;
+	Возврат Ложь;
 КонецФункции
 
 &НаКлиенте

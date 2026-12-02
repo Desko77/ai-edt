@@ -6,13 +6,13 @@ other than the server are named with the bundle in front (`oform:ops`).
 
 | Bucket | Classes | Meaning |
 |---|---:|---|
-| direct | 173 | a test class named after it |
+| direct | 174 | a test class named after it |
 | exercised | 334 | reached by some other test |
 | tool-sweep | 26 | declaration checked by the registry-wide contract sweep |
 | ui-bound | 39 | needs a display or an extension point |
 | workspace-bound | 19 | drives a live EDT project or debug session |
 | untested | 0 | plain logic nothing touches |
-| **total** | **591** | across 990 test classes |
+| **total** | **592** | across 992 test classes |
 
 ## untested (0)
 
@@ -530,7 +530,7 @@ _none_
 **workbench**
 - McpStatusBarItem
 
-## direct (173)
+## direct (174)
 
 **(root)**
 - BrowserOrigin
@@ -591,6 +591,7 @@ _none_
 - DependencyGraphBuilder
 - DtSnapshotRunner
 - DynamicListSettingsReader
+- EphemeralLoginLaunch
 - EphemeralLoginSession
 - EventLogFormat
 - EventLogReader
@@ -751,13 +752,13 @@ closes.
 | 1 | 0 |
 | 2 | 2 |
 | 3-4 | 21 |
-| 5-8 | 49 |
+| 5-8 | 50 |
 | 9-16 | 67 |
 | 17+ | 34 |
 
-7146 test methods across 990 test classes; 173 classes have a test of their own, median 10 methods each.
+7161 test methods across 992 test classes; 174 classes have a test of their own, median 10 methods each.
 
-Read the total against the width table, not on its own. Where a class has a named test it is not thin, but only 173 of 591 classes have one: 26 are covered by the registry-wide contract sweep and 19 need a live EDT project, so their assurance comes from live verification rather than from this number. Comparing the total with another suite compares how much is unit-testable as much as how much is tested.
+Read the total against the width table, not on its own. Where a class has a named test it is not thin, but only 174 of 592 classes have one: 26 are covered by the registry-wide contract sweep and 19 need a live EDT project, so their assurance comes from live verification rather than from this number. Comparing the total with another suite compares how much is unit-testable as much as how much is tested.
 
 ### Resting on 2 test method(s) or fewer (2)
 

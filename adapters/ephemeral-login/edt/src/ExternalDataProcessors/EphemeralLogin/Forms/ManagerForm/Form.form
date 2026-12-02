@@ -1,11 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <form:Form xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:form="http://g5.1c.ru/v8/dt/form">
-  <autoCommandBar>
-    <name>FormCommandBar</name>
-    <id>-1</id>
-    <horizontalAlign>Left</horizontalAlign>
-    <autoFill>true</autoFill>
-  </autoCommandBar>
   <handlers>
     <event>OnOpen</event>
     <name>ПриОткрытии</name>
@@ -23,12 +17,42 @@
   <enabled>true</enabled>
   <showTitle>true</showTitle>
   <showCloseButton>true</showCloseButton>
+  <items xsi:type="form:Button">
+    <name>КнопкаПодтвердитьГотовность</name>
+    <id>3</id>
+    <visible>true</visible>
+    <enabled>true</enabled>
+    <userVisible>
+      <common>true</common>
+    </userVisible>
+    <title>
+      <key>ru</key>
+      <value>Подтвердить готовность клиента</value>
+    </title>
+    <title>
+      <key>en</key>
+      <value>Confirm the client is ready</value>
+    </title>
+    <commandName>ПодтвердитьГотовность</commandName>
+    <representation>Text</representation>
+    <extendedTooltip>
+      <name>КнопкаПодтвердитьГотовностьРасширеннаяПодсказка</name>
+      <id>4</id>
+      <type>Button</type>
+      <autoMaxWidth>true</autoMaxWidth>
+      <autoMaxHeight>true</autoMaxHeight>
+    </extendedTooltip>
+  </items>
   <items xsi:type="form:Decoration">
     <name>НадписьСостояние</name>
     <id>1</id>
     <title>
       <key>ru</key>
       <value>Состояние выводится в заголовок окна. Ожидайте, пока подключение не установится, затем подтвердите готовность клиента.</value>
+    </title>
+    <title>
+      <key>en</key>
+      <value>The state is shown in the window title. Wait for the connection, then confirm the client is ready.</value>
     </title>
     <visible>true</visible>
     <enabled>true</enabled>
@@ -68,6 +92,10 @@
     <title>
       <key>ru</key>
       <value>Подтвердить готовность клиента</value>
+    </title>
+    <title>
+      <key>en</key>
+      <value>Confirm the client is ready</value>
     </title>
     <id>1</id>
     <use>

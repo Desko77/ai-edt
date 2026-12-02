@@ -31,6 +31,8 @@ public final class OwnedLoopbackRelay implements AutoCloseable
         workers.execute(this::accept);
     }
     public int port() { return listener.getLocalPort(); }
+    /** The listener's own closed state, read from the listener itself; the stop request alone is never the answer. */
+    public boolean isClosed() { return listener.isClosed(); }
     private void accept()
     {
         while (!closed) {
