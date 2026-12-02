@@ -39,9 +39,11 @@ import org.junit.Test;
  * <p>
  * The serving doubles of the cleanup and refusal scenarios hold the line across whatever the
  * relay answers: a refused or dropped connection is followed by the next attempt from the same
- * owned process, and a real byte is echoed before the line is held. They never exit on their
- * own, so the release under test is the owned one. The refusal scenario scripts the relay's
- * refusals on purpose, which proves that contract without load.
+ * owned process, and a real byte is echoed before the line is held. The tests wait for that
+ * echo, which the manager double reports in a file, because the relay's gate flags are set
+ * before any byte moves. The doubles never exit on their own, so the release under test is the
+ * owned one. The refusal scenario scripts the relay's refusals on purpose, which proves the
+ * retry contract without load.
  * </p>
  */
 public class EphemeralLoginSessionTest
@@ -141,23 +143,30 @@ public class EphemeralLoginSessionTest
     }
 
     /** close() confirms the native cleanup of both owned trees and stops the relay; the report
-     * carries the confirmations and the roles' processes are gone. */
+     * carries the confirmations and the roles' processes are gone. The exchange is proven by
+     * the echo the manager double reports, not by the relay's gate flags, and both roles are
+     * checked alive right before the close: the release under test is the owned one. */
     @Test
     public void closeConfirmsNativeCleanupOfBothRolesAndStopsTheRelay() throws Exception
     {
         assumeWindows();
         int nativePort = reserveLoopbackPort();
+        Path marker = Files.createTempFile("ephemeral-echo-", ".txt");
         Path managerSource = javaSource("ManagerEchoLoop", MANAGER_ECHO_LOOP);
         EphemeralLoginSession session = EphemeralLoginSession.open("close-run",
             List.of(javaExe(), javaSource("ClientEchoServer", CLIENT_ECHO_SERVER).toString(),
                 String.valueOf(nativePort)),
             nativePort,
-            relayPort -> List.of(javaExe(), managerSource.toString(), String.valueOf(relayPort)));
+            relayPort -> List.of(javaExe(), managerSource.toString(), String.valueOf(relayPort),
+                marker.toString()));
         try
         {
-            awaitOwnedRolesBridged(session);
+            awaitEchoMarker(marker);
+            assertTrue("the exchange went through both ownership gates: " + session.stateReport(),
+                session.rolesBridged());
             long managerPid = session.managerPid();
             long clientPid = session.clientPid();
+            assertBothRolesAlive(session, managerPid, clientPid);
             int relayPort = session.relayPort();
             session.close();
             String report = session.stateReport();
@@ -175,20 +184,23 @@ public class EphemeralLoginSessionTest
         finally
         {
             session.close();
+            Files.deleteIfExists(marker);
         }
     }
 
     /** A role that retries its connection is served after the relay's refusal. The ingress
      * gate is wrapped so the first connections are refused on purpose - the native ownership
      * checks behind it stay exactly as they are - and the two owned doubles, the same two
-     * processes throughout, bridge anyway. This is the contract the cleanup scenario rests on
-     * when a gate answers late under load, proven here without load: one refusal must not
-     * leave a role unbridged. */
+     * processes throughout, exchange a byte anyway. The exchange is proven by the echo the
+     * manager double reports, never by the gate flags alone. This is the contract the cleanup
+     * scenario rests on when a gate answers late under load, proven here without load: a
+     * refusal must not leave a role unbridged. */
     @Test
     public void ownedDoublesBridgeAfterTheRelaysFirstRefusals() throws Exception
     {
         assumeWindows();
         int nativePort = reserveLoopbackPort();
+        Path marker = Files.createTempFile("ephemeral-echo-refusal-", ".txt");
         Path clientSource = javaSource("ClientEchoServer", CLIENT_ECHO_SERVER);
         Path managerSource = javaSource("ManagerEchoLoop", MANAGER_ECHO_LOOP);
         AtomicInteger refusals = new AtomicInteger(3);
@@ -223,14 +235,20 @@ public class EphemeralLoginSessionTest
         };
         try (EphemeralLoginSession session = EphemeralLoginSession.open("refusal-run",
             List.of(javaExe(), clientSource.toString(), String.valueOf(nativePort)), nativePort,
-            relayPort -> List.of(javaExe(), managerSource.toString(), String.valueOf(relayPort)),
+            relayPort -> List.of(javaExe(), managerSource.toString(), String.valueOf(relayPort),
+                marker.toString()),
             scripted))
         {
-            awaitOwnedRolesBridged(session);
-            assertTrue("every scripted refusal was consumed before the bridge",
+            awaitEchoMarker(marker);
+            assertTrue("every scripted refusal was consumed before the exchange",
                 refusals.get() < 0);
-            String report = session.stateReport();
-            assertTrue(report, report.contains("manager=running") && report.contains("client=running"));
+            assertTrue("the exchange went through the real ownership gates: "
+                + session.stateReport(), session.rolesBridged());
+            assertBothRolesAlive(session, session.managerPid(), session.clientPid());
+        }
+        finally
+        {
+            Files.deleteIfExists(marker);
         }
     }
 
@@ -278,18 +296,21 @@ public class EphemeralLoginSessionTest
 
     /** Connects to the port named in its first argument and stays the same owned process
      * whatever the relay answers: a refused or dropped connection is followed by the next
-     * attempt, a byte is echoed once a connection holds, and the line is then read until the
-     * relay closes it - and reconnected after that. It never exits on its own before the run
-     * is closed: only the owned release ends it. */
+     * attempt, and a byte is echoed once a connection holds. The echo is written to the file
+     * named in the second argument, so a test can wait for the exchange itself - the relay's
+     * gate flags are set before any byte moves. Then the line is read until the relay closes
+     * it and reconnected after that. It never exits on its own before the run is closed: only
+     * the owned release ends it. */
     private static final String MANAGER_ECHO_LOOP =
-        "import java.net.*;import java.io.*;"
+        "import java.net.*;import java.io.*;import java.nio.file.*;"
         + "class ManagerEchoLoop{public static void main(String[] a) throws Exception{"
-        + "int port=Integer.parseInt(a[0]);"
+        + "int port=Integer.parseInt(a[0]);Path marker=Paths.get(a[1]);"
         + "for(int i=0;i<600;i++){"
         + "try(Socket s=new Socket(\"127.0.0.1\",port)){s.setSoTimeout(60000);"
         + "s.getOutputStream().write(7);s.getOutputStream().flush();"
         + "int echo=s.getInputStream().read();"
-        + "if(echo==7){while(s.getInputStream().read()>=0){"
+        + "if(echo==7){Files.writeString(marker,\"echoed\");"
+        + "while(s.getInputStream().read()>=0){"
         + "s.getOutputStream().write(7);s.getOutputStream().flush();}}}"
         + "catch(IOException dropped){}"
         + "Thread.sleep(250);}}}";
@@ -320,6 +341,38 @@ public class EphemeralLoginSessionTest
             Thread.sleep(200);
         }
         fail("the owned roles did not bridge through the relay: " + session.stateReport());
+    }
+
+    /** Waits, within the same deadline, for the echo the manager double reports. The relay's
+     * gate flags are set before any byte moves, so the marker - not the flags - is what proves
+     * the exchange the cleanup scenario rests on. */
+    private static void awaitEchoMarker(Path marker) throws Exception
+    {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(60);
+        while (System.nanoTime() < deadline)
+        {
+            if (Files.isReadable(marker) && Files.size(marker) > 0L
+                && "echoed".equals(Files.readString(marker).trim()))
+            {
+                return;
+            }
+            Thread.sleep(200);
+        }
+        fail("the owned roles did not exchange a byte through the relay within the deadline: "
+            + marker);
+    }
+
+    /** Both roles are still their own live processes and say so from their containments. */
+    private static void assertBothRolesAlive(EphemeralLoginSession session, long managerPid,
+        long clientPid)
+    {
+        String report = session.stateReport();
+        assertTrue("both roles must be running right before the close: " + report,
+            report.contains("manager=running") && report.contains("client=running"));
+        assertTrue("the manager root must still be alive: " + managerPid,
+            ProcessHandle.of(managerPid).map(ProcessHandle::isAlive).orElse(false));
+        assertTrue("the client root must still be alive: " + clientPid,
+            ProcessHandle.of(clientPid).map(ProcessHandle::isAlive).orElse(false));
     }
 
     private static boolean relayPortRefuses(int port)
