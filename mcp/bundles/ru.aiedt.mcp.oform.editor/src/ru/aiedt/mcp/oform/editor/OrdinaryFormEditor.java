@@ -9,6 +9,8 @@ import java.lang.reflect.InvocationTargetException;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
 
 import org.eclipse.core.resources.IFile;
 import org.eclipse.core.runtime.IProgressMonitor;
@@ -32,9 +34,12 @@ import org.eclipse.swt.custom.SashForm;
 import org.eclipse.swt.widgets.Button;
 import org.eclipse.swt.widgets.Combo;
 import org.eclipse.swt.widgets.Composite;
+import org.eclipse.swt.widgets.Menu;
+import org.eclipse.swt.widgets.MenuItem;
 import org.eclipse.swt.widgets.Table;
 import org.eclipse.swt.widgets.TableColumn;
 import org.eclipse.swt.widgets.TableItem;
+import org.eclipse.swt.widgets.Text;
 import org.eclipse.swt.widgets.Tree;
 import org.eclipse.swt.widgets.TreeItem;
 import org.eclipse.ui.IEditorInput;
@@ -48,6 +53,7 @@ import org.eclipse.ui.part.EditorPart;
 import org.eclipse.ui.part.FileEditorInput;
 
 import ru.aiedt.mcp.oform.session.FormEditingSession;
+import ru.aiedt.mcp.oform.session.FormEditorCommands;
 import ru.aiedt.mcp.oform.session.FormGeometry;
 import ru.aiedt.mcp.oform.session.FormSnapshot;
 import ru.aiedt.mcp.oform.session.FormViewState;
@@ -78,7 +84,11 @@ public final class OrdinaryFormEditor extends EditorPart implements ISaveablePar
     private Composite body;
     private org.eclipse.swt.widgets.Label status;
     private Tree tree;
+    private Text search;
+    private Button addButton;
+    private MenuItem addMenu;
     private Table properties;
+    private Button editProperty;
     private Combo rootPages;
     private Button undoButton;
     private Button redoButton;
@@ -95,6 +105,7 @@ public final class OrdinaryFormEditor extends EditorPart implements ISaveablePar
     private final Map<String, TreeItem> items = new HashMap<>();
     private final Map<String, IFigure> figures = new HashMap<>();
 
+    private FormSnapshot dragSnapshot;
     private FormSnapshot.Element dragElement;
     private IFigure dragFigure;
     private org.eclipse.draw2d.geometry.Point dragStart;
@@ -129,7 +140,7 @@ public final class OrdinaryFormEditor extends EditorPart implements ISaveablePar
         GridDataFactory.fillDefaults().grab(true, false).applyTo(status);
         SashForm panes = new SashForm(body, SWT.HORIZONTAL);
         GridDataFactory.fillDefaults().grab(true, true).applyTo(panes);
-        tree = new Tree(panes, SWT.BORDER | SWT.SINGLE | SWT.V_SCROLL | SWT.H_SCROLL);
+        createTreePane(panes);
         Composite center = new Composite(panes, SWT.NONE);
         GridLayoutFactory.fillDefaults().applyTo(center);
         Composite toolbar = new Composite(center, SWT.NONE);
@@ -157,11 +168,18 @@ public final class OrdinaryFormEditor extends EditorPart implements ISaveablePar
         GridDataFactory.fillDefaults().grab(true, true).applyTo(canvas);
         drawing = new ScalableLayeredPane(); drawing.setLayoutManager(new XYLayout());
         canvas.setContents(drawing);
-        properties = new Table(panes, SWT.BORDER | SWT.FULL_SELECTION | SWT.V_SCROLL | SWT.H_SCROLL);
+        Composite inspector = new Composite(panes, SWT.NONE);
+        GridLayoutFactory.fillDefaults().applyTo(inspector);
+        properties = new Table(inspector, SWT.BORDER | SWT.FULL_SELECTION | SWT.V_SCROLL | SWT.H_SCROLL);
+        GridDataFactory.fillDefaults().grab(true, true).applyTo(properties);
         properties.setHeaderVisible(true); properties.setLinesVisible(true);
         TableColumn key = new TableColumn(properties, SWT.NONE); key.setText("Property"); key.setWidth(110); //$NON-NLS-1$
         TableColumn value = new TableColumn(properties, SWT.NONE); value.setText("Value"); value.setWidth(230); //$NON-NLS-1$
-        properties.addListener(SWT.MouseDoubleClick, e -> editSelectedProperty());
+        properties.addListener(SWT.DefaultSelection, e -> editSelectedProperty());
+        properties.addListener(SWT.Selection, e -> updateActions());
+        editProperty = new Button(inspector, SWT.PUSH);
+        editProperty.setText("&Edit property...");
+        editProperty.addListener(SWT.Selection, e -> editSelectedProperty());
         org.eclipse.swt.events.KeyListener keys = new org.eclipse.swt.events.KeyListener() {
             @Override public void keyPressed(org.eclipse.swt.events.KeyEvent event) {
                 if ((event.stateMask & SWT.CTRL) == 0) { return; }
@@ -180,6 +198,41 @@ public final class OrdinaryFormEditor extends EditorPart implements ISaveablePar
         watcher = new FormResourceWatcher(body.getDisplay(), session, this::refresh, this::removed);
         sessionListener = new FormSessionListener(body.getDisplay(), session, this::refresh);
         refresh();
+    }
+
+    private void createTreePane(SashForm panes)
+    {
+        Composite navigation = new Composite(panes, SWT.NONE);
+        GridLayoutFactory.fillDefaults().applyTo(navigation);
+        new org.eclipse.swt.widgets.Label(navigation, SWT.NONE).setText("&Find element by name or caption:");
+        search = new Text(navigation, SWT.SEARCH | SWT.ICON_SEARCH | SWT.ICON_CANCEL);
+        search.setMessage("Name or caption");
+        GridDataFactory.fillDefaults().grab(true, false).applyTo(search);
+        search.addModifyListener(e -> { if (snapshot != null) { rebuildTree(); } });
+        search.addListener(SWT.DefaultSelection, e -> {
+            if (e.detail == SWT.CANCEL) { search.setText(""); }
+            else if (e.detail == SWT.NONE) { tree.setFocus(); }
+        });
+        addButton = new Button(navigation, SWT.PUSH);
+        addButton.setText("&Add element...");
+        addButton.addListener(SWT.Selection, e -> addElement());
+        tree = new Tree(navigation, SWT.BORDER | SWT.SINGLE | SWT.V_SCROLL | SWT.H_SCROLL);
+        GridDataFactory.fillDefaults().grab(true, true).applyTo(tree);
+        for (int type : new int[] {SWT.Expand, SWT.Collapse})
+        {
+            tree.addListener(type, e -> {
+                if (search.getText().isBlank() && e.item instanceof TreeItem item
+                    && item.getData() instanceof FormSnapshot.Element element)
+                {
+                    view.expanded(element.id, e.type == SWT.Expand);
+                }
+            });
+        }
+        Menu menu = new Menu(tree);
+        addMenu = new MenuItem(menu, SWT.PUSH);
+        addMenu.setText("Add element...");
+        addMenu.addListener(SWT.Selection, e -> addElement());
+        tree.setMenu(menu);
     }
 
     private void removed()
@@ -203,12 +256,13 @@ public final class OrdinaryFormEditor extends EditorPart implements ISaveablePar
         FormEditingSession.Reconciliation result = session.settle();
         conflicted = FormEditingSession.Reconciliation.CONFLICT.equals(result.outcome);
         if (conflicted) { result = null; }
-        snapshot = session.snapshot(); view.reconcile(snapshot.elements);
-        items.clear(); tree.removeAll(); addTree(snapshot.elements, null);
+        clearDrag();
+        snapshot = session.snapshot();
+        view.reconcile(snapshot.elements);
+        rebuildTree();
         rootPages.removeAll();
         for (FormSnapshot.Page page : snapshot.pages) { rootPages.add(FormFigures.text(page.title, page.name)); }
-        String page = view.page("root", snapshot.pages); //$NON-NLS-1$
-        for (int i = 0; i < snapshot.pages.size(); i++) { if (snapshot.pages.get(i).name.equals(page)) { rootPages.select(i); } }
+        syncRootPage();
         rootPages.setEnabled(!snapshot.pages.isEmpty());
         String read = snapshot.problem == null ? "Read " + snapshot.allElements.size() + " elements, version " + snapshot.version //$NON-NLS-1$ //$NON-NLS-2$
             : "The form could not be read: " + snapshot.problem; //$NON-NLS-1$
@@ -219,16 +273,13 @@ public final class OrdinaryFormEditor extends EditorPart implements ISaveablePar
         } else {
             line = read + "; " + snapshot.unreadRecords + " records of kinds the reader does not recognise. " //$NON-NLS-1$ //$NON-NLS-2$
                 + (snapshot.versionSupported ? "" : "Not a measured version. ") //$NON-NLS-1$ //$NON-NLS-2$
-                + "Drag a selected element to move it; drag its lower-right corner to resize. Double-click caption or tooltip to edit it. " //$NON-NLS-1$
-                + "Styles and tabs are not read." //$NON-NLS-1$
+                + "The canvas shows base geometry, not 1C client layout. Styles and tab settings are not read."
                 + (result != null && result.message != null ? " " + result.message : ""); //$NON-NLS-1$ //$NON-NLS-2$
         }
         if (notice != null) { line = notice + " " + line; notice = null; } //$NON-NLS-1$
         status.setText(line);
         redraw();
-        TreeItem selected = items.get(view.selection());
-        if (selected != null) { tree.setSelection(selected); tree.showItem(selected); showProperties((FormSnapshot.Element)selected.getData()); }
-        else { showProperties(null); }
+        showProperties(selectedElement());
         updateActions();
         fireDirty();
         body.layout(true, true);
@@ -242,6 +293,11 @@ public final class OrdinaryFormEditor extends EditorPart implements ISaveablePar
         redoButton.setEnabled(editable);
         saveButton.setEnabled(editable && session.isDirty());
         discardButton.setEnabled(conflicted);
+        boolean canAdd = editable && snapshot != null && snapshot.versionSupported
+            && !FormEditorCommands.pages(snapshot, insertionParent()).isEmpty();
+        addButton.setEnabled(canAdd);
+        addMenu.setEnabled(canAdd);
+        editProperty.setEnabled(editable && selectedProperty() != null);
     }
 
     private boolean canEdit()
@@ -275,22 +331,71 @@ public final class OrdinaryFormEditor extends EditorPart implements ISaveablePar
         refresh();
     }
 
-    private void addTree(List<FormSnapshot.Element> elements, TreeItem parent)
+    private void rebuildTree()
     {
-        for (FormSnapshot.Element element : elements) {
+        String query = search.getText();
+        Set<String> visible = view.visibleIds(snapshot.elements, query);
+        tree.setRedraw(false);
+        try
+        {
+            items.clear();
+            tree.removeAll();
+            addTree(snapshot.elements, null, visible, !query.isBlank());
+            TreeItem selected = items.get(view.selection());
+            if (selected != null) { tree.setSelection(selected); }
+        }
+        finally { tree.setRedraw(true); }
+    }
+
+    private void addTree(List<FormSnapshot.Element> elements, TreeItem parent, Set<String> visible, boolean searching)
+    {
+        for (FormSnapshot.Element element : elements)
+        {
+            if (!visible.contains(element.id)) { continue; }
             TreeItem item = parent == null ? new TreeItem(tree, SWT.NONE) : new TreeItem(parent, SWT.NONE);
-            item.setText(element.kind + ": " + element.name + (element.box == null ? " (no box)" : "")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
-            item.setData(element); items.put(element.id, item); addTree(element.children, item); item.setExpanded(true);
+            String name = FormFigures.text(element.name, "(unnamed)");
+            String caption = FormFigures.text(element.title, "");
+            item.setText(element.kind + ": " + name
+                + (caption.isBlank() || caption.equals(name) ? "" : " - " + caption)
+                + (element.box == null ? " (no box)" : ""));
+            item.setData(element);
+            items.put(element.id, item);
+            addTree(element.children, item, visible, searching);
+            if (item.getItemCount() > 0) { item.setExpanded(searching || view.expanded(element.id)); }
+        }
+    }
+
+    private void syncRootPage()
+    {
+        String page = view.page("root", snapshot.pages);
+        for (int i = 0; i < snapshot.pages.size(); i++)
+        {
+            if (Objects.equals(snapshot.pages.get(i).name, page)) { rootPages.select(i); break; }
         }
     }
 
     private void select(FormSnapshot.Element element)
     {
         view.reveal(snapshot.elements, element.id);
+        syncRootPage();
         redraw();
         TreeItem item = items.get(element.id);
-        if (item != null) { tree.setSelection(item); tree.showItem(item); }
+        if (item != null)
+        {
+            for (TreeItem ancestor = item.getParentItem(); ancestor != null; ancestor = ancestor.getParentItem())
+            {
+                ancestor.setExpanded(true);
+                if (search.getText().isBlank() && ancestor.getData() instanceof FormSnapshot.Element branch)
+                {
+                    view.expanded(branch.id, true);
+                }
+            }
+            tree.setSelection(item);
+            tree.showItem(item);
+        }
+        else { tree.deselectAll(); }
         showProperties(element);
+        updateActions();
         int[] bounds = FormViewState.contentBounds(snapshot.elements, element.id, drawing.getScale());
         if (bounds != null) { canvas.scrollSmoothTo(Math.max(0, bounds[0]), Math.max(0, bounds[1])); }
     }
@@ -348,9 +453,10 @@ public final class OrdinaryFormEditor extends EditorPart implements ISaveablePar
 
     private void beginDrag(FormSnapshot.Element element, Figure figure, MouseEvent event)
     {
-        if (!canEdit() || element.name == null) { return; }
+        if (!canEdit() || !FormEditorCommands.canEditGeometry(FormEditorCommands.namedTarget(snapshot, element.id))) { return; }
         Rectangle bounds = figure.getBounds();
         resizing = event.x >= bounds.width - RESIZE_CORNER && event.y >= bounds.height - RESIZE_CORNER;
+        dragSnapshot = snapshot;
         dragElement = element;
         dragFigure = figure;
         dragStart = absolute(event);
@@ -383,52 +489,97 @@ public final class OrdinaryFormEditor extends EditorPart implements ISaveablePar
     private void endDrag()
     {
         if (dragElement == null) { return; }
+        FormSnapshot shown = dragSnapshot;
         FormSnapshot.Element element = dragElement;
         int[] target = dragTarget;
         clearDrag();
-        if (target == null || element.name == null || java.util.Arrays.equals(target, element.box)) { return; }
-        Map<String, String> params = new HashMap<>();
-        params.put("property", "box"); //$NON-NLS-1$ //$NON-NLS-2$
-        params.put("elementName", element.name); //$NON-NLS-1$
-        params.put("left", Integer.toString(target[0])); //$NON-NLS-1$
-        params.put("top", Integer.toString(target[1])); //$NON-NLS-1$
-        params.put("right", Integer.toString(target[2])); //$NON-NLS-1$
-        params.put("bottom", Integer.toString(target[3])); //$NON-NLS-1$
-        FormEditingSession.Edit result = session.edit("set_property", params); //$NON-NLS-1$
-        if (!result.done && result.message != null) { note(result.message); }
-        refresh();
+        if (!canEdit() || target == null || java.util.Arrays.equals(target, element.box)) { return; }
+        finishEdit(FormEditorCommands.geometry(session, shown, element.id, target));
     }
 
     private void clearDrag()
     {
-        dragElement = null; dragFigure = null; dragStart = null; dragBox = null; dragTarget = null; resizing = false;
+        dragSnapshot = null; dragElement = null; dragFigure = null; dragStart = null;
+        dragBox = null; dragTarget = null; resizing = false;
+    }
+
+    private String insertionParent()
+    {
+        FormSnapshot.Element selected = selectedElement();
+        return selected != null && "Panel".equals(selected.kind) ? selected.id : null;
+    }
+
+    private void addElement()
+    {
+        if (!canEdit() || snapshot == null) { return; }
+        FormEditingSession editing = session;
+        FormSnapshot shown = snapshot;
+        String parentId = insertionParent();
+        List<FormSnapshot.Page> pages = FormEditorCommands.pages(shown, parentId);
+        if (pages.isEmpty()) { return; }
+        String currentPage = view.page(parentId == null ? "root" : parentId,
+            parentId == null ? shown.pages : selectedElement().pages);
+        var entry = FormEditDialog.add(getSite().getShell(), FormEditorCommands.kinds(editing),
+            pages, currentPage, parentId == null ? "Form" : selectedElement().name, editing.dataPathsFor("Field"));
+        if (entry == null || !canEdit() || session != editing) { return; }
+        FormEditingSession.Edit result = FormEditorCommands.add(editing, shown, parentId, entry.page(), entry.kind(),
+            entry.name(), entry.caption(), entry.data(), entry.box());
+        finishEdit(result);
+        if (result.done && snapshot != null)
+        {
+            FormSnapshot.Element created = FormEditorCommands.namedTarget(snapshot, result.elementId);
+            if (created != null)
+            {
+                if (!items.containsKey(created.id)) { search.setText(""); }
+                select(created);
+            }
+        }
+    }
+
+    private String selectedProperty()
+    {
+        if (properties.getSelectionCount() == 0) { return null; }
+        return (String)properties.getSelection()[0].getData();
     }
 
     private void editSelectedProperty()
     {
-        if (!canEdit() || properties.getSelectionCount() == 0) { return; }
-        String key = properties.getSelection()[0].getText(0);
+        String property = selectedProperty();
+        if (!canEdit() || property == null) { return; }
+        FormEditingSession editing = session;
+        FormSnapshot shown = snapshot;
         FormSnapshot.Element element = selectedElement();
-        String property;
-        String elementName = null;
-        String current;
-        if (element == null && "Title".equals(key)) { //$NON-NLS-1$
-            property = "title"; current = FormFigures.text(snapshot.title, ""); //$NON-NLS-1$ //$NON-NLS-2$
-        } else if (element != null && "caption".equals(key)) { //$NON-NLS-1$
-            property = "caption"; elementName = element.name; current = FormFigures.text(element.title, ""); //$NON-NLS-1$ //$NON-NLS-2$
-        } else if (element != null && "tooltip".equals(key)) { //$NON-NLS-1$
-            property = "tooltip"; elementName = element.name; current = FormFigures.text(element.tooltip, ""); //$NON-NLS-1$ //$NON-NLS-2$
-        } else {
+        if ("box".equals(property))
+        {
+            int[] box = FormEditDialog.box(getSite().getShell(), FormEditorCommands.geometryValues(element));
+            if (box != null && canEdit() && session == editing)
+            {
+                finishEdit(FormEditorCommands.geometry(editing, shown, element.id, box));
+            }
             return;
         }
-        InputDialog dialog = new InputDialog(getSite().getShell(), "Edit " + key, //$NON-NLS-1$
-            "The new value; an empty value clears it.", current, null); //$NON-NLS-1$
-        if (dialog.open() != Window.OK) { return; }
-        Map<String, String> params = new HashMap<>();
-        params.put("property", property); //$NON-NLS-1$
-        if (elementName != null) { params.put("elementName", elementName); } //$NON-NLS-1$
-        params.put("value", dialog.getValue()); //$NON-NLS-1$
-        FormEditingSession.Edit result = session.edit("set_property", params); //$NON-NLS-1$
+        if (FormEditorCommands.EDGES.contains(property))
+        {
+            var entry = FormEditDialog.anchor(getSite().getShell(), property, anchorText(element.anchors.get(property)),
+                FormEditorCommands.anchorTargets(shown, element.id));
+            if (entry != null && canEdit() && session == editing)
+            {
+                finishEdit(FormEditorCommands.anchor(editing, shown, element.id, property, entry.target(), entry.offset()));
+            }
+            return;
+        }
+        Object current = element == null ? shown.title : "caption".equals(property) ? element.title : element.tooltip;
+        InputDialog dialog = new InputDialog(getSite().getShell(), "Edit " + property,
+            "The new value; an empty value clears it.", FormFigures.text(current, ""), null);
+        if (dialog.open() == Window.OK && canEdit() && session == editing)
+        {
+            finishEdit(FormEditorCommands.text(editing, shown, element == null ? null : element.id, property,
+                dialog.getValue()));
+        }
+    }
+
+    private void finishEdit(FormEditingSession.Edit result)
+    {
         if (!result.done && result.message != null) { note(result.message); }
         refresh();
     }
@@ -444,30 +595,73 @@ public final class OrdinaryFormEditor extends EditorPart implements ISaveablePar
 
     private void row(String key, Object value)
     {
-        TableItem item = new TableItem(properties, SWT.NONE); item.setText(new String[] {key, value == null ? "Not read" : String.valueOf(value)}); //$NON-NLS-1$
+        row(key, value, null);
+    }
+
+    private void row(String key, Object value, String action)
+    {
+        TableItem item = new TableItem(properties, SWT.NONE);
+        item.setText(new String[] {key, value == null ? "Not read" : String.valueOf(value)});
+        item.setData(action);
+    }
+
+    private static String anchorText(FormSnapshot.Anchor anchor)
+    {
+        if (anchor == null) { return "Not read"; }
+        String offset = anchor.offset() != null && anchor.offset() >= 0 ? "+" + anchor.offset() : String.valueOf(anchor.offset());
+        return switch (anchor.state())
+        {
+        case UNREAD -> "Not read";
+        case NONE -> "None (explicit)";
+        case BASE_GEOMETRY -> "Base geometry (own " + anchor.targetEdge() + offset + ")";
+        case BOUND -> anchor.target() + "." + anchor.targetEdge() + offset;
+        };
     }
 
     private void showProperties(FormSnapshot.Element element)
     {
         properties.removeAll();
-        if (element == null) { row("Title", snapshot.title); row("Width", snapshot.width); row("Height", snapshot.height); return; } //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-        row("Name", element.name); row("Kind", element.kind); row("Id", element.id); row("Render branch", element.renderBranch); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
-        row("Box", element.box == null ? "No box" : java.util.Arrays.toString(element.box)); row("Page", element.page); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-        row("Data", element.data); row("Value type", element.valueType); //$NON-NLS-1$ //$NON-NLS-2$
-        for (String property : List.of("caption", "tooltip", "visible", "enabled", "font", "textColor", "backColor", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$ //$NON-NLS-7$
-            "borderColor", "readOnly", "alignment", "format", "handlers")) { //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
-            Object value = "Not measured for this kind"; //$NON-NLS-1$
-            if (element.applicableProperties.contains(property)) {
-                value = "Not read"; //$NON-NLS-1$
-                if (property.equals("caption")) { value = element.title; } //$NON-NLS-1$
-                if (property.equals("tooltip")) { value = element.tooltip; } //$NON-NLS-1$
-                if (property.equals("handlers")) { //$NON-NLS-1$
+        if (element == null)
+        {
+            row("Title", snapshot.title, "title"); row("Width", snapshot.width); row("Height", snapshot.height);
+            return;
+        }
+        boolean writable = FormEditorCommands.namedTarget(snapshot, element.id) == element;
+        row("Name", element.name); row("Kind", element.kind); row("Id", element.id); row("Render branch", element.renderBranch);
+        row("Page", element.page); row("Data", element.data); row("Value type", element.valueType);
+        String geometry = null;
+        if (element.box != null)
+        {
+            String[] values = FormEditorCommands.geometryValues(element);
+            geometry = "Left " + values[0] + ", top " + values[1] + ", width " + values[2] + ", height " + values[3];
+        }
+        row("Base geometry", geometry, writable && FormEditorCommands.canEditGeometry(element) ? "box" : null);
+        for (String edge : FormEditorCommands.EDGES)
+        {
+            FormSnapshot.Anchor anchor = element.anchors.get(edge);
+            row("Anchor: " + edge, anchorText(anchor), writable && anchor != null && anchor.editable() ? edge : null);
+        }
+        for (String property : List.of("caption", "tooltip", "visible", "enabled", "font", "textColor", "backColor",
+            "borderColor", "readOnly", "alignment", "format", "handlers"))
+        {
+            Object value = "Not measured for this kind";
+            String action = null;
+            if (element.applicableProperties.contains(property))
+            {
+                value = "Not read";
+                if (property.equals("caption")) { value = element.title; action = "caption"; }
+                if (property.equals("tooltip")) { value = element.tooltip; action = "tooltip"; }
+                if (property.equals("handlers"))
+                {
                     StringBuilder text = new StringBuilder();
-                    for (FormSnapshot.Handler h : element.handlers) { text.append(h.event == null ? "Unmeasured event" : h.event).append(": ").append(h.procedure).append("; "); } //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-                    value = text.length() == 0 ? "None read" : text; //$NON-NLS-1$
+                    for (FormSnapshot.Handler h : element.handlers)
+                    {
+                        text.append(h.event == null ? "Unmeasured event" : h.event).append(": ").append(h.procedure).append("; ");
+                    }
+                    value = text.length() == 0 ? "None read" : text;
                 }
             }
-            row(property, value);
+            row(property, value, writable ? action : null);
         }
     }
 

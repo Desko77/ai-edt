@@ -68,6 +68,16 @@ final class SessionProbe
         return built(projectName, v8);
     }
 
+    /** Builds a fixture with both a module and a record the writer does not own. */
+    static SessionProbe withOpaqueEntry(String projectName, String layoutText, String module) throws Exception
+    {
+        V8Container v8 = V8Container.empty();
+        v8.add(V8Container.Entry.of(OrdinaryFormFile.FORM_ENTRY, withBom(layoutText)));
+        v8.add(V8Container.Entry.of(OrdinaryFormFile.MODULE_ENTRY, withBom(module)));
+        v8.add(V8Container.Entry.of("unknown", new byte[] { 0, 1, -1, 42 })); //$NON-NLS-1$
+        return built(projectName, v8);
+    }
+
     /**
      * Builds a project around one fixture whose container carries no module entry.
      *

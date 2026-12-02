@@ -690,6 +690,55 @@ public final class Anchors
         return out;
     }
 
+    /** A stricter reading for the editor. The original, intentionally partial MCP summary stays intact. */
+    static Map<String, FormLayout.Anchor> readForEditor(ListNode record, Map<String, String> namesById,
+        Set<String> ambiguousIds, boolean measuredVersion)
+    {
+        Map<String, FormLayout.Anchor> edges = new LinkedHashMap<>();
+        ListNode common = LayoutReader.commonOf(record);
+        String id = LayoutReader.tokenText(record.get(1));
+        int[] box = LayoutReader.box(common);
+        for (int slot = SLOT_TOP; slot <= SLOT_RIGHT; slot++)
+        {
+            ListNode anchor = common != null && slot < common.size() ? anchorAt(common, slot) : null;
+            ListNode slotList = anchor == null ? null : LayoutReader.asList(common.get(slot));
+            // Do not edit an unfamiliar slot, even if its first record looks like an anchor.
+            boolean writableSlot = measuredVersion && slotList != null && slotList.size() == 3
+                && "0".equals(LayoutReader.tokenText(slotList.get(0))) //$NON-NLS-1$
+                && !ambiguousIds.contains(id);
+            edges.put(edgeWord(slot - SLOT_TOP), readEdge(anchor, slot, id, box, namesById, ambiguousIds, writableSlot));
+        }
+        return Map.copyOf(edges);
+    }
+
+    private static FormLayout.Anchor readEdge(ListNode anchor, int slot, String id, int[] box,
+        Map<String, String> namesById, Set<String> ambiguousIds, boolean writableSlot)
+    {
+        FormLayout.Anchor unread = new FormLayout.Anchor(FormLayout.AnchorState.UNREAD, null, null, null, false);
+        if (anchor == null) { return unread; }
+        String target = LayoutReader.tokenText(anchor.get(1));
+        int code = edgeCode(LayoutReader.tokenText(anchor.get(2)));
+        Integer offset = LayoutReader.intOf(anchor.get(3));
+        if (target == null || offset == null) { return unread; }
+        if ("-1".equals(target)) //$NON-NLS-1$
+        {
+            return code == 6 && offset == 0 ? new FormLayout.Anchor(FormLayout.AnchorState.NONE,
+                null, null, null, writableSlot) : unread;
+        }
+        if (code < 0 || code > 3) { return unread; }
+        if (target.equals(id))
+        {
+            boolean canonical = box != null && ((slot == SLOT_BOTTOM && code == 0
+                && offset.longValue() == (long)box[3] - box[1]) || (slot == SLOT_RIGHT && code == 2
+                && offset.longValue() == (long)box[2] - box[0]));
+            return canonical ? new FormLayout.Anchor(FormLayout.AnchorState.BASE_GEOMETRY, null,
+                edgeWord(code), offset, writableSlot) : unread;
+        }
+        String name = FORM_ID.equals(target) ? "form" : namesById.get(target); //$NON-NLS-1$
+        return name != null && !ambiguousIds.contains(target) ? new FormLayout.Anchor(FormLayout.AnchorState.BOUND,
+            name, edgeWord(code), offset, writableSlot) : unread;
+    }
+
     // ---- walking ---------------------------------------------------------------------------
 
     /** The element records of the whole form, the nested after their parent. */

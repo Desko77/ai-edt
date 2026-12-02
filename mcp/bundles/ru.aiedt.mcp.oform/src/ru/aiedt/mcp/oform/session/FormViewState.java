@@ -6,14 +6,63 @@
 package ru.aiedt.mcp.oform.session;
 
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
 
 /** Pure, per-editor navigation state. Never edits a snapshot or an editing session. */
 public final class FormViewState
 {
     private final Map<String, String> pages = new HashMap<>();
+    private final Set<String> collapsed = new HashSet<>();
     private String selection;
+
+    /** The user's unfiltered expansion preference; new nodes start expanded. */
+    public boolean expanded(String id) { return !collapsed.contains(id); }
+
+    public void expanded(String id, boolean expanded)
+    {
+        if (expanded) { collapsed.remove(id); }
+        else { collapsed.add(id); }
+    }
+
+    /** A search shows the matches and their ancestor branches without changing navigation state. */
+    public Set<String> visibleIds(List<FormSnapshot.Element> elements, String search)
+    {
+        String query = search.strip().toLowerCase(Locale.ROOT);
+        Set<String> visible = new HashSet<>();
+        collectVisible(elements, query, visible);
+        return visible;
+    }
+
+    private static boolean collectVisible(List<FormSnapshot.Element> elements, String query, Set<String> visible)
+    {
+        boolean any = false;
+        for (FormSnapshot.Element element : elements)
+        {
+            boolean descendant = collectVisible(element.children, query, visible);
+            if (descendant || query.isEmpty() || containsText(element.name, query) || matchesCaption(element.title, query))
+            {
+                visible.add(element.id);
+                any = true;
+            }
+        }
+        return any;
+    }
+
+    private static boolean matchesCaption(Object caption, String query)
+    {
+        return caption instanceof Map<?, ?> translations ? translations.values().stream().anyMatch(text -> containsText(text, query))
+            : containsText(caption, query);
+    }
+
+    private static boolean containsText(Object text, String query)
+    {
+        return text instanceof String words && words.toLowerCase(Locale.ROOT).contains(query);
+    }
 
     /** Parent-relative x/y/width/height, with safe nonzero drawing dimensions. */
     public static int[] bounds(int[] box)
@@ -74,19 +123,19 @@ public final class FormViewState
     }
     public void reveal(List<FormSnapshot.Element> elements, String id)
     {
-        selection = find(elements, id, "root") ? id : null;
+        selection = id != null && find(elements, id, "root", true) ? id : null;
     }
     public void reconcile(List<FormSnapshot.Element> elements)
     {
-        if (selection != null) { reveal(elements, selection); }
+        if (selection != null && !find(elements, selection, "root", false)) { selection = null; }
     }
-    private boolean find(List<FormSnapshot.Element> elements, String id, String parent)
+    private boolean find(List<FormSnapshot.Element> elements, String id, String parent, boolean revealPage)
     {
         for (FormSnapshot.Element element : elements)
         {
-            if (java.util.Objects.equals(element.id, id) || find(element.children, id, element.id))
+            if (Objects.equals(element.id, id) || find(element.children, id, element.id, revealPage))
             {
-                if (element.page != null) { pages.put(parent, element.page); }
+                if (revealPage && element.page != null) { pages.put(parent, element.page); }
                 return true;
             }
         }

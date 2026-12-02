@@ -232,6 +232,13 @@ public final class FormLayout
         }
     }
 
+    /** Per-edge reading for the editor; deliberately not part of the layout tool's response. */
+    public record Anchor(AnchorState state, String target, String targetEdge, Integer offset, boolean editable)
+    {
+    }
+
+    public enum AnchorState { BOUND, NONE, BASE_GEOMETRY, UNREAD }
+
     /** An element of the form. */
     public static final class Element
     {
@@ -283,6 +290,11 @@ public final class FormLayout
          * settings of a command panel - under the theme's own keys, printed as they are.
          */
         public final Map<String, Object> details = new LinkedHashMap<>();
+
+        Map<String, Anchor> editorAnchors = Map.of();
+
+        /** Does not alter {@link #details} or the public layout response. */
+        public Map<String, Anchor> editorAnchors() { return editorAnchors; }
 
         Element(String type, String id)
         {
@@ -519,7 +531,7 @@ public final class FormLayout
         }
         for (Map.Entry<String, List<Segment>> path : paths.entrySet())
         {
-            String text = describePath(path.getValue(), byId, names);
+            String text = describePath(path.getValue(), byId, byElementId, names);
             bindings.put(path.getKey(), text);
             Element element = byElementId.get(path.getKey());
             if (element != null)
@@ -569,16 +581,12 @@ public final class FormLayout
         return segment.kind + "(" + segment.value + ")"; //$NON-NLS-1$ //$NON-NLS-2$
     }
 
-    private String describePath(List<Segment> path, Map<String, Attribute> byId, LayoutNames names)
+    private String describePath(List<Segment> path, Map<String, Attribute> byId, Map<String, Element> byElementId,
+        LayoutNames names)
     {
         StringBuilder text = new StringBuilder();
         String typeUuid = null;
         String kind = null;
-        Map<String, Element> byElementId = new HashMap<>();
-        for (Element element : allElements())
-        {
-            byElementId.put(element.id, element);
-        }
         for (int i = 0; i < path.size(); i++)
         {
             Segment segment = path.get(i);

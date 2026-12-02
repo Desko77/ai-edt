@@ -106,7 +106,7 @@ The server exposes more than one hundred operations. Related actions are grouped
 
 **Existing object presentations are updated per language.** `edit_metadata operation=set_object_property` writes object, list and register-record presentations: plain text in `propertyValue` updates the configuration's default language, while a JSON language map replaces all translations. `dryRun=true` returns the resulting map without writing it.
 
-**Edit ordinary forms in EDT.** Open `Form.oform`. On the current page, you can move and resize elements, edit captions and tooltips, and undo or redo edits. If an external change conflicts with your edits, the editor keeps the draft and leaves the file unchanged. The editor draws the form using the system font without starting the 1C client. [Details](docs/ordinary-forms.md#editor-in-edt).
+**Edit ordinary forms in EDT.** Open `Form.oform`. Find elements by name or caption, add a Label, Field or Button to a chosen page, and enter exact coordinates and dimensions or edit supported edge anchors in the inspector. Undo and Redo use the shared draft; a conflict leaves the file unchanged. The canvas shows the base geometry without running the 1C client. [Details](docs/ordinary-forms.md#editor-in-edt).
 
 **Read a large module by line ranges.** `read_module_source` takes `projectName`, `modulePath`, `startLine` and `endLine` (inclusive, 1-based), returning at most 5000 lines per call. `read_method_source` takes `projectName`, `modulePath`, `methodName` and optional `includeDoc`. For exploration, obtain `get_module_structure` first, then read the method you need.
 
