@@ -112,7 +112,8 @@ public class EphemeralLoginCleanupTest
 
     /** A release that fails once is retried inside the same close and then confirmed; each
      * role's peer handle goes only after that role's own release is confirmed. */
-    @Test public void aFailedFirstReleaseIsRetriedAndThePeersFollowTheirTrees() throws Exception
+    @Test
+    public void aFailedFirstReleaseIsRetriedAndThePeersFollowTheirTrees() throws Exception
     {
         ScriptedSteps steps = new ScriptedSteps();
         EphemeralLoginSession session = open("retry-run", steps);
@@ -133,7 +134,8 @@ public class EphemeralLoginCleanupTest
     /** A tree that cannot be released stays {@code running} with its cleanup {@code pending}:
      * neither the close request nor the attempt count may read as stopped or confirmed, and
      * the peer handle is kept because the tree is still owned. */
-    @Test public void anUnreleasableTreeStaysRunningPendingAndOwned() throws Exception
+    @Test
+    public void anUnreleasableTreeStaysRunningPendingAndOwned() throws Exception
     {
         ScriptedSteps steps = new ScriptedSteps();
         EphemeralLoginSession session = open("stuck-run", steps);
@@ -155,7 +157,8 @@ public class EphemeralLoginCleanupTest
     /** {@code stopped} is written from the containment's own answer, never from the close
      * request: a root that already exited but whose handle did not release reads stopped with
      * its cleanup still pending, and the handle is kept for the retry. */
-    @Test public void stoppedComesFromTheContainmentsAnswerNotFromTheCloseRequest() throws Exception
+    @Test
+    public void stoppedComesFromTheContainmentsAnswerNotFromTheCloseRequest() throws Exception
     {
         ScriptedSteps steps = new ScriptedSteps();
         EphemeralLoginSession session = open("exit-run", steps);
@@ -172,7 +175,8 @@ public class EphemeralLoginCleanupTest
     /** {@code close()} is a retryable request: a release still pending after one close is
      * picked up by the next, and only the confirmed release drops the peer handle and the run
      * key. */
-    @Test public void aLaterCloseFinishesAPendingReleaseAndFreesTheRunKey() throws Exception
+    @Test
+    public void aLaterCloseFinishesAPendingReleaseAndFreesTheRunKey() throws Exception
     {
         ScriptedSteps steps = new ScriptedSteps();
         EphemeralLoginSession session = open("twice-run", steps);
@@ -195,7 +199,8 @@ public class EphemeralLoginCleanupTest
 
     /** One run per key: while a run is live a second open under its key is refused before
      * anything is started, and the key is free again once the run is closed and released. */
-    @Test public void oneRunPerKeyWhileTheRunIsLive() throws Exception
+    @Test
+    public void oneRunPerKeyWhileTheRunIsLive() throws Exception
     {
         ScriptedSteps steps = new ScriptedSteps();
         EphemeralLoginSession session = open("single-run", steps);
@@ -212,7 +217,8 @@ public class EphemeralLoginCleanupTest
      * already released session must not free the newer run's claim: the claim is removed by its
      * key and its own token, never by the key alone, so a third run under the key stays
      * refused while the second is live. */
-    @Test public void aRepeatedCloseOfAnOldRunDoesNotFreeANewerRunsClaim() throws Exception
+    @Test
+    public void aRepeatedCloseOfAnOldRunDoesNotFreeANewerRunsClaim() throws Exception
     {
         ScriptedSteps steps = new ScriptedSteps();
         EphemeralLoginSession old = open("aba-run", steps);
@@ -235,7 +241,8 @@ public class EphemeralLoginCleanupTest
      * and the client's release fails, the exception names the release facts and the retained
      * session holds the client's handle, its peer identity and the run key for a retry - the
      * caller never has to own an ownership it was not given. */
-    @Test public void aFailedOpenRetainsTheUnreleasedRoleAndItsClaim() throws Exception
+    @Test
+    public void aFailedOpenRetainsTheUnreleasedRoleAndItsClaim() throws Exception
     {
         ScriptedSteps steps = new ScriptedSteps();
         steps.spawnFailureAt = 1;
@@ -266,7 +273,8 @@ public class EphemeralLoginCleanupTest
     /** When everything that was started is released again, a failed open retains nothing and
      * frees the run key at once: there is nothing left to retry. The manager here was spawned
      * and its identity could not be retained. */
-    @Test public void aFailedOpenThatReleasedEverythingRetainsNothing() throws Exception
+    @Test
+    public void aFailedOpenThatReleasedEverythingRetainsNothing() throws Exception
     {
         ScriptedSteps steps = new ScriptedSteps();
         steps.retainFailureAt = 1;
@@ -283,7 +291,8 @@ public class EphemeralLoginCleanupTest
 
     /** The role pids and the relay port are the run's own answers; a role that was never
      * started has no pid to give, and says so rather than answering another process's. */
-    @Test public void aRoleThatNeverStartedHasNoPid() throws Exception
+    @Test
+    public void aRoleThatNeverStartedHasNoPid() throws Exception
     {
         ScriptedSteps steps = new ScriptedSteps();
         steps.spawnFailureAt = 1;

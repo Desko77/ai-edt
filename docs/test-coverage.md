@@ -753,12 +753,12 @@ closes.
 |---:|---:|
 | 1 | 0 |
 | 2 | 2 |
-| 3-4 | 22 |
-| 5-8 | 50 |
+| 3-4 | 21 |
+| 5-8 | 51 |
 | 9-16 | 67 |
 | 17+ | 34 |
 
-7166 test methods across 993 test classes; 175 classes have a test of their own, median 10 methods each.
+7167 test methods across 993 test classes; 175 classes have a test of their own, median 10 methods each.
 
 Read the total against the width table, not on its own. Where a class has a named test it is not thin, but only 175 of 594 classes have one: 26 are covered by the registry-wide contract sweep and 19 need a live EDT project, so their assurance comes from live verification rather than from this number. Comparing the total with another suite compares how much is unit-testable as much as how much is tested.
 
