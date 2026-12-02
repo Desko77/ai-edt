@@ -39,7 +39,8 @@ import org.junit.Test;
 public class EphemeralLoginSessionTest
 {
     /** Only the session's own adapter version is admitted; any other is refused. */
-    @Test public void rejectsUnknownAdapterVersion()
+    @Test
+    public void rejectsUnknownAdapterVersion()
     {
         assertNull(EphemeralLoginSession.adapterVersionRefusal(EphemeralLoginSession.ADAPTER_VERSION));
         assertNotNull(EphemeralLoginSession.adapterVersionRefusal("0.9"));
@@ -50,7 +51,8 @@ public class EphemeralLoginSessionTest
      * while both owned roles are still running and the relay is listening, and before the
      * manager's own connection has bridged (the relay's serial accept is busy with an active
      * bridge, so the gate is proven on a listener that is actually free to accept). */
-    @Test public void rejectsForeignIngressWhileBothOwnedRolesAreAlive() throws Exception
+    @Test
+    public void rejectsForeignIngressWhileBothOwnedRolesAreAlive() throws Exception
     {
         assumeWindows();
         int nativePort = reserveLoopbackPort();
@@ -91,7 +93,8 @@ public class EphemeralLoginSessionTest
 
     /** The relay bridges the two owned roles and the manager's readiness is proven by the echo
      * it reports, not by its process running. */
-    @Test public void bridgesSeparateOwnedRolesAndProvesManagerReadinessByEcho() throws Exception
+    @Test
+    public void bridgesSeparateOwnedRolesAndProvesManagerReadinessByEcho() throws Exception
     {
         assumeWindows();
         int nativePort = reserveLoopbackPort();
@@ -131,7 +134,8 @@ public class EphemeralLoginSessionTest
 
     /** close() confirms the native cleanup of both owned trees and stops the relay; the report
      * carries the confirmations and the roles' processes are gone. */
-    @Test public void closeConfirmsNativeCleanupOfBothRolesAndStopsTheRelay() throws Exception
+    @Test
+    public void closeConfirmsNativeCleanupOfBothRolesAndStopsTheRelay() throws Exception
     {
         assumeWindows();
         int nativePort = reserveLoopbackPort();
