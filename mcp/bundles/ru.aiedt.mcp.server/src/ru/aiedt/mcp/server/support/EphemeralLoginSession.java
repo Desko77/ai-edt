@@ -45,6 +45,12 @@ public final class EphemeralLoginSession implements AutoCloseable
 
     private static final long CLEANUP_CONFIRM_MS = 5000L;
 
+    /** How many times a close retries one tree's native release before reporting it pending. */
+    private static final int CLEANUP_ATTEMPTS = 3;
+
+    /** Pause between release retries, milliseconds. */
+    private static final long CLEANUP_RETRY_PAUSE_MS = 500L;
+
     private final String runKey;
     private final OwnedProcessContainment manager;
     private final OwnedProcessContainment client;
@@ -245,7 +251,9 @@ public final class EphemeralLoginSession implements AutoCloseable
     /**
      * Stops the relay, terminates both owned trees and confirms their native release. Failures
      * are recorded in the {@linkplain #stateReport() report} rather than assumed away: an
-     * unconfirmed cleanup stays {@code pending} and the caller keeps the evidence.
+     * unconfirmed cleanup stays {@code pending} and the caller keeps the evidence. Each tree
+     * gets a bounded number of retries, because a close that cannot release a job is a report
+     * the caller must see, not a state to silently absorb.
      */
     @Override
     public void close()
@@ -266,10 +274,41 @@ public final class EphemeralLoginSession implements AutoCloseable
         {
             // The relay is daemon-threaded; a failed close is still a closed gate set.
         }
-        managerCleanupConfirmed = stopTree(manager);
-        clientCleanupConfirmed = stopTree(client);
+        managerCleanupConfirmed = releaseTreeWithRetries(manager, "manager"); //$NON-NLS-1$
+        clientCleanupConfirmed = releaseTreeWithRetries(client, "client"); //$NON-NLS-1$
         closeQuietly(managerPeer);
         closeQuietly(clientPeer);
+    }
+
+    /** One tree, a few bounded retries: confirmed only when the native release answered. */
+    private static boolean releaseTreeWithRetries(OwnedProcessContainment tree, String role)
+    {
+        if (tree == null)
+        {
+            return false;
+        }        for (int attempt = 1; attempt <= CLEANUP_ATTEMPTS; attempt++)
+        {
+            if (stopTree(tree))
+            {
+                return true;
+            }
+            sleepQuietly(CLEANUP_RETRY_PAUSE_MS);
+        }
+        // No logging call here on purpose: the state report is the run's only evidence
+        // channel, and it keeps the unconfirmed release visible to the caller.
+        return false;
+    }
+
+    private static void sleepQuietly(long ms)
+    {
+        try
+        {
+            Thread.sleep(ms);
+        }
+        catch (InterruptedException interrupted)
+        {
+            Thread.currentThread().interrupt();
+        }
     }
 
     /** Terminates one tree and confirms the native release, or reports it unconfirmed. */

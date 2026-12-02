@@ -46,24 +46,37 @@ public class EphemeralLoginSessionTest
         assertNotNull(EphemeralLoginSession.adapterVersionRefusal(null));
     }
 
-    /** A socket from any other process - this JVM - is closed before a byte is forwarded, while
-     * both owned roles are still running and the relay is listening. */
+    /** A socket from any other process - this JVM - is closed before a byte is forwarded,
+     * while both owned roles are still running and the relay is listening, and before the
+     * manager's own connection has bridged (the relay's serial accept is busy with an active
+     * bridge, so the gate is proven on a listener that is actually free to accept). */
     @Test public void rejectsForeignIngressWhileBothOwnedRolesAreAlive() throws Exception
     {
         assumeWindows();
         int nativePort = reserveLoopbackPort();
+        Path managerSource = javaSource("ManagerDelayed", MANAGER_DELAYED);
         try (EphemeralLoginSession session = EphemeralLoginSession.open("ingress-run",
             List.of(javaExe(), javaSource("ClientSleeper", CLIENT_SLEEPER).toString(),
                 String.valueOf(nativePort)),
             nativePort,
-            relayPort -> List.of(javaExe(), javaSource("ManagerSleeper", MANAGER_SLEEPER).toString(),
-                String.valueOf(relayPort))))
+            relayPort -> List.of(javaExe(), managerSource.toString(), String.valueOf(relayPort))))
         {
-            awaitOwnedRolesBridged(session);
+            // Wait for both roles to be alive under their containments; the manager delays
+            // its own connection, so no bridge exists yet and the accept path is free.
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
+            while (!session.stateReport().contains("manager=running")
+                || !session.stateReport().contains("client=running")
+                || !session.stateReport().contains("relay=listening"))
+            {
+                if (System.nanoTime() > deadline)
+                {
+                    fail("roles not alive before the foreign probe: " + session.stateReport());
+                }
+                Thread.sleep(100);
+            }
             String before = session.stateReport();
             assertTrue("both roles must be alive before the foreign probe: " + before,
-                before.contains("manager=running") && before.contains("client=running")
-                    && before.contains("relay=listening"));
+                before.contains("manager=running") && before.contains("client=running"));
             try (Socket foreign = new Socket("127.0.0.1", session.relayPort()))
             {
                 foreign.setSoTimeout(5000);
@@ -83,11 +96,12 @@ public class EphemeralLoginSessionTest
         assumeWindows();
         int nativePort = reserveLoopbackPort();
         Path marker = Files.createTempFile("ephemeral-bridge-", ".txt");
+        Path managerSource = javaSource("ManagerDouble", MANAGER_DOUBLE);
         try (EphemeralLoginSession session = EphemeralLoginSession.open("bridge-run",
             List.of(javaExe(), javaSource("ClientDouble", CLIENT_DOUBLE).toString(),
                 String.valueOf(nativePort)),
             nativePort,
-            relayPort -> List.of(javaExe(), javaSource("ManagerDouble", MANAGER_DOUBLE).toString(),
+            relayPort -> List.of(javaExe(), managerSource.toString(),
                 String.valueOf(relayPort), marker.toString())))
         {
             assertEquals("bridge-run", session.runKey());
@@ -121,12 +135,12 @@ public class EphemeralLoginSessionTest
     {
         assumeWindows();
         int nativePort = reserveLoopbackPort();
+        Path managerSource = javaSource("ManagerSleeper", MANAGER_SLEEPER);
         EphemeralLoginSession session = EphemeralLoginSession.open("close-run",
             List.of(javaExe(), javaSource("ClientSleeper", CLIENT_SLEEPER).toString(),
                 String.valueOf(nativePort)),
             nativePort,
-            relayPort -> List.of(javaExe(), javaSource("ManagerSleeper", MANAGER_SLEEPER).toString(),
-                String.valueOf(relayPort)));
+            relayPort -> List.of(javaExe(), managerSource.toString(), String.valueOf(relayPort)));
         try
         {
             awaitOwnedRolesBridged(session);
@@ -192,6 +206,18 @@ public class EphemeralLoginSessionTest
         "import java.net.*;"
         + "class ManagerSleeper{public static void main(String[] a) throws Exception{"
         + "int port=Integer.parseInt(a[0]);for(int i=0;i<160;i++){"
+        + "try(Socket s=new Socket(\"127.0.0.1\",port)){s.setSoTimeout(90000);"
+        + "Thread.sleep(90000);return;}"
+        + "catch(Exception e){Thread.sleep(250);}}}}";
+
+    /** Sleeps twenty seconds first, then connects and stays: the foreign-ingress test needs
+     * live roles with no bridge yet, because the relay's serial accept is busy while an
+     * authorized bridge is active. */
+    private static final String MANAGER_DELAYED =
+        "import java.net.*;"
+        + "class ManagerDelayed{public static void main(String[] a) throws Exception{"
+        + "int port=Integer.parseInt(a[0]);Thread.sleep(20000);"
+        + "for(int i=0;i<160;i++){"
         + "try(Socket s=new Socket(\"127.0.0.1\",port)){s.setSoTimeout(90000);"
         + "Thread.sleep(90000);return;}"
         + "catch(Exception e){Thread.sleep(250);}}}}";
