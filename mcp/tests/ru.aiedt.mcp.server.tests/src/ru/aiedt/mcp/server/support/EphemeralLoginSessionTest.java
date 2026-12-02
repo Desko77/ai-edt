@@ -16,6 +16,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import org.junit.Assume;
 import org.junit.Test;
@@ -34,6 +35,13 @@ import org.junit.Test;
  * is proven separately by the echoed byte it reports, while the containment only answers
  * running. A foreign socket is only proven rejected while both owned roles are still alive and
  * the relay is listening, so an end-of-stream after the roles left cannot pose as a gate.
+ * </p>
+ * <p>
+ * The serving doubles of the cleanup and refusal scenarios hold the line across whatever the
+ * relay answers: a refused or dropped connection is followed by the next attempt from the same
+ * owned process, and a real byte is echoed before the line is held. They never exit on their
+ * own, so the release under test is the owned one. The refusal scenario scripts the relay's
+ * refusals on purpose, which proves that contract without load.
  * </p>
  */
 public class EphemeralLoginSessionTest
@@ -58,7 +66,7 @@ public class EphemeralLoginSessionTest
         int nativePort = reserveLoopbackPort();
         Path managerSource = javaSource("ManagerDelayed", MANAGER_DELAYED);
         try (EphemeralLoginSession session = EphemeralLoginSession.open("ingress-run",
-            List.of(javaExe(), javaSource("ClientSleeper", CLIENT_SLEEPER).toString(),
+            List.of(javaExe(), javaSource("ClientEchoServer", CLIENT_ECHO_SERVER).toString(),
                 String.valueOf(nativePort)),
             nativePort,
             relayPort -> List.of(javaExe(), managerSource.toString(), String.valueOf(relayPort))))
@@ -139,9 +147,9 @@ public class EphemeralLoginSessionTest
     {
         assumeWindows();
         int nativePort = reserveLoopbackPort();
-        Path managerSource = javaSource("ManagerSleeper", MANAGER_SLEEPER);
+        Path managerSource = javaSource("ManagerEchoLoop", MANAGER_ECHO_LOOP);
         EphemeralLoginSession session = EphemeralLoginSession.open("close-run",
-            List.of(javaExe(), javaSource("ClientSleeper", CLIENT_SLEEPER).toString(),
+            List.of(javaExe(), javaSource("ClientEchoServer", CLIENT_ECHO_SERVER).toString(),
                 String.valueOf(nativePort)),
             nativePort,
             relayPort -> List.of(javaExe(), managerSource.toString(), String.valueOf(relayPort)));
@@ -167,6 +175,62 @@ public class EphemeralLoginSessionTest
         finally
         {
             session.close();
+        }
+    }
+
+    /** A role that retries its connection is served after the relay's refusal. The ingress
+     * gate is wrapped so the first connections are refused on purpose - the native ownership
+     * checks behind it stay exactly as they are - and the two owned doubles, the same two
+     * processes throughout, bridge anyway. This is the contract the cleanup scenario rests on
+     * when a gate answers late under load, proven here without load: one refusal must not
+     * leave a role unbridged. */
+    @Test
+    public void ownedDoublesBridgeAfterTheRelaysFirstRefusals() throws Exception
+    {
+        assumeWindows();
+        int nativePort = reserveLoopbackPort();
+        Path clientSource = javaSource("ClientEchoServer", CLIENT_ECHO_SERVER);
+        Path managerSource = javaSource("ManagerEchoLoop", MANAGER_ECHO_LOOP);
+        AtomicInteger refusals = new AtomicInteger(3);
+        EphemeralLoginSession.Steps scripted = new EphemeralLoginSession.Steps()
+        {
+            @Override
+            public OwnedProcessContainment spawn(List<String> command) throws IOException,
+                ContainmentUnavailableException
+            {
+                return OwnedProcessContainments.spawn(command, null);
+            }
+
+            @Override
+            public EphemeralLoginSession.RetainedPeer retainPeer(OwnedProcessContainment tree,
+                long pid) throws IOException
+            {
+                return retain(tree, pid);
+            }
+
+            @Override
+            public OwnedLoopbackRelay relay(int port, OwnedLoopbackRelay.PeerGate ingress,
+                OwnedLoopbackRelay.PeerGate upstream) throws IOException
+            {
+                return new OwnedLoopbackRelay(port, socket -> {
+                    if (refusals.getAndDecrement() > 0)
+                    {
+                        return false;
+                    }
+                    return ingress.permits(socket);
+                }, upstream);
+            }
+        };
+        try (EphemeralLoginSession session = EphemeralLoginSession.open("refusal-run",
+            List.of(javaExe(), clientSource.toString(), String.valueOf(nativePort)), nativePort,
+            relayPort -> List.of(javaExe(), managerSource.toString(), String.valueOf(relayPort)),
+            scripted))
+        {
+            awaitOwnedRolesBridged(session);
+            assertTrue("every scripted refusal was consumed before the bridge",
+                refusals.get() < 0);
+            String report = session.stateReport();
+            assertTrue(report, report.contains("manager=running") && report.contains("client=running"));
         }
     }
 
@@ -196,23 +260,39 @@ public class EphemeralLoginSessionTest
         + "catch(IOException e){Thread.sleep(250);}}"
         + "Files.writeString(marker,\"no-connection\");}}";
 
-    /** Listens on the port named in its first argument and stays until killed. */
-    private static final String CLIENT_SLEEPER =
-        "import java.net.*;"
-        + "class ClientSleeper{public static void main(String[] a) throws Exception{"
-        + "try(ServerSocket s=new ServerSocket(Integer.parseInt(a[0]),2,"
+    /** Listens on the port named in its first argument and serves every connection the relay
+     * brings until killed: one byte read, one byte echoed, then the line is held until the
+     * relay closes it. A connection the relay drops is followed by the next one, served by
+     * the same owned process - the cleanup scenario rests on a real exchange, never on a bare
+     * accept that notices nothing. */
+    private static final String CLIENT_ECHO_SERVER =
+        "import java.net.*;import java.io.*;"
+        + "class ClientEchoServer{public static void main(String[] a) throws Exception{"
+        + "try(ServerSocket s=new ServerSocket(Integer.parseInt(a[0]),8,"
         + "InetAddress.getByName(\"127.0.0.1\"))){"
-        + "try(Socket p=s.accept()){p.setSoTimeout(90000);Thread.sleep(90000);}}}}";
+        + "while(true){try(Socket p=s.accept()){p.setSoTimeout(60000);"
+        + "int in=p.getInputStream().read();"
+        + "if(in>=0){p.getOutputStream().write(in);p.getOutputStream().flush();"
+        + "while(p.getInputStream().read()>=0){}}"
+        + "}catch(IOException dropped){}}}}}";
 
-    /** Connects to the port named in its first argument until it answers and stays until
-     * killed. */
-    private static final String MANAGER_SLEEPER =
-        "import java.net.*;"
-        + "class ManagerSleeper{public static void main(String[] a) throws Exception{"
-        + "int port=Integer.parseInt(a[0]);for(int i=0;i<160;i++){"
-        + "try(Socket s=new Socket(\"127.0.0.1\",port)){s.setSoTimeout(90000);"
-        + "Thread.sleep(90000);return;}"
-        + "catch(Exception e){Thread.sleep(250);}}}}";
+    /** Connects to the port named in its first argument and stays the same owned process
+     * whatever the relay answers: a refused or dropped connection is followed by the next
+     * attempt, a byte is echoed once a connection holds, and the line is then read until the
+     * relay closes it - and reconnected after that. It never exits on its own before the run
+     * is closed: only the owned release ends it. */
+    private static final String MANAGER_ECHO_LOOP =
+        "import java.net.*;import java.io.*;"
+        + "class ManagerEchoLoop{public static void main(String[] a) throws Exception{"
+        + "int port=Integer.parseInt(a[0]);"
+        + "for(int i=0;i<600;i++){"
+        + "try(Socket s=new Socket(\"127.0.0.1\",port)){s.setSoTimeout(60000);"
+        + "s.getOutputStream().write(7);s.getOutputStream().flush();"
+        + "int echo=s.getInputStream().read();"
+        + "if(echo==7){while(s.getInputStream().read()>=0){"
+        + "s.getOutputStream().write(7);s.getOutputStream().flush();}}}"
+        + "catch(IOException dropped){}"
+        + "Thread.sleep(250);}}}";
 
     /** Sleeps twenty seconds first, then connects and stays: the foreign-ingress test needs
      * live roles with no bridge yet, because the relay's serial accept is busy while an
@@ -258,6 +338,29 @@ public class EphemeralLoginSessionTest
     private static void assumeWindows()
     {
         Assume.assumeTrue(System.getProperty("os.name", "").startsWith("Windows"));
+    }
+
+    /** The production retention, as the session's seam takes it: the native identity behind
+     * the two things the session does with it. Nothing here is weakened for the test. */
+    private static EphemeralLoginSession.RetainedPeer retain(OwnedProcessContainment tree,
+        long pid) throws IOException
+    {
+        WindowsSocketPeer peer = WindowsSocketPeer.retainIn(tree, ProcessHandle.of(pid)
+            .orElseThrow(() -> new IOException("The role's process identity is unavailable.")));
+        return new EphemeralLoginSession.RetainedPeer()
+        {
+            @Override
+            public boolean permits(Socket socket) throws IOException
+            {
+                return peer.permits(socket);
+            }
+
+            @Override
+            public void close()
+            {
+                peer.close();
+            }
+        };
     }
 
     private static int reserveLoopbackPort() throws IOException
