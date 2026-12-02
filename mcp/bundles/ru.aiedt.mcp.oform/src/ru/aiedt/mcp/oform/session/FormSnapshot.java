@@ -67,9 +67,12 @@ public final class FormSnapshot
     /** Why the layout could not be read, or {@code null} when it was. */
     public final String problem;
 
+    // Opaque identity of this session's layout revision; never inferred from matching text or IDs.
+    final Object revision;
+
     private FormSnapshot(String version, boolean versionSupported, Object title, Integer width, Integer height,
         String ownerKind, List<Attribute> attributes, List<Page> pages, List<Handler> formHandlers,
-        List<Element> elements, int unreadRecords, String problem)
+        List<Element> elements, int unreadRecords, String problem, Object revision)
     {
         this.version = version;
         this.versionSupported = versionSupported;
@@ -84,6 +87,7 @@ public final class FormSnapshot
         this.allElements = flatten(elements);
         this.unreadRecords = unreadRecords;
         this.problem = problem;
+        this.revision = revision;
     }
 
     /**
@@ -96,10 +100,15 @@ public final class FormSnapshot
      */
     public static FormSnapshot of(FormLayout layout, String version, String problem)
     {
+        return of(layout, version, problem, null);
+    }
+
+    static FormSnapshot of(FormLayout layout, String version, String problem, Object revision)
+    {
         if (layout == null)
         {
             return new FormSnapshot(version, false, null, null, null, null, List.of(), List.of(), List.of(),
-                List.of(), 0, problem);
+                List.of(), 0, problem, null);
         }
         List<Attribute> attributes = new ArrayList<>();
         for (FormLayout.Attribute attribute : layout.attributes)
@@ -129,7 +138,14 @@ public final class FormSnapshot
         return new FormSnapshot(version, layout.version != null
             && ru.aiedt.mcp.oform.layout.LayoutEditor.SUPPORTED_VERSIONS.contains(layout.version),
             FormLayout.text(layout.title), layout.width, layout.height, layout.ownerKind, List.copyOf(attributes),
-            List.copyOf(pages), List.copyOf(handlers), List.copyOf(elements), unread, problem);
+            List.copyOf(pages), List.copyOf(handlers), List.copyOf(elements), unread, problem, revision);
+    }
+
+    public enum AnchorState { BOUND, NONE, BASE_GEOMETRY, UNREAD }
+
+    /** A recorded edge, with the destination and an explicit write eligibility. */
+    public record Anchor(AnchorState state, String target, String targetEdge, Integer offset, boolean editable)
+    {
     }
 
     /** An element of the form, with the branch that draws it and the properties its kind has. */
@@ -152,6 +168,9 @@ public final class FormSnapshot
 
         /** left, top, right, bottom, or {@code null} when the record has no box. */
         public final int[] box;
+
+        /** Editor-only edge readings, keyed by top, bottom, left and right. */
+        public final Map<String, Anchor> anchors;
 
         /** The name of the page of the element's parent it sits on, or {@code null}. */
         public final String page;
@@ -187,6 +206,15 @@ public final class FormSnapshot
             String data, String valueType, List<Handler> handlers, List<Button> buttons, List<Page> pages,
             List<Column> columns, List<Element> children)
         {
+            this(kind, id, name, title, tooltip, box, page, data, valueType, handlers, buttons, pages,
+                columns, children, Map.of());
+        }
+
+        private Element(String kind, String id, String name, Object title, Object tooltip, int[] box, String page,
+            String data, String valueType, List<Handler> handlers, List<Button> buttons, List<Page> pages,
+            List<Column> columns, List<Element> children, Map<String, Anchor> anchors)
+        {
+            this.anchors = anchors;
             this.kind = kind;
             this.id = id;
             this.name = name;
@@ -371,10 +399,13 @@ public final class FormSnapshot
         {
             children.add(element(child));
         }
+        Map<String, Anchor> anchors = new java.util.HashMap<>();
+        element.editorAnchors().forEach((edge, anchor) -> anchors.put(edge, new Anchor(
+            AnchorState.valueOf(anchor.state().name()), anchor.target(), anchor.targetEdge(), anchor.offset(), anchor.editable())));
         return new Element(element.type, element.id, element.name, FormLayout.text(element.title),
             FormLayout.text(element.tooltip), element.box == null ? null : element.box.clone(), element.page,
             element.data, element.valueType, List.copyOf(handlers), List.copyOf(buttons), List.copyOf(pages),
-            List.copyOf(columns), List.copyOf(children));
+            List.copyOf(columns), List.copyOf(children), Map.copyOf(anchors));
     }
 
     private static Page page(FormLayout.Page page)

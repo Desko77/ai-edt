@@ -173,6 +173,9 @@ public final class FormEditingSession
     /** The session's layout text, or {@code null} while no edit moved it off the baseline. */
     private String formText;
 
+    /** Replaced under the file's session lock whenever the draft layout's identity changes. */
+    private Object layoutRevision = new Object();
+
     /** The held module text; {@code null} also represents an absent entry when held. */
     private String moduleText;
 
@@ -324,12 +327,26 @@ public final class FormEditingSession
      */
     public Edit edit(String operation, Map<String, String> params)
     {
+        return edit(operation, params, null);
+    }
+
+    Edit editFromSnapshot(FormSnapshot shown, String operation, Map<String, String> params)
+    {
+        if (shown == null || shown.revision == null)
+        {
+            return Edit.refused("Refresh the editor before editing this form."); //$NON-NLS-1$
+        }
+        return edit(operation, params, shown.revision);
+    }
+
+    private Edit edit(String operation, Map<String, String> params, Object expectedRevision)
+    {
         OperationSpec spec = OperationsCatalog.find(operation);
         if (spec == null || spec.kind != OperationSpec.Kind.LAYOUT)
         {
             return Edit.refused(operation + " is not a layout operation of ordinary_forms."); //$NON-NLS-1$
         }
-        Edit result = underBinding(() -> Edit.refused(REMOVED), () -> editLocked(spec, params));
+        Edit result = underBinding(() -> Edit.refused(REMOVED), () -> editLocked(spec, params, expectedRevision));
         if (result.done)
         {
             notifyChanged();
@@ -338,7 +355,7 @@ public final class FormEditingSession
     }
 
     /** The edit, with the registry lock of the session's current file already held. */
-    private Edit editLocked(OperationSpec spec, Map<String, String> params)
+    private Edit editLocked(OperationSpec spec, Map<String, String> params, Object expectedRevision)
     {
         if (readOnly)
         {
@@ -355,6 +372,10 @@ public final class FormEditingSession
             String what = reconciliation.message != null ? reconciliation.message : reconciliation.outcome;
             return new Edit(false, "the form changed outside the editor: " + what, null, null, //$NON-NLS-1$
                 reconciliation.outcome);
+        }
+        if (expectedRevision != null && expectedRevision != layoutRevision)
+        {
+            return Edit.refused("The form layout changed while this edit was open. Reopen the edit and try again."); //$NON-NLS-1$
         }
         Applied applied;
         try
@@ -376,7 +397,7 @@ public final class FormEditingSession
         String beforeForm = currentFormText();
         String beforeModule = currentModuleText();
         Pacing.pauseAt(Pacing.BEFORE_EDIT_FIXATION);
-        formText = applied.layoutText;
+        holdForm(applied.layoutText);
         if (applied.moduleText != null)
         {
             holdModule(applied.moduleText);
@@ -493,7 +514,7 @@ public final class FormEditingSession
             return Edit.refused("a gesture names no operation."); //$NON-NLS-1$
         }
         Pacing.pauseAt(Pacing.BEFORE_EDIT_FIXATION);
-        formText = last.layoutText;
+        holdForm(last.layoutText);
         if (moduleWritten)
         {
             holdModule(moduleKept);
@@ -1138,6 +1159,7 @@ public final class FormEditingSession
         boolean dirty = isDirty();
         baseBytes = bytes;
         baseStamp = stamp;
+        layoutRevision = new Object();
         baseForm = form;
         baseModule = module;
         formText = null;
@@ -1164,20 +1186,26 @@ public final class FormEditingSession
      */
     public FormSnapshot snapshot()
     {
+        return underBinding(() -> FormSnapshot.of(null, null, REMOVED), this::snapshotLocked);
+    }
+
+    private FormSnapshot snapshotLocked()
+    {
         if (readOnly || baseForm == null)
         {
             return FormSnapshot.of(null, null, problem);
         }
-        FormLayout layout;
         try
         {
-            layout = currentLayout();
+            FormLayout layout = LayoutReader.readForEditor(BraceTree.parse(currentFormText()), ownerKind);
+            // Names recorded in the layout do not require entering EDT's metadata model.
+            layout.resolve(LayoutNames.NONE);
+            return FormSnapshot.of(layout, layout.version, null, layoutRevision);
         }
         catch (RuntimeException e)
         {
             return FormSnapshot.of(null, null, e.getMessage());
         }
-        return FormSnapshot.of(layout, layout.version, null);
     }
 
     /** @return the kinds an editor operation creates, sorted */
@@ -1394,6 +1422,7 @@ public final class FormEditingSession
      */
     void retarget(IFile to)
     {
+        layoutRevision = new Object();
         bindAddress(to);
     }
 
@@ -1593,6 +1622,7 @@ public final class FormEditingSession
      */
     void holdForm(String text)
     {
+        if (!Objects.equals(text, currentFormText())) { layoutRevision = new Object(); }
         formText = Objects.equals(text, baseForm) ? null : text;
     }
 

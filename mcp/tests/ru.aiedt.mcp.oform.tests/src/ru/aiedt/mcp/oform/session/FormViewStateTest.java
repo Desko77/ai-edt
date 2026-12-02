@@ -35,6 +35,46 @@ public class FormViewStateTest
     }
 
     @Test
+    public void filteringMatchesAnyCaptionOrNameAndKeepsSelectionAndSavedExpansion()
+    {
+        FormViewState state = new FormViewState();
+        FormSnapshot.Element hit = new FormSnapshot.Element("Label", "hit", "InternalName",
+            java.util.Map.of("en", "Quantity", "ru", "Количество"), null, null, null,
+            null, null, List.of(), List.of(), List.of(), List.of(), List.of());
+        FormSnapshot.Element other = element("other", "b", List.of(), List.of());
+        FormSnapshot.Element parent = element("parent", "a", List.of(), List.of(hit, other));
+        List<FormSnapshot.Element> roots = List.of(parent);
+        state.reveal(roots, "other");
+        state.expanded("parent", false);
+        assertEquals(java.util.Set.of("parent", "hit"), state.visibleIds(roots, "  КОЛИЧЕСТВО  "));
+        assertEquals(java.util.Set.of("parent", "hit"), state.visibleIds(roots, "internaln"));
+        assertEquals("other", state.selection());
+        assertEquals(java.util.Set.of("parent", "hit", "other"), state.visibleIds(roots, ""));
+        state.reconcile(roots);
+        assertEquals("other", state.selection());
+        assertFalse(state.expanded("parent"));
+    }
+
+    @Test
+    public void geometryCannotRewriteAnUnrecognizedOwnSizeSlot() throws Exception
+    {
+        String text = SessionProbe.fixture("fixtures/item-form-v27.form");
+        var writer = ru.aiedt.mcp.oform.layout.LayoutEditor.over(ru.aiedt.mcp.oform.BraceTree.parse(text), "Catalog", "en");
+        var added = writer.addElement("Label", "ProbeSize", null, null, new int[] {0, 0, 128, 24}, null, null, null);
+        assertTrue(added.message, added.done);
+        String ownWidth = "{2," + added.elementId + ",2,128}";
+        String before = writer.text();
+        String changed = before.replaceFirst("\\{0,\\R" + java.util.regex.Pattern.quote(ownWidth), "{99,\n" + ownWidth);
+        assertNotEquals(before, changed);
+        var layout = ru.aiedt.mcp.oform.layout.LayoutReader.readForEditor(ru.aiedt.mcp.oform.BraceTree.parse(changed), "Catalog");
+        FormSnapshot snapshot = FormSnapshot.of(layout, "27", null);
+        var element = FormEditorCommands.namedTarget(snapshot, added.elementId);
+        assertEquals(FormSnapshot.AnchorState.BASE_GEOMETRY, element.anchors.get("right").state());
+        assertFalse(element.anchors.get("right").editable());
+        assertFalse(FormEditorCommands.canEditGeometry(element));
+    }
+
+    @Test
     public void nestedBoxesStayParentRelativeAndZoomIsAppliedOnce()
     {
         int[] panel = {100, 80, 400, 280};
