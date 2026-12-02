@@ -520,6 +520,24 @@ public final class WindowsJobContainment implements OwnedProcessContainment
         return error == 0 ? "no error code" : Integer.toString(error);
     }
 
+    /** Verifies a retained process handle against this exact live job, not a PID snapshot. */
+    boolean ownsRetainedProcess(Pointer candidate)
+    {
+        synchronized (lock)
+        {
+            if (closed || !established || job == null || candidate == null) return false;
+            com.sun.jna.ptr.IntByReference member = new com.sun.jna.ptr.IntByReference();
+            MembershipApi membership = Native.load("kernel32", MembershipApi.class);
+            return api.WaitForSingleObject(candidate, 0) == 258
+                && membership.IsProcessInJob(candidate, job, member) && member.getValue() != 0;
+        }
+    }
+
+    interface MembershipApi extends Library
+    {
+        boolean IsProcessInJob(Pointer process, Pointer job, IntByReference member);
+    }
+
     /** The native calls this backend needs; JNA Platform does not declare the job calls. */
     public interface WindowsJobApi extends Library
     {

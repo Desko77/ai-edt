@@ -1,0 +1,116 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<form:Form xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:form="http://g5.1c.ru/v8/dt/form">
+  <handlers>
+    <event>OnOpen</event>
+    <name>ПриОткрытии</name>
+  </handlers>
+  <handlers>
+    <event>BeforeClose</event>
+    <name>ПередЗакрытием</name>
+  </handlers>
+  <saveWindowSettings>false</saveWindowSettings>
+  <autoTitle>false</autoTitle>
+  <autoUrl>true</autoUrl>
+  <group>Vertical</group>
+  <autoFillCheck>true</autoFillCheck>
+  <allowFormCustomize>false</allowFormCustomize>
+  <enabled>true</enabled>
+  <showTitle>true</showTitle>
+  <showCloseButton>true</showCloseButton>
+  <items xsi:type="form:Button">
+    <name>КнопкаПодтвердитьГотовность</name>
+    <id>3</id>
+    <visible>true</visible>
+    <enabled>true</enabled>
+    <userVisible>
+      <common>true</common>
+    </userVisible>
+    <title>
+      <key>ru</key>
+      <value>Подтвердить готовность клиента</value>
+    </title>
+    <title>
+      <key>en</key>
+      <value>Confirm the client is ready</value>
+    </title>
+    <commandName>ПодтвердитьГотовность</commandName>
+    <representation>Text</representation>
+    <extendedTooltip>
+      <name>КнопкаПодтвердитьГотовностьРасширеннаяПодсказка</name>
+      <id>4</id>
+      <type>Button</type>
+      <autoMaxWidth>true</autoMaxWidth>
+      <autoMaxHeight>true</autoMaxHeight>
+    </extendedTooltip>
+  </items>
+  <items xsi:type="form:Decoration">
+    <name>НадписьСостояние</name>
+    <id>1</id>
+    <title>
+      <key>ru</key>
+      <value>Состояние выводится в заголовок окна. Ожидайте, пока подключение не установится, затем подтвердите готовность клиента.</value>
+    </title>
+    <title>
+      <key>en</key>
+      <value>The state is shown in the window title. Wait for the connection, then confirm the client is ready.</value>
+    </title>
+    <visible>true</visible>
+    <enabled>true</enabled>
+    <userVisible>
+      <common>true</common>
+    </userVisible>
+    <extendedTooltip>
+      <name>НадписьСостояниеРасширеннаяПодсказка</name>
+      <id>2</id>
+      <type>Label</type>
+      <autoMaxWidth>true</autoMaxWidth>
+      <autoMaxHeight>true</autoMaxHeight>
+      <extInfo xsi:type="form:LabelDecorationExtInfo">
+        <horizontalAlign>Left</horizontalAlign>
+      </extInfo>
+    </extendedTooltip>
+    <extInfo xsi:type="form:LabelDecorationExtInfo">
+      <horizontalAlign>Left</horizontalAlign>
+    </extInfo>
+  </items>
+  <attributes>
+    <name>Object</name>
+    <id>1</id>
+    <valueType>
+      <types>ExternalDataProcessor.EphemeralLogin</types>
+    </valueType>
+    <view>
+      <common>true</common>
+    </view>
+    <edit>
+      <common>true</common>
+    </edit>
+    <main>true</main>
+  </attributes>
+  <formCommands>
+    <name>ПодтвердитьГотовность</name>
+    <title>
+      <key>ru</key>
+      <value>Подтвердить готовность клиента</value>
+    </title>
+    <title>
+      <key>en</key>
+      <value>Confirm the client is ready</value>
+    </title>
+    <id>1</id>
+    <use>
+      <common>true</common>
+    </use>
+    <action xsi:type="form:FormCommandHandlerContainer">
+      <handler>
+        <name>ПодтвердитьГотовность</name>
+      </handler>
+    </action>
+    <currentRowUse>Auto</currentRowUse>
+  </formCommands>
+  <commandInterface>
+    <navigationPanel/>
+    <commandBar/>
+  </commandInterface>
+  <extInfo xsi:type="form:ObjectFormExtInfo"/>
+</form:Form>
