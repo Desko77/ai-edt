@@ -6,9 +6,11 @@
 
 package ru.aiedt.mcp.server.toolkit.ops;
 
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import org.eclipse.core.resources.IFile;
 import org.eclipse.core.resources.IProject;
@@ -50,6 +52,26 @@ public class MethodRemover
     implements IMcpTool
 {
     public static final String NAME = "remove_method"; //$NON-NLS-1$
+
+    /** How much the writer's answer establishes about the requested edit. */
+    enum WriteOutcome
+    {
+        REFUSED,
+        FAILED,
+        PREVIEW,
+        EXECUTED
+    }
+
+    /*
+     * Arguments read by ModuleSourceWriter itself, plus this tool's private token. Everything else
+     * belongs to the provider extension contract and is passed through for IModuleSource.check.
+     */
+    private static final Set<String> CORE_WRITER_KEYS = Set.of(
+        "projectName", "modulePath", "objectName", "moduleType", "formName", "commandName", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$
+        "source", "content", "sourceCode", "code", "text", "oldSource", "methods", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$ //$NON-NLS-7$
+        "mode", "lineFrom", "lineTo", "line", "expectedText", "methodName", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$
+        "dryRun", "skipSyntaxCheck", "normalizeInvalidCharacters", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        "validateAfterWrite", "confirmFullReplace", "token"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
 
     @Override
     public String getName()
@@ -144,6 +166,15 @@ public class MethodRemover
         // nothing" would stop being true through this tool.
         if ("apply".equals(mode)) //$NON-NLS-1$
         {
+            for (String control : List.of("dryRun", "skipSyntaxCheck")) //$NON-NLS-1$ //$NON-NLS-2$
+            {
+                if (params.containsKey(control))
+                {
+                    return ToolResult.error("remove_method does not accept the writer control '" //$NON-NLS-1$
+                        + control + "'; its preview and syntax-check behavior is fixed. Nothing was removed.") //$NON-NLS-1$
+                        .put("status", "refused").toJson(); //$NON-NLS-1$ //$NON-NLS-2$
+                }
+            }
             String forbidden = ToolGate.gateIfPresetDisabled("write_module_source"); //$NON-NLS-1$
             if (forbidden != null)
             {
@@ -226,26 +257,32 @@ public class MethodRemover
                 .put("methodName", methodName).toJson(); //$NON-NLS-1$
         }
 
-        // The deletion itself is the writer's deleteLines with the span as expectedText: the token
-        // above settled whole-module identity, this settles the span's own identity inside the
-        // write, and every guard the writer holds stands over the removal.
-        Map<String, String> write = new HashMap<>(params);
-        write.put("mode", ModuleSourceWriter.MODE_DELETE_LINES); //$NON-NLS-1$
-        write.put("modulePath", resolvedPath); //$NON-NLS-1$
-        write.put("lineFrom", String.valueOf(plan.startLine)); //$NON-NLS-1$
-        write.put("lineTo", String.valueOf(plan.endLine)); //$NON-NLS-1$
-        write.put("expectedText", MethodRemovalPlans.spanText(lines, plan)); //$NON-NLS-1$
-        write.put("validateAfterWrite", String.valueOf(validateAfterWrite)); //$NON-NLS-1$
-        write.put("confirmFullReplace", String.valueOf(confirmFullReplace)); //$NON-NLS-1$
-        write.remove("source"); //$NON-NLS-1$
-        write.remove("token"); //$NON-NLS-1$
+        // Core writer behavior is fixed here. Other arguments are provider-owned options: the
+        // provider's documented check(before, after, options) extension point still receives them.
+        // The expected result is snapshotted before the write: IModuleSource.lines() is allowed to
+        // answer with a list the provider itself owns and rewrites in place, so a snapshot taken
+        // after the write could describe the edit instead of what preceded it.
+        List<String> snapshot = new ArrayList<>(lines);
+        Map<String, String> write = writeRequest(params, projectName, resolvedPath, plan,
+            MethodRemovalPlans.spanText(lines, plan), validateAfterWrite, confirmFullReplace);
         String applied = new ModuleSourceWriter().execute(write);
-        if (applied.startsWith("Error:") || applied.contains("status: error")) //$NON-NLS-1$ //$NON-NLS-2$
+        WriteOutcome writeOutcome = classifyWriteAnswer(applied);
+        if (writeOutcome == WriteOutcome.REFUSED)
         {
-            return ToolResult.error(applied).put("methodName", methodName).toJson(); //$NON-NLS-1$
+            return applyResult(false, "refused", applied, resolvedPath, methodName, plan, applied) //$NON-NLS-1$
+                .toJson();
+        }
+        if (writeOutcome != WriteOutcome.EXECUTED)
+        {
+            String error = writeOutcome == WriteOutcome.PREVIEW
+                ? "the writer returned a preview instead of an executed removal; the outcome is unconfirmed" //$NON-NLS-1$
+                : "the writer did not confirm an executed removal; the module may be unchanged or partially changed"; //$NON-NLS-1$
+            return applyResult(false, "unknown", error, resolvedPath, methodName, plan, applied) //$NON-NLS-1$
+                .toJson();
         }
 
-        // A fresh read of what is left, from the same address.
+        // Only an exact fresh read of the planned post-edit text confirms removal. A writer success
+        // alone cannot distinguish a no-op, a wrong edit or a failed readback from the requested edit.
         List<String> remaining;
         try
         {
@@ -253,25 +290,126 @@ public class MethodRemover
         }
         catch (Exception e)
         {
-            remaining = null;
+            return applyResult(false, "unknown", //$NON-NLS-1$
+                "the writer reported an executed removal, but the module could not be read back", //$NON-NLS-1$
+                resolvedPath, methodName, plan, applied).toJson();
         }
-        JsonObject result = new JsonObject();
-        result.addProperty("success", true); //$NON-NLS-1$
-        result.addProperty("status", "removed"); //$NON-NLS-1$ //$NON-NLS-2$
-        result.addProperty("modulePath", resolvedPath); //$NON-NLS-1$
-        result.addProperty("methodName", methodName); //$NON-NLS-1$
-        result.addProperty("startLine", plan.startLine); //$NON-NLS-1$
-        result.addProperty("endLine", plan.endLine); //$NON-NLS-1$
-        if (remaining != null)
+        if (remaining == null)
         {
-            result.addProperty("remainingLines", remaining.size()); //$NON-NLS-1$
-            // The name is compared whole: after removing Foo, a surviving FooBar must not read
-            // as Foo still being there.
-            result.addProperty("methodStillThere", remaining.stream() //$NON-NLS-1$
-                .anyMatch(line -> declaresMethod(line, methodName)));
+            return applyResult(false, "unknown", //$NON-NLS-1$
+                "the writer reported an executed removal, but the module read back no text", //$NON-NLS-1$
+                resolvedPath, methodName, plan, applied).toJson();
         }
-        result.addProperty("writeAnswer", applied); //$NON-NLS-1$
-        return result.toString();
+        List<String> expected = new ArrayList<>(snapshot);
+        expected.subList(plan.startLine - 1, plan.endLine).clear();
+        boolean confirmed = remaining.equals(expected);
+        ToolResult result = applyResult(confirmed, confirmed ? "removed" : "unknown", //$NON-NLS-1$ //$NON-NLS-2$
+            confirmed ? null
+                : "the fresh module text does not match the planned post-removal snapshot", //$NON-NLS-1$
+            resolvedPath, methodName, plan, applied);
+        result.put("remainingLines", remaining.size()); //$NON-NLS-1$
+        // The name is compared whole: after removing Foo, a surviving FooBar must not read as Foo.
+        result.put("methodStillThere", remaining.stream() //$NON-NLS-1$
+            .anyMatch(line -> declaresMethod(line, methodName)));
+        return result.toJson();
+    }
+
+    /**
+     * Builds the one writer request this tool supports. Unknown keys are not writer controls: they
+     * are retained for the provider-owned options contract of {@code IModuleSource.check}.
+     */
+    static Map<String, String> writeRequest(Map<String, String> params, String projectName,
+        String modulePath, Plan plan, String expectedText, boolean validateAfterWrite,
+        boolean confirmFullReplace)
+    {
+        Map<String, String> write = new HashMap<>(params);
+        write.keySet().removeAll(CORE_WRITER_KEYS);
+        write.put("projectName", projectName); //$NON-NLS-1$
+        write.put("modulePath", modulePath); //$NON-NLS-1$
+        write.put("mode", ModuleSourceWriter.MODE_DELETE_LINES); //$NON-NLS-1$
+        write.put("lineFrom", String.valueOf(plan.startLine)); //$NON-NLS-1$
+        write.put("lineTo", String.valueOf(plan.endLine)); //$NON-NLS-1$
+        write.put("expectedText", expectedText); //$NON-NLS-1$
+        write.put("validateAfterWrite", String.valueOf(validateAfterWrite)); //$NON-NLS-1$
+        write.put("confirmFullReplace", String.valueOf(confirmFullReplace)); //$NON-NLS-1$
+        return write;
+    }
+
+    /** Classifies only the writer's documented contracts; anything else leaves the effect unknown. */
+    static WriteOutcome classifyWriteAnswer(String answer)
+    {
+        if (answer == null || answer.startsWith("Failed while writing the file:")) //$NON-NLS-1$
+        {
+            return WriteOutcome.FAILED;
+        }
+        if (answer.startsWith("Error:")) //$NON-NLS-1$
+        {
+            return WriteOutcome.REFUSED;
+        }
+        Map<String, String> fields = writerFields(answer);
+        if (!ModuleSourceWriter.NAME.equals(fields.get("tool"))) //$NON-NLS-1$
+        {
+            return WriteOutcome.FAILED;
+        }
+        String status = fields.get("status"); //$NON-NLS-1$
+        if ("error".equals(status)) //$NON-NLS-1$
+        {
+            return WriteOutcome.REFUSED;
+        }
+        if ("preview".equals(status)) //$NON-NLS-1$
+        {
+            return WriteOutcome.PREVIEW;
+        }
+        if ("success".equals(status) //$NON-NLS-1$
+            && ModuleSourceWriter.MODE_DELETE_LINES.equals(fields.get("mode")) //$NON-NLS-1$
+            && "passed".equals(fields.get("syntaxCheck"))) //$NON-NLS-1$ //$NON-NLS-2$
+        {
+            return WriteOutcome.EXECUTED;
+        }
+        return WriteOutcome.FAILED;
+    }
+
+    /** Reads the simple key/value front matter without accepting status text from the body. */
+    private static Map<String, String> writerFields(String answer)
+    {
+        Map<String, String> fields = new HashMap<>();
+        boolean fenced = answer.startsWith("---"); //$NON-NLS-1$
+        boolean opened = false;
+        for (String line : answer.split("\\R")) //$NON-NLS-1$
+        {
+            if ("---".equals(line)) //$NON-NLS-1$
+            {
+                if (fenced && opened)
+                {
+                    break;
+                }
+                opened = true;
+                continue;
+            }
+            if (line.isEmpty())
+            {
+                break;
+            }
+            int colon = line.indexOf(':');
+            if (colon > 0)
+            {
+                fields.put(line.substring(0, colon), line.substring(colon + 1).trim());
+            }
+        }
+        return fields;
+    }
+
+    /** The common apply answer, with refusal and unconfirmed outcomes kept distinct from removal. */
+    private static ToolResult applyResult(boolean confirmed, String status, String error,
+        String modulePath, String methodName, Plan plan, String writeAnswer)
+    {
+        return (confirmed ? ToolResult.success() : ToolResult.error(error))
+            .put("status", status) //$NON-NLS-1$
+            .put("modulePath", modulePath) //$NON-NLS-1$
+            .put("methodName", methodName) //$NON-NLS-1$
+            .put("startLine", plan.startLine) //$NON-NLS-1$
+            .put("endLine", plan.endLine) //$NON-NLS-1$
+            .put("writeAnswer", writeAnswer); //$NON-NLS-1$
     }
 
     /**

@@ -186,6 +186,10 @@ public final class BslQueryTexts
                         if (j + 1 < line.length() && line.charAt(j + 1) == '"')
                         {
                             appendToOpenPiece(pieces, '"');
+                            // The escaped pair is one literal character but two source
+                            // characters, and the skeleton has to stay as long as the line:
+                            // the closing column of a literal is read off it below.
+                            masked.append(' ');
                             j++;
                         }
                         else
@@ -242,7 +246,7 @@ public final class BslQueryTexts
                 collector.text.append('\n').append(pieces.get(0).raw);
                 if (pieces.get(0).closed())
                 {
-                    finish(found, collector, pieces.get(0).closeColumn, line, i + 1);
+                    finish(found, collector, pieces.get(0).closeColumn, skeleton, i + 1);
                     collector = null;
                 }
             }
@@ -282,7 +286,7 @@ public final class BslQueryTexts
                     fresh.text.append(opened.raw);
                     if (opened.closed())
                     {
-                        finish(found, fresh, opened.closeColumn, line, i + 1);
+                        finish(found, fresh, opened.closeColumn, skeleton, i + 1);
                     }
                     else
                     {
@@ -339,7 +343,7 @@ public final class BslQueryTexts
      * @param found the entries collected so far
      * @param collector the assignment being finished
      * @param closeColumn the column the literal closed at, on its closing line
-     * @param closingLine the closing line's original text
+     * @param closingLine the closing line's lexical skeleton, with literals and comments masked
      * @param closingLineNumber the closing line's 1-based number
      */
     private static void finish(List<Recovered> found, Collector collector, int closeColumn,

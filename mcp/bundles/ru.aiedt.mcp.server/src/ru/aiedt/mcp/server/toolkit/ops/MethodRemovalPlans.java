@@ -221,11 +221,23 @@ public final class MethodRemovalPlans
     {
         int start = declaration;
         boolean previousWasDirective = false;
+        boolean blankAfterDirective = false;
         for (int k = declaration - 1; k >= 0; k--)
         {
             String line = lines.get(k).trim();
+            if (line.isEmpty() && previousWasDirective)
+            {
+                // Only another directive may continue the group across this blank.
+                blankAfterDirective = true;
+                continue;
+            }
             if (line.startsWith("//")) //$NON-NLS-1$
             {
+                if (blankAfterDirective)
+                {
+                    // A comment above the blank does not belong to the directive group below it.
+                    break;
+                }
                 start = k;
                 previousWasDirective = false;
             }
@@ -233,11 +245,7 @@ public final class MethodRemovalPlans
             {
                 start = k;
                 previousWasDirective = true;
-            }
-            else if (line.isEmpty() && previousWasDirective)
-            {
-                // A blank between directives, the shape the writer's own span walk admits.
-                continue;
+                blankAfterDirective = false;
             }
             else
             {
