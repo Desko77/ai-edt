@@ -264,11 +264,12 @@ public class AConstructorWritesRefuseUnderWriteBlockingPresetsTest
     }
 
     /**
-     * An operation whose handler does not read dryRun writes with it too, so passing dryRun does
-     * not take it past the door. Every other write has a preview and goes past.
+     * These operations keep their existing preset gate even with dryRun. The delegated removals now
+     * honor that flag after the gate; keeping them in this set proves the fix grants no new access
+     * under a write-blocking preset.
      */
     @Test
-    public void aWriteWithoutAPreviewIsRefusedEvenWithDryRun()
+    public void presetGatedOperationsAreRefusedEvenWithDryRun()
     {
         store.setValue(PrefKeys.PREF_TOOL_PRESET, ToolProfile.CODE_REVIEW.name());
         for (String op : EditMetadataTool.WRITES_WITHOUT_PREVIEW)

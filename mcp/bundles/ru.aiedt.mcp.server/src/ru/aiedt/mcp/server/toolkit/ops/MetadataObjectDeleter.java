@@ -51,9 +51,10 @@ import ru.aiedt.mcp.server.support.TextSuggest;
  * Removes a metadata object - or one of its nested children - and lets EDT's refactoring clean up
  * everything that pointed at it: BSL code, forms, other metadata.
  * <p>
- * It runs in two beats. Without {@code confirm} it only reports what the deletion would touch, so a
- * caller can look before it leaps; with {@code confirm=true} it carries the deletion out. Either way
- * the work happens on the SWT thread, because EDT's refactoring machinery is not safe off it.
+ * It runs in two beats. Without {@code confirm}, or with an explicit {@code dryRun=true}, it only
+ * reports what the deletion would touch, so a caller can look before it leaps; with
+ * {@code confirm=true} and without {@code dryRun=true} it carries the deletion out. Either way the
+ * work happens on the SWT thread, because EDT's refactoring machinery is not safe off it.
  * </p>
  */
 public class MetadataObjectDeleter implements IMcpTool
@@ -75,7 +76,9 @@ public class MetadataObjectDeleter implements IMcpTool
         return "Back-compat alias of `edit_metadata` `operation=delete_metadata_object`; prefer the facade for new prompts. " //$NON-NLS-1$
             + "Removes a metadata object or attribute using EDT's built-in refactoring engine. " //$NON-NLS-1$
             + "All referencing BSL code, forms, and other metadata are cleaned up automatically. " //$NON-NLS-1$
-            + "Call once without confirm to see what would be affected, then call again with confirm=true to apply it. " //$NON-NLS-1$
+            + "Call once without confirm, or with dryRun=true, to see what would be affected; " //$NON-NLS-1$
+            + "explicit dryRun=true wins over confirm=true. Call with confirm=true and without " //$NON-NLS-1$
+            + "dryRun=true to apply it. Preset restrictions are unchanged. " //$NON-NLS-1$
             + "Accepts FQNs such as 'Catalog.Products', 'Document.SalesOrder.Attribute.Amount'. " //$NON-NLS-1$
             + "Object type names may also be given in Russian."; //$NON-NLS-1$
     }
@@ -91,7 +94,11 @@ public class MetadataObjectDeleter implements IMcpTool
                     + "Russian type names are accepted too.", true) //$NON-NLS-1$
             .booleanProperty("confirm", //$NON-NLS-1$
                 "Pass true to actually perform the deletion. " //$NON-NLS-1$
-                    + "Defaults to false, which only previews the effect.") //$NON-NLS-1$
+                    + "Defaults to false, which only previews the effect. " //$NON-NLS-1$
+                    + "Explicit dryRun=true takes precedence and keeps the call a preview.") //$NON-NLS-1$
+            .booleanProperty("dryRun", //$NON-NLS-1$
+                "Pass true to preview the deletion without applying it, even when confirm=true. " //$NON-NLS-1$
+                    + "Default false. This does not bypass tool presets.") //$NON-NLS-1$
             .build();
     }
 
@@ -107,6 +114,8 @@ public class MetadataObjectDeleter implements IMcpTool
         String projectName = JsonUtils.extractStringArgument(params, "projectName"); //$NON-NLS-1$
         String objectFqn = JsonUtils.extractStringArgument(params, "objectFqn"); //$NON-NLS-1$
         boolean confirm = JsonUtils.extractBooleanArgument(params, "confirm", false); //$NON-NLS-1$ //$NON-NLS-2$
+        boolean dryRun = JsonUtils.extractBooleanArgument(params, "dryRun", false); //$NON-NLS-1$ //$NON-NLS-2$
+        boolean applyDeletion = shouldApplyDeletion(confirm, dryRun);
 
         if (projectName == null || projectName.isEmpty())
         {
@@ -127,7 +136,7 @@ public class MetadataObjectDeleter implements IMcpTool
         {
             try
             {
-                outcome.set(run(projectName, objectFqn, confirm));
+                outcome.set(run(projectName, objectFqn, applyDeletion));
             }
             catch (Exception e)
             {
@@ -139,15 +148,28 @@ public class MetadataObjectDeleter implements IMcpTool
     }
 
     /**
+     * Decides whether the request may reach the mutating refactoring. An explicit dry run always
+     * previews; otherwise the existing explicit confirmation remains necessary and sufficient.
+     *
+     * @param confirm whether the caller explicitly confirmed deletion
+     * @param dryRun whether the caller explicitly requested a preview
+     * @return {@code true} only for a confirmed call that is not a dry run
+     */
+    static boolean shouldApplyDeletion(boolean confirm, boolean dryRun)
+    {
+        return confirm && !dryRun;
+    }
+
+    /**
      * Resolves the object, builds EDT's delete refactoring, and either previews or applies it. Runs on
      * the SWT thread.
      *
      * @param projectName the owning project
      * @param objectFqn the object FQN (may be RU-normalized here)
-     * @param confirm whether to apply rather than preview
+     * @param applyDeletion whether to apply rather than preview
      * @return a JSON result body
      */
-    private String run(String projectName, String objectFqn, boolean confirm)
+    private String run(String projectName, String objectFqn, boolean applyDeletion)
     {
         IProject project = ProjectResolver.resolve(projectName);
         if (project == null)
@@ -203,7 +225,7 @@ public class MetadataObjectDeleter implements IMcpTool
             return ToolResult.error("Could not build the delete refactoring for: " + objectFqn).toJson(); //$NON-NLS-1$
         }
 
-        return confirm ? apply(project, objectFqn, refactoring) : preview(objectFqn, refactoring);
+        return applyDeletion ? apply(project, objectFqn, refactoring) : preview(objectFqn, refactoring);
     }
 
     /**
@@ -240,7 +262,7 @@ public class MetadataObjectDeleter implements IMcpTool
             .put("affectedReferencesCount", references.size()) //$NON-NLS-1$
             .put("message", "This is a preview of the delete refactoring. " //$NON-NLS-1$ //$NON-NLS-2$
                 + "The references shown above would be cleaned up. " //$NON-NLS-1$
-                + "Re-call with confirm=true to actually apply it.") //$NON-NLS-1$
+                + "Re-call with confirm=true and without dryRun=true to actually apply it.") //$NON-NLS-1$
             .toJson();
     }
 
