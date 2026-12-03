@@ -53,6 +53,12 @@
 &НаКлиенте
 Перем ДействиеВыполнено;
 
+// The run is being ended by its own code after the terminal reason was written: by the
+// stop file, by the connection attempts running out, or by a refused opening. The form
+// close that follows is not the operator's and must not replace that reason.
+&НаКлиенте
+Перем ПрогонЗавершается;
+
 #КонецОбласти
 
 #Область ОбработчикиСобытийФормы
@@ -65,15 +71,20 @@
 	ПоследнееСостояние = "";
 	ОператорПодтвердил = Ложь;
 	ДействиеВыполнено = Ложь;
+	ПрогонЗавершается = Ложь;
+	// A refused opening records its reason and ends the run. The flag says that the close
+	// which follows is this ending, so nothing relabels the recorded reason as a plain close.
 	Если КонтрактЭкспорт = Неопределено Тогда
 		ЗаписатьСостояние("contractError", "launch parameters are not an EphemeralAttach contract");
 		Отказ = Истина;
+		ПрогонЗавершается = Истина;
 		ЗавершитьРаботуСистемы(Ложь);
 		Возврат;
 	КонецЕсли;
 	Если НЕ ВерсияСовпадает(КонтрактЭкспорт.Версия) Тогда
 		ЗаписатьСостояние("versionMismatch", "adapter version differs from the launch contract");
 		Отказ = Истина;
+		ПрогонЗавершается = Истина;
 		ЗавершитьРаботуСистемы(Ложь);
 		Возврат;
 	КонецЕсли;
@@ -89,7 +100,9 @@
 	// application is disconnected. Whether the manager process then exits is not claimed
 	// here: that is the owned containment's guarantee on the Java side, not this form's.
 	ОтключитьОбработчикОжидания("ШагСостояния");
-	Если ПоследнееСостояние <> "closed" Тогда
+	// A close that follows the run's own ending is not the operator's: its terminal reason
+	// is already written, and no line replaces it. Any other close is the operator's.
+	Если НЕ ПрогонЗавершается Тогда
 		ЗаписатьСостояние("closed", "the manager form was closed");
 	КонецЕсли;
 	РазорватьСоединениеБезОшибок();
@@ -153,7 +166,7 @@
 		ПопытокСоединения = ПопытокСоединения + 1;
 		Если ПопытокСоединения >= ПределПопытокСоединения() Тогда
 			ЗаписатьСостояние("transportFailure", "connecting to the pinned endpoint kept failing");
-			ОстановитьПрогон();
+			ЗавершитьПрогон();
 		ИначеЕсли ПоследнееСостояние <> "connecting" Тогда
 			ЗаписатьСостояние("connecting", "waiting for the pinned endpoint");
 		Иначе
@@ -305,8 +318,19 @@
 
 &НаКлиенте
 Процедура ОстановитьПрогон()
-	ОтключитьОбработчикОжидания("ШагСостояния");
+	// The stop file was observed: the run's graceful stop. Its reason is recorded here, by
+	// the code that observed it, and nowhere else may claim it.
 	ЗаписатьСостояние("closed", "stop file observed");
+	ЗавершитьПрогон();
+КонецПроцедуры
+
+&НаКлиенте
+Процедура ЗавершитьПрогон()
+	// Ends the run after its terminal reason was written, whichever code observed it: the
+	// stop file, or the connection attempts running out. Nothing is recorded here - a
+	// generic line would replace that reason or claim a stop file that was not seen.
+	ПрогонЗавершается = Истина;
+	ОтключитьОбработчикОжидания("ШагСостояния");
 	РазорватьСоединениеБезОшибок();
 	ЗавершитьРаботуСистемы(Ложь);
 КонецПроцедуры
@@ -556,8 +580,19 @@
 &НаКлиенте
 Процедура ЗаписатьСостояние(Знач Состояние, Знач Пояснение)
 	ПоследнееСостояние = Состояние;
+	// The contract is checked before anything reads it. The contractError report is made
+	// while КонтрактЭкспорт is still Неопределено, and that refusal must not fail on its
+	// own title. The check stands alone in its own Если: it does not rely on the order in
+	// which ИЛИ evaluates its operands.
+	Если КонтрактЭкспорт = Неопределено Тогда
+		// There is no run key to name and no trusted location to write to: the title names
+		// the state alone, and nothing is written.
+		Заголовок = "Ephemeral login adapter: " + Состояние;
+		Возврат;
+	КонецЕсли;
 	Заголовок = ЗаголовокПрогона() + ": " + Состояние;
-	Если КонтрактЭкспорт = Неопределено ИЛИ НЕ КонтрактЭкспорт.Свойство("КаталогПрогона") Тогда
+	Если НЕ КонтрактЭкспорт.Свойство("КаталогПрогона") Тогда
+		// A contract without the run directory has no trusted place to write to either.
 		Возврат;
 	КонецЕсли;
 	// Every line carries the run key and the version this module actually holds, so a state
