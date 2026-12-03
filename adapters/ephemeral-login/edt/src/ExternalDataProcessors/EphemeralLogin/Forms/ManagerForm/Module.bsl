@@ -26,23 +26,31 @@
 #Область ОписаниеПеременных
 
 // The parsed launch contract: Порт, КлючПрогона, Версия, КаталогПрогона, Действие (optional).
+// The module variables carry an explicit &НаКлиенте: this is a managed form module, and the whole
+// manager role is client code.
+&НаКлиенте
 Перем КонтрактЭкспорт;
 
 // The one tested application of this run, or Неопределено while (re)connecting.
+&НаКлиенте
 Перем ПриложениеТеста;
 
 // Connection attempts made to the pinned endpoint since the last success.
+&НаКлиенте
 Перем ПопытокСоединения;
 
 // The last state reported, so a state is written when it changes.
+&НаКлиенте
 Перем ПоследнееСостояние;
 
 // The operator confirmed on the current connection. It is evidence for the state report only:
 // no tick acts on it, and a lost connection forgets it.
+&НаКлиенте
 Перем ОператорПодтвердил;
 
 // The one controlled action was dispatched (or refused) in this run. It never runs twice,
 // whatever happens to the connection afterwards.
+&НаКлиенте
 Перем ДействиеВыполнено;
 
 #КонецОбласти
@@ -69,7 +77,7 @@
 		ЗавершитьРаботуСистемы(Ложь);
 		Возврат;
 	КонецЕсли;
-	ЭтаФорма.Заголовок = ЗаголовокПрогона();
+	Заголовок = ЗаголовокПрогона();
 	ЗаписатьСостояние("starting", "run key " + КонтрактЭкспорт.КлючПрогона);
 	// One second per tick: the state machine reconnects, watches windows and reports changes.
 	ПодключитьОбработчикОжидания("ШагСостояния", 1, Ложь);
@@ -86,6 +94,10 @@
 	КонецЕсли;
 	РазорватьСоединениеБезОшибок();
 КонецПроцедуры
+
+#КонецОбласти
+
+#Область ОбработчикиКомандФормы
 
 &НаКлиенте
 Процедура ПодтвердитьГотовность(Команда)
@@ -145,7 +157,7 @@
 		ИначеЕсли ПоследнееСостояние <> "connecting" Тогда
 			ЗаписатьСостояние("connecting", "waiting for the pinned endpoint");
 		Иначе
-			ЭтаФорма.Заголовок = ЗаголовокПрогона() + ": connecting";
+			Заголовок = ЗаголовокПрогона() + ": connecting";
 		КонецЕсли;
 	КонецПопытки;
 КонецПроцедуры
@@ -189,9 +201,11 @@
 
 &НаКлиенте
 Функция НайтиГлавноеОкно(Окна)
-	Для Каждого Окно Из Окна Цикл
-		Если Окно.Основное Тогда
-			Возврат Окно;
+	// The loop variable is not named "Окно": in a managed form module that name is the read-only
+	// property of the form itself, and a loop variable is written to.
+	Для Каждого ОкноПриложения Из Окна Цикл
+		Если ОкноПриложения.Основное Тогда
+			Возврат ОкноПриложения;
 		КонецЕсли;
 	КонецЦикла;
 	Возврат Неопределено;
@@ -284,7 +298,9 @@
 &НаКлиенте
 Функция ФайлСуществуетЛокально(Знач Путь)
 	// The documented object check; the global ФайлСуществует is not in the platform help.
-	Возврат Новый Файл(Путь).Существует();
+	// Two statements: the EDT parser does not accept a member access chained on a New expression.
+	ПроверкаФайла = Новый Файл(Путь);
+	Возврат ПроверкаФайла.Существует();
 КонецФункции
 
 &НаКлиенте
@@ -307,7 +323,7 @@
 	Исключение
 		// The tested application is usually already gone; the reference stays dropped and
 		// the window title keeps showing the run's last state.
-		ЭтаФорма.Заголовок = ЗаголовокПрогона() + ": " + ПоследнееСостояние;
+		Заголовок = ЗаголовокПрогона() + ": " + ПоследнееСостояние;
 	КонецПопытки;
 КонецПроцедуры
 
@@ -540,13 +556,15 @@
 &НаКлиенте
 Процедура ЗаписатьСостояние(Знач Состояние, Знач Пояснение)
 	ПоследнееСостояние = Состояние;
-	ЭтаФорма.Заголовок = ЗаголовокПрогона() + ": " + Состояние;
+	Заголовок = ЗаголовокПрогона() + ": " + Состояние;
 	Если КонтрактЭкспорт = Неопределено ИЛИ НЕ КонтрактЭкспорт.Свойство("КаталогПрогона") Тогда
 		Возврат;
 	КонецЕсли;
 	// Every line carries the run key and the version this module actually holds, so a state
-	// file is evidence of THIS run only and never trusted by its content alone.
-	ОтметкаВремени = Формат(ТекущаяДатаСеанса(), "ДФ=yyyyMMddHHmmss");
+	// file is evidence of THIS run only and never trusted by its content alone. The stamp is
+	// the client computer's clock: the session date is a server call that a thin client
+	// cannot make, and this manager may be a thin client.
+	ОтметкаВремени = Формат(ТекущаяДата(), "ДФ=yyyyMMddHHmmss");
 	СтрокаJSON = "{""ts"":""" + ОтметкаВремени
 		+ """,""runKey"":""" + ЭкранироватьJson(КонтрактЭкспорт.КлючПрогона)
 		+ """,""adapter"":""" + ЭкранироватьJson(ВерсияАдаптера())
@@ -557,7 +575,7 @@
 		Запись.ЗаписатьСтроку(СтрокаJSON);
 		Запись.Закрыть();
 	Исключение
-		ЭтаФорма.Заголовок = ЗаголовокПрогона() + ": " + Состояние + " (state file unavailable)";
+		Заголовок = ЗаголовокПрогона() + ": " + Состояние + " (state file unavailable)";
 	КонецПопытки;
 КонецПроцедуры
 
