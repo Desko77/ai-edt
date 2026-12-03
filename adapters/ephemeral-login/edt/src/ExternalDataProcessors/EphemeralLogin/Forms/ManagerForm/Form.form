@@ -33,14 +33,18 @@
       <key>en</key>
       <value>Confirm the client is ready</value>
     </title>
-    <commandName>ПодтвердитьГотовность</commandName>
+    <type>UsualButton</type>
+    <commandName>Form.Command.ПодтвердитьГотовность</commandName>
     <representation>Text</representation>
     <extendedTooltip>
       <name>КнопкаПодтвердитьГотовностьРасширеннаяПодсказка</name>
       <id>4</id>
-      <type>Button</type>
+      <type>Label</type>
       <autoMaxWidth>true</autoMaxWidth>
       <autoMaxHeight>true</autoMaxHeight>
+      <extInfo xsi:type="form:LabelDecorationExtInfo">
+        <horizontalAlign>Left</horizontalAlign>
+      </extInfo>
     </extendedTooltip>
   </items>
   <items xsi:type="form:Decoration">
@@ -69,6 +73,7 @@
         <horizontalAlign>Left</horizontalAlign>
       </extInfo>
     </extendedTooltip>
+    <type>Label</type>
     <extInfo xsi:type="form:LabelDecorationExtInfo">
       <horizontalAlign>Left</horizontalAlign>
     </extInfo>
