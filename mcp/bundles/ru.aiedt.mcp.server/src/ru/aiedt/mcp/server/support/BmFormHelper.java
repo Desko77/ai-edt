@@ -870,6 +870,19 @@ public class BmFormHelper
         return field;
     }
 
+    /** Enables typing on a new standalone input field without applying column defaults. */
+    public void applyStandaloneInputFieldDefaults(Object field, String fieldType)
+    {
+        if ("input".equals(normalizeFieldKind(fieldType))) //$NON-NLS-1$
+        {
+            Object extInfo = tryGetExtInfo(field);
+            if (extInfo != null)
+            {
+                setScalarProperty(extInfo, "textEdit", "true"); //$NON-NLS-1$ //$NON-NLS-2$
+            }
+        }
+    }
+
     /**
      * 1.43.x forms-completeness: applies the table-column properties that 1C Designer
      * emits on a FormField placed INSIDE a Table but that {@link #createFormField}
