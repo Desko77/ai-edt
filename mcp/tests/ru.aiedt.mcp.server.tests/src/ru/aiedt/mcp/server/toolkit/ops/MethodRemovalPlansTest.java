@@ -79,6 +79,53 @@ public class MethodRemovalPlansTest
         assertEquals(3, outcome.plan().startLine);
     }
 
+    /** A comment separated from a directive by a blank line is not the method's: it stays. */
+    @Test
+    public void aCommentAboveABlankBeforeADirectiveStays()
+    {
+        Outcome outcome = plan("// Чужой комментарий, отделённый пустой строкой.", //$NON-NLS-1$
+            "", //$NON-NLS-1$
+            "&НаСервере", //$NON-NLS-1$
+            "Процедура Удаляемая()", //$NON-NLS-1$
+            "    Возврат;", //$NON-NLS-1$
+            "КонецПроцедуры"); //$NON-NLS-1$
+        assertTrue(outcome.found());
+        assertEquals(3, outcome.plan().startLine);
+        assertEquals(6, outcome.plan().endLine);
+    }
+
+    /** Blanks between the directives of one group are admitted: the whole group travels. */
+    @Test
+    public void blanksBetweenDirectivesStillTravel()
+    {
+        Outcome outcome = plan("&НаСервере", //$NON-NLS-1$
+            "", //$NON-NLS-1$
+            "&НаКлиенте", //$NON-NLS-1$
+            "Процедура Удаляемая()", //$NON-NLS-1$
+            "    Возврат;", //$NON-NLS-1$
+            "КонецПроцедуры"); //$NON-NLS-1$
+        assertTrue(outcome.found());
+        assertEquals(1, outcome.plan().startLine);
+        assertEquals(6, outcome.plan().endLine);
+    }
+
+    /** A comment above a blank before a multi-directive group still stays out of the span. */
+    @Test
+    public void aCommentAboveABlankBeforeADirectiveGroupStays()
+    {
+        Outcome outcome = plan("// Чужой комментарий, отделённый пустой строкой.", //$NON-NLS-1$
+            "", //$NON-NLS-1$
+            "&НаСервере", //$NON-NLS-1$
+            "", //$NON-NLS-1$
+            "&НаКлиенте", //$NON-NLS-1$
+            "Процедура Удаляемая()", //$NON-NLS-1$
+            "    Возврат;", //$NON-NLS-1$
+            "КонецПроцедуры"); //$NON-NLS-1$
+        assertTrue(outcome.found());
+        assertEquals(3, outcome.plan().startLine);
+        assertEquals(8, outcome.plan().endLine);
+    }
+
     /** Region and preprocessor directives are structural: never part of the method's span. */
     @Test
     public void regionDirectivesAreStructural()

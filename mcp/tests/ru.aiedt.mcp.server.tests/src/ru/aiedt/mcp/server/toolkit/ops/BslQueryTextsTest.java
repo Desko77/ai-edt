@@ -181,6 +181,101 @@ public class BslQueryTextsTest
         }
     }
 
+    /** A trailing comment after the closing semicolon does not make a static query dynamic. */
+    @Test
+    public void aTrailingCommentAfterTheSemicolonKeepsTheQueryStatic()
+    {
+        List<Recovered> found = scan(
+            "Процедура СКомментарием()", //$NON-NLS-1$
+            "    Запрос.Текст = \"ВЫБРАТЬ 1\"; // пояснение к запросу", //$NON-NLS-1$
+            "КонецПроцедуры"); //$NON-NLS-1$
+        assertEquals(1, found.size());
+        Recovered query = found.get(0);
+        assertTrue(query.reason, !query.dynamic);
+        assertTrue(query.text, query.text.contains("ВЫБРАТЬ 1")); //$NON-NLS-1$
+        assertEquals(2, query.startLine);
+        assertEquals(2, query.endLine);
+    }
+
+    /** A trailing comment on the closing line of a multiline literal keeps the query static. */
+    @Test
+    public void aTrailingCommentOnAMultilineClosingLineKeepsTheQueryStatic()
+    {
+        List<Recovered> found = scan(
+            "Процедура МногострочныйСКомментарием()", //$NON-NLS-1$
+            "    Запрос.Текст = \"ВЫБРАТЬ", //$NON-NLS-1$
+            "        |ИЗ Справочник.Товары", //$NON-NLS-1$
+            "        |ГДЕ Ссылка = &Ссылка\"; // хвостовой комментарий", //$NON-NLS-1$
+            "КонецПроцедуры"); //$NON-NLS-1$
+        assertEquals(1, found.size());
+        Recovered query = found.get(0);
+        assertTrue(query.reason, !query.dynamic);
+        assertEquals(2, query.startLine);
+        assertEquals(4, query.endLine);
+        assertTrue(query.text, query.text.endsWith("&Ссылка")); //$NON-NLS-1$
+    }
+
+    /** An escaped quote inside the literal does not confuse the trailing-comment classification. */
+    @Test
+    public void anEscapedQuoteBeforeATrailingCommentKeepsTheQueryStatic()
+    {
+        List<Recovered> found = scan(
+            "Процедура КавычкиСКомментарием()", //$NON-NLS-1$
+            "    Запрос.Текст = \"ВЫБРАТЬ Т.Наименование ИЗ Справочник.Товары КАК Т ГДЕ Т.Наименование = \"\"х\"\"\"; // комментарий", //$NON-NLS-1$
+            "КонецПроцедуры"); //$NON-NLS-1$
+        assertEquals(1, found.size());
+        assertTrue(found.get(0).reason, !found.get(0).dynamic);
+        assertNotNull(found.get(0).text);
+    }
+
+    /**
+     * An escaped pair is masked twice, so the skeleton stays as long as the line and the closing
+     * column of a literal that ends the line still lands inside it.
+     */
+    @Test
+    public void anEscapedQuoteAtTheEndOfTheLineKeepsTheClosingColumn()
+    {
+        List<Recovered> found = scan(
+            "Процедура КавычкиВКонце()", //$NON-NLS-1$
+            "    Запрос.Текст = \"ВЫБРАТЬ \"\"А\"\"\";", //$NON-NLS-1$
+            "КонецПроцедуры"); //$NON-NLS-1$
+        assertEquals(1, found.size());
+        Recovered query = found.get(0);
+        assertTrue(query.reason, !query.dynamic);
+        assertTrue(query.text, query.text.contains("\"А\"")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals(2, query.startLine);
+        assertEquals(2, query.endLine);
+    }
+
+    /** Escaped quotes inside the literal do not hide a code tail that follows it. */
+    @Test
+    public void anEscapedQuoteDoesNotHideCodeAfterTheLiteral()
+    {
+        List<Recovered> found = scan(
+            "Процедура КавычкиСКонкатенацией(ИмяТаблицы)", //$NON-NLS-1$
+            "    Запрос.Текст = \"ВЫБРАТЬ \"\"А\"\" ИЗ \" + ИмяТаблицы;", //$NON-NLS-1$
+            "КонецПроцедуры"); //$NON-NLS-1$
+        assertEquals(1, found.size());
+        Recovered dynamic = found.get(0);
+        assertTrue(dynamic.dynamic);
+        assertNull(dynamic.text);
+    }
+
+    /** A literal glued to more code stays dynamic even when a comment trails the line. */
+    @Test
+    public void aDynamicConcatenationWithATrailingCommentStaysDynamic()
+    {
+        List<Recovered> found = scan(
+            "Процедура ДинамическийСКомментарием(ИмяТаблицы)", //$NON-NLS-1$
+            "    Запрос.Текст = \"ВЫБРАТЬ * ИЗ \" + ИмяТаблицы; // собран в коде", //$NON-NLS-1$
+            "КонецПроцедуры"); //$NON-NLS-1$
+        assertEquals(1, found.size());
+        Recovered dynamic = found.get(0);
+        assertTrue(dynamic.dynamic);
+        assertNull(dynamic.text);
+        assertNotNull(dynamic.reason);
+    }
+
     /** An escaped quote inside a query literal does not end the literal. */
     @Test
     public void anEscapedQuoteDoesNotEndTheLiteral()

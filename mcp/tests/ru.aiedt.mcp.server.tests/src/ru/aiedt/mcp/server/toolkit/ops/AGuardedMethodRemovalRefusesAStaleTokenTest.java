@@ -75,6 +75,23 @@ public class AGuardedMethodRemovalRefusesAStaleTokenTest
 
         int writes;
 
+        /** The provider's check throws, so the writer fails before the write step. */
+        boolean throwInCheck;
+
+        /** The provider applies the edit and then throws: a partial effect the caller cannot see. */
+        boolean throwAfterApply;
+
+        /** After a write, reading the module back fails. */
+        boolean failReadAfterWrite;
+
+        /** The writer reports an executed no-op, leaving the original module in place. */
+        boolean leaveUnchangedOnWrite;
+
+        /** lines() answers with the very list write() rewrites, as the SPI leaves it free to do. */
+        boolean returnOwnLines;
+
+        private boolean writtenSinceArm;
+
         @Override
         public String kind()
         {
@@ -127,16 +144,23 @@ public class AGuardedMethodRemovalRefusesAStaleTokenTest
         @Override
         public List<String> lines()
         {
-            return new ArrayList<>(lines);
+            if (failReadAfterWrite && writtenSinceArm)
+            {
+                throw new IllegalStateException("the probe cannot be read back"); //$NON-NLS-1$
+            }
+            return returnOwnLines ? lines : new ArrayList<>(lines);
         }
 
         @Override
         public IModuleSource.WriteCheck check(List<String> before, List<String> after,
             Map<String, String> options)
         {
+            if (throwInCheck)
+            {
+                throw new IllegalStateException("the probe fails before the write"); //$NON-NLS-1$
+            }
             IModuleSource.WriteCheck check = IModuleSource.WriteCheck.clear();
-            String probe = options.get("probe"); //$NON-NLS-1$
-            if ("refuse".equals(probe)) //$NON-NLS-1$
+            if ("refuse".equals(options.get("probe"))) //$NON-NLS-1$ //$NON-NLS-2$
             {
                 check.refusal = "the probe refuses this removal"; //$NON-NLS-1$
             }
@@ -146,6 +170,10 @@ public class AGuardedMethodRemovalRefusesAStaleTokenTest
         @Override
         public boolean write(List<String> newLines)
         {
+            if (leaveUnchangedOnWrite)
+            {
+                return false;
+            }
             if (newLines.equals(lines))
             {
                 return false;
@@ -153,6 +181,14 @@ public class AGuardedMethodRemovalRefusesAStaleTokenTest
             lines.clear();
             lines.addAll(newLines);
             writes++;
+            if (failReadAfterWrite)
+            {
+                writtenSinceArm = true;
+            }
+            if (throwAfterApply)
+            {
+                throw new IllegalStateException("the probe fails after applying the write"); //$NON-NLS-1$
+            }
             return true;
         }
     }
@@ -214,6 +250,12 @@ public class AGuardedMethodRemovalRefusesAStaleTokenTest
     {
         PROBE.lines.clear();
         PROBE.lines.addAll(List.of(MODULE.split("\r\n", -1))); //$NON-NLS-1$
+        PROBE.throwInCheck = false;
+        PROBE.throwAfterApply = false;
+        PROBE.failReadAfterWrite = false;
+        PROBE.leaveUnchangedOnWrite = false;
+        PROBE.returnOwnLines = false;
+        PROBE.writtenSinceArm = false;
     }
 
     private static String previewToken()
@@ -321,9 +363,150 @@ public class AGuardedMethodRemovalRefusesAStaleTokenTest
         resetModule();
         String token = previewToken();
         int linesBefore = PROBE.lines.size();
-        JsonObject refused = call("mode", "apply", "token", token, "probe", "refuse"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
+        try
+        {
+            JsonObject refused = call("mode", "apply", "token", token, "probe", "refuse"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
+            assertFalse(refused.toString(), refused.get("success").getAsBoolean());
+            assertEquals("refused", refused.has("status") //$NON-NLS-1$ //$NON-NLS-2$
+                ? refused.get("status").getAsString() : null); //$NON-NLS-1$
+            assertEquals(linesBefore, PROBE.lines.size());
+            assertTrue(PROBE.lines.stream().anyMatch(l -> l.contains("Удаляемая"))); //$NON-NLS-1$
+        }
+        finally
+        {
+            resetModule();
+        }
+    }
+
+    /** dryRun is not a remove_method argument: apply refuses it and nothing is written. */
+    @Test
+    public void anApplyWithDryRunIsRefusedAndWritesNothing()
+    {
+        resetModule();
+        String token = previewToken();
+        int before = PROBE.writes;
+        JsonObject refused = call("mode", "apply", "token", token, "dryRun", "true"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
         assertFalse(refused.toString(), refused.get("success").getAsBoolean());
-        assertEquals(linesBefore, PROBE.lines.size());
+        assertTrue(refused.get("error").getAsString().contains("dryRun")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals(before, PROBE.writes);
         assertTrue(PROBE.lines.stream().anyMatch(l -> l.contains("Удаляемая"))); //$NON-NLS-1$
+    }
+
+    /** skipSyntaxCheck cannot switch the writer's syntax guard off through remove_method. */
+    @Test
+    public void anApplyWithSkipSyntaxCheckIsRefusedAndWritesNothing()
+    {
+        resetModule();
+        String token = previewToken();
+        int before = PROBE.writes;
+        JsonObject refused = call("mode", "apply", "token", token, "skipSyntaxCheck", "true"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
+        assertFalse(refused.toString(), refused.get("success").getAsBoolean());
+        assertTrue(refused.get("error").getAsString().contains("skipSyntaxCheck")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals(before, PROBE.writes);
+        assertTrue(PROBE.lines.stream().anyMatch(l -> l.contains("Удаляемая"))); //$NON-NLS-1$
+    }
+
+    /** A writer failure before the write is not a removal: the outcome is unknown, module intact. */
+    @Test
+    public void aWriterFailureBeforeTheWriteIsNotARemoval()
+    {
+        resetModule();
+        String token = previewToken();
+        int before = PROBE.writes;
+        PROBE.throwInCheck = true;
+        try
+        {
+            JsonObject answer = call("mode", "apply", "token", token); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            assertFalse(answer.toString(), answer.get("success").getAsBoolean());
+            assertEquals("unknown", answer.get("status").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
+            assertEquals(before, PROBE.writes);
+            assertTrue(PROBE.lines.stream().anyMatch(l -> l.contains("Удаляемая"))); //$NON-NLS-1$
+        }
+        finally
+        {
+            resetModule();
+        }
+    }
+
+    /** A writer failure after a partial effect is reported unknown, never as a confirmed removal. */
+    @Test
+    public void aWriterFailureAfterAPartialEffectIsReportedUnknown()
+    {
+        resetModule();
+        String token = previewToken();
+        PROBE.throwAfterApply = true;
+        try
+        {
+            JsonObject answer = call("mode", "apply", "token", token); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            assertFalse(answer.toString(), answer.get("success").getAsBoolean());
+            assertEquals("unknown", answer.get("status").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
+        }
+        finally
+        {
+            resetModule();
+        }
+    }
+
+    /** A writer success without the requested edit is not a confirmed removal. */
+    @Test
+    public void anUnchangedReadbackIsReportedUnknownNotRemoved()
+    {
+        resetModule();
+        String token = previewToken();
+        PROBE.leaveUnchangedOnWrite = true;
+        try
+        {
+            JsonObject answer = call("mode", "apply", "token", token); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            assertFalse(answer.toString(), answer.get("success").getAsBoolean());
+            assertEquals("unknown", answer.get("status").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
+            assertTrue(PROBE.lines.stream().anyMatch(l -> l.contains("Удаляемая(Параметр)"))); //$NON-NLS-1$
+        }
+        finally
+        {
+            resetModule();
+        }
+    }
+
+    /** A fresh read that fails after the write leaves the outcome unknown, not removed. */
+    @Test
+    public void aFailedFreshReadIsReportedUnknownNotRemoved()
+    {
+        resetModule();
+        String token = previewToken();
+        PROBE.failReadAfterWrite = true;
+        try
+        {
+            JsonObject answer = call("mode", "apply", "token", token); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            assertFalse(answer.toString(), answer.get("success").getAsBoolean());
+            assertEquals("unknown", answer.get("status").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
+        }
+        finally
+        {
+            resetModule();
+        }
+    }
+
+    /**
+     * The expected text is taken before the write, so a provider that answers {@code lines()} with
+     * the very list it rewrites - which {@code IModuleSource} allows - still confirms the removal.
+     */
+    @Test
+    public void aProviderThatRewritesItsOwnLinesListStillConfirmsTheRemoval()
+    {
+        resetModule();
+        PROBE.returnOwnLines = true;
+        try
+        {
+            String token = previewToken();
+            JsonObject applied = call("mode", "apply", "token", token); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            assertTrue(applied.toString(), applied.get("success").getAsBoolean());
+            assertEquals("removed", applied.get("status").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
+            assertTrue(PROBE.lines.stream().noneMatch(l -> l.contains("Удаляемая(Параметр)"))); //$NON-NLS-1$
+        }
+        finally
+        {
+            PROBE.returnOwnLines = false;
+            resetModule();
+        }
     }
 }
