@@ -264,7 +264,7 @@
 | Инструмент | Режим | Назначение |
 |---|---|---|
 | `rename_metadata_object` | Изменение | Переименовывает объект или вложенный элемент с каскадным refactoring. |
-| `delete_metadata_object` | Опасно | Удаляет объект или вложенный элемент после preview/confirm. |
+| `delete_metadata_object` | Опасно | Удаляет объект или вложенный элемент после preview/confirm. Явный `dryRun=true` всегда оставляет вызов предпросмотром, даже с `confirm=true`, и не обходит ограничения пресета. |
 | `add_metadata_attribute` | Изменение | Добавляет реквизит поддерживаемому объекту метаданных. |
 | `copy_object` | Изменение | Копирует объект в другой проект как собственный (не заимствованный) - формы, модули и оформление едут вместе. |
 
@@ -754,9 +754,11 @@
 Пишущие операции гасятся пресетами Read-only, Debug & Test и Code Review дверью
 `edit_metadata_writes` и отвергаются до чтения проекта; батч с пишущими операциями не стартует
 целиком, заблокированные записи названы в `presetBlocked`. Чтения (`help`, `get_template_content`,
-`get_route_map`, `list_pictures`, `list_form_appearance_rules`) и `dryRun` работают. У `sync_export`,
-`remove_object`, `delete_metadata_object` и `rename_metadata_object` предпросмотра нет: они отвергаются и с
-`dryRun=true`. Отказ называет фасад и пресет.
+`get_route_map`, `list_pictures`, `list_form_appearance_rules`) и обычные `dryRun` работают. У
+`sync_export` и `rename_metadata_object` предпросмотра нет: они отвергаются и с `dryRun=true`.
+`remove_object` и `delete_metadata_object` теперь принимают явный `dryRun=true` как предпросмотр,
+даже с `confirm=true`, но их прежний запрет в этих пресетах сохраняется и к предпросмотру тоже.
+Отказ называет фасад и пресет.
 
 Содержит около 160 операций, разбитых на домены:
 

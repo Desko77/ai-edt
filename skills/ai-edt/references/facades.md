@@ -252,9 +252,11 @@ Writing operations are refused by Read-only, Debug & Test and Code Review throug
 `edit_metadata_writes` door, before the project is read; a batch carrying a writing operation is
 not started at all and names the blocked entries in `presetBlocked`. The reading operations
 (`help`, `get_template_content`, `get_route_map`, `list_pictures`, `list_form_appearance_rules`)
-and `dryRun` previews keep working. `sync_export`, `remove_object`, `delete_metadata_object` and
-`rename_metadata_object` have no preview and are refused with `dryRun=true` as well. The refusal names
-the facade and the preset.
+and ordinary `dryRun` previews keep working. `sync_export` and `rename_metadata_object` have no
+preview and are refused with `dryRun=true` as well. `remove_object` and `delete_metadata_object`
+honor explicit `dryRun=true` as a preview even with `confirm=true`, but their existing preset gate
+is unchanged and refuses the preview under those presets too. The refusal names the facade and the
+preset.
 
 Two things worth knowing before the first call:
 
