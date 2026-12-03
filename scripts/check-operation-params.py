@@ -68,9 +68,12 @@ READER_HELPERS = ("required", "strictFlag", "strictInt", "parseInt", "optionalIn
 # argument it reads; the address comes out through extractStringArgument inside it.
 # routeToOrdinaryForms takes the resolved form name, not an argument key. Its fixed-key reads
 # are collected from its body; the name is forwarded under the ordinary tool's name argument.
+# MethodRemover.writeRequest takes the already-resolved project name, not a key in params.
+# It copies params and sets writer controls on the copy, including the project name.
 NOT_READERS = ("addContentEntry", "addTypedCollectionChild", "bind", "unbind", "branchArgument",
                "dispatchExport", "dispatchRestore", "doBorrow", "pathOf", "put",
-               "removeContentEntry", "routeToOrdinaryForms", "templateModelFileMismatch", "withMode")
+               "removeContentEntry", "routeToOrdinaryForms", "templateModelFileMismatch", "withMode",
+               "writeRequest")
 READERS = r"\b(?:extract\w*|" + "|".join(READER_HELPERS) + r")"
 HELPER_SIGNATURE = re.compile(r"\b(\w+)\(Map<String, ?String> \w+, String \w+")
 SRC = ROOT / "mcp/bundles/ru.aiedt.mcp.server/src/ru/aiedt/mcp/server"
