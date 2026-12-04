@@ -8,6 +8,7 @@ import org.eclipse.draw2d.Label;
 import org.eclipse.draw2d.LineBorder;
 import org.eclipse.draw2d.geometry.Rectangle;
 import ru.aiedt.mcp.oform.session.FormSnapshot;
+import ru.aiedt.mcp.oform.session.FormViewState;
 import ru.aiedt.mcp.oform.session.RenderKinds;
 
 /** Snapshot-only schematic figures. They do not run BSL or emulate a platform widget. */
@@ -59,7 +60,8 @@ final class FormFigures
         }
         if (!RenderKinds.TABLE.equals(branch) && !RenderKinds.SEPARATOR.equals(branch)) {
             Label label = new Label(caption);
-            figure.add(label, new Rectangle(3, 2, Math.max(0, element.box[2] - element.box[0] - 6), 22));
+            int[] captionBox = FormViewState.captionBounds(element.box);
+            figure.add(label, new Rectangle(captionBox[0], captionBox[1], captionBox[2], captionBox[3]));
         }
         figure.setToolTip(new Label(element.kind + ": " + element.name + " - schematic; style not read"));
         return figure;

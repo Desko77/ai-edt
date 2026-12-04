@@ -12,7 +12,7 @@ other than the server are named with the bundle in front (`oform:ops`).
 | ui-bound | 40 | needs a display or an extension point |
 | workspace-bound | 19 | drives a live EDT project or debug session |
 | untested | 0 | plain logic nothing touches |
-| **total** | **594** | across 995 test classes |
+| **total** | **594** | across 996 test classes |
 
 ## untested (0)
 
@@ -754,11 +754,11 @@ closes.
 | 1 | 0 |
 | 2 | 2 |
 | 3-4 | 21 |
-| 5-8 | 51 |
-| 9-16 | 66 |
+| 5-8 | 50 |
+| 9-16 | 67 |
 | 17+ | 35 |
 
-7193 test methods across 995 test classes; 175 classes have a test of their own, median 10 methods each.
+7200 test methods across 996 test classes; 175 classes have a test of their own, median 10 methods each.
 
 Read the total against the width table, not on its own. Where a class has a named test it is not thin, but only 175 of 594 classes have one: 26 are covered by the registry-wide contract sweep and 19 need a live EDT project, so their assurance comes from live verification rather than from this number. Comparing the total with another suite compares how much is unit-testable as much as how much is tested.
 
