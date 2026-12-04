@@ -13,12 +13,21 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 
-/** Pure, per-editor navigation state. Never edits a snapshot or an editing session. */
+/** Pure, per-editor navigation state and view geometry. Never edits a snapshot or an editing session. */
 public final class FormViewState
 {
     private final Map<String, String> pages = new HashMap<>();
     private final Set<String> collapsed = new HashSet<>();
     private String selection;
+
+    /** How far a caption line starts from the left and right edges, in form units. */
+    private static final int CAPTION_INSET = 3;
+
+    /** The caption line's top margin, so its text does not sit on the box's top edge. */
+    private static final int CAPTION_TOP = 2;
+
+    /** The caption line's height; a box shorter than this has to clip the line. */
+    private static final int CAPTION_HEIGHT = 22;
 
     /** The user's unfiltered expansion preference; new nodes start expanded. */
     public boolean expanded(String id) { return !collapsed.contains(id); }
@@ -76,6 +85,26 @@ public final class FormViewState
         return new int[] {(int)Math.round((parentX + bounds[0]) * scale),
             (int)Math.round((parentY + bounds[1]) * scale),
             (int)Math.round(bounds[2] * scale), (int)Math.round(bounds[3] * scale)};
+    }
+
+    /**
+     * Where the schematic caption line sits inside an element's box, in the box's own
+     * coordinates: inset 3 units each side and 2 from the top, on a line 22 units high. A box
+     * shorter than the line takes the height it leaves, so the caption ends on the box's own
+     * edge instead of running past it. Only the box's size is read, so neither the caption text
+     * nor the render branch can move the line.
+     *
+     * @param box left, top, right, bottom of the element
+     * @return x, y, width and height of the caption line, inside the box
+     */
+    public static int[] captionBounds(int[] box)
+    {
+        int width = Math.max(0, box[2] - box[0]);
+        int height = Math.max(0, box[3] - box[1]);
+        int inset = Math.min(CAPTION_INSET, width);
+        int top = Math.min(CAPTION_TOP, height);
+        return new int[] {inset, top, Math.max(0, width - 2 * inset),
+            Math.max(0, Math.min(CAPTION_HEIGHT, height - top))};
     }
     /** Whether a point in the parent's coordinate system is inside the box. */
     public static boolean contains(int[] box, int x, int y)

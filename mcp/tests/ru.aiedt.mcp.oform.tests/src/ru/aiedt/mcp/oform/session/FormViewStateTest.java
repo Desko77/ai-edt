@@ -86,6 +86,49 @@ public class FormViewStateTest
         assertArrayEquals(new int[] {0, 0, 1, 1}, FormViewState.bounds(new int[] {0, 0, -1, -1}));
     }
 
+    /**
+     * The live fixture's label "Live text:" is 19 units high, while the schematic caption line
+     * is 22: the line ran five units past the bottom edge. It now ends on that edge, and a short
+     * caption in an equally short box gets the same placement.
+     */
+    @Test
+    public void aCaptionFitsInsideAShorterLabelBox()
+    {
+        int[] liveLabel = {8, 58, 79, 77};
+        int[] caption = FormViewState.captionBounds(liveLabel);
+        assertEquals(3, caption[0]);
+        assertEquals(2, caption[1]);
+        assertEquals(65, caption[2]);
+        assertEquals(17, caption[3]);
+        assertEquals(19, caption[1] + caption[3]);
+        int[] shortLabel = {8, 8, 37, 27};
+        int[] shortCaption = FormViewState.captionBounds(shortLabel);
+        assertEquals(23, shortCaption[2]);
+        assertEquals(19, shortCaption[1] + shortCaption[3]);
+    }
+
+    /** A box tall enough for the whole line keeps it: a 24-unit button still gets 22 units. */
+    @Test
+    public void aCaptionKeepsItsFullLineWhereTheBoxIsTallEnough()
+    {
+        int[] button = {8, 109, 128, 133};
+        assertArrayEquals(new int[] {3, 2, 114, 22}, FormViewState.captionBounds(button));
+        int[] field = {87, 58, 557, 77};
+        int[] caption = FormViewState.captionBounds(field);
+        assertEquals(2 + 17, caption[1] + caption[3]);
+    }
+
+    /** A flat or narrow box clips the caption instead of letting it start outside the box. */
+    @Test
+    public void aCaptionNeverGrowsPastAFlatOrNarrowBox()
+    {
+        int[] flat = FormViewState.captionBounds(new int[] {0, 0, 50, 1});
+        assertTrue(flat[1] + flat[3] <= 1);
+        int[] narrow = FormViewState.captionBounds(new int[] {0, 0, 2, 8});
+        assertTrue(narrow[0] + narrow[2] <= 2);
+        assertTrue(narrow[1] + narrow[3] <= 8);
+    }
+
     @Test
     public void revealUsesContentCoordinatesNotTheScrolledViewport()
     {
