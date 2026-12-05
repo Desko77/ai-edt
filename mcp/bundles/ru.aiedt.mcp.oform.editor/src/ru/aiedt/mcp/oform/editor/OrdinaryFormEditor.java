@@ -30,6 +30,8 @@ import org.eclipse.jface.layout.GridDataFactory;
 import org.eclipse.jface.layout.GridLayoutFactory;
 import org.eclipse.jface.window.Window;
 import org.eclipse.swt.SWT;
+import org.eclipse.swt.custom.CTabFolder;
+import org.eclipse.swt.custom.CTabItem;
 import org.eclipse.swt.custom.SashForm;
 import org.eclipse.swt.widgets.Button;
 import org.eclipse.swt.widgets.Combo;
@@ -83,6 +85,12 @@ public final class OrdinaryFormEditor extends EditorPart implements ISaveablePar
     private volatile String saveFailure;
     private Composite body;
     private org.eclipse.swt.widgets.Label status;
+    private CTabFolder tabs;
+    private CTabItem formTab;
+    private CTabItem moduleTab;
+    private FormModulePage modulePage;
+    private String shownLayout;
+    private String shownModule;
     private Tree tree;
     private Text search;
     private Button addButton;
@@ -138,7 +146,16 @@ public final class OrdinaryFormEditor extends EditorPart implements ISaveablePar
         GridLayoutFactory.swtDefaults().applyTo(body);
         status = new org.eclipse.swt.widgets.Label(body, SWT.WRAP);
         GridDataFactory.fillDefaults().grab(true, false).applyTo(status);
-        SashForm panes = new SashForm(body, SWT.HORIZONTAL);
+        // The editor's two pages live in one bottom tab folder, so switching between the form
+        // and its module never reopens the file and never drops either draft.
+        tabs = new CTabFolder(body, SWT.BOTTOM | SWT.BORDER);
+        GridDataFactory.fillDefaults().grab(true, true).applyTo(tabs);
+        formTab = new CTabItem(tabs, SWT.NONE);
+        formTab.setText("Форма"); //$NON-NLS-1$
+        Composite formPage = new Composite(tabs, SWT.NONE);
+        GridLayoutFactory.fillDefaults().applyTo(formPage);
+        formTab.setControl(formPage);
+        SashForm panes = new SashForm(formPage, SWT.HORIZONTAL);
         GridDataFactory.fillDefaults().grab(true, true).applyTo(panes);
         createTreePane(panes);
         Composite center = new Composite(panes, SWT.NONE);
@@ -200,6 +217,17 @@ public final class OrdinaryFormEditor extends EditorPart implements ISaveablePar
                 select((FormSnapshot.Element)((TreeItem)e.item).getData());
             }
         });
+        moduleTab = new CTabItem(tabs, SWT.NONE);
+        moduleTab.setText(FormModulePage.TITLE);
+        modulePage = new FormModulePage(tabs);
+        moduleTab.setControl(modulePage.control());
+        modulePage.onEdit(this::applyModuleText);
+        modulePage.onDiscard(this::discard);
+        tabs.setSelection(formTab);
+        tabs.addListener(SWT.Selection, ignored -> {
+            if (tabs.getSelection() == moduleTab) { modulePage.focus(); }
+            else if (tree != null && !tree.isDisposed()) { tree.setFocus(); }
+        });
         watcher = new FormResourceWatcher(body.getDisplay(), session, this::refresh, this::removed);
         sessionListener = new FormSessionListener(body.getDisplay(), session, this::refresh);
         refresh();
@@ -259,16 +287,24 @@ public final class OrdinaryFormEditor extends EditorPart implements ISaveablePar
         if (disposed || session == null || body == null || body.isDisposed() || removedTerminal) { return; }
         updateInput();
         FormEditingSession.Reconciliation result = session.settle();
+        boolean keepLayout = !FormEditingSession.Reconciliation.CONFLICT.equals(result.outcome)
+            && moduleOnlyChange();
         conflicted = FormEditingSession.Reconciliation.CONFLICT.equals(result.outcome);
         if (conflicted) { result = null; }
-        clearDrag();
-        snapshot = session.snapshot();
-        view.reconcile(snapshot.elements);
-        rebuildTree();
-        rootPages.removeAll();
-        for (FormSnapshot.Page page : snapshot.pages) { rootPages.add(FormFigures.text(page.title, page.name)); }
-        syncRootPage();
-        rootPages.setEnabled(!snapshot.pages.isEmpty());
+        if (!keepLayout)
+        {
+            clearDrag();
+            snapshot = session.snapshot();
+            view.reconcile(snapshot.elements);
+            rebuildTree();
+            rootPages.removeAll();
+            for (FormSnapshot.Page page : snapshot.pages) { rootPages.add(FormFigures.text(page.title, page.name)); }
+            syncRootPage();
+            rootPages.setEnabled(!snapshot.pages.isEmpty());
+        }
+        shownLayout = session.layoutText();
+        shownModule = session.moduleText();
+        syncModulePage();
         String read = snapshot.problem == null ? "Read " + snapshot.allElements.size() + " elements, version " + snapshot.version //$NON-NLS-1$ //$NON-NLS-2$
             : "The form could not be read: " + snapshot.problem; //$NON-NLS-1$
         String line;
@@ -283,11 +319,55 @@ public final class OrdinaryFormEditor extends EditorPart implements ISaveablePar
         }
         if (notice != null) { line = notice + " " + line; notice = null; } //$NON-NLS-1$
         status.setText(line);
-        redraw();
-        showProperties(selectedElement());
+        if (!keepLayout) { redraw(); showProperties(selectedElement()); }
         updateActions();
         fireDirty();
         body.layout(true, true);
+    }
+
+    /**
+     * Whether the only text the session moved since the last full refresh is the module. The
+     * module page's own typing then refreshes the page and the actions, not the whole tree and
+     * canvas, so text editing stays fluid; a layout change or a conflict takes the full path.
+     */
+    private boolean moduleOnlyChange()
+    {
+        return snapshot != null && java.util.Objects.equals(shownLayout, session.layoutText())
+            && !java.util.Objects.equals(shownModule, session.moduleText());
+    }
+
+    /** Shows the session's module text and its editability in the module page. */
+    private void syncModulePage()
+    {
+        if (modulePage == null || modulePage.isDisposed()) { return; }
+        modulePage.setText(session == null ? null : session.moduleText());
+        modulePage.setEditable(session != null && canEdit());
+    }
+
+    /**
+     * Fixes the module page's text into the session. A refused edit - a conflict with a write
+     * outside the editor, a read-only container - keeps the session's earlier draft, reports
+     * why, and puts that draft back into the page; the session remains the one draft.
+     */
+    private void applyModuleText()
+    {
+        if (disposed || session == null || modulePage == null || modulePage.isDisposed()) { return; }
+        if (!canEdit())
+        {
+            syncModulePage();
+            return;
+        }
+        FormEditingSession.Edit result = session.editModule(modulePage.getText());
+        if (result.done)
+        {
+            updateActions();
+            fireDirty();
+            return;
+        }
+        if (result.message != null) { note(result.message); }
+        if (FormEditingSession.Reconciliation.CONFLICT.equals(result.reconciliation)) { conflicted = true; }
+        updateActions();
+        syncModulePage();
     }
 
     private void updateActions()
@@ -303,6 +383,13 @@ public final class OrdinaryFormEditor extends EditorPart implements ISaveablePar
         addButton.setEnabled(canAdd);
         addMenu.setEnabled(canAdd);
         editProperty.setEnabled(editable && selectedProperty() != null);
+        if (modulePage != null && !modulePage.isDisposed())
+        {
+            modulePage.setEditable(editable);
+            // The conflict notice names "Discard my changes" above both tabs; the module page
+            // has to offer that action while the flag it reports is true.
+            modulePage.setDiscardable(conflicted);
+        }
     }
 
     private boolean canEdit()
@@ -670,7 +757,12 @@ public final class OrdinaryFormEditor extends EditorPart implements ISaveablePar
         }
     }
 
-    @Override public void setFocus() { if (tree != null && !tree.isDisposed()) { tree.setFocus(); } }
+    @Override public void setFocus()
+    {
+        if (tabs != null && !tabs.isDisposed() && tabs.getSelection() == moduleTab
+            && modulePage != null && !modulePage.isDisposed()) { modulePage.focus(); return; }
+        if (tree != null && !tree.isDisposed()) { tree.setFocus(); }
+    }
 
     /**
      * A conflict must not close the editor silently, and a dirty editor saves to completion before
