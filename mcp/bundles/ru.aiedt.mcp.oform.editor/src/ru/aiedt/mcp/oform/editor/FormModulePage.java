@@ -24,6 +24,7 @@ import org.eclipse.swt.SWT;
 import org.eclipse.swt.custom.StyledText;
 import org.eclipse.swt.events.KeyAdapter;
 import org.eclipse.swt.events.KeyEvent;
+import org.eclipse.swt.layout.GridData;
 import org.eclipse.swt.widgets.Button;
 import org.eclipse.swt.widgets.Composite;
 import org.eclipse.swt.widgets.Display;
@@ -127,9 +128,14 @@ final class FormModulePage
 
         // The conflict's discard, hidden while there is no conflict: the notice above the tabs
         // names it, so it has to be reachable from this page too. It only asks the editor; the
-        // confirmation and the reconciliation are the editor's own.
+        // confirmation and the reconciliation are the editor's own. GridLayout keeps a row for a
+        // hidden child - only GridData.exclude removes it - so the excluded flag is the reason
+        // the control costs no space until a conflict shows it.
         discardButton = new Button(control, SWT.PUSH);
         discardButton.setText("Discard my changes"); //$NON-NLS-1$
+        GridData excluded = new GridData();
+        excluded.exclude = true;
+        discardButton.setLayoutData(excluded);
         discardButton.addListener(SWT.Selection, ignored -> {
             if (discardButton.getEnabled()) { onDiscard.run(); }
         });
@@ -337,6 +343,9 @@ final class FormModulePage
             return;
         }
         discardButton.setEnabled(discarding);
+        // GridLayout reserves a row for an invisible child; GridData.exclude is what removes it,
+        // so the flag travels with the visibility and is set before the layout runs.
+        ((GridData)discardButton.getLayoutData()).exclude = !discarding;
         if (discardButton.getVisible() != discarding)
         {
             discardButton.setVisible(discarding);
