@@ -9,7 +9,7 @@ package ru.aiedt.mcp.oform.session;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
-import static org.junit.Assert.assertThrows;
+import static org.junit.Assert.fail;
 
 import java.io.IOException;
 import java.nio.file.DirectoryStream;
@@ -75,12 +75,18 @@ public class AProbeFixtureRootLeavesNothingBehindTest
             existing = projectOf(directory, name);
             Path marker = Files.writeString(directory.resolve("clash-marker.txt"), "original project bytes"); //$NON-NLS-1$ //$NON-NLS-2$
             Set<Path> before = roots();
-            Exception failure = assertThrows(Exception.class, () ->
+            String layout = layout();
+            try
             {
-                SessionProbe unexpected = SessionProbe.with(name, layout(), module());
+                SessionProbe unexpected = SessionProbe.with(name, layout, module());
                 unexpected.dispose();
-            });
-            assertTrue("the setup failure does not identify the clash: " + failure, failure.getMessage().contains(name)); //$NON-NLS-1$
+                fail("the probe accepted a project name the workspace already holds"); //$NON-NLS-1$
+            }
+            catch (Exception failure)
+            {
+                assertTrue("the setup failure does not identify the clash: " + failure, //$NON-NLS-1$
+                    failure.getMessage() != null && failure.getMessage().contains(name));
+            }
             assertEquals("the original marker changed", "original project bytes", Files.readString(marker)); //$NON-NLS-1$ //$NON-NLS-2$
             assertTrue("the original project's workspace registration was deleted", existing.exists()); //$NON-NLS-1$
             assertTrue("the original project was closed", existing.isOpen()); //$NON-NLS-1$

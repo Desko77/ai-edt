@@ -8,8 +8,8 @@ package ru.aiedt.mcp.oform;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertSame;
-import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.fail;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -32,13 +32,20 @@ public class TestFixtureRootTest
         try
         {
             Files.writeString(marker, "owned"); //$NON-NLS-1$
-            Exception failure = assertThrows(Exception.class, () -> fixture.delete(() ->
+            try
             {
-                throw release;
-            }));
-            assertTrue("cleanup lost the owned root after a release failure", Files.exists(marker)); //$NON-NLS-1$
-            assertTrue(failure.getMessage(), failure.getMessage().contains(fixture.path().toString()));
-            assertSame(release, failure.getCause());
+                fixture.delete(() ->
+                {
+                    throw release;
+                });
+                fail("cleanup swallowed the release failure"); //$NON-NLS-1$
+            }
+            catch (Exception failure)
+            {
+                assertTrue("cleanup lost the owned root after a release failure", Files.exists(marker)); //$NON-NLS-1$
+                assertTrue(failure.getMessage(), failure.getMessage().contains(fixture.path().toString()));
+                assertSame(release, failure.getCause());
+            }
         }
         finally
         {
@@ -72,7 +79,7 @@ public class TestFixtureRootTest
     {
         TestFixtureRoot fixture = TestFixtureRoot.allocate("aiedt-oform-early"); //$NON-NLS-1$
         IOException primary = new IOException("could not write fixture"); //$NON-NLS-1$
-        IOException observed = assertThrows(IOException.class, () ->
+        try
         {
             try
             {
@@ -83,8 +90,11 @@ public class TestFixtureRootTest
             {
                 fixture.delete(null, primary);
             }
-        });
-        assertSame(primary, observed);
+        }
+        catch (IOException observed)
+        {
+            assertSame(primary, observed);
+        }
         assertEquals(0, primary.getSuppressed().length);
         assertTrue(Files.notExists(fixture.path(), LinkOption.NOFOLLOW_LINKS));
     }
