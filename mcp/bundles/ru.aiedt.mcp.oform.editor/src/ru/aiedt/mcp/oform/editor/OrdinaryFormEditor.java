@@ -144,7 +144,7 @@ public final class OrdinaryFormEditor extends EditorPart implements ISaveablePar
         Composite center = new Composite(panes, SWT.NONE);
         GridLayoutFactory.fillDefaults().applyTo(center);
         Composite toolbar = new Composite(center, SWT.NONE);
-        GridLayoutFactory.fillDefaults().numColumns(8).applyTo(toolbar);
+        GridLayoutFactory.fillDefaults().numColumns(4).applyTo(toolbar);
         undoButton = new Button(toolbar, SWT.PUSH); undoButton.setText("Undo"); //$NON-NLS-1$
         undoButton.addListener(SWT.Selection, e -> undo());
         redoButton = new Button(toolbar, SWT.PUSH); redoButton.setText("Redo"); //$NON-NLS-1$
@@ -153,15 +153,20 @@ public final class OrdinaryFormEditor extends EditorPart implements ISaveablePar
         saveButton.addListener(SWT.Selection, e -> doSave(null));
         discardButton = new Button(toolbar, SWT.PUSH); discardButton.setText("Discard my changes"); //$NON-NLS-1$
         discardButton.addListener(SWT.Selection, e -> discard());
-        new org.eclipse.swt.widgets.Label(toolbar, SWT.NONE).setText("Root page:"); //$NON-NLS-1$
-        rootPages = new Combo(toolbar, SWT.READ_ONLY);
+        // The page and zoom selectors go on their own row: eight columns in one row need more
+        // width than a narrow center pane has, which clipped the page label and both selectors
+        // out of reach. The controls, handlers and read-only combo semantics are unchanged.
+        Composite selectors = new Composite(center, SWT.NONE);
+        GridLayoutFactory.fillDefaults().numColumns(4).applyTo(selectors);
+        new org.eclipse.swt.widgets.Label(selectors, SWT.NONE).setText("Root page:"); //$NON-NLS-1$
+        rootPages = new Combo(selectors, SWT.READ_ONLY);
         rootPages.addListener(SWT.Selection, e -> {
             if (snapshot != null && rootPages.getSelectionIndex() >= 0) {
                 view.page("root", snapshot.pages.get(rootPages.getSelectionIndex()).name); redraw(); //$NON-NLS-1$
             }
         });
-        new org.eclipse.swt.widgets.Label(toolbar, SWT.NONE).setText("Zoom:"); //$NON-NLS-1$
-        Combo zoom = new Combo(toolbar, SWT.READ_ONLY);
+        new org.eclipse.swt.widgets.Label(selectors, SWT.NONE).setText("Zoom:"); //$NON-NLS-1$
+        Combo zoom = new Combo(selectors, SWT.READ_ONLY);
         zoom.setItems("50%", "75%", "100%", "125%", "150%", "200%"); zoom.select(2); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$
         zoom.addListener(SWT.Selection, e -> drawing.setScale(new double[] {.5,.75,1,1.25,1.5,2}[zoom.getSelectionIndex()]));
         canvas = new FigureCanvas(center, SWT.BORDER | SWT.H_SCROLL | SWT.V_SCROLL);
