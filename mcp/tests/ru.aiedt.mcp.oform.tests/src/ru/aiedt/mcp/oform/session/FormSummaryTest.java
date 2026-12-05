@@ -20,15 +20,12 @@ import java.nio.file.Path;
 
 import org.eclipse.core.resources.IFile;
 import org.eclipse.core.resources.IProject;
-import org.eclipse.core.resources.IProjectDescription;
-import org.eclipse.core.resources.IWorkspace;
-import org.eclipse.core.resources.ResourcesPlugin;
-import org.eclipse.core.runtime.NullProgressMonitor;
 import org.junit.Test;
 
 import ru.aiedt.mcp.oform.BraceTree;
 import ru.aiedt.mcp.oform.TestFixtureRoot;
 import ru.aiedt.mcp.oform.V8Container;
+import ru.aiedt.mcp.oform.WorkspaceFixture;
 import ru.aiedt.mcp.oform.layout.FormLayout;
 import ru.aiedt.mcp.oform.layout.LayoutReader;
 
@@ -110,21 +107,14 @@ public class FormSummaryTest
     public void aWorkspaceFileIsRead() throws Exception
     {
         String layoutText = fixture("item-form-v27.form"); //$NON-NLS-1$
-        TestFixtureRoot root = TestFixtureRoot.allocate("aiedt-oform-summary"); //$NON-NLS-1$
-        Path projectDir = root.projectDirectory(PROJECT);
-        Path form = projectDir.resolve("src/Catalogs/Products/Forms/ItemForm"); //$NON-NLS-1$
-        Files.createDirectories(form);
-        Files.write(form.resolve("Form.oform"), container(layoutText)); //$NON-NLS-1$
-        IWorkspace workspace = ResourcesPlugin.getWorkspace();
-        IProject project = workspace.getRoot().getProject(PROJECT);
-        Throwable failure = null;
-        try
+        try (TestFixtureRoot root = TestFixtureRoot.allocate("aiedt-oform-summary")) //$NON-NLS-1$
         {
-            IProjectDescription description = workspace.newProjectDescription(PROJECT);
-            description.setLocation(new org.eclipse.core.runtime.Path(projectDir.toString()));
-            project.create(description, new NullProgressMonitor());
-            project.open(new NullProgressMonitor());
-            IFile file = project.getFile("src/Catalogs/Products/Forms/ItemForm/Form.oform"); //$NON-NLS-1$
+            String relative = "src/Catalogs/Products/Forms/ItemForm/Form.oform"; //$NON-NLS-1$
+            Path filePath = root.projectDirectory(PROJECT).resolve(relative);
+            Files.createDirectories(filePath.getParent());
+            Files.write(filePath, container(layoutText));
+            IProject project = WorkspaceFixture.open(root, PROJECT);
+            IFile file = project.getFile(relative);
 
             FormSummary summary = FormSummary.read(file);
             assertNull(summary.problem);
@@ -133,21 +123,6 @@ public class FormSummaryTest
 
             FormSummary missing = FormSummary.read(project.getFile("src/Catalogs/Products/Forms/None/Form.oform")); //$NON-NLS-1$
             assertNotNull(missing.problem);
-        }
-        catch (Throwable thrown)
-        {
-            failure = thrown;
-            throw thrown;
-        }
-        finally
-        {
-            root.delete(() ->
-            {
-                if (project.exists())
-                {
-                    project.delete(false, true, new NullProgressMonitor());
-                }
-            }, failure);
         }
     }
 

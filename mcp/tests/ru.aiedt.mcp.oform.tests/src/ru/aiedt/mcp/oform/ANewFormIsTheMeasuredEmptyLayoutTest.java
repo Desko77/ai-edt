@@ -13,17 +13,9 @@ import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 import java.nio.file.Files;
-import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 
-import org.eclipse.core.resources.IProject;
-import org.eclipse.core.resources.IProjectDescription;
-import org.eclipse.core.resources.IWorkspace;
-import org.eclipse.core.resources.ResourcesPlugin;
-import org.eclipse.core.runtime.NullProgressMonitor;
-import org.junit.AfterClass;
-import org.junit.BeforeClass;
 import org.junit.Test;
 
 import com.google.gson.JsonObject;
@@ -46,38 +38,6 @@ public class ANewFormIsTheMeasuredEmptyLayoutTest
     private static final String TYPE = "4634bd51-751b-45b1-a081-6373e6f1250b"; //$NON-NLS-1$
 
     private static final String PROJECT = "AiEdtOformCreateProbe"; //$NON-NLS-1$
-
-    private static TestFixtureRoot root;
-
-    private static IProject project;
-
-    @BeforeClass
-    public static void aPlainProject() throws Exception
-    {
-        root = TestFixtureRoot.allocate("aiedt-oform-create"); //$NON-NLS-1$
-        Path projectDir = root.projectDirectory(PROJECT);
-        Files.createDirectories(projectDir.resolve("src")); //$NON-NLS-1$
-        IWorkspace workspace = ResourcesPlugin.getWorkspace();
-        project = workspace.getRoot().getProject(PROJECT);
-        IProjectDescription description = workspace.newProjectDescription(PROJECT);
-        description.setLocation(new org.eclipse.core.runtime.Path(projectDir.toString()));
-        project.create(description, new NullProgressMonitor());
-        project.open(new NullProgressMonitor());
-    }
-
-    @AfterClass
-    public static void theProjectIsGone() throws Exception
-    {
-        TestFixtureRoot fixture = root;
-        IProject created = project;
-        root = null;
-        project = null;
-        if (fixture == null)
-        {
-            return;
-        }
-        fixture.delete(created == null || !created.exists() ? null : () -> created.delete(true, true, new NullProgressMonitor()));
-    }
 
     private static final String[] KINDS = { "Catalog", "Document", "ChartOfCharacteristicTypes", "ExchangePlan", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
         "BusinessProcess", "Task", "DataProcessor", "Report", "InformationRegister", "AccumulationRegister" }; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$
@@ -208,25 +168,30 @@ public class ANewFormIsTheMeasuredEmptyLayoutTest
 
     /** The tool refuses what the corpus did not measure before it touches the model. */
     @Test
-    public void theToolRefusesTheUnmeasured()
+    public void theToolRefusesTheUnmeasured() throws Exception
     {
-        OrdinaryFormsTool tool = new OrdinaryFormsTool();
-        assertTrue(tool.getInputSchema().contains("create_form")); //$NON-NLS-1$
-        String answer = tool.execute(Map.of("operation", "create_form", "projectName", PROJECT, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            "ownerFqn", "ChartOfAccounts.Main", "name", "ФормаПроба", "purpose", "ItemForm")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$
-        JsonObject parsed = JsonParser.parseString(answer).getAsJsonObject();
-        assertFalse(answer, parsed.get("success").getAsBoolean()); //$NON-NLS-1$
-        assertTrue(answer, parsed.get("error").getAsString().contains("ChartOfAccounts")); //$NON-NLS-1$ //$NON-NLS-2$
-        String sideways = tool.execute(Map.of("operation", "create_form", "projectName", PROJECT, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            "ownerFqn", "Catalog.Products", "name", "ФормаПроба", "purpose", "Sideways")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$
-        assertTrue(sideways, JsonParser.parseString(sideways).getAsJsonObject().get("error").getAsString().contains("Unknown purpose")); //$NON-NLS-1$ //$NON-NLS-2$
-        String badName = tool.execute(Map.of("operation", "create_form", "projectName", PROJECT, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            "ownerFqn", "Catalog.Products", "name", "Форма проба")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
-        assertTrue(badName, JsonParser.parseString(badName).getAsJsonObject().get("error").getAsString().contains("identifier")); //$NON-NLS-1$ //$NON-NLS-2$
-        String help = tool.execute(Map.of("operation", "help")); //$NON-NLS-1$ //$NON-NLS-2$
-        assertTrue(help, help.contains("create_form")); //$NON-NLS-1$
-        List<MainAttributes.Purpose> purposes = MainAttributes.purposesOf("InformationRegister"); //$NON-NLS-1$
-        assertEquals(List.of(MainAttributes.Purpose.LIST, MainAttributes.Purpose.CHOICE, MainAttributes.Purpose.RECORD,
-            MainAttributes.Purpose.RECORD_SET, MainAttributes.Purpose.NONE), purposes);
+        try (TestFixtureRoot root = TestFixtureRoot.allocate("aiedt-oform-create")) //$NON-NLS-1$
+        {
+            Files.createDirectories(root.projectDirectory(PROJECT).resolve("src")); //$NON-NLS-1$
+            WorkspaceFixture.open(root, PROJECT);
+            OrdinaryFormsTool tool = new OrdinaryFormsTool();
+            assertTrue(tool.getInputSchema().contains("create_form")); //$NON-NLS-1$
+            String answer = tool.execute(Map.of("operation", "create_form", "projectName", PROJECT, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                "ownerFqn", "ChartOfAccounts.Main", "name", "ФормаПроба", "purpose", "ItemForm")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$
+            JsonObject parsed = JsonParser.parseString(answer).getAsJsonObject();
+            assertFalse(answer, parsed.get("success").getAsBoolean()); //$NON-NLS-1$
+            assertTrue(answer, parsed.get("error").getAsString().contains("ChartOfAccounts")); //$NON-NLS-1$ //$NON-NLS-2$
+            String sideways = tool.execute(Map.of("operation", "create_form", "projectName", PROJECT, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                "ownerFqn", "Catalog.Products", "name", "ФормаПроба", "purpose", "Sideways")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$
+            assertTrue(sideways, JsonParser.parseString(sideways).getAsJsonObject().get("error").getAsString().contains("Unknown purpose")); //$NON-NLS-1$ //$NON-NLS-2$
+            String badName = tool.execute(Map.of("operation", "create_form", "projectName", PROJECT, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                "ownerFqn", "Catalog.Products", "name", "Форма проба")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            assertTrue(badName, JsonParser.parseString(badName).getAsJsonObject().get("error").getAsString().contains("identifier")); //$NON-NLS-1$ //$NON-NLS-2$
+            String help = tool.execute(Map.of("operation", "help")); //$NON-NLS-1$ //$NON-NLS-2$
+            assertTrue(help, help.contains("create_form")); //$NON-NLS-1$
+            List<MainAttributes.Purpose> purposes = MainAttributes.purposesOf("InformationRegister"); //$NON-NLS-1$
+            assertEquals(List.of(MainAttributes.Purpose.LIST, MainAttributes.Purpose.CHOICE, MainAttributes.Purpose.RECORD,
+                MainAttributes.Purpose.RECORD_SET, MainAttributes.Purpose.NONE), purposes);
+        }
     }
 }

@@ -7,240 +7,163 @@
 package ru.aiedt.mcp.oform;
 
 import java.io.IOException;
-import java.nio.file.FileVisitOption;
-import java.nio.file.FileVisitResult;
+import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
-import java.nio.file.SimpleFileVisitor;
 import java.nio.file.attribute.BasicFileAttributes;
-import java.util.ArrayList;
-import java.util.EnumSet;
-import java.util.List;
+import java.util.UUID;
 
-/**
- * A temporary directory a test allocates for itself and gives back when it ends.
- * <p>
- * The root is created under {@code java.io.tmpdir} with a prefix that names the test, so a
- * directory that outlives its test names the test that left it. Teardown releases whatever the
- * test owns first - the project it created, the session it opened - and only then removes the
- * tree. Nothing outside this root is touched: a symbolic link or a Windows junction found inside
- * it is removed as a link and never followed, so a fixture cannot delete a target it does not own.
- * <p>
- * A cleanup that cannot happen is reported instead of ignored. When no other exception is
- * travelling, the failure is thrown. When one is, the cleanup failure is attached to it as a
- * suppressed error, so the first failure stays the one the report names.
- */
-public final class TestFixtureRoot
+/** Owns one freshly allocated directory, never a path supplied by a caller. */
+public final class TestFixtureRoot implements AutoCloseable
 {
-    /** One thing the test owns, released before the root goes. */
     @FunctionalInterface
-    public interface Release
+    interface Release
     {
-        /**
-         * Releases that one thing.
-         *
-         * @throws Exception when it cannot be released
-         */
         void release() throws Exception;
     }
 
     private final Path root;
+    private final Path marker;
+    private final Object fileKey;
+    private Release release;
+    private boolean closed;
 
-    private TestFixtureRoot(Path root)
+    private TestFixtureRoot(Path root) throws IOException
     {
         this.root = root;
+        BasicFileAttributes allocation = attributes(root);
+        if (!isPlainDirectory(allocation))
+        {
+            throw new IOException("Fixture allocation is not an ordinary directory"); //$NON-NLS-1$
+        }
+        fileKey = allocation.fileKey();
+        // Windows BasicFileAttributes can have no fileKey. Keep a unique allocation marker too.
+        marker = Files.createFile(root.resolve(".fixture-" + UUID.randomUUID())); //$NON-NLS-1$
     }
 
-    /**
-     * Allocates a fresh root for one test.
-     *
-     * @param prefix the system temp prefix that names the test, {@code aiedt-oform-session} and the like
-     * @return the root
-     * @throws IOException when the temporary directory cannot be created
-     */
     public static TestFixtureRoot allocate(String prefix) throws IOException
     {
-        return new TestFixtureRoot(Files.createTempDirectory(prefix));
+        Path temp = Path.of(System.getProperty("java.io.tmpdir")).toRealPath(); //$NON-NLS-1$
+        Path root = Files.createTempDirectory(temp, prefix);
+        try
+        {
+            return new TestFixtureRoot(root);
+        }
+        catch (IOException | RuntimeException failure)
+        {
+            throw new IOException("Cannot establish fixture root ownership; retained: " + root, failure); //$NON-NLS-1$
+        }
     }
 
-    /** @return the allocated directory */
     public Path path()
     {
         return root;
     }
 
-    /**
-     * The directory a project of this fixture is built in.
-     *
-     * @param projectName the project's name
-     * @return {@code <root>/<projectName>}, not created
-     */
     public Path projectDirectory(String projectName)
     {
-        return root.resolve(projectName);
+        Path path = root.resolve(projectName).normalize();
+        if (!root.equals(path.getParent()) || !projectName.equals(path.getFileName().toString()))
+        {
+            throw new IllegalArgumentException("Not a fixture project name: " + projectName); //$NON-NLS-1$
+        }
+        return path;
     }
 
-    /**
-     * Releases what the test owns and removes the root.
-     *
-     * @param release what the test owns, or {@code null} when it owns nothing
-     * @throws Exception the release failure, or the cleanup failure when the release succeeded
-     */
-    public void delete(Release release) throws Exception
+    void releaseBeforeDelete(Release owned)
     {
-        delete(release, null);
+        if (closed || release != null)
+        {
+            throw new IllegalStateException("Fixture is closed or already has a release: " + root); //$NON-NLS-1$
+        }
+        release = owned;
     }
 
-    /**
-     * Releases what the test owns and removes the root while another exception is travelling.
-     * <p>
-     * With a primary exception this method never throws: the release failure and the cleanup
-     * failure are attached to the primary as suppressed errors. Without one it behaves as
-     * {@link #delete(Release)}.
-     *
-     * @param release what the test owns, or {@code null} when it owns nothing
-     * @param primary the exception already on its way to the report, or {@code null}
-     * @throws Exception the first failure, when no primary exception is travelling
-     */
-    public void delete(Release release, Throwable primary) throws Exception
+    /** Any uncertainty stops cleanup and names the exact path; it does not start a second deletion path. */
+    @Override
+    public void close() throws IOException
     {
-        Throwable releaseFailure = attempt(release);
-        Throwable cleanupFailure = attempt(this::deleteTree);
-        if (primary != null)
-        {
-            suppressed(primary, releaseFailure);
-            suppressed(primary, cleanupFailure);
-            return;
-        }
-        if (releaseFailure != null)
-        {
-            suppressed(releaseFailure, cleanupFailure);
-            rethrow(releaseFailure);
-        }
-        if (cleanupFailure != null)
-        {
-            rethrow(cleanupFailure);
-        }
-    }
-
-    /** Removes the tree: every file, every directory, and every link as a link. */
-    private void deleteTree() throws IOException
-    {
-        if (!Files.exists(root, LinkOption.NOFOLLOW_LINKS))
+        if (closed)
         {
             return;
         }
-        List<Throwable> failures = new ArrayList<>();
-        Files.walkFileTree(root, EnumSet.noneOf(FileVisitOption.class), Integer.MAX_VALUE, new SimpleFileVisitor<Path>()
-        {
-            @Override
-            public FileVisitResult preVisitDirectory(Path directory, BasicFileAttributes attributes)
-            {
-                if (directory.equals(root))
-                {
-                    return FileVisitResult.CONTINUE;
-                }
-                if (isLink(attributes))
-                {
-                    remove(directory, failures);
-                    return FileVisitResult.SKIP_SUBTREE;
-                }
-                return FileVisitResult.CONTINUE;
-            }
-
-            @Override
-            public FileVisitResult visitFile(Path file, BasicFileAttributes attributes)
-            {
-                remove(file, failures);
-                return FileVisitResult.CONTINUE;
-            }
-
-            @Override
-            public FileVisitResult visitFileFailed(Path file, IOException failure)
-            {
-                failures.add(failure);
-                return FileVisitResult.CONTINUE;
-            }
-
-            @Override
-            public FileVisitResult postVisitDirectory(Path directory, IOException failure)
-            {
-                if (failure != null)
-                {
-                    failures.add(failure);
-                }
-                remove(directory, failures);
-                return FileVisitResult.CONTINUE;
-            }
-        });
-        if (!failures.isEmpty() || Files.exists(root, LinkOption.NOFOLLOW_LINKS))
-        {
-            IOException failure = new IOException("the fixture root was not removed: " + root //$NON-NLS-1$
-                + " (" + failures.size() + " cleanup failures)"); //$NON-NLS-1$ //$NON-NLS-2$
-            for (Throwable one : failures)
-            {
-                failure.addSuppressed(one);
-            }
-            throw failure;
-        }
-    }
-
-    private static boolean isLink(BasicFileAttributes attributes)
-    {
-        // A Windows junction is neither a symbolic link nor an ordinary directory to this API:
-        // it reads as "other" and as a directory at once, and walking into it would delete the
-        // bytes of its target.
-        return attributes.isSymbolicLink() || attributes.isOther();
-    }
-
-    private static void remove(Path path, List<Throwable> failures)
-    {
         try
         {
-            Files.deleteIfExists(path);
+            requireOwnedRoot();
+            if (release != null)
+            {
+                release.release();
+                release = null;
+                requireOwnedRoot();
+            }
+            // Keep the marker until all other entries are removed, including on partial failure.
+            deleteChildren(root);
+            Files.delete(marker);
+            Files.delete(root);
+            closed = true;
         }
-        catch (IOException | RuntimeException failure)
+        catch (Exception | AssertionError failure)
         {
-            failures.add(failure);
+            throw new IOException("Could not clean fixture; inspect retained path: " + root, failure); //$NON-NLS-1$
         }
     }
 
-    private static Throwable attempt(Release release)
+    void requireProjectDirectory(Path directory) throws IOException
     {
-        if (release == null)
+        requireOwnedRoot();
+        if (!root.equals(directory.getParent()) || !isPlainDirectory(attributes(directory)))
         {
-            return null;
-        }
-        try
-        {
-            release.release();
-            return null;
-        }
-        catch (Throwable failure)
-        {
-            return failure;
+            throw new IOException("Not an ordinary directory in the fixture: " + directory); //$NON-NLS-1$
         }
     }
 
-    private static void suppressed(Throwable primary, Throwable secondary)
+    private void requireOwnedRoot() throws IOException
     {
-        if (secondary != null && secondary != primary)
+        Path parent = root.getParent();
+        if (!parent.equals(parent.toRealPath()))
         {
-            primary.addSuppressed(secondary);
+            throw new IOException("Fixture parent no longer resolves to its original location"); //$NON-NLS-1$
+        }
+        BasicFileAttributes current = attributes(root);
+        if (!isPlainDirectory(current) || (fileKey != null && !fileKey.equals(current.fileKey())))
+        {
+            throw new IOException("Fixture root was replaced"); //$NON-NLS-1$
+        }
+        BasicFileAttributes token = attributes(marker);
+        if (!token.isRegularFile() || token.isSymbolicLink() || token.isOther())
+        {
+            throw new IOException("Fixture ownership marker was replaced"); //$NON-NLS-1$
         }
     }
 
-    private static void rethrow(Throwable failure) throws Exception
+    private void deleteChildren(Path directory) throws IOException
     {
-        if (failure instanceof Exception)
+        try (DirectoryStream<Path> entries = Files.newDirectoryStream(directory))
         {
-            throw (Exception)failure;
+            for (Path entry : entries)
+            {
+                if (!marker.equals(entry))
+                {
+                    // Read attributes before opening a child. NOFOLLOW classifies Windows junctions
+                    // as both directories and 'other', so the directory bit alone is insufficient.
+                    if (isPlainDirectory(attributes(entry)))
+                    {
+                        deleteChildren(entry);
+                    }
+                    Files.delete(entry);
+                }
+            }
         }
-        if (failure instanceof Error)
-        {
-            throw (Error)failure;
-        }
-        throw new IllegalStateException(failure);
+    }
+
+    private static BasicFileAttributes attributes(Path path) throws IOException
+    {
+        return Files.readAttributes(path, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+    }
+
+    private static boolean isPlainDirectory(BasicFileAttributes attributes)
+    {
+        return attributes.isDirectory() && !attributes.isSymbolicLink() && !attributes.isOther();
     }
 }

@@ -15,22 +15,19 @@ import java.nio.file.Path;
 
 import org.eclipse.core.resources.IFile;
 import org.eclipse.core.resources.IProject;
-import org.eclipse.core.resources.IProjectDescription;
 import org.eclipse.core.resources.IResource;
-import org.eclipse.core.resources.IWorkspace;
-import org.eclipse.core.resources.ResourcesPlugin;
-import org.eclipse.core.runtime.NullProgressMonitor;
 
 import ru.aiedt.mcp.oform.OrdinaryFormFile;
 import ru.aiedt.mcp.oform.TestFixtureRoot;
 import ru.aiedt.mcp.oform.V8Container;
+import ru.aiedt.mcp.oform.WorkspaceFixture;
 
 /**
  * One throwaway project with one ordinary form in it, for a test that drives a
  * {@link FormEditingSession}: the fixture's layout and a module go into a {@code Form.oform}
  * under {@code src/Catalogs/Products/Forms/ItemForm}, the way the real tool finds them.
  */
-final class SessionProbe
+final class SessionProbe implements AutoCloseable
 {
     /** The container's project-relative path. */
     private static final String CONTAINER = "src/Catalogs/Products/Forms/ItemForm/Form.oform"; //$NON-NLS-1$
@@ -106,27 +103,28 @@ final class SessionProbe
     {
         byte[] original = v8.write();
         TestFixtureRoot root = TestFixtureRoot.allocate("aiedt-oform-session"); //$NON-NLS-1$
-        IProject project = null;
         try
         {
-            Path form = root.projectDirectory(projectName).resolve("src/Catalogs/Products/Forms/ItemForm"); //$NON-NLS-1$
-            Files.createDirectories(form);
-            Path container = form.resolve("Form.oform"); //$NON-NLS-1$
+            Path container = root.projectDirectory(projectName).resolve(CONTAINER);
+            Files.createDirectories(container.getParent());
             Files.write(container, original);
-            IWorkspace workspace = ResourcesPlugin.getWorkspace();
-            project = workspace.getRoot().getProject(projectName);
-            IProjectDescription description = workspace.newProjectDescription(projectName);
-            description.setLocation(new org.eclipse.core.runtime.Path(root.projectDirectory(projectName).toString()));
-            project.create(description, new NullProgressMonitor());
-            project.open(new NullProgressMonitor());
-            IFile file = project.getFile(new org.eclipse.core.runtime.Path(CONTAINER));
-            return new SessionProbe(project, file, root, original);
+            IProject project = WorkspaceFixture.open(root, projectName);
+            return new SessionProbe(project, project.getFile(CONTAINER), root, original);
         }
         catch (Throwable failure)
         {
-            // There is no probe to dispose yet, so the root this setup allocated goes back here.
-            IProject created = project;
-            root.delete(created == null || !created.exists() ? null : () -> created.delete(false, true, new NullProgressMonitor()), failure);
+            // This factory transfers ownership only on success. Until then, roll back like a resource scope.
+            try
+            {
+                root.close();
+            }
+            catch (Throwable cleanup)
+            {
+                if (cleanup != failure)
+                {
+                    failure.addSuppressed(cleanup);
+                }
+            }
             throw failure;
         }
     }
@@ -204,22 +202,18 @@ final class SessionProbe
     {
         try
         {
-            root.delete(() ->
-            {
-                if (project.exists())
-                {
-                    project.delete(false, true, new NullProgressMonitor());
-                }
-            });
+            close();
         }
-        catch (RuntimeException failure)
+        catch (IOException failure)
         {
-            throw failure;
+            throw new UncheckedIOException(failure);
         }
-        catch (Exception failure)
-        {
-            throw new IllegalStateException("the probe fixture was not released: " + root.path(), failure); //$NON-NLS-1$
-        }
+    }
+
+    @Override
+    public void close() throws IOException
+    {
+        root.close();
     }
 
     private Path location()

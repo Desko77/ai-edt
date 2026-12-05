@@ -21,21 +21,12 @@ import java.util.Set;
 import java.util.TreeSet;
 
 import org.eclipse.core.resources.IProject;
-import org.eclipse.core.resources.IProjectDescription;
-import org.eclipse.core.resources.IWorkspace;
-import org.eclipse.core.resources.ResourcesPlugin;
-import org.eclipse.core.runtime.NullProgressMonitor;
 import org.junit.Test;
 
 import ru.aiedt.mcp.oform.TestFixtureRoot;
+import ru.aiedt.mcp.oform.WorkspaceFixture;
 
-/**
- * A fixture root is the directory a test allocates for itself, and it never outlives the test that
- * allocated it: the normal teardown removes it, a setup that failed halfway removes it before the
- * failure is rethrown, and a link placed inside it is removed as a link without touching its
- * target. A cleanup failure is reported rather than swallowed, and never replaces the exception
- * that was already travelling.
- */
+/** Workspace registrations are owned by the probe that created them, not by project name. */
 public class AProbeFixtureRootLeavesNothingBehindTest
 {
     private static final String PREFIX = "aiedt-oform-session"; //$NON-NLS-1$
@@ -45,17 +36,16 @@ public class AProbeFixtureRootLeavesNothingBehindTest
     public void aNormalTeardownRemovesItsRoot() throws Exception
     {
         Set<Path> before = roots();
-        SessionProbe probe = SessionProbe.with("AiEdtOformProbeRootNormal", layout(), module()); //$NON-NLS-1$
-        Path root = rootOf(probe);
-        try
+        Path root;
+        IProject project;
+        try (SessionProbe probe = SessionProbe.with("AiEdtOformProbeRootNormal", layout(), module())) //$NON-NLS-1$
         {
-            assertTrue(root.toString(), Files.exists(root, LinkOption.NOFOLLOW_LINKS));
+            project = probe.project();
+            root = project.getLocation().toFile().toPath().getParent();
+            assertTrue(root.toString(), Files.isDirectory(root, LinkOption.NOFOLLOW_LINKS));
         }
-        finally
-        {
-            probe.dispose();
-        }
-        assertFalse("the fixture root outlived its test: " + root, Files.exists(root, LinkOption.NOFOLLOW_LINKS)); //$NON-NLS-1$
+        assertFalse("the fixture workspace registration outlived its test", project.exists()); //$NON-NLS-1$
+        assertTrue("the fixture root outlived its test: " + root, Files.notExists(root, LinkOption.NOFOLLOW_LINKS)); //$NON-NLS-1$
         assertEquals("fixture roots left behind", before, roots()); //$NON-NLS-1$
     }
 
@@ -66,20 +56,16 @@ public class AProbeFixtureRootLeavesNothingBehindTest
     @Test
     public void aSetupFailureLeavesNoRoot() throws Exception
     {
-        TestFixtureRoot clash = TestFixtureRoot.allocate("aiedt-oform-clash"); //$NON-NLS-1$
-        String name = clash.path().getFileName().toString();
-        Path directory = clash.projectDirectory(name);
-        IProject existing = null;
-        try
+        try (TestFixtureRoot clash = TestFixtureRoot.allocate("aiedt-oform-clash")) //$NON-NLS-1$
         {
-            existing = projectOf(directory, name);
+            String name = clash.path().getFileName().toString();
+            Path directory = Files.createDirectory(clash.projectDirectory(name));
+            IProject existing = WorkspaceFixture.open(clash, name);
             Path marker = Files.writeString(directory.resolve("clash-marker.txt"), "original project bytes"); //$NON-NLS-1$ //$NON-NLS-2$
             Set<Path> before = roots();
             String layout = layout();
-            try
+            try (SessionProbe unexpected = SessionProbe.with(name, layout, module()))
             {
-                SessionProbe unexpected = SessionProbe.with(name, layout, module());
-                unexpected.dispose();
                 fail("the probe accepted a project name the workspace already holds"); //$NON-NLS-1$
             }
             catch (Exception failure)
@@ -92,29 +78,6 @@ public class AProbeFixtureRootLeavesNothingBehindTest
             assertTrue("the original project was closed", existing.isOpen()); //$NON-NLS-1$
             assertEquals("fixture roots left behind by a failed setup", before, roots()); //$NON-NLS-1$
         }
-        finally
-        {
-            IProject created = existing;
-            clash.delete(created == null || !created.exists() ? null
-                : () -> created.delete(false, true, new NullProgressMonitor()));
-        }
-    }
-
-    private static Path rootOf(SessionProbe probe)
-    {
-        return probe.project().getLocation().toFile().toPath().getParent();
-    }
-
-    private static IProject projectOf(Path directory, String name) throws Exception
-    {
-        Files.createDirectories(directory.resolve("src")); //$NON-NLS-1$
-        IWorkspace workspace = ResourcesPlugin.getWorkspace();
-        IProject project = workspace.getRoot().getProject(name);
-        IProjectDescription description = workspace.newProjectDescription(name);
-        description.setLocation(new org.eclipse.core.runtime.Path(directory.toString()));
-        project.create(description, new NullProgressMonitor());
-        project.open(new NullProgressMonitor());
-        return project;
     }
 
     /** The roots the ordinary-form probes have allocated in the system temp directory so far. */

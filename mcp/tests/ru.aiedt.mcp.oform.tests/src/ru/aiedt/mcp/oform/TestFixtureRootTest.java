@@ -29,27 +29,21 @@ public class TestFixtureRootTest
         TestFixtureRoot fixture = TestFixtureRoot.allocate("aiedt-oform-release"); //$NON-NLS-1$
         Path marker = fixture.path().resolve("marker.txt"); //$NON-NLS-1$
         IllegalStateException release = new IllegalStateException("release failed"); //$NON-NLS-1$
-        try
+        fixture.releaseBeforeDelete(new FailOnce(release));
+        try (fixture)
         {
             Files.writeString(marker, "owned"); //$NON-NLS-1$
             try
             {
-                fixture.delete(() ->
-                {
-                    throw release;
-                });
+                fixture.close();
                 fail("cleanup swallowed the release failure"); //$NON-NLS-1$
             }
-            catch (Exception failure)
+            catch (IOException failure)
             {
-                assertTrue("cleanup lost the owned root after a release failure", Files.exists(marker)); //$NON-NLS-1$
+                assertEquals("owned", Files.readString(marker)); //$NON-NLS-1$
                 assertTrue(failure.getMessage(), failure.getMessage().contains(fixture.path().toString()));
                 assertSame(release, failure.getCause());
             }
-        }
-        finally
-        {
-            fixture.delete(null);
         }
     }
 
@@ -58,19 +52,22 @@ public class TestFixtureRootTest
     {
         TestFixtureRoot fixture = TestFixtureRoot.allocate("aiedt-oform-suppressed"); //$NON-NLS-1$
         IllegalStateException primary = new IllegalStateException("body failed"); //$NON-NLS-1$
-        try
+        IOException release = new IOException("release failed"); //$NON-NLS-1$
+        fixture.releaseBeforeDelete(new FailOnce(release));
+        try (fixture)
         {
-            fixture.delete(() ->
+            try (TestFixtureRoot failing = fixture)
             {
-                throw new IOException("release failed"); //$NON-NLS-1$
-            }, primary);
-            assertEquals(1, primary.getSuppressed().length);
-            assertTrue(primary.getSuppressed()[0].getMessage().contains(fixture.path().toString()));
-            assertTrue(Files.isDirectory(fixture.path(), LinkOption.NOFOLLOW_LINKS));
-        }
-        finally
-        {
-            fixture.delete(null);
+                throw primary;
+            }
+            catch (IllegalStateException observed)
+            {
+                assertSame(primary, observed);
+                assertEquals(1, primary.getSuppressed().length);
+                assertTrue(primary.getSuppressed()[0].getMessage().contains(fixture.path().toString()));
+                assertSame(release, primary.getSuppressed()[0].getCause());
+                assertTrue(Files.isDirectory(fixture.path(), LinkOption.NOFOLLOW_LINKS));
+            }
         }
     }
 
@@ -79,17 +76,10 @@ public class TestFixtureRootTest
     {
         TestFixtureRoot fixture = TestFixtureRoot.allocate("aiedt-oform-early"); //$NON-NLS-1$
         IOException primary = new IOException("could not write fixture"); //$NON-NLS-1$
-        try
+        try (fixture)
         {
-            try
-            {
-                Files.createDirectory(fixture.path().resolve("partial")); //$NON-NLS-1$
-                throw primary;
-            }
-            finally
-            {
-                fixture.delete(null, primary);
-            }
+            Files.createDirectory(fixture.path().resolve("partial")); //$NON-NLS-1$
+            throw primary;
         }
         catch (IOException observed)
         {
@@ -110,18 +100,18 @@ public class TestFixtureRootTest
             {
                 Path marker = Files.writeString(outside.path().resolve("marker.txt"), "outside"); //$NON-NLS-1$ //$NON-NLS-2$
                 link(fixture.path().resolve("linked"), outside.path()); //$NON-NLS-1$
-                fixture.delete(null);
+                fixture.close();
                 assertEquals("outside", Files.readString(marker)); //$NON-NLS-1$
                 assertTrue(Files.notExists(fixture.path(), LinkOption.NOFOLLOW_LINKS));
             }
             finally
             {
-                fixture.delete(null);
+                fixture.close();
             }
         }
         finally
         {
-            outside.delete(null);
+            outside.close();
         }
     }
 
@@ -141,7 +131,7 @@ public class TestFixtureRootTest
             IOException failure = null;
             try
             {
-                fixture.delete(null);
+                fixture.close();
             }
             catch (IOException expected)
             {
@@ -159,8 +149,8 @@ public class TestFixtureRootTest
                 Files.deleteIfExists(root);
                 Files.move(saved, root);
             }
-            fixture.delete(null);
-            outside.delete(null);
+            fixture.close();
+            outside.close();
         }
     }
 
@@ -180,7 +170,7 @@ public class TestFixtureRootTest
             IOException failure = null;
             try
             {
-                fixture.delete(null);
+                fixture.close();
             }
             catch (IOException expected)
             {
@@ -198,8 +188,30 @@ public class TestFixtureRootTest
                 Files.deleteIfExists(root);
                 Files.move(saved, root);
             }
-            fixture.delete(null);
-            scratch.delete(null);
+            fixture.close();
+            scratch.close();
+        }
+    }
+
+    /** Lets the regression retry once it has observed retention after the synthetic failure. */
+    private static final class FailOnce implements TestFixtureRoot.Release
+    {
+        private Exception failure;
+
+        FailOnce(Exception failure)
+        {
+            this.failure = failure;
+        }
+
+        @Override
+        public void release() throws Exception
+        {
+            if (failure != null)
+            {
+                Exception first = failure;
+                failure = null;
+                throw first;
+            }
         }
     }
 
