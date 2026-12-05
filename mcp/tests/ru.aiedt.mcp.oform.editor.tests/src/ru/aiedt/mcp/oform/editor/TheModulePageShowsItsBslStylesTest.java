@@ -270,6 +270,39 @@ public class TheModulePageShowsItsBslStylesTest
             inkAt(text(), closed.indexOf("Тогда"))); //$NON-NLS-1$
     }
 
+    /** A comment line between the parts of a multiline literal is painted as a comment. */
+    @Test
+    public void aCommentBetweenThePartsIsPaintedAsAComment()
+    {
+        RGB background = text().getBackground().getRGB();
+        String source = "А = \"первая" + CRLF + "// между строками" + CRLF + "|вторая\";"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        page.setText(source);
+        pump();
+
+        assertEquals(BslPresentation.colorFor(BslLexicalScanner.Kind.STRING, background),
+            inkAt(text(), source.indexOf("первая"))); //$NON-NLS-1$
+        assertEquals(BslPresentation.colorFor(BslLexicalScanner.Kind.COMMENT, background),
+            inkAt(text(), source.indexOf("//"))); //$NON-NLS-1$
+        assertEquals(BslPresentation.colorFor(BslLexicalScanner.Kind.STRING, background),
+            inkAt(text(), source.indexOf("|вторая"))); //$NON-NLS-1$
+    }
+
+    /** An unfinished quote leaves the code below it in the code color. */
+    @Test
+    public void anUnfinishedQuotePaintsOnlyItsOwnLine()
+    {
+        RGB background = text().getBackground().getRGB();
+        String source = "А = \"первая" + CRLF + "Процедура Тест()"; //$NON-NLS-1$ //$NON-NLS-2$
+        page.setText(source);
+        pump();
+
+        assertEquals(BslPresentation.colorFor(BslLexicalScanner.Kind.STRING, background),
+            inkAt(text(), source.indexOf("первая"))); //$NON-NLS-1$
+        assertEquals(BslPresentation.colorFor(BslLexicalScanner.Kind.KEYWORD, background),
+            inkAt(text(), source.indexOf("Процедура"))); //$NON-NLS-1$
+        assertNull(inkAt(text(), source.indexOf("Тест"))); //$NON-NLS-1$
+    }
+
     /** The widget the page shows: the viewer's own text control, found through the page's control. */
     private StyledText text()
     {

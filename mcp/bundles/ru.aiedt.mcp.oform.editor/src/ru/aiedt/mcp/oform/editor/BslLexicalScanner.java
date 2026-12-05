@@ -17,9 +17,13 @@ import java.util.Set;
  *
  * <p>The scan is the one the editor needs for a colored widget, not a parser: it decides on the
  * characters of the text only, from left to right, and it keeps no state between calls. A literal
- * that is not closed yet is therefore the literal the user has typed so far, and the next call -
- * after the closing quote - reads it as closed. The same is true of a directive whose name is
- * half-typed: nothing is remembered, nothing is carried over.</p>
+ * follows the language's own shape. A quote closed on its line is one literal. A quote left open at
+ * the end of its line opens a multi-line literal, and only a line whose first non-blank character
+ * is a bar continues it; the closing quote of such a bar part ends it. A line between the parts
+ * that starts with two slashes is a comment, exactly as the language's lexer reads it, and the
+ * parts themselves keep their slashes and their doubled quotes as text. A quote left open with no
+ * bar after it therefore colors its own line and no more, so the code below it keeps its own
+ * colors instead of being swallowed by a literal that never closes.</p>
  *
  * <p>EDT's own BSL highlighting is not reused: the token-to-style mapping lives in
  * {@code com._1c.g5.v8.dt.bsl.ui.syntaxcoloring}, which the BSL UI bundle does not export, and the
@@ -139,48 +143,124 @@ final class BslLexicalScanner
     }
 
     /**
+     * A literal: one quoted text, or a multi-line literal whose further lines begin with a bar. The
+     * opening quote closed on its own line is one run; otherwise the opening line is one run, and
+     * every following bar line is another, until the quote that closes the last one. Between those
+     * lines only blank lines and comment lines may stand - a comment there is a comment, and any
+     * other line means the literal ended with the line before it, so the scan resumes at that
+     * line's first non-blank character.
+     *
+     * @return the first character the scan has not read as part of the literal
+     */
+    private static int literal(CharSequence text, int start, List<Lexeme> lexemes)
+    {
+        int closing = closingQuote(text, start + 1);
+        if (closing >= 0)
+        {
+            lexemes.add(new Lexeme(Kind.STRING, start, closing));
+            return closing;
+        }
+        int end = lineEnd(text, start);
+        lexemes.add(new Lexeme(Kind.STRING, start, end));
+        int cursor = end;
+        while (true)
+        {
+            cursor = nextPart(text, cursor, lexemes);
+            if (cursor >= text.length() || text.charAt(cursor) != '|')
+            {
+                return cursor;
+            }
+            int partClosing = closingQuote(text, cursor + 1);
+            if (partClosing >= 0)
+            {
+                lexemes.add(new Lexeme(Kind.STRING, cursor, partClosing));
+                return partClosing;
+            }
+            int partEnd = lineEnd(text, cursor);
+            lexemes.add(new Lexeme(Kind.STRING, cursor, partEnd));
+            cursor = partEnd;
+        }
+    }
+
+    /**
+     * The first non-blank character after the lines that may stand between the parts of a
+     * multi-line literal: line breaks, blank lines and comment lines. A comment line is reported as
+     * a comment on the way, which is what it is whether the literal continues or not.
+     */
+    private static int nextPart(CharSequence text, int from, List<Lexeme> lexemes)
+    {
+        int cursor = from;
+        while (cursor < text.length())
+        {
+            char character = text.charAt(cursor);
+            if (character == '\r' || character == '\n' || character == ' ' || character == '\t'
+                || character == '\u00A0')
+            {
+                cursor++;
+            }
+            else if (character == '/' && cursor + 1 < text.length() && text.charAt(cursor + 1) == '/')
+            {
+                cursor = comment(text, cursor, lexemes);
+            }
+            else
+            {
+                return cursor;
+            }
+        }
+        return cursor;
+    }
+
+    /**
+     * The character after the quote that closes a literal opened before {@code from}, or
+     * {@code -1} when the line ends first. Two quotes in a row are one quote of the text, not the
+     * end of the literal.
+     */
+    private static int closingQuote(CharSequence text, int from)
+    {
+        int cursor = from;
+        while (cursor < text.length())
+        {
+            char character = text.charAt(cursor);
+            if (character == '\r' || character == '\n')
+            {
+                return -1;
+            }
+            if (character != '"')
+            {
+                cursor++;
+            }
+            else if (cursor + 1 < text.length() && text.charAt(cursor + 1) == '"')
+            {
+                cursor += 2;
+            }
+            else
+            {
+                return cursor + 1;
+            }
+        }
+        return -1;
+    }
+
+    /**
      * A line comment: a doubled slash to the end of its line. The end of line is not part of it,
      * so the line break itself stays uncolored.
      */
     private static int comment(CharSequence text, int start, List<Lexeme> lexemes)
     {
-        int end = start;
-        while (end < text.length() && text.charAt(end) != '\n' && text.charAt(end) != '\r')
-        {
-            end++;
-        }
+        int end = lineEnd(text, start);
         lexemes.add(new Lexeme(Kind.COMMENT, start, end));
         return end;
     }
 
-    /**
-     * A string literal: it opens at a quote and closes at the next quote that is not doubled, where
-     * two quotes in a row are one quote of the text and not the end of the literal. A literal may
-     * run over several lines - BSL continues it with a leading bar - so the search for the closing
-     * quote does not stop at a line break. A literal that is not closed yet runs to the end of the
-     * text: the rest is what the user has typed, and it is still the literal.
-     */
-    private static int literal(CharSequence text, int start, List<Lexeme> lexemes)
+    /** @return the index of the line break at or after {@code from}, or the text's length */
+    private static int lineEnd(CharSequence text, int from)
     {
-        int end = start + 1;
-        while (end < text.length())
+        int cursor = from;
+        while (cursor < text.length() && text.charAt(cursor) != '\r' && text.charAt(cursor) != '\n')
         {
-            if (text.charAt(end) != '"')
-            {
-                end++;
-            }
-            else if (end + 1 < text.length() && text.charAt(end + 1) == '"')
-            {
-                end += 2;
-            }
-            else
-            {
-                end++;
-                break;
-            }
+            cursor++;
         }
-        lexemes.add(new Lexeme(Kind.STRING, start, end));
-        return end;
+        return cursor;
     }
 
     /**
@@ -217,7 +297,7 @@ final class BslLexicalScanner
             {
                 return true;
             }
-            if (character != ' ' && character != '\t')
+            if (character != ' ' && character != '\t' && character != '\u00A0')
             {
                 return false;
             }

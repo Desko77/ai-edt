@@ -129,18 +129,88 @@ public class BslLexicalScannerTest
         assertEquals("DIRECTIVE", style(preprocessor, preprocessor.indexOf("#КонецЕсли"))); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
-    /** An unfinished literal is the literal the user has so far; it recolors once it is closed. */
+    /** An unfinished quote colors its own line only: the code below it is not a literal. */
     @Test
-    public void anUnfinishedLiteralIsStillTheUsersText()
+    public void anUnfinishedQuoteKeepsItsOwnLine()
     {
-        String unfinished = "А = \"не закрыта\nПроцедура"; //$NON-NLS-1$
+        String unfinished = "А = \"не закрыта\nПроцедура Тест()"; //$NON-NLS-1$
         assertEquals("STRING", style(unfinished, unfinished.indexOf('"'))); //$NON-NLS-1$ //$NON-NLS-2$
-        assertEquals("STRING", style(unfinished, unfinished.indexOf("Процедура"))); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("STRING", style(unfinished, unfinished.indexOf("закрыта"))); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("KEYWORD", style(unfinished, unfinished.indexOf("Процедура"))); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("TEXT", style(unfinished, unfinished.indexOf("Тест"))); //$NON-NLS-1$ //$NON-NLS-2$
+    }
 
-        String closed = unfinished + "\"; Б = 2;"; //$NON-NLS-1$
-        assertEquals("STRING", style(closed, closed.indexOf("\";"))); //$NON-NLS-1$ //$NON-NLS-2$
-        assertEquals("TEXT", style(closed, closed.indexOf("Б"))); //$NON-NLS-1$ //$NON-NLS-2$
-        assertEquals("TEXT", style(closed, closed.indexOf("2"))); //$NON-NLS-1$ //$NON-NLS-2$
+    /** A bar at the start of the next line continues the literal; its closing quote ends it. */
+    @Test
+    public void aBarContinuesAnUnfinishedLiteral()
+    {
+        String source = "А = \"первая\n|вторая\"; Б = 2;"; //$NON-NLS-1$
+        int closing = source.indexOf("\";"); //$NON-NLS-1$
+
+        assertEquals("STRING", style(source, source.indexOf("|вторая"))); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("STRING", style(source, closing)); //$NON-NLS-1$
+        assertEquals("TEXT", style(source, closing + 1)); //$NON-NLS-1$
+        assertEquals("TEXT", style(source, source.indexOf("Б"))); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    /** A blank line between the parts is not code: the literal continues to its bar. */
+    @Test
+    public void aBlankLineBetweenThePartsKeepsTheLiteral()
+    {
+        for (String ending : new String[] { "\n", "\r\n" }) //$NON-NLS-1$ //$NON-NLS-2$
+        {
+            String source = "А = \"первая" + ending + ending + "|вторая\";"; //$NON-NLS-1$ //$NON-NLS-2$
+            assertEquals("STRING", style(source, source.indexOf("|вторая"))); //$NON-NLS-1$ //$NON-NLS-2$
+        }
+    }
+
+    /** A comment line between the parts is a comment, and the bar line still ends the literal. */
+    @Test
+    public void aCommentBetweenThePartsIsAComment()
+    {
+        String source = "А = \"первая\n// между строками\n|вторая\";"; //$NON-NLS-1$
+
+        assertEquals("STRING", style(source, source.indexOf("первая"))); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("COMMENT", style(source, source.indexOf("//"))); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("COMMENT", style(source, source.indexOf("строками"))); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("STRING", style(source, source.indexOf("|вторая"))); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("TEXT", style(source, source.indexOf(';'))); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    /** A comment marker on the opening line and after the bar is text of the literal. */
+    @Test
+    public void aCommentMarkerInsideTheLiteralStaysText()
+    {
+        String opening = "А = \"первая // не комментарий\n|вторая\";"; //$NON-NLS-1$
+        assertEquals("STRING", style(opening, opening.indexOf("//"))); //$NON-NLS-1$ //$NON-NLS-2$
+
+        String afterBar = "А = \"первая\n|//x\";"; //$NON-NLS-1$
+        assertEquals("STRING", style(afterBar, afterBar.indexOf("//"))); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    /** A bar part may begin with a non-letter, and a doubled quote inside it is text. */
+    @Test
+    public void aBarPartMayBeginWithANonLetter()
+    {
+        for (String part : new String[] { "|123", "| 2", "|(", "|+", "|//x" }) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
+        {
+            String source = "А = \"первая\n" + part + "\";"; //$NON-NLS-1$ //$NON-NLS-2$
+            assertEquals(part, "STRING", style(source, source.indexOf('|'))); //$NON-NLS-1$
+        }
+
+        String doubled = "А = \"первая\n|\"\"да\"\"\";"; //$NON-NLS-1$
+        assertEquals("STRING", style(doubled, doubled.indexOf("да"))); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    /** A bar continues the literal only at the start of its line: mid-line it is code. */
+    @Test
+    public void aBarContinuesTheLiteralOnlyAtTheStartOfItsLine()
+    {
+        String source = "А = \"первая\nБ = 1 | 2;"; //$NON-NLS-1$
+
+        assertEquals("STRING", style(source, source.indexOf('"'))); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("TEXT", style(source, source.indexOf('|'))); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("TEXT", style(source, source.indexOf("Б"))); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     /** A directive typed one character at a time becomes one when its name starts. */
