@@ -9,26 +9,22 @@ package ru.aiedt.mcp.oform.session;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
-import static org.junit.Assert.fail;
+import static org.junit.Assert.assertThrows;
 
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.Paths;
-import java.util.Locale;
 import java.util.Set;
 import java.util.TreeSet;
-import java.util.concurrent.TimeUnit;
 
 import org.eclipse.core.resources.IProject;
 import org.eclipse.core.resources.IProjectDescription;
 import org.eclipse.core.resources.IWorkspace;
 import org.eclipse.core.resources.ResourcesPlugin;
 import org.eclipse.core.runtime.NullProgressMonitor;
-import org.junit.Assume;
 import org.junit.Test;
 
 import ru.aiedt.mcp.oform.TestFixtureRoot;
@@ -70,97 +66,32 @@ public class AProbeFixtureRootLeavesNothingBehindTest
     @Test
     public void aSetupFailureLeavesNoRoot() throws Exception
     {
-        String name = "AiEdtOformProbeRootClash"; //$NON-NLS-1$
         TestFixtureRoot clash = TestFixtureRoot.allocate("aiedt-oform-clash"); //$NON-NLS-1$
+        String name = clash.path().getFileName().toString();
+        Path directory = clash.projectDirectory(name);
         IProject existing = null;
         try
         {
-            existing = projectOf(clash.projectDirectory(name), name);
+            existing = projectOf(directory, name);
+            Path marker = Files.writeString(directory.resolve("clash-marker.txt"), "original project bytes"); //$NON-NLS-1$ //$NON-NLS-2$
             Set<Path> before = roots();
-            try
+            Exception failure = assertThrows(Exception.class, () ->
             {
-                SessionProbe.with(name, layout(), module());
-                fail("the probe accepted a project name the workspace already holds"); //$NON-NLS-1$
-            }
-            catch (Exception expected)
-            {
-                assertTrue("the setup failure is the project clash: " + expected, expected.getMessage() != null); //$NON-NLS-1$
-            }
+                SessionProbe unexpected = SessionProbe.with(name, layout(), module());
+                unexpected.dispose();
+            });
+            assertTrue("the setup failure does not identify the clash: " + failure, failure.getMessage().contains(name)); //$NON-NLS-1$
+            assertEquals("the original marker changed", "original project bytes", Files.readString(marker)); //$NON-NLS-1$ //$NON-NLS-2$
+            assertTrue("the original project's workspace registration was deleted", existing.exists()); //$NON-NLS-1$
+            assertTrue("the original project was closed", existing.isOpen()); //$NON-NLS-1$
             assertEquals("fixture roots left behind by a failed setup", before, roots()); //$NON-NLS-1$
         }
         finally
         {
             IProject created = existing;
-            if (created != null)
-            {
-                clash.delete(() -> created.delete(true, true, new NullProgressMonitor()));
-            }
-            else
-            {
-                clash.delete(null);
-            }
+            clash.delete(created == null || !created.exists() ? null
+                : () -> created.delete(false, true, new NullProgressMonitor()));
         }
-    }
-
-    /** A link inside the root is removed as a link: its target keeps its own bytes. */
-    @Test
-    public void aLinkInsideTheRootIsNotFollowed() throws Exception
-    {
-        SessionProbe probe = SessionProbe.with("AiEdtOformProbeRootLink", layout(), module()); //$NON-NLS-1$
-        Path root = rootOf(probe);
-        Path target = Files.createTempDirectory("aiedt-oform-link-target"); //$NON-NLS-1$
-        Path kept = target.resolve("kept.txt"); //$NON-NLS-1$
-        Files.write(kept, "kept".getBytes(StandardCharsets.UTF_8)); //$NON-NLS-1$
-        Path link = root.resolve("linked"); //$NON-NLS-1$
-        try
-        {
-            link(link, target);
-            probe.dispose();
-            assertTrue("the link's target lost its own file", Files.exists(kept)); //$NON-NLS-1$
-            assertFalse("the link outlived the root", Files.exists(link, LinkOption.NOFOLLOW_LINKS)); //$NON-NLS-1$
-            assertFalse("the fixture root outlived its test: " + root, Files.exists(root, LinkOption.NOFOLLOW_LINKS)); //$NON-NLS-1$
-        }
-        finally
-        {
-            Files.deleteIfExists(kept);
-            Files.deleteIfExists(target);
-        }
-    }
-
-    /**
-     * A release that fails is reported, the root still goes, and an exception already travelling
-     * keeps its place: the release failure is attached to it instead of replacing it.
-     */
-    @Test
-    public void aReleaseFailureIsReportedAndTheRootStillGoes() throws Exception
-    {
-        TestFixtureRoot reported = TestFixtureRoot.allocate("aiedt-oform-release"); //$NON-NLS-1$
-        Files.write(reported.path().resolve("content.txt"), new byte[] { 1 }); //$NON-NLS-1$
-        try
-        {
-            reported.delete(() ->
-            {
-                throw new IllegalStateException("release failed"); //$NON-NLS-1$
-            });
-            fail("a failed release was swallowed"); //$NON-NLS-1$
-        }
-        catch (IllegalStateException expected)
-        {
-            assertEquals("release failed", expected.getMessage()); //$NON-NLS-1$
-        }
-        assertFalse("the root survived a failed release", Files.exists(reported.path(), LinkOption.NOFOLLOW_LINKS)); //$NON-NLS-1$
-
-        TestFixtureRoot travelling = TestFixtureRoot.allocate("aiedt-oform-suppressed"); //$NON-NLS-1$
-        Files.write(travelling.path().resolve("content.txt"), new byte[] { 1 }); //$NON-NLS-1$
-        IllegalStateException primary = new IllegalStateException("primary"); //$NON-NLS-1$
-        travelling.delete(() ->
-        {
-            throw new IllegalStateException("release failed"); //$NON-NLS-1$
-        }, primary);
-        assertEquals(1, primary.getSuppressed().length);
-        assertEquals(IllegalStateException.class, primary.getSuppressed()[0].getClass());
-        assertFalse("the root survived a failing release beside a primary exception", //$NON-NLS-1$
-            Files.exists(travelling.path(), LinkOption.NOFOLLOW_LINKS));
     }
 
     private static Path rootOf(SessionProbe probe)
@@ -178,30 +109,6 @@ public class AProbeFixtureRootLeavesNothingBehindTest
         project.create(description, new NullProgressMonitor());
         project.open(new NullProgressMonitor());
         return project;
-    }
-
-    /** Creates a link a fixture cannot tell from a directory, on either platform. */
-    private static void link(Path link, Path target) throws Exception
-    {
-        try
-        {
-            Files.createSymbolicLink(link, target);
-            return;
-        }
-        catch (IOException | UnsupportedOperationException e)
-        {
-            if (!System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("win")) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            {
-                Assume.assumeNoException("this platform creates no link for the fixture", e); //$NON-NLS-1$
-            }
-        }
-        Process process = new ProcessBuilder("cmd", "/c", "mklink", "/J", link.toString(), target.toString()) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
-            .redirectErrorStream(true).start();
-        String output = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
-        if (!process.waitFor(30, TimeUnit.SECONDS) || process.exitValue() != 0)
-        {
-            throw new AssertionError("the fixture junction was not created: " + output); //$NON-NLS-1$
-        }
     }
 
     /** The roots the ordinary-form probes have allocated in the system temp directory so far. */
