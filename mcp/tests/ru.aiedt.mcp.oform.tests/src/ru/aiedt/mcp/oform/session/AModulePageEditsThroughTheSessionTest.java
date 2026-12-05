@@ -269,7 +269,8 @@ public class AModulePageEditsThroughTheSessionTest
                     Map.of("property", "title", "value", "Both drafts")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
                 assertTrue(layout.message, layout.done);
                 assertTrue(session.formChanged() && session.moduleChanged());
-                assertTrue(String.valueOf(session.save().reconciliation), session.save().written);
+                FormEditingSession.Save save = session.save();
+                assertTrue(String.valueOf(save.reconciliation), save.written);
                 OrdinaryFormFile written = container(probe);
                 assertEquals(draft, written.moduleText());
                 assertTrue(written.formText().contains("Both drafts")); //$NON-NLS-1$
