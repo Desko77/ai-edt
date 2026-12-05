@@ -222,6 +222,7 @@ public final class OrdinaryFormEditor extends EditorPart implements ISaveablePar
         modulePage = new FormModulePage(tabs);
         moduleTab.setControl(modulePage.control());
         modulePage.onEdit(this::applyModuleText);
+        modulePage.onDiscard(this::discard);
         tabs.setSelection(formTab);
         tabs.addListener(SWT.Selection, ignored -> {
             if (tabs.getSelection() == moduleTab) { modulePage.focus(); }
@@ -382,7 +383,13 @@ public final class OrdinaryFormEditor extends EditorPart implements ISaveablePar
         addButton.setEnabled(canAdd);
         addMenu.setEnabled(canAdd);
         editProperty.setEnabled(editable && selectedProperty() != null);
-        if (modulePage != null && !modulePage.isDisposed()) { modulePage.setEditable(editable); }
+        if (modulePage != null && !modulePage.isDisposed())
+        {
+            modulePage.setEditable(editable);
+            // The conflict notice names "Discard my changes" above both tabs; the module page
+            // has to offer that action while the flag it reports is true.
+            modulePage.setDiscardable(conflicted);
+        }
     }
 
     private boolean canEdit()

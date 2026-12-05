@@ -26,6 +26,7 @@ import org.eclipse.swt.events.KeyAdapter;
 import org.eclipse.swt.events.KeyEvent;
 import org.eclipse.swt.widgets.Button;
 import org.eclipse.swt.widgets.Composite;
+import org.eclipse.swt.widgets.Display;
 import org.eclipse.swt.widgets.Label;
 import org.eclipse.swt.widgets.Text;
 
@@ -43,6 +44,12 @@ import org.eclipse.swt.widgets.Text;
  * the edit - replaces the document and drops its text history, as the document no longer
  * describes what the user typed. Line numbers come from a {@link LineNumberRulerColumn}; the
  * find bar searches the text case-insensitively and wraps once.</p>
+ *
+ * <p>The page carries the conflict's explicit discard as well: the notice that names it is shown
+ * above both tabs, and the action appears here - only while the editor reports a conflict - so
+ * the user who meets the conflict while editing the module does not have to find the form page's
+ * toolbar. The action only calls back into the editor; the confirmation and the reconciliation
+ * stay the editor's.</p>
  *
  * <p>The page is deliberately not an {@code ITextEditor}: EDT's own BSL source editor is built
  * around a workspace {@code IFile} input (its module page materializes such a file), which here
@@ -72,13 +79,21 @@ final class FormModulePage
 
     private final Button redoButton;
 
+    private final Button discardButton;
+
     private final StyledText text;
 
     /** Called after a change the user made in this page, never after {@link #setText}. */
     private Runnable onEdit = () -> { };
 
+    /** Called by the discard action while the editor reports a conflict. */
+    private Runnable onDiscard = () -> { };
+
     /** Whether the document is being replaced from outside, so its changes are not user edits. */
     private boolean syncing;
+
+    /** Whether the page is inside its own document-change notification. */
+    private boolean notifying;
 
     /**
      * Builds the page's controls.
@@ -110,6 +125,17 @@ final class FormModulePage
         found.setText(""); //$NON-NLS-1$
         GridDataFactory.fillDefaults().hint(120, SWT.DEFAULT).applyTo(found);
 
+        // The conflict's discard, hidden while there is no conflict: the notice above the tabs
+        // names it, so it has to be reachable from this page too. It only asks the editor; the
+        // confirmation and the reconciliation are the editor's own.
+        discardButton = new Button(control, SWT.PUSH);
+        discardButton.setText("Discard my changes"); //$NON-NLS-1$
+        discardButton.addListener(SWT.Selection, ignored -> {
+            if (discardButton.getEnabled()) { onDiscard.run(); }
+        });
+        discardButton.setVisible(false);
+        discardButton.setEnabled(false);
+
         CompositeRuler ruler = new CompositeRuler();
         ruler.addDecorator(0, new LineNumberRulerColumn());
         viewer = new SourceViewer(control, ruler, SWT.MULTI | SWT.BORDER | SWT.V_SCROLL | SWT.H_SCROLL);
@@ -138,7 +164,15 @@ final class FormModulePage
                 updateReversalButtons();
                 if (!syncing)
                 {
-                    onEdit.run();
+                    notifying = true;
+                    try
+                    {
+                        onEdit.run();
+                    }
+                    finally
+                    {
+                        notifying = false;
+                    }
                 }
             }
         });
@@ -177,12 +211,48 @@ final class FormModulePage
      * the session's after a discard or a refusal - replaces the document and drops the history
      * that described the replaced text.
      *
+     * <p>A refusal reaches this from inside the document listener: the editor fixes the session's
+     * kept draft back into the page while the page is still notifying it of the typed change.
+     * Replacing the document there would nest one change inside another and leaves the text
+     * history with a command it cannot undo - the next Ctrl+Z then opens an error dialog instead.
+     * The replacement is therefore scheduled for the next event-loop turn when it arrives from
+     * inside the notification; the text, the session draft and the history agree once it lands,
+     * and no other caller sees a delay.</p>
+     *
      * @param value the text to show; {@code null} shows the empty document
      */
     void setText(String value)
     {
         String next = value == null ? "" : value; //$NON-NLS-1$
         if (Objects.equals(next, document.get()))
+        {
+            return;
+        }
+        if (notifying)
+        {
+            Display display = text.getDisplay();
+            if (display != null && !display.isDisposed())
+            {
+                // The page still shows the text the refused edit produced. If anything else has
+                // replaced it by the time the turn comes - a discard, a refresh - that text is
+                // the newer truth and this stale draft is dropped instead of written back.
+                String typed = document.get();
+                display.asyncExec(() -> {
+                    if (typed.equals(document.get()))
+                    {
+                        setTextNow(next);
+                    }
+                });
+                return;
+            }
+        }
+        setTextNow(next);
+    }
+
+    /** Replaces the document and drops the history that described the replaced text. */
+    private void setTextNow(String next)
+    {
+        if (text.isDisposed() || Objects.equals(next, document.get()))
         {
             return;
         }
@@ -240,6 +310,38 @@ final class FormModulePage
     void onEdit(Runnable receiver)
     {
         onEdit = receiver == null ? () -> { } : receiver;
+    }
+
+    /**
+     * Subscribes the receiver of the discard action: the editor's own discard, so the
+     * confirmation and the reconciliation are not repeated here.
+     *
+     * @param receiver the receiver, or {@code null} for none
+     */
+    void onDiscard(Runnable receiver)
+    {
+        onDiscard = receiver == null ? () -> { } : receiver;
+    }
+
+    /**
+     * Shows or hides the explicit discard. The editor passes its conflict flag, so the action is
+     * reachable exactly while the notice that names it is true; without a conflict it takes no
+     * space and cannot be clicked. The layout is refreshed because the text below gains a row.
+     *
+     * @param discarding whether the editor holds a conflict to discard
+     */
+    void setDiscardable(boolean discarding)
+    {
+        if (discardButton.isDisposed())
+        {
+            return;
+        }
+        discardButton.setEnabled(discarding);
+        if (discardButton.getVisible() != discarding)
+        {
+            discardButton.setVisible(discarding);
+            control.layout(true, true);
+        }
     }
 
     /**
