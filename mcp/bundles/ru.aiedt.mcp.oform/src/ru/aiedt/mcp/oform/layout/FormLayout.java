@@ -264,6 +264,15 @@ public final class FormLayout
         /** The data path the element shows, resolved as far as the names allow, or {@code null}. */
         public String data;
 
+        /**
+         * Whether every segment of {@link #data} is a name - an attribute of the form, a standard
+         * attribute, a member the configuration knows - rather than an id the layout records and
+         * nothing names ({@code uuid:...}, {@code standard(...)}, ...). {@code false} until
+         * {@link FormLayout#resolve(LayoutNames)} ran and for an element that shows no data. It is
+         * the reader's own verdict on the path, not something read back out of the words.
+         */
+        public boolean dataResolved;
+
         /** The data path as recorded, or {@code null}. */
         public List<Segment> path;
 
@@ -531,12 +540,14 @@ public final class FormLayout
         }
         for (Map.Entry<String, List<Segment>> path : paths.entrySet())
         {
-            String text = describePath(path.getValue(), byId, byElementId, names);
+            boolean[] unresolved = new boolean[1];
+            String text = describePath(path.getValue(), byId, byElementId, names, unresolved);
             bindings.put(path.getKey(), text);
             Element element = byElementId.get(path.getKey());
             if (element != null)
             {
                 element.data = text;
+                element.dataResolved = !unresolved[0];
             }
         }
         for (Element element : allElements())
@@ -581,8 +592,15 @@ public final class FormLayout
         return segment.kind + "(" + segment.value + ")"; //$NON-NLS-1$ //$NON-NLS-2$
     }
 
+    /**
+     * The words of a data path. A segment nothing names is written as a placeholder - the id it
+     * was recorded by - and sets {@code unresolved[0]}, so a caller can tell a path that reads as
+     * names from one that still carries ids, without reading the words back.
+     *
+     * @param unresolved a one-element flag, set when any segment stayed an id
+     */
     private String describePath(List<Segment> path, Map<String, Attribute> byId, Map<String, Element> byElementId,
-        LayoutNames names)
+        LayoutNames names, boolean[] unresolved)
     {
         StringBuilder text = new StringBuilder();
         String typeUuid = null;
@@ -595,6 +613,7 @@ public final class FormLayout
             {
                 Attribute attribute = byId.get(segment.value);
                 part = attribute != null ? attribute.name : "attribute#" + segment.value; //$NON-NLS-1$
+                unresolved[0] |= attribute == null;
                 typeUuid = attribute != null && attribute.pattern != null ? attribute.pattern.singleProducedType() : null;
                 kind = typeUuid != null ? names.ownerKind(typeUuid) : null;
                 if (kind == null && attribute != null && attribute.id.equals(mainAttributeId))
@@ -606,6 +625,7 @@ public final class FormLayout
             {
                 Element table = byElementId.get(segment.value);
                 part = (table != null && table.name != null ? table.name : "element#" + segment.value) + ".ТекущаяСтрока"; //$NON-NLS-1$ //$NON-NLS-2$
+                unresolved[0] |= table == null || table.name == null;
                 typeUuid = table != null && table.pattern != null ? table.pattern.singleProducedType() : null;
                 kind = null;
             }
@@ -613,6 +633,7 @@ public final class FormLayout
             {
                 String name = typeUuid == null ? null : names.memberName(typeUuid, segment.value);
                 part = name != null ? name : "uuid:" + segment.value; //$NON-NLS-1$
+                unresolved[0] |= name == null;
                 kind = typeUuid == null ? null : names.referencedKind(typeUuid, segment.value);
                 String next = typeUuid == null ? null : names.memberTypeUuid(typeUuid, segment.value);
                 if (next != null)
@@ -629,6 +650,7 @@ public final class FormLayout
                 int code = Integer.parseInt(segment.value);
                 String name = StandardAttributes.nameOf(kind, code);
                 part = name != null ? name : "standard(" + segment.value + ")"; //$NON-NLS-1$ //$NON-NLS-2$
+                unresolved[0] |= name == null;
                 // A parent is of the same kind; anything else leads to an object of an unknown one.
                 kind = "Родитель".equals(name) ? kind : null; //$NON-NLS-1$
             }

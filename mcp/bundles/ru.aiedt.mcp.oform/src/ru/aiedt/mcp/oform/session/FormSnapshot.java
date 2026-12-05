@@ -12,7 +12,10 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
+import ru.aiedt.mcp.oform.BraceTree;
 import ru.aiedt.mcp.oform.layout.FormLayout;
+import ru.aiedt.mcp.oform.layout.LayoutNames;
+import ru.aiedt.mcp.oform.layout.LayoutReader;
 import ru.aiedt.mcp.oform.layout.PropertyApplicability;
 
 /**
@@ -21,8 +24,8 @@ import ru.aiedt.mcp.oform.layout.PropertyApplicability;
  * the handlers, the attributes, the unread record count. Built afresh from the current layout
  * text after every fixation, so a figure never edits a copy of its own coordinates.
  * <p>
- * Read only. Nothing here writes the container, and nothing here imports the layout types the
- * editor's own model is made of: the panel learns "the kind has none" from
+ * Read only. Nothing here writes the container, and a reader of this class needs none of the
+ * layout types a form is read with: the panel learns "the kind has none" from
  * {@link Element#applicableProperties} and "not read" from a field that is {@code null}.
  * </p>
  */
@@ -103,6 +106,37 @@ public final class FormSnapshot
         return of(layout, version, problem, null);
     }
 
+    /**
+     * Reads a layout text into a snapshot the way the editing session reads one before it shows
+     * it: with the editor's reader, every name resolved from the layout alone, and the layout's
+     * own version. A text that will not read answers a snapshot that names the problem and holds
+     * no element. Nothing is written.
+     *
+     * @param layoutText the text of the layout entry
+     * @param ownerKind the owner's kind, or {@code null} for a common form
+     * @return the snapshot
+     */
+    public static FormSnapshot read(String layoutText, String ownerKind)
+    {
+        return ofText(layoutText, ownerKind, null);
+    }
+
+    /** The reading {@link #read} and the session share; the session adds the revision of its draft. */
+    static FormSnapshot ofText(String layoutText, String ownerKind, Object revision)
+    {
+        try
+        {
+            // Names recorded in the layout do not require entering EDT's metadata model.
+            FormLayout layout = LayoutReader.readForEditor(BraceTree.parse(layoutText), ownerKind);
+            layout.resolve(LayoutNames.NONE);
+            return of(layout, layout.version, null, revision);
+        }
+        catch (RuntimeException e)
+        {
+            return of(null, null, e.getMessage());
+        }
+    }
+
     static FormSnapshot of(FormLayout layout, String version, String problem, Object revision)
     {
         if (layout == null)
@@ -178,6 +212,14 @@ public final class FormSnapshot
         /** The data path in words, or {@code null}. */
         public final String data;
 
+        /**
+         * Whether {@link #data} reads as names all the way - every segment resolved - so a
+         * drawing may show it as a field's text. {@code false} when a segment stayed the id the
+         * layout records ({@code uuid:...}): the binding is then kept as it is and marked
+         * unresolved, and nothing draws the id as if it were content.
+         */
+        public final boolean bindingResolved;
+
         /** The value type in words, or {@code null}. */
         public final String valueType;
 
@@ -202,17 +244,21 @@ public final class FormSnapshot
         /** The properties the kind was measured on; what is missing the kind has none of. */
         public final Set<String> applicableProperties;
 
+        /**
+         * An element no reader resolved: its data, when it carries any, is not known to be a
+         * resolved binding, so nothing draws it as one.
+         */
         Element(String kind, String id, String name, Object title, Object tooltip, int[] box, String page,
             String data, String valueType, List<Handler> handlers, List<Button> buttons, List<Page> pages,
             List<Column> columns, List<Element> children)
         {
-            this(kind, id, name, title, tooltip, box, page, data, valueType, handlers, buttons, pages,
+            this(kind, id, name, title, tooltip, box, page, data, false, valueType, handlers, buttons, pages,
                 columns, children, Map.of());
         }
 
         private Element(String kind, String id, String name, Object title, Object tooltip, int[] box, String page,
-            String data, String valueType, List<Handler> handlers, List<Button> buttons, List<Page> pages,
-            List<Column> columns, List<Element> children, Map<String, Anchor> anchors)
+            String data, boolean bindingResolved, String valueType, List<Handler> handlers, List<Button> buttons,
+            List<Page> pages, List<Column> columns, List<Element> children, Map<String, Anchor> anchors)
         {
             this.anchors = anchors;
             this.kind = kind;
@@ -223,6 +269,7 @@ public final class FormSnapshot
             this.box = box;
             this.page = page;
             this.data = data;
+            this.bindingResolved = bindingResolved;
             this.valueType = valueType;
             this.handlers = handlers;
             this.buttons = buttons;
@@ -266,9 +313,22 @@ public final class FormSnapshot
         }
     }
 
-    /** A button of a command panel. */
+    /**
+     * An item of a command panel. Its kind is the one the reader read off the record and off the
+     * type of the action it runs - never one guessed from its name or its caption - so a
+     * separator named like a button is still a separator.
+     */
     public static final class Button
     {
+        /** An item that runs a command. */
+        public static final String BUTTON = "button"; //$NON-NLS-1$
+
+        /** An item that opens a submenu of further items. */
+        public static final String SUBMENU = "submenu"; //$NON-NLS-1$
+
+        /** A separator between the items of its bar. */
+        public static final String SEPARATOR = "separator"; //$NON-NLS-1$
+
         /** The button's name. */
         public final String name;
 
@@ -278,11 +338,20 @@ public final class FormSnapshot
         /** The procedure its action runs, or {@code null}. */
         public final String procedure;
 
+        /** {@link #BUTTON}, {@link #SUBMENU} or {@link #SEPARATOR}. */
+        public final String kind;
+
         Button(String name, Object title, String procedure)
+        {
+            this(name, title, procedure, BUTTON);
+        }
+
+        Button(String name, Object title, String procedure, String kind)
         {
             this.name = name;
             this.title = title;
             this.procedure = procedure;
+            this.kind = kind;
         }
     }
 
@@ -381,7 +450,7 @@ public final class FormSnapshot
         List<Button> buttons = new ArrayList<>();
         for (FormLayout.Button button : element.buttons)
         {
-            buttons.add(new Button(button.name, FormLayout.text(button.caption), button.procedure));
+            buttons.add(new Button(button.name, FormLayout.text(button.caption), button.procedure, kind(button)));
         }
         List<Page> pages = new ArrayList<>();
         for (FormLayout.Page page : element.pages)
@@ -404,8 +473,15 @@ public final class FormSnapshot
             AnchorState.valueOf(anchor.state().name()), anchor.target(), anchor.targetEdge(), anchor.offset(), anchor.editable())));
         return new Element(element.type, element.id, element.name, FormLayout.text(element.title),
             FormLayout.text(element.tooltip), element.box == null ? null : element.box.clone(), element.page,
-            element.data, element.valueType, List.copyOf(handlers), List.copyOf(buttons), List.copyOf(pages),
-            List.copyOf(columns), List.copyOf(children), Map.copyOf(anchors));
+            element.data, element.dataResolved, element.valueType, List.copyOf(handlers), List.copyOf(buttons),
+            List.copyOf(pages), List.copyOf(columns), List.copyOf(children), Map.copyOf(anchors));
+    }
+
+    /** The kind the reader recorded for an item of a command bar; a record without one is a button. */
+    private static String kind(FormLayout.Button button)
+    {
+        Object kind = button.details.get("kind"); //$NON-NLS-1$
+        return Button.SEPARATOR.equals(kind) || Button.SUBMENU.equals(kind) ? (String) kind : Button.BUTTON;
     }
 
     private static Page page(FormLayout.Page page)

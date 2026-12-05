@@ -162,4 +162,121 @@ public class FormViewStateTest
         state.reconcile(List.of());
         assertNull(state.selection());
     }
+
+    /** A strip lists the pages a reader can tell apart, in their order, and nothing else. */
+    @Test
+    public void knownPagesKeepTheirOrderAndDropTheNamelessAndTheAmbiguous()
+    {
+        List<FormSnapshot.Page> pages = List.of(new FormSnapshot.Page("Общие", "General"),
+            new FormSnapshot.Page(" ", null), new FormSnapshot.Page(null, null),
+            new FormSnapshot.Page("Прочее", null), new FormSnapshot.Page("прочее", null),
+            new FormSnapshot.Page("Основная", null));
+        List<FormSnapshot.Page> known = FormViewState.knownPages(pages);
+        assertEquals(List.of("Общие", "Основная"),
+            known.stream().map(page -> page.name).toList());
+        assertTrue(FormViewState.knownPages(List.of()).isEmpty());
+    }
+
+    /**
+     * The free area of a panel is the largest rectangle none of its controls shares area with.
+     * Edges that touch share none, a control reaching past the panel is cut at its edge, and
+     * among rectangles of one area the topmost is taken, then the leftmost, then the widest.
+     */
+    @Test
+    public void theFreeAreaIsTheLargestRectangleNoControlLiesIn()
+    {
+        int[] panel = {10, 130, 400, 300};
+        List<int[]> controls = List.of(new int[] {5, 5, 120, 24}, new int[] {10, 26, 150, 46});
+        assertArrayEquals(new int[] {0, 46, 390, 124}, FormViewState.freeArea(panel, controls));
+        assertArrayEquals(new int[] {0, 0, 390, 170}, FormViewState.freeArea(panel, List.of(new int[] {0, 170, 390, 170})));
+        assertArrayEquals(new int[] {0, 0, 390, 170}, FormViewState.freeArea(panel, List.of(new int[] {400, 0, 500, 170})));
+        assertArrayEquals(new int[] {0, 24, 390, 146}, FormViewState.freeArea(panel, List.of(new int[] {10, 0, 500, 24})));
+        assertNull(FormViewState.freeArea(panel, List.of(new int[] {0, 0, 390, 170})));
+        assertArrayEquals(new int[] {0, 0, 100, 45}, FormViewState.freeArea(new int[] {0, 0, 100, 100},
+            List.of(new int[] {45, 45, 55, 55})));
+        assertTrue(FormViewState.sharesArea(new int[] {0, 0, 10, 10}, new int[] {5, 5, 15, 15}));
+        assertFalse(FormViewState.sharesArea(new int[] {0, 0, 10, 10}, new int[] {10, 0, 20, 10}));
+    }
+
+    /**
+     * A strip of tabs takes the first row under the panel's left edge that no control lies in,
+     * deep enough for a tab: a tab per known page, over no control, never past the panel. Where
+     * no row under the left edge is free, the largest free area takes the tabs.
+     */
+    @Test
+    public void pageTabsTakeTheFirstFreeRowAndNeverRunPastThePanel()
+    {
+        int[] panel = {10, 130, 400, 300};
+        List<int[]> controls = List.of(new int[] {5, 5, 120, 24}, new int[] {10, 26, 150, 46});
+        FormViewState.PageStrip strip = FormViewState.pageStrip(panel, controls, 2);
+        assertTrue(strip.shown && !strip.pager);
+        assertArrayEquals(new int[][] {{2, 46, 90, 26}, {92, 46, 90, 26}}, strip.cells);
+        for (int[] cell : strip.cells)
+        {
+            for (int[] control : controls) { assertFalse(FormViewState.sharesArea(cell, FormViewState.bounds(control))); }
+            assertTrue(cell[0] >= FormViewState.PAGE_STRIP_MARGIN && cell[0] + cell[2] <= panel[2] - panel[0] - FormViewState.PAGE_STRIP_MARGIN);
+        }
+        // a control from the top edge on: the first row deep enough is taken, and the tab is as
+        // high as that row allows
+        assertArrayEquals(new int[] {2, 20, 90, 26}, FormViewState.pageStrip(new int[] {0, 0, 400, 170},
+            List.of(new int[] {0, 0, 400, 20}), 2).cells[0]);
+        assertArrayEquals("a row sixteen deep takes a tab sixteen high", new int[] {2, 20, 90, 16}, //$NON-NLS-1$
+            FormViewState.pageStrip(new int[] {0, 0, 400, 60}, List.of(new int[] {0, 0, 400, 20}, new int[] {0, 36, 400, 60}), 2).cells[0]);
+        // the tabs share a narrower panel out, each staying wide enough to read
+        assertArrayEquals(new int[][] {{2, 2, 48, 26}, {50, 2, 48, 26}, {98, 2, 48, 26}},
+            FormViewState.pageStrip(new int[] {0, 0, 150, 170}, List.of(), 3).cells);
+        // no free row under the left edge: the free pocket on the right takes the tabs
+        assertArrayEquals(new int[][] {{100, 2, 90, 26}, {190, 2, 90, 26}}, FormViewState.pageStrip(new int[] {0, 0, 390, 170},
+            List.of(new int[] {0, 0, 100, 170}), 2).cells);
+    }
+
+    /**
+     * Where a tab per page would have less than a readable width or height, one cell steps
+     * through the pages; where the free area cannot take even that, nothing is offered, as for
+     * a single page.
+     */
+    @Test
+    public void aNarrowPanelStepsThroughItsPagesAndAFullOneOffersNothing()
+    {
+        FormViewState.PageStrip pager = FormViewState.pageStrip(new int[] {0, 0, 50, 170},
+            List.of(new int[] {5, 5, 45, 24}, new int[] {10, 26, 50, 46}), 3);
+        assertTrue(pager.shown && pager.pager);
+        assertArrayEquals(new int[][] {{2, 46, 46, 26}}, pager.cells);
+        for (int[] cell : pager.cells)
+        {
+            for (int[] control : List.of(new int[] {5, 5, 45, 24}, new int[] {10, 26, 50, 46})) //$NON-NLS-1$
+            {
+                assertFalse(FormViewState.sharesArea(cell, FormViewState.bounds(control)));
+            }
+        }
+        // a control with a flat box is drawn a unit wide, and holds that unit
+        assertTrue(FormViewState.pageStrip(new int[] {0, 0, 100, 40}, List.of(new int[] {0, 0, 0, 0}), 3).pager);
+        assertTrue("a hundred units leave thirty-three a tab, past reading", //$NON-NLS-1$
+            FormViewState.pageStrip(new int[] {0, 0, 100, 170}, List.of(), 3).pager);
+        assertTrue("a row twelve deep still takes the cell", FormViewState.pageStrip(new int[] {0, 0, 60, 34}, //$NON-NLS-1$
+            List.of(new int[] {0, 0, 60, 20}), 2).pager);
+        assertFalse("a row eleven deep takes nothing", FormViewState.pageStrip(new int[] {0, 0, 60, 33}, List.of(new int[] {0, 0, 60, 20}), 2).shown); //$NON-NLS-1$
+        assertFalse(FormViewState.pageStrip(new int[] {20, 0, 40, 170}, List.of(), 2).shown);
+        assertFalse(FormViewState.pageStrip(new int[] {0, 0, 390, 170}, List.of(), 1).shown);
+        assertFalse(FormViewState.pageStrip(new int[] {0, 0, 390, 170}, List.of(new int[] {0, 0, 390, 170}), 2).shown);
+    }
+    /**
+     * A command bar lays its items out in their recorded order from its left edge, with a margin
+     * around them and a gap between neighbours; an item the bar has no room for keeps its place
+     * and runs past the right edge, where the drawing cuts it off.
+     */
+    @Test
+    public void aCommandBarLaysItsItemsOutInOrderInsideTheBar()
+    {
+        assertEquals(24, FormViewState.commandButtonWidth(0));
+        assertEquals(24, FormViewState.commandButtonWidth(3));
+        assertEquals(40, FormViewState.commandButtonWidth(24));
+        int[][] items = FormViewState.commandBar(new int[] {0, 340, 400, 364}, new int[] {9, 40, 24});
+        assertArrayEquals(new int[] {2, 2, 9, 20}, items[0]);
+        assertArrayEquals(new int[] {13, 2, 40, 20}, items[1]);
+        assertArrayEquals(new int[] {55, 2, 24, 20}, items[2]);
+        int[][] narrow = FormViewState.commandBar(new int[] {0, 340, 60, 364}, new int[] {9, 40, 24});
+        assertArrayEquals("the overflow keeps its place", new int[] {13, 2, 40, 20}, narrow[1]);
+        assertArrayEquals(new int[] {2, 2, 9, 1}, FormViewState.commandBar(new int[] {0, 0, 60, 4}, new int[] {9})[0]);
+    }
 }
