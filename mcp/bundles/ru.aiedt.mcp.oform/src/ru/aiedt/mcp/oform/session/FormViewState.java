@@ -112,6 +112,116 @@ public final class FormViewState
         return x >= box[0] && y >= box[1] && x < box[2] && y < box[3];
     }
 
+    /** Where a panel's page strip starts below the panel's top edge, in form units: the row under the caption line. */
+    public static final int PAGE_TAB_TOP = 24;
+
+    /** The height of one page tab, in form units. */
+    public static final int PAGE_TAB_HEIGHT = 26;
+
+    /** The width of one page tab while the panel has room for it, in form units. */
+    public static final int PAGE_TAB_WIDTH = 90;
+
+    /** The width a page tab keeps even in a panel too narrow to share its width out, in form units. */
+    public static final int PAGE_TAB_MIN_WIDTH = 24;
+
+    /** The margin a command bar leaves above, below and before its items, in form units. */
+    public static final int COMMAND_MARGIN = 2;
+
+    /** The gap between two items of a command bar, in form units. */
+    public static final int COMMAND_GAP = 2;
+
+    /** What a command button adds on both sides of its text, in form units. */
+    public static final int COMMAND_BUTTON_PADDING = 8;
+
+    /** The narrowest command button, in form units. */
+    public static final int COMMAND_BUTTON_MIN_WIDTH = 24;
+
+    /** The place a separator takes between two items of a command bar, in form units. */
+    public static final int COMMAND_SEPARATOR_WIDTH = 9;
+
+    /**
+     * The pages of a panel a reader can tell apart: named, not blank, and no two of one name -
+     * case notwithstanding. A strip lists these and nothing else; a page without a name, or one
+     * of two that share it, cannot be chosen and is not offered as if it could.
+     *
+     * @param pages the pages as the snapshot read them
+     * @return the known pages, in their order
+     */
+    public static List<FormSnapshot.Page> knownPages(List<FormSnapshot.Page> pages)
+    {
+        List<FormSnapshot.Page> known = new java.util.ArrayList<>();
+        for (FormSnapshot.Page page : pages)
+        {
+            if (page.name != null && !page.name.isBlank()
+                && pages.stream().filter(other -> page.name.equalsIgnoreCase(other.name)).count() == 1)
+            {
+                known.add(page);
+            }
+        }
+        return List.copyOf(known);
+    }
+
+    /**
+     * Where the tabs of a panel's page strip sit in the panel's box, in the box's own
+     * coordinates: one per known page, left to right from the left edge, on the row under the
+     * caption line. A tab takes its full width while the box has room and shares the width out
+     * when it has not, down to a minimum; past that the tabs run on and the drawing cuts them
+     * off. Only the box's size is read.
+     *
+     * @param box left, top, right, bottom of the panel
+     * @param tabs how many known pages the strip lists
+     * @return x, y, width and height of every tab
+     */
+    public static int[][] pageTabs(int[] box, int tabs)
+    {
+        int[][] out = new int[Math.max(0, tabs)][];
+        if (out.length == 0) { return out; }
+        int width = Math.max(0, box[2] - box[0]);
+        int tab = Math.max(PAGE_TAB_MIN_WIDTH, Math.min(PAGE_TAB_WIDTH, width / out.length));
+        for (int i = 0; i < out.length; i++)
+        {
+            out[i] = new int[] {i * tab, PAGE_TAB_TOP, tab, PAGE_TAB_HEIGHT};
+        }
+        return out;
+    }
+
+    /**
+     * The width a command button asks for: its text and the padding on both sides, never less
+     * than the minimum.
+     *
+     * @param textWidth the width of the button's text, in form units
+     * @return the width of the button
+     */
+    public static int commandButtonWidth(int textWidth)
+    {
+        return Math.max(COMMAND_BUTTON_MIN_WIDTH, Math.max(0, textWidth) + 2 * COMMAND_BUTTON_PADDING);
+    }
+
+    /**
+     * Where the items of a command bar sit in the bar's box, in the box's own coordinates: left
+     * to right in their recorded order, after the bar's margin, with a gap between neighbours
+     * and the height the margin leaves. An item the bar has no room for keeps its place and runs
+     * past the right edge, where the drawing cuts it off - the order is never changed to make
+     * things fit.
+     *
+     * @param box left, top, right, bottom of the bar
+     * @param widths the width each item asks for, in its recorded order
+     * @return x, y, width and height of every item
+     */
+    public static int[][] commandBar(int[] box, int... widths)
+    {
+        int height = Math.max(1, Math.max(0, box[3] - box[1]) - 2 * COMMAND_MARGIN);
+        int x = COMMAND_MARGIN;
+        int[][] out = new int[widths.length][];
+        for (int i = 0; i < widths.length; i++)
+        {
+            int width = Math.max(1, widths[i]);
+            out[i] = new int[] {x, COMMAND_MARGIN, width, height};
+            x += width + COMMAND_GAP;
+        }
+        return out;
+    }
+
     /** A dirty removed session remains visible until its user explicitly closes it. */
     public static boolean closeOnRemoval(boolean dirty) { return !dirty; }
     /** Finds scaled bounds in canvas content coordinates, independent of viewport scroll. */

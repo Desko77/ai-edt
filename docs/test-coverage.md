@@ -6,13 +6,13 @@ other than the server are named with the bundle in front (`oform:ops`).
 
 | Bucket | Classes | Meaning |
 |---|---:|---|
-| direct | 175 | a test class named after it |
+| direct | 178 | a test class named after it |
 | exercised | 334 | reached by some other test |
 | tool-sweep | 26 | declaration checked by the registry-wide contract sweep |
-| ui-bound | 41 | needs a display or an extension point |
+| ui-bound | 40 | needs a display or an extension point |
 | workspace-bound | 19 | drives a live EDT project or debug session |
 | untested | 0 | plain logic nothing touches |
-| **total** | **595** | across 997 test classes |
+| **total** | **597** | across 1003 test classes |
 
 ## untested (0)
 
@@ -53,14 +53,13 @@ _none_
 - FormEventOps
 - ModuleTextSelection
 
-## ui-bound (41)
+## ui-bound (40)
 
 **(root)**
 - McpAutoStart
 
 **editor:(root)**
 - FormEditDialog
-- FormFigures
 - FormModulePage
 - FormResourceWatcher
 - FormSaveOperation
@@ -532,11 +531,16 @@ _none_
 **workbench**
 - McpStatusBarItem
 
-## direct (175)
+## direct (178)
 
 **(root)**
 - BrowserOrigin
 - OperatorSignal
+
+**editor:(root)**
+- FormFigures
+- FormSchematic
+- InspectorRows
 
 **folders/handlers**
 - ClusterCommandHandler
@@ -754,14 +758,14 @@ closes.
 |---:|---:|
 | 1 | 0 |
 | 2 | 2 |
-| 3-4 | 21 |
+| 3-4 | 24 |
 | 5-8 | 50 |
 | 9-16 | 67 |
 | 17+ | 35 |
 
-7209 test methods across 997 test classes; 175 classes have a test of their own, median 10 methods each.
+7230 test methods across 1003 test classes; 178 classes have a test of their own, median 10 methods each.
 
-Read the total against the width table, not on its own. Where a class has a named test it is not thin, but only 175 of 595 classes have one: 26 are covered by the registry-wide contract sweep and 19 need a live EDT project, so their assurance comes from live verification rather than from this number. Comparing the total with another suite compares how much is unit-testable as much as how much is tested.
+Read the total against the width table, not on its own. Where a class has a named test it is not thin, but only 178 of 597 classes have one: 26 are covered by the registry-wide contract sweep and 19 need a live EDT project, so their assurance comes from live verification rather than from this number. Comparing the total with another suite compares how much is unit-testable as much as how much is tested.
 
 ### Resting on 2 test method(s) or fewer (2)
 

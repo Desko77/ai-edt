@@ -19,6 +19,7 @@
   <modules>
     <module>ru.aiedt.mcp.server.tests</module>
     <module>ru.aiedt.mcp.oform.tests</module>
+    <module>ru.aiedt.mcp.oform.editor.tests</module>
   </modules>
 
 </project>

@@ -80,14 +80,15 @@ public final class FormEditorCommands
         return shown.allElements.stream().filter(e -> name.equalsIgnoreCase(e.name)).count() == 1 ? target : null;
     }
 
-    /** A null parent ID means the form itself. An unnamed or ambiguous page is never writable. */
+    /**
+     * A null parent ID means the form itself. A page the view cannot tell apart is never
+     * writable - {@link FormViewState#knownPages} is the one rule for what counts as a known page.
+     */
     public static List<Page> pages(FormSnapshot shown, String parentId)
     {
         Element parent = namedTarget(shown, parentId);
-        List<Page> pages = parentId == null ? shown.pages
-            : parent != null && "Panel".equals(parent.kind) ? parent.pages : List.of();
-        return pages.stream().filter(p -> p.name != null && !p.name.isBlank()
-            && pages.stream().filter(other -> p.name.equalsIgnoreCase(other.name)).count() == 1).toList();
+        return FormViewState.knownPages(parentId == null ? shown.pages
+            : parent != null && "Panel".equals(parent.kind) ? parent.pages : List.of());
     }
 
     public static Edit add(FormEditingSession session, FormSnapshot shown, String parentId, String page, String kind,

@@ -20,8 +20,6 @@ import org.eclipse.draw2d.FigureCanvas;
 import org.eclipse.draw2d.IFigure;
 import org.eclipse.draw2d.LineBorder;
 import org.eclipse.draw2d.MouseEvent;
-import org.eclipse.draw2d.MouseListener;
-import org.eclipse.draw2d.MouseMotionListener;
 import org.eclipse.draw2d.ScalableLayeredPane;
 import org.eclipse.draw2d.XYLayout;
 import org.eclipse.draw2d.geometry.Rectangle;
@@ -112,6 +110,18 @@ public final class OrdinaryFormEditor extends EditorPart implements ISaveablePar
     private final FormViewState view = new FormViewState();
     private final Map<String, TreeItem> items = new HashMap<>();
     private final Map<String, IFigure> figures = new HashMap<>();
+
+    /**
+     * What the schematic reports: a press, a drag or a chosen page of the canvas reaches this
+     * editor, which alone talks to the session; the schematic itself edits nothing.
+     */
+    private final FormSchematic.Host schematic = new FormSchematic.Host() {
+        @Override public void select(FormSnapshot.Element element) { OrdinaryFormEditor.this.select(element); }
+        @Override public void press(FormSnapshot.Element element, Figure figure, MouseEvent event) { beginDrag(element, figure, event); }
+        @Override public void release(MouseEvent event) { endDrag(); }
+        @Override public void drag(MouseEvent event) { OrdinaryFormEditor.this.drag(event); }
+        @Override public void pageSelected() { redraw(); }
+    };
 
     private FormSnapshot dragSnapshot;
     private FormSnapshot.Element dragElement;
@@ -502,45 +512,8 @@ public final class OrdinaryFormEditor extends EditorPart implements ISaveablePar
         drawing.add(form);
         // LayeredPane treats the add argument as a layer key, not a layout constraint.
         drawing.setConstraint(form, new Rectangle(0, 0, width, height));
-        addFigures(snapshot.elements, "root", snapshot.pages, form); //$NON-NLS-1$
+        figures.putAll(FormSchematic.populate(snapshot, view, form, schematic));
         drawing.revalidate(); drawing.repaint();
-    }
-
-    private void addFigures(List<FormSnapshot.Element> elements, String panel, List<FormSnapshot.Page> pages,
-        Figure parent)
-    {
-        for (FormSnapshot.Element element : elements) {
-            if (!view.visible(panel, pages, element.page) || element.box == null) { continue; }
-            Figure figure = FormFigures.create(element);
-            int[] bounds = FormViewState.bounds(element.box);
-            parent.add(figure, new Rectangle(bounds[0], bounds[1], bounds[2], bounds[3]));
-            figures.put(element.id, figure);
-            if (java.util.Objects.equals(element.id, view.selection())) { figure.setBorder(new LineBorder(ColorConstants.blue, 2)); }
-            figure.addMouseListener(new MouseListener.Stub() {
-                @Override public void mousePressed(MouseEvent event) {
-                    if (!java.util.Objects.equals(element.id, view.selection())) { select(element); event.consume(); return; }
-                    beginDrag(element, figure, event); event.consume();
-                }
-                @Override public void mouseReleased(MouseEvent event) { endDrag(); event.consume(); }
-            });
-            figure.addMouseMotionListener(new MouseMotionListener.Stub() {
-                @Override public void mouseDragged(MouseEvent event) { drag(event); event.consume(); }
-            });
-            if (element.pages.size() > 1) {
-                // Navigation strip, not an assertion that the unexposed tabs flag is true.
-                int x = 0;
-                for (FormSnapshot.Page page : element.pages) {
-                    org.eclipse.draw2d.Label tab = new org.eclipse.draw2d.Label(FormFigures.text(page.title, page.name));
-                    tab.setBorder(new LineBorder(java.util.Objects.equals(page.name, view.page(element.id, element.pages))
-                        ? ColorConstants.blue : ColorConstants.gray));
-                    figure.add(tab, new Rectangle(x, 24, 90, 26)); x += 90;
-                    tab.addMouseListener(new MouseListener.Stub() {
-                        @Override public void mousePressed(MouseEvent event) { view.page(element.id, page.name); redraw(); event.consume(); }
-                    });
-                }
-            }
-            addFigures(element.children, element.id, element.pages, figure);
-        }
     }
 
     private void beginDrag(FormSnapshot.Element element, Figure figure, MouseEvent event)
@@ -628,6 +601,17 @@ public final class OrdinaryFormEditor extends EditorPart implements ISaveablePar
         }
     }
 
+    private void showProperties(FormSnapshot.Element element)
+    {
+        properties.removeAll();
+        for (InspectorRows.Row row : InspectorRows.of(snapshot, element))
+        {
+            TableItem item = new TableItem(properties, SWT.NONE);
+            item.setText(new String[] {row.key(), row.value()});
+            item.setData(row.action());
+        }
+    }
+
     private String selectedProperty()
     {
         if (properties.getSelectionCount() == 0) { return null; }
@@ -652,7 +636,7 @@ public final class OrdinaryFormEditor extends EditorPart implements ISaveablePar
         }
         if (FormEditorCommands.EDGES.contains(property))
         {
-            var entry = FormEditDialog.anchor(getSite().getShell(), property, anchorText(element.anchors.get(property)),
+            var entry = FormEditDialog.anchor(getSite().getShell(), property, InspectorRows.anchorText(element.anchors.get(property)),
                 FormEditorCommands.anchorTargets(shown, element.id));
             if (entry != null && canEdit() && session == editing)
             {
@@ -683,78 +667,6 @@ public final class OrdinaryFormEditor extends EditorPart implements ISaveablePar
             if (java.util.Objects.equals(element.id, view.selection())) { return element; }
         }
         return null;
-    }
-
-    private void row(String key, Object value)
-    {
-        row(key, value, null);
-    }
-
-    private void row(String key, Object value, String action)
-    {
-        TableItem item = new TableItem(properties, SWT.NONE);
-        item.setText(new String[] {key, value == null ? "Not read" : String.valueOf(value)});
-        item.setData(action);
-    }
-
-    private static String anchorText(FormSnapshot.Anchor anchor)
-    {
-        if (anchor == null) { return "Not read"; }
-        String offset = anchor.offset() != null && anchor.offset() >= 0 ? "+" + anchor.offset() : String.valueOf(anchor.offset());
-        return switch (anchor.state())
-        {
-        case UNREAD -> "Not read";
-        case NONE -> "None (explicit)";
-        case BASE_GEOMETRY -> "Base geometry (own " + anchor.targetEdge() + offset + ")";
-        case BOUND -> anchor.target() + "." + anchor.targetEdge() + offset;
-        };
-    }
-
-    private void showProperties(FormSnapshot.Element element)
-    {
-        properties.removeAll();
-        if (element == null)
-        {
-            row("Title", snapshot.title, "title"); row("Width", snapshot.width); row("Height", snapshot.height);
-            return;
-        }
-        boolean writable = FormEditorCommands.namedTarget(snapshot, element.id) == element;
-        row("Name", element.name); row("Kind", element.kind); row("Id", element.id); row("Render branch", element.renderBranch);
-        row("Page", element.page); row("Data", element.data); row("Value type", element.valueType);
-        String geometry = null;
-        if (element.box != null)
-        {
-            String[] values = FormEditorCommands.geometryValues(element);
-            geometry = "Left " + values[0] + ", top " + values[1] + ", width " + values[2] + ", height " + values[3];
-        }
-        row("Base geometry", geometry, writable && FormEditorCommands.canEditGeometry(element) ? "box" : null);
-        for (String edge : FormEditorCommands.EDGES)
-        {
-            FormSnapshot.Anchor anchor = element.anchors.get(edge);
-            row("Anchor: " + edge, anchorText(anchor), writable && anchor != null && anchor.editable() ? edge : null);
-        }
-        for (String property : List.of("caption", "tooltip", "visible", "enabled", "font", "textColor", "backColor",
-            "borderColor", "readOnly", "alignment", "format", "handlers"))
-        {
-            Object value = "Not measured for this kind";
-            String action = null;
-            if (element.applicableProperties.contains(property))
-            {
-                value = "Not read";
-                if (property.equals("caption")) { value = element.title; action = "caption"; }
-                if (property.equals("tooltip")) { value = element.tooltip; action = "tooltip"; }
-                if (property.equals("handlers"))
-                {
-                    StringBuilder text = new StringBuilder();
-                    for (FormSnapshot.Handler h : element.handlers)
-                    {
-                        text.append(h.event == null ? "Unmeasured event" : h.event).append(": ").append(h.procedure).append("; ");
-                    }
-                    value = text.length() == 0 ? "None read" : text;
-                }
-            }
-            row(property, value, writable ? action : null);
-        }
     }
 
     @Override public void setFocus()
