@@ -15,6 +15,7 @@ import org.eclipse.jface.text.IDocumentListener;
 import org.eclipse.jface.text.ITextOperationTarget;
 import org.eclipse.jface.text.IUndoManager;
 import org.eclipse.jface.text.TextViewerUndoManager;
+import org.eclipse.jface.text.presentation.IPresentationReconciler;
 import org.eclipse.jface.text.source.CompositeRuler;
 import org.eclipse.jface.text.source.ISourceViewer;
 import org.eclipse.jface.text.source.LineNumberRulerColumn;
@@ -54,7 +55,9 @@ import org.eclipse.swt.widgets.Text;
  *
  * <p>The page is deliberately not an {@code ITextEditor}: EDT's own BSL source editor is built
  * around a workspace {@code IFile} input (its module page materializes such a file), which here
- * would mean a second writer for the same module. This page keeps the module where it lives.</p>
+ * would mean a second writer for the same module. This page keeps the module where it lives. Its
+ * colors come from {@link BslPresentation}, which paints the four lexical styles over this page's
+ * own text and adds no second editor, no file and no step to the document's history.</p>
  */
 final class FormModulePage
 {
@@ -151,6 +154,14 @@ final class FormModulePage
             public IUndoManager getUndoManager(ISourceViewer sourceViewer)
             {
                 return undo;
+            }
+
+            @Override
+            public IPresentationReconciler getPresentationReconciler(ISourceViewer sourceViewer)
+            {
+                // Presentation only: the four styles are painted over the text the page already
+                // holds. The document, its history and the session's draft are not touched.
+                return BslPresentation.reconciler(sourceViewer);
             }
         });
         text = viewer.getTextWidget();
