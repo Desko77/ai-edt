@@ -249,8 +249,9 @@ public class AStyleIsWrittenAndReadTest
     public void theToolSetsAndRefusesStyle() throws Exception
     {
         String project = "AiEdtOformStyleProbe"; //$NON-NLS-1$
-        java.nio.file.Path root = java.nio.file.Files.createTempDirectory("aiedt-oform-style"); //$NON-NLS-1$
-        java.nio.file.Path form = root.resolve(project).resolve("src/Catalogs/Products/Forms/ItemForm"); //$NON-NLS-1$
+        TestFixtureRoot root = TestFixtureRoot.allocate("aiedt-oform-style"); //$NON-NLS-1$
+        java.nio.file.Path projectDir = root.projectDirectory(project);
+        java.nio.file.Path form = projectDir.resolve("src/Catalogs/Products/Forms/ItemForm"); //$NON-NLS-1$
         java.nio.file.Files.createDirectories(form);
         V8Container v8 = V8Container.empty();
         v8.add(V8Container.Entry.of("form", withBom(layoutText))); //$NON-NLS-1$
@@ -260,11 +261,12 @@ public class AStyleIsWrittenAndReadTest
         org.eclipse.core.resources.IWorkspace workspace = org.eclipse.core.resources.ResourcesPlugin.getWorkspace();
         org.eclipse.core.resources.IProject probe = workspace.getRoot().getProject(project);
         org.eclipse.core.resources.IProjectDescription description = workspace.newProjectDescription(project);
-        description.setLocation(new org.eclipse.core.runtime.Path(root.resolve(project).toString()));
-        probe.create(description, new org.eclipse.core.runtime.NullProgressMonitor());
-        probe.open(new org.eclipse.core.runtime.NullProgressMonitor());
+        description.setLocation(new org.eclipse.core.runtime.Path(projectDir.toString()));
+        Throwable failure = null;
         try
         {
+            probe.create(description, new org.eclipse.core.runtime.NullProgressMonitor());
+            probe.open(new org.eclipse.core.runtime.NullProgressMonitor());
             OrdinaryFormsTool tool = new OrdinaryFormsTool();
             byte[] before = java.nio.file.Files.readAllBytes(container);
             String dry = tool.execute(Map.of("operation", "set_property", "projectName", project, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
@@ -296,13 +298,20 @@ public class AStyleIsWrittenAndReadTest
             assertTrue(unknown, unknown.contains("Unknown property")); //$NON-NLS-1$
             assertTrue(unknown, unknown.contains("glow")); //$NON-NLS-1$
         }
+        catch (Throwable thrown)
+        {
+            failure = thrown;
+            throw thrown;
+        }
         finally
         {
-            probe.delete(false, true, new org.eclipse.core.runtime.NullProgressMonitor());
-            try (var walk = java.nio.file.Files.walk(root))
+            root.delete(() ->
             {
-                walk.sorted(java.util.Comparator.reverseOrder()).map(java.nio.file.Path::toFile).forEach(java.io.File::delete);
-            }
+                if (probe.exists())
+                {
+                    probe.delete(false, true, new org.eclipse.core.runtime.NullProgressMonitor());
+                }
+            }, failure);
         }
     }
 

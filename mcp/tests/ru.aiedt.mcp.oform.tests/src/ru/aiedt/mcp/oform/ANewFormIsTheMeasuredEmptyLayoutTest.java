@@ -47,15 +47,15 @@ public class ANewFormIsTheMeasuredEmptyLayoutTest
 
     private static final String PROJECT = "AiEdtOformCreateProbe"; //$NON-NLS-1$
 
-    private static Path root;
+    private static TestFixtureRoot root;
 
     private static IProject project;
 
     @BeforeClass
     public static void aPlainProject() throws Exception
     {
-        root = Files.createTempDirectory("aiedt-oform-create"); //$NON-NLS-1$
-        Path projectDir = root.resolve(PROJECT);
+        root = TestFixtureRoot.allocate("aiedt-oform-create"); //$NON-NLS-1$
+        Path projectDir = root.projectDirectory(PROJECT);
         Files.createDirectories(projectDir.resolve("src")); //$NON-NLS-1$
         IWorkspace workspace = ResourcesPlugin.getWorkspace();
         project = workspace.getRoot().getProject(PROJECT);
@@ -68,10 +68,15 @@ public class ANewFormIsTheMeasuredEmptyLayoutTest
     @AfterClass
     public static void theProjectIsGone() throws Exception
     {
-        if (project != null)
+        TestFixtureRoot fixture = root;
+        IProject created = project;
+        root = null;
+        project = null;
+        if (fixture == null)
         {
-            project.delete(true, true, new NullProgressMonitor());
+            return;
         }
+        fixture.delete(created == null || !created.exists() ? null : () -> created.delete(true, true, new NullProgressMonitor()));
     }
 
     private static final String[] KINDS = { "Catalog", "Document", "ChartOfCharacteristicTypes", "ExchangePlan", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$

@@ -27,6 +27,7 @@ import org.eclipse.core.runtime.NullProgressMonitor;
 import org.junit.Test;
 
 import ru.aiedt.mcp.oform.BraceTree;
+import ru.aiedt.mcp.oform.TestFixtureRoot;
 import ru.aiedt.mcp.oform.V8Container;
 import ru.aiedt.mcp.oform.layout.FormLayout;
 import ru.aiedt.mcp.oform.layout.LayoutReader;
@@ -109,13 +110,14 @@ public class FormSummaryTest
     public void aWorkspaceFileIsRead() throws Exception
     {
         String layoutText = fixture("item-form-v27.form"); //$NON-NLS-1$
-        Path root = Files.createTempDirectory("aiedt-oform-summary"); //$NON-NLS-1$
-        Path projectDir = root.resolve(PROJECT);
+        TestFixtureRoot root = TestFixtureRoot.allocate("aiedt-oform-summary"); //$NON-NLS-1$
+        Path projectDir = root.projectDirectory(PROJECT);
         Path form = projectDir.resolve("src/Catalogs/Products/Forms/ItemForm"); //$NON-NLS-1$
         Files.createDirectories(form);
         Files.write(form.resolve("Form.oform"), container(layoutText)); //$NON-NLS-1$
         IWorkspace workspace = ResourcesPlugin.getWorkspace();
         IProject project = workspace.getRoot().getProject(PROJECT);
+        Throwable failure = null;
         try
         {
             IProjectDescription description = workspace.newProjectDescription(PROJECT);
@@ -132,16 +134,20 @@ public class FormSummaryTest
             FormSummary missing = FormSummary.read(project.getFile("src/Catalogs/Products/Forms/None/Form.oform")); //$NON-NLS-1$
             assertNotNull(missing.problem);
         }
+        catch (Throwable thrown)
+        {
+            failure = thrown;
+            throw thrown;
+        }
         finally
         {
-            if (project.exists())
+            root.delete(() ->
             {
-                project.delete(false, true, new NullProgressMonitor());
-            }
-            try (var walk = Files.walk(root))
-            {
-                walk.sorted(java.util.Comparator.reverseOrder()).map(Path::toFile).forEach(java.io.File::delete);
-            }
+                if (project.exists())
+                {
+                    project.delete(false, true, new NullProgressMonitor());
+                }
+            }, failure);
         }
     }
 

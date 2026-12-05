@@ -12,7 +12,6 @@ import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.Comparator;
 
 import org.eclipse.core.resources.IFile;
 import org.eclipse.core.resources.IProject;
@@ -23,6 +22,7 @@ import org.eclipse.core.resources.ResourcesPlugin;
 import org.eclipse.core.runtime.NullProgressMonitor;
 
 import ru.aiedt.mcp.oform.OrdinaryFormFile;
+import ru.aiedt.mcp.oform.TestFixtureRoot;
 import ru.aiedt.mcp.oform.V8Container;
 
 /**
@@ -39,11 +39,11 @@ final class SessionProbe
 
     private final IFile file;
 
-    private final Path root;
+    private final TestFixtureRoot root;
 
     private final byte[] original;
 
-    private SessionProbe(IProject project, IFile file, Path root, byte[] original)
+    private SessionProbe(IProject project, IFile file, TestFixtureRoot root, byte[] original)
     {
         this.project = project;
         this.file = file;
@@ -105,19 +105,30 @@ final class SessionProbe
     private static SessionProbe built(String projectName, V8Container v8) throws Exception
     {
         byte[] original = v8.write();
-        Path root = Files.createTempDirectory("aiedt-oform-session"); //$NON-NLS-1$
-        Path form = root.resolve(projectName).resolve("src/Catalogs/Products/Forms/ItemForm"); //$NON-NLS-1$
-        Files.createDirectories(form);
-        Path container = form.resolve("Form.oform"); //$NON-NLS-1$
-        Files.write(container, original);
-        IWorkspace workspace = ResourcesPlugin.getWorkspace();
-        IProject project = workspace.getRoot().getProject(projectName);
-        IProjectDescription description = workspace.newProjectDescription(projectName);
-        description.setLocation(new org.eclipse.core.runtime.Path(root.resolve(projectName).toString()));
-        project.create(description, new NullProgressMonitor());
-        project.open(new NullProgressMonitor());
-        IFile file = project.getFile(new org.eclipse.core.runtime.Path(CONTAINER));
-        return new SessionProbe(project, file, root, original);
+        TestFixtureRoot root = TestFixtureRoot.allocate("aiedt-oform-session"); //$NON-NLS-1$
+        IProject project = null;
+        try
+        {
+            Path form = root.projectDirectory(projectName).resolve("src/Catalogs/Products/Forms/ItemForm"); //$NON-NLS-1$
+            Files.createDirectories(form);
+            Path container = form.resolve("Form.oform"); //$NON-NLS-1$
+            Files.write(container, original);
+            IWorkspace workspace = ResourcesPlugin.getWorkspace();
+            project = workspace.getRoot().getProject(projectName);
+            IProjectDescription description = workspace.newProjectDescription(projectName);
+            description.setLocation(new org.eclipse.core.runtime.Path(root.projectDirectory(projectName).toString()));
+            project.create(description, new NullProgressMonitor());
+            project.open(new NullProgressMonitor());
+            IFile file = project.getFile(new org.eclipse.core.runtime.Path(CONTAINER));
+            return new SessionProbe(project, file, root, original);
+        }
+        catch (Throwable failure)
+        {
+            // There is no probe to dispose yet, so the root this setup allocated goes back here.
+            IProject created = project;
+            root.delete(created == null || !created.exists() ? null : () -> created.delete(false, true, new NullProgressMonitor()), failure);
+            throw failure;
+        }
     }
 
     /**
@@ -193,22 +204,21 @@ final class SessionProbe
     {
         try
         {
-            if (project.exists())
+            root.delete(() ->
             {
-                project.delete(false, true, new NullProgressMonitor());
-            }
+                if (project.exists())
+                {
+                    project.delete(false, true, new NullProgressMonitor());
+                }
+            });
         }
-        catch (Exception e)
+        catch (RuntimeException failure)
         {
-            // the temp directory goes anyway
+            throw failure;
         }
-        try (var walk = Files.walk(root))
+        catch (Exception failure)
         {
-            walk.sorted(Comparator.reverseOrder()).map(Path::toFile).forEach(java.io.File::delete);
-        }
-        catch (IOException e)
-        {
-            throw new UncheckedIOException(e);
+            throw new IllegalStateException("the probe fixture was not released: " + root.path(), failure); //$NON-NLS-1$
         }
     }
 
