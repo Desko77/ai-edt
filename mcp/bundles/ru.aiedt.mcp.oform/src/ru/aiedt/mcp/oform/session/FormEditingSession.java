@@ -309,6 +309,29 @@ public final class FormEditingSession
         return moduleHeld && !Objects.equals(moduleText, baseModule);
     }
 
+    /**
+     * The session's module text - what a module page shows. A text the session holds is that
+     * text; otherwise the baseline's is. An absent module entry is {@code null}, which is not the
+     * same as the present but empty entry {@code ""}.
+     *
+     * @return the module text, or {@code null} when the container holds no module entry
+     */
+    public String moduleText()
+    {
+        return currentModuleText();
+    }
+
+    /**
+     * The session's layout text, the baseline's while no edit moved it. A view that shows the
+     * module needs it to tell a module-only change from one that also moved the layout.
+     *
+     * @return the layout text
+     */
+    public String layoutText()
+    {
+        return currentFormText();
+    }
+
     // ---- the edit --------------------------------------------------------------------------
 
     /**
@@ -404,6 +427,81 @@ public final class FormEditingSession
         }
         record(beforeForm, beforeModule);
         return new Edit(true, applied.message, null, applied.elementId, null);
+    }
+
+    // ---- the module edit --------------------------------------------------------------------
+
+    /**
+     * Holds the module text a module page typed, without a layout operation and without an
+     * operation-history record: the page's own text history is its undo, and the workspace
+     * history stays the layout's. The draft is fixed into the session - the tab switch, the
+     * page's view and the save all read it from there - and no file is touched until a save.
+     *
+     * <p>An empty text is the absence of the entry while the file holds no module, and the
+     * present but empty entry while it does, so opening a module-less form and typing nothing
+     * creates nothing, and emptying the last text of an absent module goes back to absence. A
+     * text equal to the current one is not a change and answers a refusal with no message.</p>
+     *
+     * <p>A file whose layout text, or whose module text the session itself holds changed, changed
+     * outside is not edited over: a module draft the file contradicts is kept and the edit
+     * refuses with {@link Reconciliation#CONFLICT}; any other outside change is reconciled first
+     * and the edit answers what that found, so an external version is never replaced silently.
+     * A container that was removed answers with {@link #REMOVED}; a read-only session refuses
+     * with its {@link #problem()}.</p>
+     *
+     * @param text the module text the page holds; {@code null} is the absence of the entry
+     * @return what the edit did
+     */
+    public Edit editModule(String text)
+    {
+        Edit result = underBinding(() -> Edit.refused(REMOVED), () -> editModuleLocked(text));
+        if (result.done)
+        {
+            notifyChanged();
+        }
+        return result;
+    }
+
+    /** The module edit, with the registry lock of the session's current file already held. */
+    private Edit editModuleLocked(String text)
+    {
+        if (readOnly)
+        {
+            return Edit.refused(problem);
+        }
+        String held = absentIsNoEntry(text);
+        if (!baselineHolds())
+        {
+            if (conflictsLocked())
+            {
+                return new Edit(false, "the module changed outside the editor: " + KEPT + ".", null, null, //$NON-NLS-1$ //$NON-NLS-2$
+                    Reconciliation.CONFLICT);
+            }
+            Reconciliation reconciliation = reconcileLocked();
+            String what = reconciliation.message != null ? reconciliation.message : reconciliation.outcome;
+            return new Edit(false, "the form changed outside the editor: " + what, null, null, //$NON-NLS-1$
+                reconciliation.outcome);
+        }
+        if (Objects.equals(held, currentModuleText()))
+        {
+            return new Edit(false, null, null, null, null);
+        }
+        Pacing.pauseAt(Pacing.BEFORE_EDIT_FIXATION);
+        holdModule(held);
+        return new Edit(true, null, null, null, null);
+    }
+
+    /**
+     * The draft a module page's text stands for. An empty text is the absence of the entry while
+     * the file holds no module, and the present but empty entry while it does; anything else is
+     * itself. An absent entry stays absent instead of becoming an empty one.
+     *
+     * @param text the page's text
+     * @return the text to hold: {@code null} for the absence of the entry
+     */
+    private String absentIsNoEntry(String text)
+    {
+        return text != null && text.isEmpty() && baseModule == null ? null : text;
     }
 
     /**
