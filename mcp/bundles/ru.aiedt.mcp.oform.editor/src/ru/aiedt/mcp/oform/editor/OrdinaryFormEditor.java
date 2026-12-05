@@ -94,6 +94,7 @@ public final class OrdinaryFormEditor extends EditorPart implements ISaveablePar
     private Button addButton;
     private MenuItem addMenu;
     private Table properties;
+    private PanelPageChoice pageChoice;
     private Button editProperty;
     private Combo rootPages;
     private Button undoButton;
@@ -209,6 +210,9 @@ public final class OrdinaryFormEditor extends EditorPart implements ISaveablePar
         TableColumn value = new TableColumn(properties, SWT.NONE); value.setText("Value"); value.setWidth(230); //$NON-NLS-1$
         properties.addListener(SWT.DefaultSelection, e -> editSelectedProperty());
         properties.addListener(SWT.Selection, e -> updateActions());
+        // A panel the schematic has no room for offers its pages here: a read-only list the
+        // keyboard drives, which changes the view alone and is no property edit.
+        pageChoice = new PanelPageChoice(inspector, this::panelPageChosen);
         editProperty = new Button(inspector, SWT.PUSH);
         editProperty.setText("&Edit property...");
         editProperty.addListener(SWT.Selection, e -> editSelectedProperty());
@@ -221,6 +225,7 @@ public final class OrdinaryFormEditor extends EditorPart implements ISaveablePar
             @Override public void keyReleased(org.eclipse.swt.events.KeyEvent event) { }
         };
         tree.addKeyListener(keys); properties.addKeyListener(keys); canvas.addKeyListener(keys);
+        pageChoice.list().addKeyListener(keys);
         panes.setWeights(22, 54, 24);
         tree.addListener(SWT.Selection, e -> {
             if (e.item instanceof TreeItem && ((TreeItem)e.item).getData() instanceof FormSnapshot.Element) {
@@ -610,6 +615,22 @@ public final class OrdinaryFormEditor extends EditorPart implements ISaveablePar
             item.setText(new String[] {row.key(), row.value()});
             item.setData(row.action());
         }
+        // offered for a panel the schematic has no room for, hidden for everything else
+        pageChoice.offer(element == null ? List.of() : FormSchematic.pagesWithoutRoom(element),
+            element == null ? null : view.page(element.id, element.pages));
+    }
+
+    /**
+     * A page of the selected panel chosen in the inspector: the view state alone, as a tab or
+     * the stepping cell would change it. No session is reached, so nothing is written, no draft
+     * and no undo record arise, and the Root page selector is not touched.
+     */
+    private void panelPageChosen(String page)
+    {
+        FormSnapshot.Element panel = selectedElement();
+        if (panel == null || page == null) { return; }
+        view.page(panel.id, page);
+        redraw();
     }
 
     private String selectedProperty()

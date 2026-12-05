@@ -28,6 +28,7 @@ import org.eclipse.swt.widgets.Canvas;
 import org.eclipse.swt.widgets.Display;
 import org.eclipse.swt.widgets.Event;
 import org.eclipse.swt.widgets.Shell;
+import org.eclipse.swt.widgets.Shell;
 
 import ru.aiedt.mcp.oform.session.FormSnapshot;
 
@@ -63,6 +64,12 @@ final class SchematicProbe implements AutoCloseable
         canvas.setSize(WIDTH, HEIGHT);
         system = new LightweightSystem();
         system.setControl(canvas);
+    }
+
+    /** The shell the canvas lies on: created and never opened, for a test that lays out other controls beside it. */
+    Shell shell()
+    {
+        return shell;
     }
 
     /** Puts a figure tree on the canvas as the editor's canvas would hold it, laid out and validated. */

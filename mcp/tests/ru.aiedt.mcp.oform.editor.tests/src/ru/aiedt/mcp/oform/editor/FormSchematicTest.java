@@ -101,6 +101,7 @@ public class FormSchematicTest
         assertEquals(PAGE_TITLES, tabs.stream().map(Label::getText).toList());
         assertOverNoControl(panel, tabs, panelElement);
         assertTrue("the panel's own name gives way to its pages", captions(panel).isEmpty()); //$NON-NLS-1$
+        assertTrue("a panel whose strip is drawn is offered no list", FormSchematic.pagesWithoutRoom(panelElement).isEmpty()); //$NON-NLS-1$
 
         IFigure under = host.figures.get("20"); //$NON-NLS-1$
         Rectangle box = under.getBounds();
@@ -188,6 +189,7 @@ public class FormSchematicTest
         Figure panel = (Figure) host.figures.get("15"); //$NON-NLS-1$
         List<Label> cells = stripCells(panel);
         assertEquals("one cell steps through the pages", 1, cells.size()); //$NON-NLS-1$
+        assertTrue("a panel with the stepping cell is offered no list", FormSchematic.pagesWithoutRoom(panelElement).isEmpty()); //$NON-NLS-1$
         assertTrue("the cell lies inside its panel", panel.getBounds().getShrinked(new Insets(1, 1, 1, 1)).contains(cells.get(0).getBounds())); //$NON-NLS-1$
         assertOverNoControl(panel, cells, panelElement);
         assertEquals("Общие", view.page(panelElement.id, panelElement.pages)); //$NON-NLS-1$
@@ -225,6 +227,12 @@ public class FormSchematicTest
 
         view.reveal(full.elements, SchematicProbe.named(full, "ФлагАктивен").id); //$NON-NLS-1$
         assertEquals("the tree's own way to a page still works", "Прочее", view.page(panelElement.id, panelElement.pages)); //$NON-NLS-1$
+
+        // the inspector's way: every known page, the empty one among them, and only here
+        assertEquals(List.of("Общие", "Прочее", "Третья"), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            FormSchematic.pagesWithoutRoom(panelElement).stream().map(page -> page.name).toList()); //$NON-NLS-1$
+        assertTrue("an element that is not a panel is offered nothing", //$NON-NLS-1$
+            FormSchematic.pagesWithoutRoom(SchematicProbe.named(full, "ПодВкладками")).isEmpty()); //$NON-NLS-1$
     }
 
     /**
@@ -240,6 +248,7 @@ public class FormSchematicTest
         assertEquals("the fixture's two pages differ in case only", List.of("Общие", "ОБЩИЕ"), //$NON-NLS-1$ //$NON-NLS-2$
             panelElement.pages.stream().map(page -> page.name).toList());
         assertTrue("neither of them is known", FormViewState.knownPages(panelElement.pages).isEmpty()); //$NON-NLS-1$
+        assertTrue("pages that cannot be told apart are offered no list either", FormSchematic.pagesWithoutRoom(panelElement).isEmpty()); //$NON-NLS-1$
         Recording host = new Recording();
         Figure form = SchematicProbe.form();
         host.populate(ambiguous, new FormViewState(), form);

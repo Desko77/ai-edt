@@ -120,6 +120,26 @@ final class FormSchematic
     }
 
     /**
+     * The pages the inspector offers for a selected element: the known pages of a panel that has
+     * two or more of them and no room on the schematic for any of them - the same verdict the
+     * drawing goes by, so the two never offer the same panel twice. Every known page is among
+     * them, an empty one like any other. Everything else is offered nothing.
+     *
+     * @param element the selected element
+     * @return the pages, in their order, or an empty list
+     */
+    static List<FormSnapshot.Page> pagesWithoutRoom(FormSnapshot.Element element)
+    {
+        if (element.box == null) { return List.of(); }
+        List<FormSnapshot.Page> known = FormViewState.knownPages(element.pages);
+        if (known.size() < 2 || FormViewState.pageStrip(element.box, occupiedBy(element), known.size()).shown)
+        {
+            return List.of();
+        }
+        return known;
+    }
+
+    /**
      * The way to a panel's pages: a tab per known page, or where a tab has no room one cell
      * that steps to the next page, or nothing where not even that fits. It is a way to the
      * pages, not an assertion about the tab settings the editor does not read.
