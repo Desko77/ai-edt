@@ -12,7 +12,10 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
+import ru.aiedt.mcp.oform.BraceTree;
 import ru.aiedt.mcp.oform.layout.FormLayout;
+import ru.aiedt.mcp.oform.layout.LayoutNames;
+import ru.aiedt.mcp.oform.layout.LayoutReader;
 import ru.aiedt.mcp.oform.layout.PropertyApplicability;
 
 /**
@@ -21,8 +24,8 @@ import ru.aiedt.mcp.oform.layout.PropertyApplicability;
  * the handlers, the attributes, the unread record count. Built afresh from the current layout
  * text after every fixation, so a figure never edits a copy of its own coordinates.
  * <p>
- * Read only. Nothing here writes the container, and nothing here imports the layout types the
- * editor's own model is made of: the panel learns "the kind has none" from
+ * Read only. Nothing here writes the container, and a reader of this class needs none of the
+ * layout types a form is read with: the panel learns "the kind has none" from
  * {@link Element#applicableProperties} and "not read" from a field that is {@code null}.
  * </p>
  */
@@ -101,6 +104,37 @@ public final class FormSnapshot
     public static FormSnapshot of(FormLayout layout, String version, String problem)
     {
         return of(layout, version, problem, null);
+    }
+
+    /**
+     * Reads a layout text into a snapshot the way the editing session reads one before it shows
+     * it: with the editor's reader, every name resolved from the layout alone, and the layout's
+     * own version. A text that will not read answers a snapshot that names the problem and holds
+     * no element. Nothing is written.
+     *
+     * @param layoutText the text of the layout entry
+     * @param ownerKind the owner's kind, or {@code null} for a common form
+     * @return the snapshot
+     */
+    public static FormSnapshot read(String layoutText, String ownerKind)
+    {
+        return ofText(layoutText, ownerKind, null);
+    }
+
+    /** The reading {@link #read} and the session share; the session adds the revision of its draft. */
+    static FormSnapshot ofText(String layoutText, String ownerKind, Object revision)
+    {
+        try
+        {
+            // Names recorded in the layout do not require entering EDT's metadata model.
+            FormLayout layout = LayoutReader.readForEditor(BraceTree.parse(layoutText), ownerKind);
+            layout.resolve(LayoutNames.NONE);
+            return of(layout, layout.version, null, revision);
+        }
+        catch (RuntimeException e)
+        {
+            return of(null, null, e.getMessage());
+        }
     }
 
     static FormSnapshot of(FormLayout layout, String version, String problem, Object revision)

@@ -1293,17 +1293,7 @@ public final class FormEditingSession
         {
             return FormSnapshot.of(null, null, problem);
         }
-        try
-        {
-            FormLayout layout = LayoutReader.readForEditor(BraceTree.parse(currentFormText()), ownerKind);
-            // Names recorded in the layout do not require entering EDT's metadata model.
-            layout.resolve(LayoutNames.NONE);
-            return FormSnapshot.of(layout, layout.version, null, layoutRevision);
-        }
-        catch (RuntimeException e)
-        {
-            return FormSnapshot.of(null, null, e.getMessage());
-        }
+        return FormSnapshot.ofText(currentFormText(), ownerKind, layoutRevision);
     }
 
     /** @return the kinds an editor operation creates, sorted */

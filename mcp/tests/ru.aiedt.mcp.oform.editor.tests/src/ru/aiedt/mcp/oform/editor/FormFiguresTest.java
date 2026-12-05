@@ -9,7 +9,6 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
-import java.util.List;
 import java.util.Locale;
 
 import org.eclipse.draw2d.Figure;
@@ -18,12 +17,6 @@ import org.junit.AfterClass;
 import org.junit.BeforeClass;
 import org.junit.Test;
 
-import ru.aiedt.mcp.oform.BraceTree;
-import ru.aiedt.mcp.oform.layout.CommandPanels;
-import ru.aiedt.mcp.oform.layout.LayoutEditor;
-import ru.aiedt.mcp.oform.layout.LayoutEditor.Outcome;
-import ru.aiedt.mcp.oform.layout.LayoutNames;
-import ru.aiedt.mcp.oform.layout.LayoutReader;
 import ru.aiedt.mcp.oform.session.FormSnapshot;
 import ru.aiedt.mcp.oform.session.RenderKinds;
 
@@ -31,7 +24,9 @@ import ru.aiedt.mcp.oform.session.RenderKinds;
  * What a field of the schematic shows: the readable name of its binding when every segment of
  * the path resolved, and nothing at all when one did not. A raw uuid is never drawn as if it
  * were the field's content; the tooltip keeps it, so the unresolved binding stays readable
- * without being written anywhere.
+ * without being written anywhere. Which paths resolve is the core bundle's reading, pinned by
+ * its own tests; here the names come from the synthetic form, read through the session's public
+ * reading.
  */
 public class FormFiguresTest
 {
@@ -46,8 +41,7 @@ public class FormFiguresTest
     {
         // the buttons of a bar and the tabs of a strip are sized by their text, which needs a display
         probe = new SchematicProbe();
-        snapshot = SchematicProbe.snapshot(SchematicProbe.fixture("fixtures/schematic-preview-form-v27.form"), //$NON-NLS-1$
-            LayoutNames.NONE);
+        snapshot = SchematicProbe.form("schematic-preview-form-v27.form"); //$NON-NLS-1$
     }
 
     @AfterClass
@@ -89,43 +83,12 @@ public class FormFiguresTest
         assertEquals(3, fields);
     }
 
-    /** The same field shows the name once a configuration names its member: the text follows the resolution. */
-    @Test
-    public void aFieldShowsTheNameOnceTheConfigurationResolvesTheMember()
-    {
-        String text = SchematicProbe.fixture("fixtures/schematic-preview-form-v27.form"); //$NON-NLS-1$
-        var layout = LayoutReader.readForEditor(BraceTree.parse(text), "Catalog"); //$NON-NLS-1$
-        layout.resolve(new LayoutNames()
-        {
-            @Override public String memberName(String producedTypeUuid, String memberUuid)
-            {
-                return ARTICLE.equals(memberUuid) ? "Артикул" : null; //$NON-NLS-1$
-            }
-
-            @Override public String typeName(String producedTypeUuid) { return null; }
-            @Override public String ownerKind(String producedTypeUuid) { return null; }
-            @Override public String referencedKind(String producedTypeUuid, String memberUuid) { return null; }
-            @Override public String memberTypeUuid(String producedTypeUuid, String memberUuid) { return null; }
-            @Override public String memberUuid(String producedTypeUuid, String memberName) { return null; }
-            @Override public ru.aiedt.mcp.oform.BraceTree.ListNode memberPattern(String producedTypeUuid, String memberUuid) { return null; }
-        });
-        FormSnapshot resolved = FormSnapshot.of(layout, layout.version, null);
-        assertEquals("Объект.Артикул", caption(FormFigures.create(SchematicProbe.named(resolved, "Артикул")))); //$NON-NLS-1$ //$NON-NLS-2$
-    }
-
     /** A bar that records no item keeps its caption: it is not left a blank frame. */
     @Test
     public void aBarWithoutRecordedItemsKeepsItsCaption()
     {
-        LayoutEditor writer = LayoutEditor.over(BraceTree.parse(SchematicProbe.fixture("fixtures/schematic-preview-form-v27.form")), //$NON-NLS-1$
-            "Catalog", "en"); //$NON-NLS-1$ //$NON-NLS-2$
-        for (String name : List.of("КнопкаОК", "КнопкаЗакрыть", "ЕщёДействия")) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-        {
-            Outcome removed = CommandPanels.removeButton(writer.root(), "ОсновныеДействияФормы", name); //$NON-NLS-1$ //$NON-NLS-2$
-            assertTrue(removed.message, removed.done);
-        }
-        FormSnapshot empty = SchematicProbe.snapshot(writer.text(), LayoutNames.NONE);
-        assertTrue(SchematicProbe.named(empty, "ОсновныеДействияФормы").buttons.isEmpty()); //$NON-NLS-1$
+        FormSnapshot empty = SchematicProbe.form("schematic-empty-bar-form-v27.form"); //$NON-NLS-1$
+        assertTrue("the fixture's bar records no item", SchematicProbe.named(empty, "ОсновныеДействияФормы").buttons.isEmpty()); //$NON-NLS-1$ //$NON-NLS-2$
         Figure bar = FormFigures.create(SchematicProbe.named(empty, "ОсновныеДействияФормы")); //$NON-NLS-1$
         assertEquals(1, bar.getChildren().size());
         assertEquals("the bar's name stands in for the items it does not record", "ОсновныеДействияФормы", caption(bar)); //$NON-NLS-1$ //$NON-NLS-2$

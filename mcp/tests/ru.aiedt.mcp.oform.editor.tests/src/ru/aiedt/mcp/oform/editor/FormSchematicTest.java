@@ -8,7 +8,6 @@ package ru.aiedt.mcp.oform.editor;
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
-import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
@@ -31,10 +30,6 @@ import org.junit.AfterClass;
 import org.junit.BeforeClass;
 import org.junit.Test;
 
-import ru.aiedt.mcp.oform.BraceTree;
-import ru.aiedt.mcp.oform.layout.LayoutEditor;
-import ru.aiedt.mcp.oform.layout.LayoutEditor.Outcome;
-import ru.aiedt.mcp.oform.layout.LayoutNames;
 import ru.aiedt.mcp.oform.session.FormSnapshot;
 import ru.aiedt.mcp.oform.session.FormViewState;
 
@@ -51,16 +46,19 @@ import ru.aiedt.mcp.oform.session.FormViewState;
  * reachable; where nothing fits, nothing is drawn and the controls answer for themselves.
  * </p>
  * <p>
- * The synthetic form is the ordinary-forms tests' own {@code item-form-v27.form}, composed
- * further with the layout editor and nothing else: a label where a strip would like to lie, a
- * submenu on the command bar, and a field bound to a form attribute. Every name in it is made
- * up; the two ids of the submenu are fresh on every composition.
+ * Every form here is synthetic. The first, {@code schematic-preview-form-v27.form}, is the
+ * ordinary-forms tests' own {@code item-form-v27.form}, composed further with the core
+ * bundle's layout editor and nothing else: a label where a strip would like to lie, a submenu
+ * on the command bar, and a field bound to a form attribute; the two ids of that submenu are
+ * fresh on every composition. The other files are that form with the layout editor's changes
+ * applied once - a page added, a box narrowed, a control spread over its panel, the bar
+ * emptied - or, for two pages of one name the editor refuses to make, with the page's name
+ * replaced in the text. They are read here through the session's own public reading,
+ * {@code FormSnapshot.read}; this fragment sees no other package of the core bundle.
  * </p>
  */
 public class FormSchematicTest
 {
-    private static final String FIXTURE = "fixtures/schematic-preview-form-v27.form"; //$NON-NLS-1$
-
     private static final List<String> PAGE_TITLES = List.of("Общие", "Прочее"); //$NON-NLS-1$ //$NON-NLS-2$
 
     private static SchematicProbe probe;
@@ -71,7 +69,7 @@ public class FormSchematicTest
     public static void aHiddenCanvasAndTheSyntheticForm()
     {
         probe = new SchematicProbe();
-        snapshot = SchematicProbe.snapshot(SchematicProbe.fixture(FIXTURE), LayoutNames.NONE);
+        snapshot = SchematicProbe.form("schematic-preview-form-v27.form"); //$NON-NLS-1$
     }
 
     @AfterClass
@@ -149,7 +147,7 @@ public class FormSchematicTest
     @Test
     public void aStripThatFitsKeepsItsLastTabInsideThePanel()
     {
-        FormSnapshot three = threePages(270);
+        FormSnapshot three = SchematicProbe.form("schematic-three-pages-wide-form-v27.form"); //$NON-NLS-1$
         FormViewState view = new FormViewState();
         Recording host = new Recording();
         Figure form = SchematicProbe.form();
@@ -180,7 +178,7 @@ public class FormSchematicTest
     @Test
     public void aNarrowPanelStepsThroughItsPagesUpToTheLastOne()
     {
-        FormSnapshot three = threePages(50);
+        FormSnapshot three = SchematicProbe.form("schematic-three-pages-narrow-form-v27.form"); //$NON-NLS-1$
         FormSnapshot.Element panelElement = SchematicProbe.named(three, "Панель1"); //$NON-NLS-1$
         FormViewState view = new FormViewState();
         Recording host = new Recording();
@@ -209,10 +207,9 @@ public class FormSchematicTest
     @Test
     public void aPanelWithoutRoomDrawsNothingOverItsControls()
     {
-        LayoutEditor writer = LayoutEditor.over(BraceTree.parse(SchematicProbe.fixture(FIXTURE)), "Catalog", "en"); //$NON-NLS-1$ //$NON-NLS-2$
-        Outcome covered = writer.setBox("ФлагАктивен", 0, 0, 390, 170); //$NON-NLS-1$
-        assertTrue(covered.message, covered.done);
-        FormSnapshot full = SchematicProbe.snapshot(writer.text(), LayoutNames.NONE);
+        FormSnapshot full = SchematicProbe.form("schematic-covered-panel-form-v27.form"); //$NON-NLS-1$
+        assertArrayEquals("the fixture's control fills its panel", new int[] {0, 0, 390, 170}, //$NON-NLS-1$ //$NON-NLS-2$
+            SchematicProbe.named(full, "ФлагАктивен").box); //$NON-NLS-1$
         FormSnapshot.Element panelElement = SchematicProbe.named(full, "Панель1"); //$NON-NLS-1$
         FormViewState view = new FormViewState();
         Recording host = new Recording();
@@ -238,9 +235,11 @@ public class FormSchematicTest
     @Test
     public void aPanelWhosePagesCannotBeToldApartGetsNoStrip()
     {
-        String text = SchematicProbe.fixture(FIXTURE).replace("\"Прочее\"", "\"ОБЩИЕ\""); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-        assertNotEquals(SchematicProbe.fixture(FIXTURE), text);
-        FormSnapshot ambiguous = SchematicProbe.snapshot(text, LayoutNames.NONE);
+        FormSnapshot ambiguous = SchematicProbe.form("schematic-ambiguous-pages-form-v27.form"); //$NON-NLS-1$
+        FormSnapshot.Element panelElement = SchematicProbe.named(ambiguous, "Панель1"); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("the fixture's two pages differ in case only", List.of("Общие", "ОБЩИЕ"), //$NON-NLS-1$ //$NON-NLS-2$
+            panelElement.pages.stream().map(page -> page.name).toList());
+        assertTrue("neither of them is known", FormViewState.knownPages(panelElement.pages).isEmpty()); //$NON-NLS-1$
         Recording host = new Recording();
         Figure form = SchematicProbe.form();
         host.populate(ambiguous, new FormViewState(), form);
@@ -300,12 +299,9 @@ public class FormSchematicTest
     @Test
     public void nothingOfACommandBarOrAPageStripIsDrawnOutsideItsPanel()
     {
-        LayoutEditor writer = LayoutEditor.over(BraceTree.parse(SchematicProbe.fixture(FIXTURE)), "Catalog", "en"); //$NON-NLS-1$ //$NON-NLS-2$
-        Outcome narrowBar = writer.setBox("ОсновныеДействияФормы", 0, 340, 60, 364); //$NON-NLS-1$
-        assertTrue(narrowBar.message, narrowBar.done);
-        Outcome narrowPanel = writer.setBox("Панель1", 10, 130, 40, 300); //$NON-NLS-1$
-        assertTrue(narrowPanel.message, narrowPanel.done);
-        FormSnapshot narrow = SchematicProbe.snapshot(writer.text(), LayoutNames.NONE);
+        FormSnapshot narrow = SchematicProbe.form("schematic-narrow-form-v27.form"); //$NON-NLS-1$
+        assertArrayEquals("the fixture's panel is thirty units wide", new int[] {10, 130, 40, 300}, //$NON-NLS-1$ //$NON-NLS-2$
+            SchematicProbe.named(narrow, "Панель1").box); //$NON-NLS-1$
         Recording host = new Recording();
         Figure form = SchematicProbe.transparentForm();
         host.populate(narrow, new FormViewState(), form);
@@ -335,17 +331,6 @@ public class FormSchematicTest
         {
             image.dispose();
         }
-    }
-
-    /** The synthetic form with a third page on its panel and the panel narrowed to a width. */
-    private static FormSnapshot threePages(int panelWidth)
-    {
-        LayoutEditor writer = LayoutEditor.over(BraceTree.parse(SchematicProbe.fixture(FIXTURE)), "Catalog", "en"); //$NON-NLS-1$ //$NON-NLS-2$
-        Outcome page = writer.addPage("Панель1", "Третья", "Третья"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-        assertTrue(page.message, page.done);
-        Outcome narrow = writer.setBox("Панель1", 10, 130, 10 + panelWidth, 300); //$NON-NLS-1$
-        assertTrue(narrow.message, narrow.done);
-        return SchematicProbe.snapshot(writer.text(), LayoutNames.NONE);
     }
 
     /** Presses the panel's one cell on a freshly built tree and answers the page the view shows after it. */

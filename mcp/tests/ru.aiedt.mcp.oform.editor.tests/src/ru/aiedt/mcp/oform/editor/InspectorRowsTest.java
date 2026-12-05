@@ -14,7 +14,6 @@ import java.util.List;
 import org.junit.Test;
 
 import ru.aiedt.mcp.oform.editor.InspectorRows.Row;
-import ru.aiedt.mcp.oform.layout.LayoutNames;
 import ru.aiedt.mcp.oform.session.FormSnapshot;
 
 /**
@@ -27,8 +26,7 @@ public class InspectorRowsTest
 {
     private static final String ARTICLE = "Объект.uuid:7a1f0c2e-5b6d-4e8f-9a0b-1c2d3e4f5a6b"; //$NON-NLS-1$
 
-    private static final FormSnapshot SNAPSHOT = SchematicProbe.snapshot(
-        SchematicProbe.fixture("fixtures/schematic-preview-form-v27.form"), LayoutNames.NONE); //$NON-NLS-1$
+    private static final FormSnapshot SNAPSHOT = SchematicProbe.form("schematic-preview-form-v27.form"); //$NON-NLS-1$
 
     /** An unresolved binding is kept as recorded, explained, and edits nothing. */
     @Test

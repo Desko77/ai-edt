@@ -29,10 +29,6 @@ import org.eclipse.swt.widgets.Display;
 import org.eclipse.swt.widgets.Event;
 import org.eclipse.swt.widgets.Shell;
 
-import ru.aiedt.mcp.oform.BraceTree;
-import ru.aiedt.mcp.oform.layout.FormLayout;
-import ru.aiedt.mcp.oform.layout.LayoutNames;
-import ru.aiedt.mcp.oform.layout.LayoutReader;
 import ru.aiedt.mcp.oform.session.FormSnapshot;
 
 /**
@@ -155,12 +151,16 @@ final class SchematicProbe implements AutoCloseable
         }
     }
 
-    /** A snapshot of a layout text, resolved the way the editor's session resolves one. */
-    static FormSnapshot snapshot(String layoutText, LayoutNames names)
+    /** A snapshot of a layout text, read the way the editor's session reads one. */
+    static FormSnapshot snapshot(String layoutText)
     {
-        FormLayout layout = LayoutReader.readForEditor(BraceTree.parse(layoutText), "Catalog"); //$NON-NLS-1$
-        layout.resolve(names);
-        return FormSnapshot.of(layout, layout.version, null);
+        return FormSnapshot.read(layoutText, "Catalog"); //$NON-NLS-1$
+    }
+
+    /** A snapshot of one of this fragment's fixtures, by its file name under {@code fixtures/}. */
+    static FormSnapshot form(String file)
+    {
+        return snapshot(fixture("fixtures/" + file)); //$NON-NLS-1$
     }
 
     static FormSnapshot.Element named(FormSnapshot snapshot, String name)
