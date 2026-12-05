@@ -8,6 +8,8 @@ package ru.aiedt.mcp.oform.editor;
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 
 import java.io.ByteArrayInputStream;
@@ -23,6 +25,7 @@ import org.eclipse.core.resources.IProject;
 import org.eclipse.core.runtime.Path;
 import org.eclipse.swt.SWT;
 import org.eclipse.swt.custom.SashForm;
+import org.eclipse.swt.graphics.Font;
 import org.eclipse.swt.graphics.GC;
 import org.eclipse.swt.graphics.Point;
 import org.eclipse.swt.graphics.Rectangle;
@@ -32,7 +35,10 @@ import org.eclipse.swt.widgets.Combo;
 import org.eclipse.swt.widgets.Composite;
 import org.eclipse.swt.widgets.Control;
 import org.eclipse.swt.widgets.Display;
+import org.eclipse.swt.widgets.Event;
 import org.eclipse.swt.widgets.Label;
+import org.eclipse.swt.widgets.ScrollBar;
+import org.eclipse.swt.widgets.Scrollable;
 import org.eclipse.swt.widgets.Shell;
 import org.eclipse.swt.widgets.Text;
 import org.eclipse.ui.IEditorInput;
@@ -177,6 +183,209 @@ public class OrdinaryFormEditorNarrowChromeTest
             gc.dispose();
         }
         assertInsidePane("navigation search field", search); //$NON-NLS-1$
+    }
+
+    @Test
+    public void changingOnlyTheSashReflowsEachCenterGroupAtItsOwnFit() throws Exception
+    {
+        openForm(SECOND);
+        resize(WIDE);
+        Label pageLabel = label("Root page:"); //$NON-NLS-1$
+        Label zoomLabel = label("Zoom:"); //$NON-NLS-1$
+        Button undo = button("Undo"); //$NON-NLS-1$
+        Button discard = button("Discard my changes"); //$NON-NLS-1$
+        int selectorFit = boundsInPane(zoom).x + zoom.getSize().x;
+        int actionFit = boundsInPane(discard).x + discard.getSize().x;
+        assertTrue("fixture separates the two breakpoints", actionFit < selectorFit); //$NON-NLS-1$
+        int editorWidth = shell.getClientArea().width;
+        int navWidth = paneOf(search()).getClientArea().width;
+
+        // Leave two units on each side so SashForm's fractional rounding cannot cross the boundary.
+        setPaneWidths(navWidth, selectorFit + 2);
+        assertSameRow(pageLabel, zoomLabel);
+        assertInsidePane("Zoom at its wide fit", zoom); //$NON-NLS-1$
+        setPaneWidths(navWidth, selectorFit - 2);
+        assertBelow(pageLabel, zoomLabel);
+        assertSameRow(undo, discard);
+        assertInsidePane("Zoom after selector reflow", zoom); //$NON-NLS-1$
+        setPaneWidths(navWidth, actionFit - 2);
+        assertBelow(undo, discard);
+        assertInsidePane("Discard after action reflow", discard); //$NON-NLS-1$
+        setPaneWidths(navWidth, selectorFit + 2);
+        assertSameRow(pageLabel, zoomLabel);
+        assertSameRow(undo, discard);
+        assertEquals(editorWidth, shell.getClientArea().width);
+    }
+
+    @Test
+    public void aLongSelectedTitleRemainsAvailableWithoutChangingTheNativeItems() throws Exception
+    {
+        openForm(LONG);
+        resize(NARROW);
+        pages.select(1);
+        pages.notifyListeners(SWT.Selection, new Event());
+        assertArrayEquals(new String[] {FIRST, LONG}, pages.getItems());
+        assertEquals(1, pages.getSelectionIndex());
+        assertEquals(LONG, pages.getToolTipText());
+        assertTrue((pages.getStyle() & SWT.READ_ONLY) != 0);
+        assertTrue("long selected title is contained, not hidden", fullyInsidePane(pages)); //$NON-NLS-1$
+        assertTrue("native display width is capped", pages.getSize().x < pages.computeSize(SWT.DEFAULT, SWT.DEFAULT, true).x); //$NON-NLS-1$
+        pages.select(0);
+        pages.notifyListeners(SWT.Selection, new Event());
+        assertEquals(FIRST, pages.getToolTipText());
+    }
+
+    @Test
+    public void belowMinimumChromeScrollsLocallyAndRecovers() throws Exception
+    {
+        openForm(SECOND);
+        resize(WIDE);
+        Button discard = button("Discard my changes"); //$NON-NLS-1$
+        Text search = search();
+        int wideCenter = paneOf(zoom).getClientArea().width;
+        int wideNav = paneOf(search).getClientArea().width;
+        int actionMinimum = discard.computeSize(SWT.DEFAULT, SWT.DEFAULT, true).x;
+        setPaneWidths(wideNav, actionMinimum - 2);
+        assertNotNull("below a single action's width, center chrome needs local overflow", overflowOf(discard)); //$NON-NLS-1$
+        assertTrue("the center does not widen over its sash", paneOf(zoom).getClientArea().width < actionMinimum); //$NON-NLS-1$
+        assertTrue(discard.getSize().x >= actionMinimum);
+        assertEquals(null, overflowOf(search));
+        setPaneWidths(40, wideCenter);
+        assertEquals(null, overflowOf(discard));
+        ScrollBar filterBar = overflowOf(search);
+        assertNotNull("the filter, not the navigation pane or tree, scrolls", filterBar); //$NON-NLS-1$
+        Rectangle before = boundsInPane(search);
+        filterBar.setSelection(filterBar.getMaximum() - filterBar.getThumb());
+        filterBar.notifyListeners(SWT.Selection, new Event());
+        assertTrue(boundsInPane(search).x < before.x);
+        setPaneWidths(wideNav, wideCenter);
+        assertEquals(null, overflowOf(search));
+        assertEquals(0, filterBar.getSelection());
+        assertInsidePane("restored search", search); //$NON-NLS-1$
+    }
+
+    @Test
+    public void referenceWidthFitsAtOnePointLargerWithoutResettingState() throws Exception
+    {
+        openForm(SECOND);
+        resize(WIDE);
+        Text search = search();
+        Label instruction = label("&Find element by name or caption:"); //$NON-NLS-1$
+        Control[] chrome = { search, instruction, pages, zoom, label("Root page:"), label("Zoom:"), //$NON-NLS-1$ //$NON-NLS-2$
+            button("Undo"), button("Redo"), button("Save"), button("Discard my changes") }; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        var fontData = pages.getFont().getFontData()[0];
+        fontData.setHeight(fontData.getHeight() + 1);
+        Font font = new Font(display, fontData);
+        shell.addListener(SWT.Dispose, e -> font.dispose());
+        for (Control control : chrome) { control.setFont(font); }
+        search.setText("filter query"); //$NON-NLS-1$
+        search.setSelection(2, 6);
+        pages.select(1);
+        pages.notifyListeners(SWT.Selection, new Event());
+        zoom.select(3);
+        zoom.notifyListeners(SWT.Selection, new Event());
+        FormEditingSession.Edit edit = session.editModule(DRAFT);
+        assertTrue(edit.message, edit.done);
+        pump();
+        List<Boolean> enablement = Arrays.stream(chrome).map(Control::isEnabled).toList();
+        int[] events = {0};
+        for (Control control : chrome) { control.addListener(SWT.Selection, e -> events[0]++); }
+        search.addListener(SWT.Modify, e -> events[0]++);
+        for (int width : new int[] {NARROW, WIDE, NARROW})
+        {
+            resize(width);
+            List<Rectangle> positions = Arrays.stream(chrome).map(this::boundsInPane).toList();
+            resize(width);
+            assertEquals("unchanged inputs settle to the same bounds", positions, //$NON-NLS-1$
+                Arrays.stream(chrome).map(this::boundsInPane).toList());
+            for (Control control : chrome)
+            {
+                assertInsidePane("larger-font chrome", control); //$NON-NLS-1$
+                assertEquals(null, overflowOf(control));
+            }
+            for (int i = 0; i < chrome.length; i++)
+            {
+                for (int j = i + 1; j < chrome.length; j++)
+                {
+                    if (paneOf(chrome[i]) == paneOf(chrome[j]))
+                    {
+                        assertFalse("chrome must not overlap", positions.get(i).intersects(positions.get(j))); //$NON-NLS-1$
+                    }
+                }
+            }
+            assertTrue("both reference titles have native preferred space", //$NON-NLS-1$
+                pages.getSize().x >= pages.computeSize(SWT.DEFAULT, SWT.DEFAULT, true).x);
+            assertTrue(zoomHasRoomForItems());
+            assertEquals(width == WIDE ? "Name or caption" : "Find", search.getMessage()); //$NON-NLS-1$ //$NON-NLS-2$
+            Point glyphs = textExtent(search, search.getMessage());
+            assertTrue("cue fits even with a nonempty search and cancel affordance", //$NON-NLS-1$
+                search.getSize().x >= search.computeTrim(0, 0, glyphs.x, glyphs.y).width);
+            assertTrue(instruction.getSize().y >= instruction.computeSize(instruction.getSize().x, SWT.DEFAULT, true).y);
+            assertSame(search, findCurrentSearch());
+        }
+        assertEquals("filter query", search.getText()); //$NON-NLS-1$
+        assertEquals(new Point(2, 6), search.getSelection());
+        assertArrayEquals(new String[] {FIRST, SECOND}, pages.getItems());
+        assertEquals(1, pages.getSelectionIndex());
+        assertEquals("125%", zoom.getText()); //$NON-NLS-1$
+        assertEquals(enablement, Arrays.stream(chrome).map(Control::isEnabled).toList());
+        assertEquals(0, events[0]);
+        assertTrue(session.isDirty());
+        assertEquals(DRAFT, session.moduleText());
+    }
+
+    private void setPaneWidths(int navigation, int center)
+    {
+        SashForm sash = (SashForm)paneOf(zoom).getParent();
+        int inspector = sash.getClientArea().width - 2 * sash.getSashWidth() - navigation - center;
+        sash.setWeights(navigation, center, inspector);
+        pump();
+        assertTrue(Math.abs(navigation - paneOf(search()).getClientArea().width) <= 1);
+        assertTrue(Math.abs(center - paneOf(zoom).getClientArea().width) <= 1);
+    }
+
+    private void assertSameRow(Control first, Control second)
+    {
+        Rectangle a = boundsInPane(first);
+        Rectangle b = boundsInPane(second);
+        assertTrue("same row, in order: " + a + " then " + b, //$NON-NLS-1$ //$NON-NLS-2$
+            b.x >= a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height);
+    }
+
+    private void assertBelow(Control first, Control second)
+    {
+        Rectangle a = boundsInPane(first);
+        Rectangle b = boundsInPane(second);
+        assertTrue("next row: " + a + " then " + b, b.y >= a.y + a.height); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    private static ScrollBar overflowOf(Control child)
+    {
+        Composite pane = paneOf(child);
+        for (Scrollable parent = child.getParent(); parent != pane; parent = parent.getParent())
+        {
+            ScrollBar bar = parent.getHorizontalBar();
+            if (bar != null && bar.getVisible()) { return bar; }
+        }
+        return null;
+    }
+
+    private static Point textExtent(Control control, String text)
+    {
+        GC gc = new GC(control);
+        try { return gc.textExtent(text); }
+        finally { gc.dispose(); }
+    }
+
+    private Label label(String text) { return find(Label.class, l -> l.getText().equals(text)); }
+
+    private Button button(String text) { return find(Button.class, b -> b.getText().equals(text)); }
+
+    private Text findCurrentSearch()
+    {
+        controls.clear();
+        collect(shell, controls);
+        return search();
     }
 
     private Text search()
