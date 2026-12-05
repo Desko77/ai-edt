@@ -17,16 +17,32 @@ import ru.aiedt.mcp.oform.session.RenderKinds;
  * Snapshot-only schematic figures. They do not run BSL or emulate a platform widget. A field
  * shows the readable name of its binding and nothing when a segment of it stayed an id; the
  * items of a command bar are shapes of their own, by the kind the reader recorded; the pages of
- * a panel are tabs. Nothing here changes the snapshot it draws.
+ * a panel are tabs, or one cell stepping through them. Nothing here changes the snapshot it
+ * draws, and nothing here decides where a strip goes - {@link FormViewState} does, over the
+ * stored coordinates.
  */
 final class FormFigures
 {
     /** What follows the caption of a command that opens a submenu: one button, and nothing opens. */
     static final String SUBMENU_MARK = " \u25be";
 
+    /** What follows the count of the cell that steps through a panel's pages: press for the next one. */
+    static final String NEXT_MARK = " \u25b8";
+
     private FormFigures() { }
 
     static Figure create(FormSnapshot.Element element)
+    {
+        return create(element, true);
+    }
+
+    /**
+     * @param element the element to draw
+     * @param captioned whether to draw the caption line; a panel whose pages take a strip of
+     *        their own gives its caption line up to it
+     * @return the figure
+     */
+    static Figure create(FormSnapshot.Element element, boolean captioned)
     {
         Figure figure = new Figure() {
             @Override protected void paintFigure(Graphics g)
@@ -59,7 +75,7 @@ final class FormFigures
         }
         figure.setOpaque(!RenderKinds.LABEL.equals(branch) && !RenderKinds.SEPARATOR.equals(branch));
         figure.setBackgroundColor(RenderKinds.BUTTON.equals(branch) ? ColorConstants.button : ColorConstants.white);
-        String caption = text(element.title, element.name);
+        String caption = captioned ? text(element.title, element.name) : null;
         if (RenderKinds.INPUT_FIELD.equals(branch)) { caption = fieldText(element); }
         if (RenderKinds.CHECK_BOX.equals(branch)) { caption = "[ ] " + caption; }
         if (RenderKinds.RADIO_BUTTON.equals(branch)) { caption = "( ) " + caption; }
@@ -174,6 +190,22 @@ final class FormFigures
         tab.setBackgroundColor(ColorConstants.button);
         tab.setOpaque(active);
         return tab;
+    }
+
+    /**
+     * The one cell that steps through a panel's pages where a tab per page has no room: it
+     * shows which page is on out of how many, and the mark that pressing goes on. The mark is
+     * dropped when the cell is too narrow for it.
+     *
+     * @param current where the shown page stands among the known ones, 0-based, or {@code -1}
+     * @param pages how many pages there are
+     * @param width the cell's width
+     * @return the cell, filled as the chosen one
+     */
+    static Label pager(int current, int pages, int width)
+    {
+        String count = (current < 0 ? "-" : Integer.toString(current + 1)) + "/" + pages; //$NON-NLS-1$
+        return pageTab(textWidth(count + NEXT_MARK) <= width - 8 ? count + NEXT_MARK : count, width, true);
     }
 
     /** The text cut to a width with an ellipsis, as far as the default font measures it. */

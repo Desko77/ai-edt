@@ -39,12 +39,23 @@ import ru.aiedt.mcp.oform.session.FormSnapshot;
 import ru.aiedt.mcp.oform.session.FormViewState;
 
 /**
- * The schematic's figure tree on a synthetic form: a panel whose pages are known, a command bar
- * whose items are a separator named like a button, a button and a submenu, and a control the
- * designer put under the page strip. The tree is built the way the editor builds it and driven
- * the way the editor's canvas drives it: a hidden canvas dispatches the presses, and every
- * report the tree makes reaches a recording host and nothing else. There is no session in reach
- * of a press - that is the proof that navigating writes nothing.
+ * The schematic's figure tree on a synthetic form: a panel whose pages are known and whose
+ * designer put a control where a strip would like to lie, a command bar whose items are a
+ * separator named like a button, a button and a submenu. The tree is built the way the editor
+ * builds it and driven the way the editor's canvas drives it: a hidden canvas dispatches the
+ * presses, and every report the tree makes reaches a recording host and nothing else. There is
+ * no session in reach of a press - that is the proof that navigating writes nothing.
+ * <p>
+ * A strip of a panel never lies over a control, on any page; where a tab per page would not fit
+ * or would shrink past reading, one cell steps through the pages, so the last page stays
+ * reachable; where nothing fits, nothing is drawn and the controls answer for themselves.
+ * </p>
+ * <p>
+ * The synthetic form is the ordinary-forms tests' own {@code item-form-v27.form}, composed
+ * further with the layout editor and nothing else: a label where a strip would like to lie, a
+ * submenu on the command bar, and a field bound to a form attribute. Every name in it is made
+ * up; the two ids of the submenu are fresh on every composition.
+ * </p>
  */
 public class FormSchematicTest
 {
@@ -73,14 +84,13 @@ public class FormSchematicTest
     }
 
     /**
-     * The strip of a panel's pages sits above the controls it overlaps, so a tab answers the
-     * pointer where a control lies under it. Pressing the tab switches the page in the view
-     * state, marks the page as the selected one once redrawn, and reports nothing but the
-     * switch: no selection, no drag, no page of the form's root, and not one stored coordinate
-     * moved.
+     * The strip takes the first row under the panel's left edge that no control lies in, so a
+     * press on the control that sits where a strip would like to be reaches the control, and a
+     * press on a tab switches the page in the view state alone: no selection, no drag, no page
+     * of the form's root, and not one stored coordinate moved.
      */
     @Test
-    public void pageTabsSitAboveTheChildrenAndSwitchThePage()
+    public void pageTabsAvoidTheControlsAndStillSwitchThePage()
     {
         FormViewState view = new FormViewState();
         Recording host = new Recording();
@@ -89,28 +99,30 @@ public class FormSchematicTest
         probe.show(form);
         Figure panel = (Figure) host.figures.get("15"); //$NON-NLS-1$
         FormSnapshot.Element panelElement = SchematicProbe.named(snapshot, "Панель1"); //$NON-NLS-1$
-        IFigure under = host.figures.get("20"); //$NON-NLS-1$
-        List<Label> tabs = pageTabs(panel);
+        List<Label> tabs = stripCells(panel);
         assertEquals(PAGE_TITLES, tabs.stream().map(Label::getText).toList());
-        assertEquals("the strip is all the panel adds over its caption and its controls", tabs, additions(panel, host)); //$NON-NLS-1$
-        assertTrue("the strip is added after the controls it has to stay above", //$NON-NLS-1$
-            panel.getChildren().indexOf(tabs.get(0)) > panel.getChildren().indexOf(under));
-        Rectangle overlap = under.getBounds().getIntersection(tabs.get(1).getBounds());
-        assertFalse("the synthetic form puts a control under the second tab", overlap.isEmpty()); //$NON-NLS-1$
-        Rectangle inside = panel.getBounds().getShrinked(new Insets(1, 1, 1, 1));
-        for (Label tab : tabs)
-        {
-            assertTrue("a tab lies inside its panel: " + tab.getBounds(), inside.contains(tab.getBounds())); //$NON-NLS-1$
-        }
-        int x = overlap.x + overlap.width / 2;
-        int y = overlap.y + overlap.height / 2;
-        assertSame("the tab, not the control under it, answers the pointer", tabs.get(1), //$NON-NLS-1$
+        assertOverNoControl(panel, tabs, panelElement);
+        assertTrue("the panel's own name gives way to its pages", captions(panel).isEmpty()); //$NON-NLS-1$
+
+        IFigure under = host.figures.get("20"); //$NON-NLS-1$
+        Rectangle box = under.getBounds();
+        int x = box.x + box.width / 2;
+        int y = box.y + box.height / 2;
+        assertSame("the control answers the pointer where it lies", under, //$NON-NLS-1$
             SchematicProbe.root(form).findMouseEventTargetAt(x, y));
-
         probe.press(x, y);
+        assertEquals(List.of("select:ПодВкладками", "release"), host.calls); //$NON-NLS-1$
+        assertEquals("Общие", view.page(panelElement.id, panelElement.pages)); //$NON-NLS-1$
 
-        assertEquals("nothing but the switch is reported: no selection, no drag, no release to an element", //$NON-NLS-1$
-            List.of("page"), host.calls);
+        Recording switched = new Recording();
+        Figure again = SchematicProbe.form();
+        switched.populate(snapshot, view, again);
+        probe.show(again);
+        Label second = stripCells((Figure) switched.figures.get("15")).get(1); //$NON-NLS-1$
+        Rectangle tab = second.getBounds();
+        assertSame(second, SchematicProbe.root(again).findMouseEventTargetAt(tab.x + tab.width / 2, tab.y + tab.height / 2));
+        probe.press(tab.x + tab.width / 2, tab.y + tab.height / 2);
+        assertEquals("nothing but the switch is reported", List.of("page"), switched.calls); //$NON-NLS-1$
         assertEquals("Прочее", view.page(panelElement.id, panelElement.pages)); //$NON-NLS-1$
         assertEquals("a panel's page is not the form's root page", "Основная", view.page("root", snapshot.pages)); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         assertNull("pressing a tab selects nothing", view.selection()); //$NON-NLS-1$
@@ -118,19 +130,124 @@ public class FormSchematicTest
         assertEquals(10, snapshot.allElements.size());
 
         Recording redrawn = new Recording();
-        Figure again = SchematicProbe.form();
-        redrawn.populate(snapshot, view, again);
-        probe.show(again);
-        List<Label> after = pageTabs((Figure) redrawn.figures.get("15")); //$NON-NLS-1$
-        assertFalse(after.get(0).isOpaque());
-        assertTrue("the chosen page is visibly selected", after.get(1).isOpaque()); //$NON-NLS-1$
-        assertSame(ColorConstants.blue, ((LineBorder) after.get(1).getBorder()).getColor());
-        assertEquals(ColorConstants.button, after.get(1).getBackgroundColor());
+        Figure after = SchematicProbe.form();
+        redrawn.populate(snapshot, view, after);
+        probe.show(after);
+        List<Label> marked = stripCells((Figure) redrawn.figures.get("15")); //$NON-NLS-1$
+        assertFalse(marked.get(0).isOpaque());
+        assertTrue("the chosen page is visibly selected", marked.get(1).isOpaque()); //$NON-NLS-1$
+        assertSame(ColorConstants.blue, ((LineBorder) marked.get(1).getBorder()).getColor());
         IFigure flag = redrawn.figures.get("16"); //$NON-NLS-1$
         assertTrue("the content is the chosen page's", flag != null && !redrawn.figures.containsKey("20")); //$NON-NLS-1$
-        Rectangle flagBox = flag.getBounds();
-        assertSame("a control outside the strip still answers the pointer", flag, //$NON-NLS-1$
-            SchematicProbe.root(again).findMouseEventTargetAt(flagBox.x + flagBox.width / 2, flagBox.y + flagBox.height / 2));
+        assertOverNoControl((Figure) redrawn.figures.get("15"), marked, panelElement); //$NON-NLS-1$
+    }
+
+    /**
+     * Where three tabs of their full width fit under the panel's left edge, the last tab lies
+     * inside the panel as much as the first, and pressing it shows the last page.
+     */
+    @Test
+    public void aStripThatFitsKeepsItsLastTabInsideThePanel()
+    {
+        FormSnapshot three = threePages(270);
+        FormViewState view = new FormViewState();
+        Recording host = new Recording();
+        Figure form = SchematicProbe.form();
+        host.populate(three, view, form);
+        probe.show(form);
+        Figure panel = (Figure) host.figures.get("15"); //$NON-NLS-1$
+        List<Label> tabs = stripCells(panel);
+        assertEquals(List.of("Общие", "Прочее", "Третья"), tabs.stream().map(Label::getText).toList()); //$NON-NLS-1$
+        assertOverNoControl(panel, tabs, SchematicProbe.named(three, "Панель1")); //$NON-NLS-1$
+        Rectangle inside = panel.getBounds().getShrinked(new Insets(1, 1, 1, 1));
+        for (Label tab : tabs)
+        {
+            assertTrue("every tab lies inside its panel: " + tab.getBounds(), inside.contains(tab.getBounds())); //$NON-NLS-1$
+        }
+        assertTrue("the tabs are wide enough to read", tabs.get(0).getBounds().width >= FormViewState.PAGE_TAB_MIN_WIDTH); //$NON-NLS-1$
+
+        Rectangle last = tabs.get(2).getBounds();
+        probe.press(last.x + last.width / 2, last.y + last.height / 2);
+        assertEquals(List.of("page"), host.calls); //$NON-NLS-1$
+        assertEquals("Третья", view.page(SchematicProbe.named(three, "Панель1").id, SchematicProbe.named(three, "Панель1").pages)); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    /**
+     * Three pages in fifty units leave sixteen a tab, past reading: one cell steps through the
+     * pages instead. It lies inside the panel and over no control, each press shows the next
+     * page, the last page is reached, and after it the first one again.
+     */
+    @Test
+    public void aNarrowPanelStepsThroughItsPagesUpToTheLastOne()
+    {
+        FormSnapshot three = threePages(50);
+        FormSnapshot.Element panelElement = SchematicProbe.named(three, "Панель1"); //$NON-NLS-1$
+        FormViewState view = new FormViewState();
+        Recording host = new Recording();
+        Figure form = SchematicProbe.form();
+        host.populate(three, view, form);
+        probe.show(form);
+        Figure panel = (Figure) host.figures.get("15"); //$NON-NLS-1$
+        List<Label> cells = stripCells(panel);
+        assertEquals("one cell steps through the pages", 1, cells.size()); //$NON-NLS-1$
+        assertTrue("the cell lies inside its panel", panel.getBounds().getShrinked(new Insets(1, 1, 1, 1)).contains(cells.get(0).getBounds())); //$NON-NLS-1$
+        assertOverNoControl(panel, cells, panelElement);
+        assertEquals("Общие", view.page(panelElement.id, panelElement.pages)); //$NON-NLS-1$
+
+        assertEquals("Прочее", pressTheCell(panel, host, view, panelElement, three)); //$NON-NLS-1$
+        assertEquals("Третья", pressTheCell(panel, host, view, panelElement, three)); //$NON-NLS-1$
+        assertEquals("and after the last page the first one again", "Общие", pressTheCell(panel, host, view, panelElement, three)); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("Основная", view.page("root", three.pages)); //$NON-NLS-1$ //$NON-NLS-2$
+        assertArrayEquals(new int[] {10, 26, 150, 46}, SchematicProbe.named(three, "ПодВкладками").box); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    /**
+     * A panel a control fills to its edges has no free zone: nothing is drawn over the control,
+     * the panel keeps its name, the control answers the pointer where a strip would have lain,
+     * and the page still changes through the tree, which reveals the page of the element chosen.
+     */
+    @Test
+    public void aPanelWithoutRoomDrawsNothingOverItsControls()
+    {
+        LayoutEditor writer = LayoutEditor.over(BraceTree.parse(SchematicProbe.fixture(FIXTURE)), "Catalog", "en"); //$NON-NLS-1$ //$NON-NLS-2$
+        Outcome covered = writer.setBox("ФлагАктивен", 0, 0, 390, 170); //$NON-NLS-1$
+        assertTrue(covered.message, covered.done);
+        FormSnapshot full = SchematicProbe.snapshot(writer.text(), LayoutNames.NONE);
+        FormSnapshot.Element panelElement = SchematicProbe.named(full, "Панель1"); //$NON-NLS-1$
+        FormViewState view = new FormViewState();
+        Recording host = new Recording();
+        Figure form = SchematicProbe.form();
+        host.populate(full, view, form);
+        probe.show(form);
+        Figure panel = (Figure) host.figures.get("15"); //$NON-NLS-1$
+        assertTrue("no strip, no cell: nothing is drawn over a control", stripCells(panel).isEmpty()); //$NON-NLS-1$
+        assertEquals(List.of("Панель1"), captions(panel)); //$NON-NLS-1$
+        IFigure under = host.figures.get("20"); //$NON-NLS-1$
+        Rectangle box = under.getBounds();
+        assertSame(under, SchematicProbe.root(form).findMouseEventTargetAt(box.x + box.width / 2, box.y + box.height / 2));
+
+        view.reveal(full.elements, SchematicProbe.named(full, "ФлагАктивен").id); //$NON-NLS-1$
+        assertEquals("the tree's own way to a page still works", "Прочее", view.page(panelElement.id, panelElement.pages)); //$NON-NLS-1$
+    }
+
+    /**
+     * A strip offers only pages a reader can tell apart. When the two pages of the panel share a
+     * name - case notwithstanding - neither can be chosen, and the panel draws no strip at all
+     * rather than tabs that would lead nowhere; its controls are drawn as before.
+     */
+    @Test
+    public void aPanelWhosePagesCannotBeToldApartGetsNoStrip()
+    {
+        String text = SchematicProbe.fixture(FIXTURE).replace("\"Прочее\"", "\"ОБЩИЕ\""); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        assertNotEquals(SchematicProbe.fixture(FIXTURE), text);
+        FormSnapshot ambiguous = SchematicProbe.snapshot(text, LayoutNames.NONE);
+        Recording host = new Recording();
+        Figure form = SchematicProbe.form();
+        host.populate(ambiguous, new FormViewState(), form);
+        probe.show(form);
+        assertTrue("no strip is added over pages that cannot be told apart", stripCells((Figure) host.figures.get("15")).isEmpty()); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals(List.of("Панель1"), captions((Figure) host.figures.get("15"))); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue("the controls of the first page are drawn all the same", host.figures.containsKey("20")); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     /**
@@ -176,29 +293,9 @@ public class FormSchematicTest
     }
 
     /**
-     * A strip offers only pages a reader can tell apart. When the two pages of the panel share a
-     * name - case notwithstanding - neither can be chosen, and the panel draws no strip at all
-     * rather than tabs that would lead nowhere; its controls are drawn as before.
-     */
-    @Test
-    public void aPanelWhosePagesCannotBeToldApartGetsNoStrip()
-    {
-        String text = SchematicProbe.fixture(FIXTURE).replace("\"Прочее\"", "\"ОБЩИЕ\""); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-        assertNotEquals(SchematicProbe.fixture(FIXTURE), text);
-        FormSnapshot ambiguous = SchematicProbe.snapshot(text, LayoutNames.NONE);
-        Recording host = new Recording();
-        Figure form = SchematicProbe.form();
-        host.populate(ambiguous, new FormViewState(), form);
-        probe.show(form);
-        Figure panel = (Figure) host.figures.get("15"); //$NON-NLS-1$
-        assertTrue("no strip is added over pages that cannot be told apart", additions(panel, host).isEmpty()); //$NON-NLS-1$
-        assertTrue("the controls of the first page are drawn all the same", host.figures.containsKey("20")); //$NON-NLS-1$ //$NON-NLS-2$
-    }
-
-    /**
      * Whatever has no room in a bar or a panel is cut off at its edge: an item that runs past a
-     * narrow bar, a tab that runs past a narrow panel and the caption of a control under it
-     * paint nothing outside.
+     * narrow bar, and the one cell that steps through the pages of a narrow panel, paint nothing
+     * outside.
      */
     @Test
     public void nothingOfACommandBarOrAPageStripIsDrawnOutsideItsPanel()
@@ -209,8 +306,9 @@ public class FormSchematicTest
         Outcome narrowPanel = writer.setBox("Панель1", 10, 130, 40, 300); //$NON-NLS-1$
         assertTrue(narrowPanel.message, narrowPanel.done);
         FormSnapshot narrow = SchematicProbe.snapshot(writer.text(), LayoutNames.NONE);
+        Recording host = new Recording();
         Figure form = SchematicProbe.transparentForm();
-        new Recording().populate(narrow, new FormViewState(), form);
+        host.populate(narrow, new FormViewState(), form);
         probe.show(form);
         Image image = probe.paint(form);
         try
@@ -222,10 +320,13 @@ public class FormSchematicTest
             {
                 assertEquals("nothing of the bar is painted past its right edge at x=" + x, SchematicProbe.UNPAINTED, pixel(image, x, row)); //$NON-NLS-1$
             }
-            assertArrayEquals(new int[] {10, 130, 40, 300}, SchematicProbe.named(narrow, "Панель1").box); //$NON-NLS-1$
-            int strip = 168;
-            assertTrue("the strip is drawn where it lies", pixel(image, 20, strip) != SchematicProbe.UNPAINTED); //$NON-NLS-1$
-            for (int x = 40; x < 80; x++)
+            Figure panel = (Figure) host.figures.get("15"); //$NON-NLS-1$
+            List<Label> cells = stripCells(panel);
+            assertEquals("thirty units for two pages take the one cell", 1, cells.size()); //$NON-NLS-1$
+            Rectangle cell = cells.get(0).getBounds();
+            int strip = cell.y + cell.height / 2;
+            assertTrue("the cell is drawn where it lies", pixel(image, cell.x + cell.width / 2, strip) != SchematicProbe.UNPAINTED); //$NON-NLS-1$
+            for (int x = panel.getBounds().right() + 1; x < panel.getBounds().right() + 40; x++)
             {
                 assertEquals("nothing of the panel is painted past its right edge at x=" + x, SchematicProbe.UNPAINTED, pixel(image, x, strip)); //$NON-NLS-1$
             }
@@ -236,37 +337,83 @@ public class FormSchematicTest
         }
     }
 
+    /** The synthetic form with a third page on its panel and the panel narrowed to a width. */
+    private static FormSnapshot threePages(int panelWidth)
+    {
+        LayoutEditor writer = LayoutEditor.over(BraceTree.parse(SchematicProbe.fixture(FIXTURE)), "Catalog", "en"); //$NON-NLS-1$ //$NON-NLS-2$
+        Outcome page = writer.addPage("Панель1", "Третья", "Третья"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        assertTrue(page.message, page.done);
+        Outcome narrow = writer.setBox("Панель1", 10, 130, 10 + panelWidth, 300); //$NON-NLS-1$
+        assertTrue(narrow.message, narrow.done);
+        return SchematicProbe.snapshot(writer.text(), LayoutNames.NONE);
+    }
+
+    /** Presses the panel's one cell on a freshly built tree and answers the page the view shows after it. */
+    private static String pressTheCell(Figure panel, Recording host, FormViewState view, FormSnapshot.Element panelElement,
+        FormSnapshot shown)
+    {
+        Recording next = new Recording();
+        Figure form = SchematicProbe.form();
+        next.populate(shown, view, form);
+        probe.show(form);
+        Rectangle cell = stripCells((Figure) next.figures.get("15")).get(0).getBounds(); //$NON-NLS-1$
+        probe.press(cell.x + cell.width / 2, cell.y + cell.height / 2);
+        assertEquals("nothing but the switch is reported", List.of("page"), next.calls); //$NON-NLS-1$
+        return view.page(panelElement.id, panelElement.pages);
+    }
+
+    /** The cells of a panel's strip or pager: the children whose tooltip names a page. */
+    private static List<Label> stripCells(Figure panel)
+    {
+        List<Label> cells = new ArrayList<>();
+        for (Object child : panel.getChildren())
+        {
+            if (child instanceof Label label && SchematicProbe.kindOf(label).startsWith("page")) //$NON-NLS-1$
+            {
+                cells.add(label);
+            }
+        }
+        return cells;
+    }
+
+    /** The caption line a panel draws when no strip takes its place. */
+    private static List<String> captions(Figure panel)
+    {
+        List<String> texts = new ArrayList<>();
+        for (Object child : panel.getChildren())
+        {
+            if (child instanceof Label label && label.getToolTip() == null)
+            {
+                texts.add(label.getText());
+            }
+        }
+        return texts;
+    }
+
+    /** No cell shares area with a control of the panel, on any page, in the coordinates the layout stores. */
+    private static void assertOverNoControl(Figure panel, List<Label> cells, FormSnapshot.Element panelElement)
+    {
+        Rectangle bounds = panel.getBounds();
+        Insets insets = panel.getInsets();
+        int originX = bounds.x + insets.left;
+        int originY = bounds.y + insets.top;
+        for (Label cell : cells)
+        {
+            Rectangle at = cell.getBounds();
+            int[] own = new int[] {at.x - originX, at.y - originY, at.width, at.height};
+            for (FormSnapshot.Element control : panelElement.children)
+            {
+                if (control.box == null) { continue; }
+                int[] box = FormViewState.bounds(control.box);
+                assertFalse("the cell " + at + " lies over " + control.name, //$NON-NLS-1$
+                    own[0] < box[0] + box[2] && box[0] < own[0] + own[2] && own[1] < box[1] + box[3] && box[1] < own[1] + own[3]);
+            }
+        }
+    }
+
     private static int pixel(Image image, int x, int y)
     {
         return image.getImageData().getPixel(x, y);
-    }
-
-    /** The children of a panel that are neither its caption nor the figure of one of its elements. */
-    private static List<IFigure> additions(Figure panel, Recording host)
-    {
-        List<? extends IFigure> children = panel.getChildren();
-        List<IFigure> additions = new ArrayList<>();
-        for (IFigure child : children.subList(1, children.size()))
-        {
-            if (!host.figures.containsValue(child))
-            {
-                additions.add(child);
-            }
-        }
-        return additions;
-    }
-
-    private static List<Label> pageTabs(Figure panel)
-    {
-        List<Label> tabs = new ArrayList<>();
-        for (Object child : panel.getChildren())
-        {
-            if (child instanceof Label label && PAGE_TITLES.contains(label.getText()))
-            {
-                tabs.add(label);
-            }
-        }
-        return tabs;
     }
 
     private static void labelsUnder(IFigure figure, List<String> texts)

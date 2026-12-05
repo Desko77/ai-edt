@@ -5,6 +5,7 @@
  */
 package ru.aiedt.mcp.oform.editor;
 
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -25,13 +26,14 @@ import ru.aiedt.mcp.oform.session.FormViewState;
 
 /**
  * The schematic's figure tree over one snapshot: a figure per element, nested as the layout
- * nests them, the page strip of a panel above the controls it navigates, and the shapes of a
+ * nests them, the pages of a panel offered where they lie over no control, and the shapes of a
  * command bar inside it. It reads the snapshot and the view state and edits neither - a press on
  * an element or a tab only reaches the {@link Host}, which alone talks to the session.
  * <p>
- * A page of a panel is switched in the view state alone; the form's own root pages are not
- * drawn here at all and stay with the editor's own selector. The stored geometry is never moved
- * for the drawing: the strip and the bar's items are figures laid over the box as it is.
+ * A strip never lies over a control of its panel, on any page, and never outside the panel:
+ * {@link FormViewState#pageStrip} finds the free area over the stored coordinates, which are
+ * not moved. A page of a panel is switched in the view state alone; the form's own root pages
+ * are not drawn here at all and stay with the editor's own selector.
  * </p>
  */
 final class FormSchematic
@@ -78,7 +80,11 @@ final class FormSchematic
     {
         for (FormSnapshot.Element element : elements) {
             if (!view.visible(panel, pages, element.page) || element.box == null) { continue; }
-            Figure figure = FormFigures.create(element);
+            List<FormSnapshot.Page> known = FormViewState.knownPages(element.pages);
+            // a way to the panel's pages that no control lies under; a panel that has one
+            // gives its caption line up to it
+            FormViewState.PageStrip strip = FormViewState.pageStrip(element.box, occupiedBy(element), known.size());
+            Figure figure = FormFigures.create(element, !strip.shown);
             int[] bounds = FormViewState.bounds(element.box);
             parent.add(figure, new Rectangle(bounds[0], bounds[1], bounds[2], bounds[3]));
             figures.put(element.id, figure);
@@ -93,32 +99,64 @@ final class FormSchematic
             figure.addMouseMotionListener(new MouseMotionListener.Stub() {
                 @Override public void mouseDragged(MouseEvent event) { host.drag(event); event.consume(); }
             });
-            // The children go in first, the page strip after them: what is added later lies above
-            // in Draw2d and is the first to answer the pointer, so a tab stays reachable where a
-            // control's box overlaps the strip.
             add(element.children, element.id, element.pages, figure, view, host, figures);
-            addPageStrip(figure, element, view, host);
+            addPageStrip(figure, element, known, strip, view, host);
         }
     }
 
     /**
-     * The navigation strip of a panel with more than one known page, or nothing: the strip is a
-     * way to the pages, not an assertion about the tab settings the editor does not read.
+     * The boxes of an element's direct children on every page, as the layout stores them: what
+     * a strip of the element must not lie over. A child without a box is not drawn and holds no
+     * place.
      */
-    private static void addPageStrip(Figure figure, FormSnapshot.Element element, FormViewState view, Host host)
+    private static List<int[]> occupiedBy(FormSnapshot.Element element)
     {
-        List<FormSnapshot.Page> pages = FormViewState.knownPages(element.pages);
-        if (pages.size() < 2) { return; }
-        int[][] tabs = FormViewState.pageTabs(element.box, pages.size());
-        String shown = view.page(element.id, element.pages);
-        for (int i = 0; i < pages.size(); i++)
+        List<int[]> boxes = new ArrayList<>();
+        for (FormSnapshot.Element child : element.children)
         {
-            FormSnapshot.Page page = pages.get(i);
-            boolean active = Objects.equals(page.name, shown);
-            Label tab = FormFigures.pageTab(FormFigures.text(page.title, page.name), tabs[i][2], active);
-            tab.setToolTip(new Label("page " + page.name + " of " + element.name //$NON-NLS-1$ //$NON-NLS-2$
-                + " - navigation; the tab settings are not read")); //$NON-NLS-1$
-            figure.add(tab, new Rectangle(tabs[i][0], tabs[i][1], tabs[i][2], tabs[i][3]));
+            if (child.box != null) { boxes.add(child.box); }
+        }
+        return boxes;
+    }
+
+    /**
+     * The way to a panel's pages: a tab per known page, or where a tab has no room one cell
+     * that steps to the next page, or nothing where not even that fits. It is a way to the
+     * pages, not an assertion about the tab settings the editor does not read.
+     */
+    private static void addPageStrip(Figure figure, FormSnapshot.Element element, List<FormSnapshot.Page> known,
+        FormViewState.PageStrip strip, FormViewState view, Host host)
+    {
+        if (!strip.shown) { return; }
+        String shown = view.page(element.id, element.pages);
+        String mark = " - navigation; the tab settings are not read"; //$NON-NLS-1$
+        if (strip.pager)
+        {
+            int[] cell = strip.cells[0];
+            int current = ordinal(known, shown);
+            Label pager = FormFigures.pager(current, known.size(), cell[2]);
+            pager.setToolTip(new Label("pages of " + element.name + ": " + (current < 0 ? "none" : current + 1) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                + " of " + known.size() + " shown (" + titles(known) + "); press for the next page" + mark)); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            figure.add(pager, new Rectangle(cell[0], cell[1], cell[2], cell[3]));
+            pager.addMouseListener(new MouseListener.Stub() {
+                @Override public void mousePressed(MouseEvent event) {
+                    // The view state alone: the page is not written into the form.
+                    int at = ordinal(known, view.page(element.id, element.pages));
+                    view.page(element.id, known.get((at + 1) % known.size()).name);
+                    host.pageSelected();
+                    event.consume();
+                }
+            });
+            return;
+        }
+        for (int i = 0; i < known.size(); i++)
+        {
+            FormSnapshot.Page page = known.get(i);
+            int[] cell = strip.cells[i];
+            Label tab = FormFigures.pageTab(FormFigures.text(page.title, page.name), cell[2],
+                Objects.equals(page.name, shown));
+            tab.setToolTip(new Label("page " + page.name + " of " + element.name + mark)); //$NON-NLS-1$ //$NON-NLS-2$
+            figure.add(tab, new Rectangle(cell[0], cell[1], cell[2], cell[3]));
             tab.addMouseListener(new MouseListener.Stub() {
                 @Override public void mousePressed(MouseEvent event) {
                     // The view state alone: the page is not written into the form.
@@ -128,5 +166,26 @@ final class FormSchematic
                 }
             });
         }
+    }
+
+    /** Where a page stands among the known ones, 0-based, or -1 when it is not one of them. */
+    private static int ordinal(List<FormSnapshot.Page> known, String page)
+    {
+        for (int i = 0; i < known.size(); i++)
+        {
+            if (Objects.equals(known.get(i).name, page)) { return i; }
+        }
+        return -1;
+    }
+
+    private static String titles(List<FormSnapshot.Page> known)
+    {
+        StringBuilder titles = new StringBuilder();
+        for (FormSnapshot.Page page : known)
+        {
+            if (titles.length() > 0) { titles.append(", "); } //$NON-NLS-1$
+            titles.append(FormFigures.text(page.title, page.name));
+        }
+        return titles.toString();
     }
 }

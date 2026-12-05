@@ -112,17 +112,32 @@ public final class FormViewState
         return x >= box[0] && y >= box[1] && x < box[2] && y < box[3];
     }
 
-    /** Where a panel's page strip starts below the panel's top edge, in form units: the row under the caption line. */
-    public static final int PAGE_TAB_TOP = 24;
-
-    /** The height of one page tab, in form units. */
+    /** The height of one page tab where the free area is tall enough, in form units. */
     public static final int PAGE_TAB_HEIGHT = 26;
 
     /** The width of one page tab while the panel has room for it, in form units. */
     public static final int PAGE_TAB_WIDTH = 90;
 
-    /** The width a page tab keeps even in a panel too narrow to share its width out, in form units. */
-    public static final int PAGE_TAB_MIN_WIDTH = 24;
+    /**
+     * The narrowest tab worth a caption, in form units. Below it a tab shows an ellipsis where
+     * the page's name should be, and the one cell stepping through the pages is the better offer.
+     */
+    public static final int PAGE_TAB_MIN_WIDTH = 48;
+
+    /** The shortest tab a caption fits in, in form units. */
+    public static final int PAGE_TAB_MIN_HEIGHT = 16;
+
+    /** The narrowest area that still takes the one cell stepping through a panel's pages, in form units. */
+    public static final int PAGE_PAGER_MIN_WIDTH = 24;
+
+    /** The shortest area that still takes the one cell stepping through a panel's pages, in form units. */
+    public static final int PAGE_PAGER_MIN_HEIGHT = 12;
+
+    /**
+     * How far a strip keeps off the panel's edges, in form units: the width of the frame a
+     * selected panel draws inside them, so no cell of the strip is ever cut off by that frame.
+     */
+    public static final int PAGE_STRIP_MARGIN = 2;
 
     /** The margin a command bar leaves above, below and before its items, in form units. */
     public static final int COMMAND_MARGIN = 2;
@@ -162,27 +177,241 @@ public final class FormViewState
     }
 
     /**
-     * Where the tabs of a panel's page strip sit in the panel's box, in the box's own
-     * coordinates: one per known page, left to right from the left edge, on the row under the
-     * caption line. A tab takes its full width while the box has room and shares the width out
-     * when it has not, down to a minimum; past that the tabs run on and the drawing cuts them
-     * off. Only the box's size is read.
+     * Whether two rectangles share area. Edges that touch or cross outside share none: a cell
+     * laid exactly along a control's edge does not lie over it.
+     *
+     * @param a x, y, width, height of the first
+     * @param b x, y, width, height of the second, in the same coordinates
+     * @return whether they share area
+     */
+    public static boolean sharesArea(int[] a, int[] b)
+    {
+        return a[0] < b[0] + b[2] && b[0] < a[0] + a[2] && a[1] < b[1] + b[3] && b[1] < a[1] + a[3];
+    }
+
+    /**
+     * The largest rectangle inside a box that shares no area with any of the occupant boxes -
+     * the free area a panel leaves to something that must not lie over its controls. Only the
+     * box's size is read; the occupants and the answer are in the box's own coordinates, the
+     * ones the layout stores an element's children in. An occupant outside the box or flat
+     * holds no place; one reaching past the box is cut at its edge. Among rectangles of one
+     * area the topmost is taken, then the leftmost, then the widest.
      *
      * @param box left, top, right, bottom of the panel
-     * @param tabs how many known pages the strip lists
-     * @return x, y, width and height of every tab
+     * @param occupants left, top, right, bottom of what must stay uncovered
+     * @return x, y, width and height of the free area, or {@code null} when none is left
      */
-    public static int[][] pageTabs(int[] box, int tabs)
+    public static int[] freeArea(int[] box, List<int[]> occupants)
     {
-        int[][] out = new int[Math.max(0, tabs)][];
-        if (out.length == 0) { return out; }
         int width = Math.max(0, box[2] - box[0]);
-        int tab = Math.max(PAGE_TAB_MIN_WIDTH, Math.min(PAGE_TAB_WIDTH, width / out.length));
-        for (int i = 0; i < out.length; i++)
+        int height = Math.max(0, box[3] - box[1]);
+        if (width <= 0 || height <= 0) { return null; }
+        // the free area's edges can only lie on the box's edges or on an occupant's, so the
+        // strips between consecutive edges are the units to weigh
+        java.util.TreeSet<Integer> xs = new java.util.TreeSet<>(java.util.List.of(0, width));
+        java.util.TreeSet<Integer> ys = new java.util.TreeSet<>(java.util.List.of(0, height));
+        List<int[]> taken = new java.util.ArrayList<>();
+        for (int[] occupant : occupants)
         {
-            out[i] = new int[] {i * tab, PAGE_TAB_TOP, tab, PAGE_TAB_HEIGHT};
+            int left = Math.max(0, occupant[0]);
+            int top = Math.max(0, occupant[1]);
+            int right = Math.min(width, occupant[2]);
+            int bottom = Math.min(height, occupant[3]);
+            if (right <= left || bottom <= top) { continue; }
+            taken.add(new int[] {left, top, right - left, bottom - top});
+            xs.add(left);
+            xs.add(right);
+            ys.add(top);
+            ys.add(bottom);
         }
-        return out;
+        Integer[] x = xs.toArray(new Integer[0]);
+        Integer[] y = ys.toArray(new Integer[0]);
+        int columns = x.length - 1;
+        int rows = y.length - 1;
+        boolean[][] free = new boolean[rows][columns];
+        for (int row = 0; row < rows; row++)
+        {
+            for (int column = 0; column < columns; column++)
+            {
+                int[] cell = new int[] {x[column], y[row], x[column + 1] - x[column], y[row + 1] - y[row]};
+                free[row][column] = true;
+                for (int[] area : taken)
+                {
+                    if (sharesArea(cell, area)) { free[row][column] = false; break; }
+                }
+            }
+        }
+        // every band of rows against every run of columns clear through the whole band: the
+        // largest of those rectangles is the free area
+        int[] best = null;
+        long bestArea = 0;
+        for (int top = 0; top < rows; top++)
+        {
+            boolean[] clear = new boolean[columns];
+            java.util.Arrays.fill(clear, true);
+            for (int bottom = top; bottom < rows; bottom++)
+            {
+                for (int column = 0; column < columns; column++) { clear[column] &= free[bottom][column]; }
+                int from = -1;
+                for (int column = 0; column <= columns; column++)
+                {
+                    boolean in = column < columns && clear[column];
+                    if (in && from < 0) { from = column; }
+                    else if (!in && from >= 0)
+                    {
+                        int[] candidate = new int[] {x[from], y[top], x[column] - x[from], y[bottom + 1] - y[top]};
+                        long area = (long) candidate[2] * candidate[3];
+                        if (area > bestArea || area == bestArea && earlier(candidate, best))
+                        {
+                            bestArea = area;
+                            best = candidate;
+                        }
+                        from = -1;
+                    }
+                }
+            }
+        }
+        return best;
+    }
+
+    /** Whether a candidate of the area held is taken in its place: it is as high, or as high and further left, or as high, as left and wider. */
+    private static boolean earlier(int[] candidate, int[] held)
+    {
+        return held == null || candidate[1] < held[1]
+            || candidate[1] == held[1] && (candidate[0] < held[0] || candidate[0] == held[0] && candidate[2] > held[2]);
+    }
+
+    /**
+     * How a panel offers its known pages on the schematic, over no control and never outside
+     * the panel - the stored coordinates are read, never moved.
+     * <p>
+     * The strip keeps {@link #PAGE_STRIP_MARGIN} off the panel's edges, the width of the frame
+     * a selected panel draws inside them. A tab per page goes under the left edge, on the first
+     * row deep enough that no control lies in it; the tabs share the width out while each keeps
+     * a readable one. Where no such row exists, the largest free area takes them. Where even
+     * that leaves a tab without a readable width or height, one cell in the free area steps
+     * through the pages, so the last page stays reachable. Where no free area can take that
+     * cell, nothing is offered.
+     * </p>
+     *
+     * @param box left, top, right, bottom of the panel
+     * @param occupants left, top, right, bottom of the panel's controls on every page, as the
+     *        layout stores them: relative to the panel's own top-left corner
+     * @param pages how many known pages the panel has
+     * @return the strip: a cell per page, one cell stepping through them, or nothing
+     */
+    public static PageStrip pageStrip(int[] box, List<int[]> occupants, int pages)
+    {
+        if (pages < 2) { return PageStrip.NONE; }
+        occupants = held(occupants);
+        int left = PAGE_STRIP_MARGIN;
+        int top = PAGE_STRIP_MARGIN;
+        int width = box[2] - box[0] - 2 * PAGE_STRIP_MARGIN;
+        int height = box[3] - box[1] - 2 * PAGE_STRIP_MARGIN;
+        if (width <= 0 || height <= 0) { return PageStrip.NONE; }
+        int bottom = top + height;
+        int tab = Math.min(PAGE_TAB_WIDTH, width / pages);
+        if (tab >= PAGE_TAB_MIN_WIDTH)
+        {
+            for (int at = top; at + PAGE_TAB_MIN_HEIGHT <= bottom; at++)
+            {
+                int room = freeDepth(occupants, left, left + pages * tab, at, bottom);
+                if (room >= PAGE_TAB_MIN_HEIGHT)
+                {
+                    return new PageStrip(true, false, cells(left, at, tab, Math.min(PAGE_TAB_HEIGHT, room), pages));
+                }
+            }
+        }
+        // the free area is weighed inside the margin, from that area's own corner, so the
+        // controls are named from the same corner and the answer is moved back
+        List<int[]> inside = new java.util.ArrayList<>(occupants.size());
+        for (int[] occupant : occupants)
+        {
+            inside.add(new int[] {occupant[0] - left, occupant[1] - top, occupant[2] - left, occupant[3] - top});
+        }
+        int[] free = freeArea(new int[] {0, 0, width, height}, inside);
+        if (free == null) { return PageStrip.NONE; }
+        free[0] += left;
+        free[1] += top;
+        int pocketTab = Math.min(PAGE_TAB_WIDTH, free[2] / pages);
+        int pocketHeight = Math.min(PAGE_TAB_HEIGHT, free[3]);
+        if (pocketTab >= PAGE_TAB_MIN_WIDTH && pocketHeight >= PAGE_TAB_MIN_HEIGHT)
+        {
+            return new PageStrip(true, false, cells(free[0], free[1], pocketTab, pocketHeight, pages));
+        }
+        if (free[2] >= PAGE_PAGER_MIN_WIDTH && free[3] >= PAGE_PAGER_MIN_HEIGHT)
+        {
+            return new PageStrip(true, true, new int[][] {{free[0], free[1], Math.min(PAGE_TAB_WIDTH, free[2]), pocketHeight}});
+        }
+        return PageStrip.NONE;
+    }
+
+    /**
+     * The area every control holds, as the drawing draws it: a box that is flat or inverted is
+     * a unit wide and high from its top-left corner, never nothing.
+     */
+    private static List<int[]> held(List<int[]> boxes)
+    {
+        List<int[]> held = new java.util.ArrayList<>(boxes.size());
+        for (int[] box : boxes)
+        {
+            int left = Math.min(box[0], box[2]);
+            int top = Math.min(box[1], box[3]);
+            held.add(new int[] {left, top, Math.max(left + 1, Math.max(box[0], box[2])), Math.max(top + 1, Math.max(box[1], box[3]))});
+        }
+        return held;
+    }
+
+    /**
+     * How far down from a row a band of the panel stays free of its occupants: zero when an
+     * occupant lies over the row itself, else the distance to the nearest occupant below or to
+     * the band's bottom, whichever is nearer. An occupant beside the band does not count.
+     */
+    private static int freeDepth(List<int[]> occupants, int left, int right, int top, int bottom)
+    {
+        int depth = bottom - top;
+        for (int[] occupant : occupants)
+        {
+            if (occupant[0] >= right || occupant[2] <= left) { continue; }
+            if (occupant[1] <= top && occupant[3] > top) { return 0; }
+            if (occupant[1] > top) { depth = Math.min(depth, occupant[1] - top); }
+        }
+        return depth;
+    }
+    private static int[][] cells(int left, int top, int width, int height, int count)
+    {
+        int[][] cells = new int[count][];
+        for (int i = 0; i < count; i++)
+        {
+            cells[i] = new int[] {left + i * width, top, width, height};
+        }
+        return cells;
+    }
+
+    /**
+     * What a panel offers its pages on the schematic. The cells are in the panel's own
+     * coordinates, the ones its controls are stored in.
+     */
+    public static final class PageStrip
+    {
+        /** Nothing is offered: the panel has no free area for a tab or for the stepping cell. */
+        public static final PageStrip NONE = new PageStrip(false, false, new int[0][]);
+
+        /** Whether anything is offered at all. */
+        public final boolean shown;
+
+        /** Whether one cell steps through the pages instead of a tab standing for each. */
+        public final boolean pager;
+
+        /** x, y, width and height of every cell. */
+        public final int[][] cells;
+
+        PageStrip(boolean shown, boolean pager, int[][] cells)
+        {
+            this.shown = shown;
+            this.pager = pager;
+            this.cells = cells;
+        }
     }
 
     /**
