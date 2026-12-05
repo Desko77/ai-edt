@@ -2,6 +2,7 @@ Manifest-Version: 1.0
 Bundle-ManifestVersion: 2
 Bundle-Name: AI-EDT Ordinary Form Editor Tests
 Bundle-SymbolicName: ru.aiedt.mcp.oform.editor.tests
+Bundle-Version: 1.2.1.qualifier
 Bundle-Vendor: AI-EDT
 Fragment-Host: ru.aiedt.mcp.oform.editor;bundle-version="1.2.1"
 Bundle-RequiredExecutionEnvironment: JavaSE-17
