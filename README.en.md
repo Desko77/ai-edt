@@ -26,9 +26,11 @@ AI-EDT is an MCP server implemented as a plugin running **inside a live 1C:EDT i
 
 Instead of treating an EDT workspace as a directory of XML and BSL files, an assistant can use EDT's own semantic model, indexes, validators and debug services.
 
-### New in 1.1.0
+### New in 1.3.0
 
-Edit ordinary-form layouts in EDT. Use `extension_workshop` with `operation=preview_borrow` to see the borrowing plan without changing the extension. Pass `methodBatch` to `read_method_source` to read up to 25 BSL methods from a single module snapshot. See the [changelog](CHANGELOG.md).
+**An ordinary form in the AI-EDT editor now has two tabs, `Форма` (Form) and `Модуль` (Module).** Edit the layout and BSL in one window and save both with one save command (Ctrl+S). The `Модуль` tab colors directives, keywords, comments and string literals, numbers the lines and searches the text. Text undo and redo are its own, separate from the layout history. The code is stored in `Form.oform`; there is no separate module file. On a conflict with an outside change the draft stays until you discard it explicitly.
+
+`validate_module_queries` checks the queries of one BSL module from one snapshot and reports each query's place and verdict: `valid`, `invalid` or `notChecked`. `remove_method` previews the exact removal and returns a snapshot token. If the source changed after the preview, the module is left unchanged. See the [changelog](CHANGELOG.md).
 
 > [!IMPORTANT]
 > The current line runs on **1C:EDT 2026.2** and **2026.1**. It is built against 2026.1, so one artifact installs on both. The plugin runs wherever EDT runs; only the build and installation scripts documented below assume Windows.
@@ -106,7 +108,9 @@ The server exposes more than one hundred operations. Related actions are grouped
 
 **Existing object presentations are updated per language.** `edit_metadata operation=set_object_property` writes object, list and register-record presentations: plain text in `propertyValue` updates the configuration's default language, while a JSON language map replaces all translations. `dryRun=true` returns the resulting map without writing it.
 
-**Edit ordinary forms in EDT.** Open `Form.oform`. Find elements by name or caption, add a Label, Field or Button to a chosen page, and enter exact coordinates and dimensions or edit supported edge anchors in the inspector. Undo and Redo use the shared draft; a conflict leaves the file unchanged. The canvas shows the base geometry without running the 1C client. [Details](docs/ordinary-forms.md#editor-in-edt).
+**Edit ordinary forms in EDT.** Open `Form.oform`: the form has two tabs, `Форма` (Form) and `Модуль` (Module). On the `Форма` tab find elements by name or caption, add a Label, Field or Button to a chosen page, and enter exact coordinates and dimensions or edit supported edge anchors in the inspector. Undo and Redo on this tab use the shared draft. The canvas shows the base geometry without running the 1C client.
+
+**The form module is edited in the same window.** On the `Модуль` tab edit the BSL: coloring, line numbers, search, and its own text undo and redo. One save command writes both. On a conflict with an outside change the file is not overwritten and the draft stays until you discard it. [Details](docs/ordinary-forms.md#editor-in-edt).
 
 **Read a large module by line ranges.** `read_module_source` takes `projectName`, `modulePath`, `startLine` and `endLine` (inclusive, 1-based), returning at most 5000 lines per call. `read_method_source` takes `projectName`, `modulePath`, `methodName` and optional `includeDoc`. For exploration, obtain `get_module_structure` first, then read the method you need.
 
