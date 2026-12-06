@@ -359,11 +359,96 @@ foreach ($body in @('', '{}', '{"phase":"ready"}', '{"ordinaryFormsRegistered":f
         "missing, false or non-boolean registration cannot confirm the runtime: $body"
 }
 
+# --- restart_edt sends its unchanged JSON through curl stdin ------------------
+# Only the request statement and response predicate are lifted. The fake curl is an
+# inert PowerShell function: no executable, network listener, EDT process or request
+# artifact is involved. Its automatic $args and $input capture the real invocation.
+$expectedShutdownJson = '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"restart_edt","arguments":{"action":"shutdown","delayMs":500}}}'
+$shutdownCurlIf = $ast.Find({ param($node)
+    $node -is [System.Management.Automation.Language.IfStatementAst] -and
+    $node.Extent.Text.Contains('Requesting programmatic shutdown via restart_edt') -and
+    $node.Extent.Text.Contains('$curlExe') }, $true)
+Assert-True ($null -ne $shutdownCurlIf) "the graceful-close curl block is present"
+$shutdownCurlText = if ($shutdownCurlIf) { $shutdownCurlIf.Extent.Text } else { '' }
+Assert-True (($null -ne $shutdownCurlIf) -and
+    ($shutdownCurlText -notmatch '\$bodyFile|restart_edt_|Set-Content|System\.IO\.File')) `
+    "the shutdown request allocates, writes and deletes no temporary JSON artifact"
+$shutdownJsonLiterals = @()
+if ($shutdownCurlIf) {
+    $shutdownJsonLiterals = @($shutdownCurlIf.FindAll({ param($node)
+        $node -is [System.Management.Automation.Language.StringConstantExpressionAst] -and
+        $node.Value -ceq $expectedShutdownJson }, $true))
+}
+Assert-True ($shutdownJsonLiterals.Count -eq 1) "the original shutdown JSON literal is preserved exactly once"
+
+$shutdownAssignment = $ast.Find({ param($node)
+    $node -is [System.Management.Automation.Language.AssignmentStatementAst] -and
+    $node.Left.Extent.Text -eq '$shutResp' }, $true)
+Assert-True ($null -ne $shutdownAssignment) "the curl response assignment is available for isolated testing"
+$script:fakeCurlCalls = 0
+$script:fakeCurlArguments = @()
+$script:fakeCurlInput = @()
+$script:fakeCurlResponse = 'shutdown accepted'
+function Invoke-InertSelfupdateCurl {
+    $script:fakeCurlCalls += 1
+    $script:fakeCurlArguments = @($args)
+    $script:fakeCurlInput = @($input | ForEach-Object { [string]$_ })
+    return $script:fakeCurlResponse
+}
+if ($shutdownAssignment) {
+    $curlExe = 'Invoke-InertSelfupdateCurl'
+    $McpPort = 12250
+    . ([scriptblock]::Create($shutdownAssignment.Extent.Text))
+}
+$expectedCurlArguments = @(
+    '-sS', '-m', '15', '-X', 'POST', 'http://localhost:12250/mcp',
+    '-H', 'Content-Type: application/json',
+    '-H', 'Accept: application/json, text/event-stream',
+    '--data-binary', '@-')
+Assert-True ($script:fakeCurlCalls -eq 1) "the shutdown request invokes curl exactly once"
+Assert-True ([string]::Equals(($script:fakeCurlArguments -join "`n"),
+    ($expectedCurlArguments -join "`n"), [System.StringComparison]::Ordinal)) `
+    "curl keeps the target, timeout, method, headers and binary data option, reading @-"
+Assert-True (($script:fakeCurlInput.Count -eq 1) -and
+    [string]::Equals($script:fakeCurlInput[0], $expectedShutdownJson, [System.StringComparison]::Ordinal)) `
+    "curl receives the unchanged shutdown JSON as its only stdin pipeline item"
+Assert-True ($shutResp -eq $script:fakeCurlResponse) "the fake curl response reaches the existing response handling"
+
+$shutdownResponseIf = $ast.Find({ param($node)
+    $node -is [System.Management.Automation.Language.IfStatementAst] -and
+    $node.Clauses.Count -gt 0 -and
+    $node.Clauses[0].Item1.Extent.Text.Contains('$shutResp') -and
+    $node.Clauses[0].Item1.Extent.Text.Contains('-match') }, $true)
+Assert-True ($null -ne $shutdownResponseIf) "the existing shutdown response predicate is available for isolated testing"
+$script:waitTimeoutMs = $null
+$proc = [PSCustomObject]@{}
+$proc | Add-Member -MemberType ScriptMethod -Name WaitForExit -Value {
+    param([int]$milliseconds)
+    $script:waitTimeoutMs = $milliseconds
+    return $true
+}
+$CloseTimeoutSec = 120
+if ($shutdownResponseIf) {
+    $closed = $false
+    $shutResp = 'shutdown accepted'
+    . ([scriptblock]::Create($shutdownResponseIf.Extent.Text))
+}
+Assert-True ($closed -and ($script:waitTimeoutMs -eq 120000)) `
+    "an accepted shutdown still waits for the same process with the same timeout"
+if ($shutdownResponseIf) {
+    $closed = $false
+    $script:waitTimeoutMs = $null
+    $shutResp = 'curl: (7) Failed to connect to localhost port 12250'
+    . ([scriptblock]::Create($shutdownResponseIf.Extent.Text))
+}
+Assert-True ((-not $closed) -and ($null -eq $script:waitTimeoutMs)) `
+    "a curl transport failure remains unconfirmed and does not wait as an accepted shutdown"
+
 # --- the verdict --------------------------------------------------------------
 Write-Host ""
 if ($script:failed -gt 0) {
-    Write-Host ("FAIL: " + $script:failed + " of " + $script:ran + " checks failed")
+    Write-Host ("FAIL: " + $script:failed + " of " + $script:ran + " checks failed on PowerShell " + $PSVersionTable.PSVersion)
     exit 1
 }
-Write-Host ("ok: " + $script:ran + " checks held, edt-selfupdate.ps1 parses")
+Write-Host ("ok: " + $script:ran + " checks held on PowerShell " + $PSVersionTable.PSVersion + ", edt-selfupdate.ps1 parses")
 exit 0
