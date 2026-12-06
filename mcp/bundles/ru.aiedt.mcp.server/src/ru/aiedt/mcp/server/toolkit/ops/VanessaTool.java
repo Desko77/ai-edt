@@ -172,6 +172,8 @@ public class VanessaTool implements IMcpTool
             .booleanProperty("screenshots", //$NON-NLS-1$
                 "Capture a screenshot on step failure (default true).") //$NON-NLS-1$
             .booleanProperty("keepOpen", "Keep 1C client open for observation (default false); run times out here because the client never exits.") //$NON-NLS-1$
+            .stringProperty("launchConfigurationName", "Named-profile launch: the saved EDT launch configuration whose infobase access starts the test manager.") //$NON-NLS-1$
+            .stringProperty("testClientProfile", "Named-profile launch: exact name of a saved Vanessa TestClient profile.") //$NON-NLS-1$
  //$NON-NLS-1$
             .build();
     }
@@ -599,6 +601,17 @@ public class VanessaTool implements IMcpTool
      */
     private String start(Map<String, String> params)
     {
+        // Read before a preference, an infobase or a process: a call that names the route must be
+        // answered as that route, and a call that names half of it must not fall back to the
+        // legacy one because the other half was left out.
+        String launchConfigurationName = JsonUtils.extractStringArgument(params,
+            "launchConfigurationName"); //$NON-NLS-1$
+        String testClientProfile = JsonUtils.extractStringArgument(params,
+            "testClientProfile"); //$NON-NLS-1$
+        if (NamedProfileVaParams.isNamed(launchConfigurationName, testClientProfile))
+        {
+            return namedProfile(params, launchConfigurationName, testClientProfile);
+        }
         IPreferenceStore store = Activator.getDefault().getPreferenceStore();
         String epf = trimmed(store.getString(PrefKeys.PREF_VANESSA_EPF));
         String exe = trimmed(store.getString(PrefKeys.PREF_VANESSA_1C_EXE));
@@ -899,6 +912,91 @@ public class VanessaTool implements IMcpTool
                 + "repeating the arguments does not find this run, and is refused while it " //$NON-NLS-1$
                 + "goes.") //$NON-NLS-1$
             .toJson();
+    }
+
+    /**
+     * Answers a call that names the named-profile launch: the argument to fix, or the missing
+     * admission.
+     * <p>
+     * The route is not admitted yet. The manager would inherit the environment of the EDT process,
+     * and stock writes that environment to the infobase event log; a bounded environment is not
+     * proven from source. Every check here therefore runs before a preference, an infobase or a
+     * process is touched, and the answer is always a refusal. The checks still name the argument at
+     * fault, so a caller repairs the call instead of guessing which rule it met.
+     * </p>
+     *
+     * @param params the call's arguments.
+     * @param launchConfigurationName the value under the launch configuration argument.
+     * @param testClientProfile the value under the profile argument.
+     * @return the refusal as a tool result document
+     */
+    private static String namedProfile(Map<String, String> params,
+        String launchConfigurationName, String testClientProfile)
+    {
+        String refusal = NamedProfileVaParams.whyThePairIsNotNamed(launchConfigurationName,
+            testClientProfile);
+        if (refusal == null)
+        {
+            refusal = NamedProfileVaParams.whyTheProfileCannotBeNamed(testClientProfile);
+        }
+        String scenarioText = JsonUtils.extractStringArgument(params, "scenarioText"); //$NON-NLS-1$
+        String formToOpen = JsonUtils.extractStringArgument(params, "formToOpen"); //$NON-NLS-1$
+        boolean hasText = scenarioText != null && !scenarioText.trim().isEmpty();
+        boolean hasForm = formToOpen != null && !formToOpen.trim().isEmpty();
+        if (refusal == null)
+        {
+            refusal = NamedProfileVaParams.whyTheScenarioIsNotOnePreparedFile(hasText, hasForm,
+                anyListArgumentGiven(params));
+        }
+        if (refusal == null)
+        {
+            refusal = NamedProfileVaParams.whyAnArgumentIsRefused(params, START_STEP);
+        }
+        if (refusal == null)
+        {
+            String[] paramsRefusal = new String[1];
+            JsonObject extra = extraParams(
+                JsonUtils.extractStringArgument(params, "vanessaParams"), paramsRefusal); //$NON-NLS-1$
+            refusal = paramsRefusal[0] != null ? paramsRefusal[0]
+                : NamedProfileVaParams.whyVaParamsIsUnsafe(extra);
+        }
+        if (refusal == null)
+        {
+            String featurePathArg = JsonUtils.extractStringArgument(params, "featurePath"); //$NON-NLS-1$
+            if (featurePathArg == null || featurePathArg.trim().isEmpty())
+            {
+                refusal = "featurePath is not named. The named-profile launch takes one prepared " //$NON-NLS-1$
+                    + ".feature file whose header selects the profile."; //$NON-NLS-1$
+            }
+            else
+            {
+                File workingDir = null;
+                String projectName = JsonUtils.extractStringArgument(params, "projectName"); //$NON-NLS-1$
+                if (projectName != null && !projectName.isEmpty())
+                {
+                    IProject project = ProjectResolver.resolve(projectName);
+                    if (project == null)
+                    {
+                        return ProjectResolver.notFound(projectName).toJson();
+                    }
+                    if (project.getLocation() != null)
+                    {
+                        workingDir = project.getLocation().toFile();
+                    }
+                }
+                File featurePath = resolveFeaturePath(featurePathArg.trim(), workingDir);
+                if (!featurePath.exists())
+                {
+                    return featurePathNotFound(featurePath);
+                }
+                refusal = NamedProfileVaParams.whyTheFeatureCannotCarryTheProfile(featurePath);
+            }
+        }
+        if (refusal == null)
+        {
+            refusal = NamedProfileVaParams.whyTheNamedLaunchIsNotAdmitted();
+        }
+        return ToolResult.error(refusal).toJson();
     }
 
     /**
