@@ -9,6 +9,7 @@ package ru.aiedt.mcp.server.support;
 import java.io.File;
 import java.io.IOException;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.TimeUnit;
 
 import com.sun.jna.Library;
@@ -154,7 +155,31 @@ public final class WindowsJobContainment implements OwnedProcessContainment
     public static OwnedProcessContainment spawn(List<String> command, File workingDirectory)
         throws IOException, ContainmentUnavailableException
     {
-        return spawn(command, workingDirectory, API);
+        return spawn(command, workingDirectory, (Map<String, String>)null);
+    }
+
+    /**
+     * Starts one client under a new private job object, suspended until it is a member, with an
+     * explicit environment block.
+     * <p>
+     * A {@code null} environment keeps the legacy behaviour: {@code CreateProcessW} receives no
+     * block and the child inherits the environment of the EDT process. A non-null map, including
+     * an empty one, is serialized by {@link WindowsEnvironmentBlock} and passed as the block, so
+     * the child sees exactly those variables and no inherited ones.
+     * </p>
+     *
+     * @param command the executable first, then its arguments
+     * @param workingDirectory the directory the client runs in, or {@code null} to inherit
+     * @param environment the explicit variables, or {@code null} to inherit
+     * @return the containment that owns the tree
+     * @throws IOException when the operating system refuses a step; nothing is left running
+     * @throws ContainmentUnavailableException when this machine has no such backend
+     * @throws IllegalArgumentException when the explicit environment is malformed or too large
+     */
+    public static OwnedProcessContainment spawn(List<String> command, File workingDirectory,
+        Map<String, String> environment) throws IOException, ContainmentUnavailableException
+    {
+        return spawn(command, workingDirectory, environment, API);
     }
 
     /**
@@ -164,6 +189,17 @@ public final class WindowsJobContainment implements OwnedProcessContainment
     static OwnedProcessContainment spawn(List<String> command, File workingDirectory,
         WindowsJobApi api) throws IOException, ContainmentUnavailableException
     {
+        return spawn(command, workingDirectory, null, api);
+    }
+
+    /**
+     * The spawn with an explicit environment and an explicit native API, for the finite unit test
+     * that inspects the block without starting a real client.
+     */
+    static OwnedProcessContainment spawn(List<String> command, File workingDirectory,
+        Map<String, String> environment, WindowsJobApi api)
+        throws IOException, ContainmentUnavailableException
+    {
         if (api == null)
         {
             throw new ContainmentUnavailableException(UNAVAILABLE != null ? UNAVAILABLE
@@ -172,6 +208,17 @@ public final class WindowsJobContainment implements OwnedProcessContainment
         if (command == null || command.isEmpty())
         {
             throw new IOException("No client command was given.");
+        }
+        // The explicit block is validated and serialized before any native object exists, so a
+        // malformed environment cannot leave a job or a suspended process behind. A null map is
+        // the legacy inheritance and stays a null pointer to CreateProcessW.
+        byte[] environmentBytes = environment == null ? null
+            : WindowsEnvironmentBlock.toBytes(environment);
+        Memory environmentBlock = null;
+        if (environmentBytes != null)
+        {
+            environmentBlock = new Memory(environmentBytes.length);
+            environmentBlock.write(0, environmentBytes, 0, environmentBytes.length);
         }
         String line = WindowsCommandLine.join(command);
 
@@ -215,8 +262,8 @@ public final class WindowsJobContainment implements OwnedProcessContainment
             // Passing NULL here lets Windows resolve a bare name through its search path; the
             // configured 1C executable is an absolute path and does not depend on that.
             if (!api.CreateProcessW(null, commandLine, null, null, false,
-                CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT, null, currentDirectory, startup,
-                created))
+                CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT, environmentBlock, currentDirectory,
+                startup, created))
             {
                 throw new IOException("CreateProcessW failed (" + lastError()
                     + "); no client was started.");

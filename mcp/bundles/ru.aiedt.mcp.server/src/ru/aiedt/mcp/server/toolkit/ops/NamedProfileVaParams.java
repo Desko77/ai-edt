@@ -530,6 +530,12 @@ final class NamedProfileVaParams
     /**
      * Searches a file for one literal, in bounded chunks, carrying a split match across the
      * boundary.
+     * <p>
+     * The search reads at most one byte past the bound and never stops at a match: a marker on the
+     * first line does not tell whether the file is the caller's prepared feature or a file the
+     * bound exists to refuse. Only the end of the file, or one byte past the bound, lets it answer
+     * FOUND. Memory stays at one chunk plus the carry, whatever the file size.
+     * </p>
      *
      * @param file the file to read
      * @param needle the bytes to look for
@@ -538,32 +544,39 @@ final class NamedProfileVaParams
      */
     private static MarkerSearch searchMarker(File file, byte[] needle) throws IOException
     {
+        long budget = FEATURE_MAX_BYTES + 1L;
         long seen = 0;
+        boolean found = false;
         byte[] carry = new byte[0];
         try (InputStream stream = Files.newInputStream(file.toPath()))
         {
             byte[] chunk = new byte[FEATURE_READ_CHUNK];
-            int read;
-            while ((read = stream.read(chunk)) != -1)
+            while (seen < budget)
             {
-                seen += read;
-                if (seen > FEATURE_MAX_BYTES)
+                int wanted = (int)Math.min(chunk.length, budget - seen);
+                int read = stream.read(chunk, 0, wanted);
+                if (read == -1)
                 {
-                    return MarkerSearch.OVER_BOUND;
+                    break;
                 }
+                seen += read;
                 byte[] combined = new byte[carry.length + read];
                 System.arraycopy(carry, 0, combined, 0, carry.length);
                 System.arraycopy(chunk, 0, combined, carry.length, read);
-                if (contains(combined, needle))
+                if (!found && contains(combined, needle))
                 {
-                    return MarkerSearch.FOUND;
+                    found = true;
                 }
                 int keep = Math.min(needle.length - 1, combined.length);
                 carry = new byte[keep];
                 System.arraycopy(combined, combined.length - keep, carry, 0, keep);
             }
         }
-        return MarkerSearch.ABSENT;
+        if (seen > FEATURE_MAX_BYTES)
+        {
+            return MarkerSearch.OVER_BOUND;
+        }
+        return found ? MarkerSearch.FOUND : MarkerSearch.ABSENT;
     }
 
     /**

@@ -442,6 +442,36 @@ public class NamedProfileVaParamsTest
     }
 
     /**
+     * A marker on the first line does not excuse a file over the bound: the search has to see the
+     * end of the file, or one byte past the bound, before it can answer FOUND at all.
+     *
+     * @throws IOException when the fixture cannot be written
+     */
+    @Test
+    public void aMarkerFirstFeatureOverTheBoundIsStillRefused() throws IOException
+    {
+        Path dir = Files.createTempDirectory("va-named-bound-first"); //$NON-NLS-1$
+        try
+        {
+            Path big = dir.resolve("marker-first.feature"); //$NON-NLS-1$
+            byte[] padding = new byte[(int)NamedProfileVaParams.FEATURE_MAX_BYTES + 1024];
+            Arrays.fill(padding, (byte) 'x');
+            try (OutputStream out = Files.newOutputStream(big))
+            {
+                out.write("$$TestClientProfile$$".getBytes(StandardCharsets.UTF_8)); //$NON-NLS-1$
+                out.write(padding);
+            }
+            String why = NamedProfileVaParams.whyTheFeatureCannotCarryTheProfile(big.toFile());
+            assertNotNull("a marker first does not make an oversized file admissible", why); //$NON-NLS-1$
+            assertTrue(why, why.contains("larger than")); //$NON-NLS-1$
+        }
+        finally
+        {
+            deleteRecursively(dir);
+        }
+    }
+
+    /**
      * The marker is found when the read boundary splits it: the search carries the tail of one
      * chunk into the next.
      *
