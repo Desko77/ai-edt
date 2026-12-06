@@ -203,6 +203,8 @@ class TestRunner:
         if self.config.write_phase:
             self._section("Infobase & Write Path")
             self._test("create_project_really_creates", self.test_create_project_really_creates)
+            self._test("dry_run_deletion_keeps_the_unique_fixture",
+                       self.test_dry_run_deletion_keeps_the_unique_fixture)
             self._test("table_defaults_are_infobase_safe", self.test_table_defaults_are_infobase_safe)
             self._test("external_object_project_really_creates",
                        self.test_external_object_project_really_creates)
@@ -627,6 +629,115 @@ class TestRunner:
         listed = self._get_result_text(self._call("list_projects", {}, timeout=120))
         assert self.config.scratch_project in listed, \
             "create_project reported success but the project is not in the workspace"
+
+    # Adapted from the E2E regression in
+    # https://github.com/Desko77/ai-edt/pull/70 by smartybit. Only the scenario is
+    # transplanted: the production deletion fix is already integrated and is not
+    # copied from that pull request. CommandGroup is not a create_object type in
+    # this baseline, so the uniquely named fixture is a Catalog the scratch project
+    # can actually create. Presence and absence come only from a separate metadata
+    # lookup; a deletion response is never evidence about the model.
+    ISSUE68_FIXTURE = "Issue68DryRun"
+    ISSUE68_KIND = "Catalog"
+
+    @staticmethod
+    def _metadata_lookup_rows(text: str) -> tuple[int, list[tuple[str, str]]]:
+        """Parse one independent metadata listing into its declared count and rows.
+
+        The listing is markdown, nameFilter is a substring, and a capped answer says
+        it is displaying fewer rows than it counted. None of those shapes may be
+        treated as an exact observation: a malformed count, a truncated table, or a
+        row that is not a real object row raises instead of returning a guess.
+        """
+        count_matches = re.findall(
+            r"(?m)^\*\*Object count:\*\* (\d+) objects(?: \(displaying (\d+)\))?$",
+            text)
+        if len(count_matches) != 1:
+            raise ValueError("metadata lookup has no single explicit object count")
+        total_text, displayed_text = count_matches[0]
+        total = int(total_text)
+        if displayed_text:
+            raise ValueError("metadata lookup is truncated and cannot prove exact membership")
+        if "No matching metadata objects were found." in text:
+            if total != 0:
+                raise ValueError("empty metadata lookup disagrees with its object count")
+            return total, []
+        rows = re.findall(r"(?m)^\| ([^|\n]+) \| [^|\n]* \| [^|\n]* \| ([^|\n]+) \|", text)
+        objects = []
+        for name, kind in rows:
+            if name.strip("- ") == "" or name.strip() == "Object Name":
+                continue
+            objects.append((name.strip(), kind.strip()))
+        if len(objects) != total:
+            raise ValueError("metadata lookup count does not match its displayed rows")
+        return total, objects
+
+    def _lookup_unique_fixture(self, name: str, kind: str) -> bool:
+        """Ask get_metadata_objects whether this exact object exists. Nothing else counts."""
+        listing = self._get_result_text(self._call(
+            "get_metadata_objects",
+            {"projectName": self.config.scratch_project, "metadataType": "catalogs",
+             "nameFilter": name, "limit": 1000},
+            timeout=180))
+        _total, rows = self._metadata_lookup_rows(listing)
+        matches = [row for row in rows if row == (name, kind)]
+        if len(matches) > 1:
+            raise AssertionError(f"fixture '{kind}.{name}' is not unique in the metadata lookup")
+        return len(matches) == 1
+
+    def _assert_deletion_preview(self, operation: str, arguments: dict) -> None:
+        """A dry deletion must answer preview and must not claim execution."""
+        payload = self._assert_did(
+            self._call("edit_metadata", arguments, timeout=180),
+            f"{operation} dry deletion")
+        squeezed = self._squeeze(payload)
+        assert '"action":"preview"' in squeezed, \
+            f"{operation} did not stay a preview: {payload[:400]}"
+        assert '"action":"executed"' not in squeezed, \
+            f"{operation} claimed execution during a dry deletion: {payload[:400]}"
+
+    def test_dry_run_deletion_keeps_the_unique_fixture(self):
+        """Explicit dry-run wins over confirmation, then only the unique fixture is deleted.
+
+        The default call and both facade operation names are checked with confirm
+        plus dryRun. Each non-mutating call is followed by its own metadata lookup.
+        The final confirm omits dryRun and names only Catalog.Issue68DryRun.
+        """
+        name = self.ISSUE68_FIXTURE
+        kind = self.ISSUE68_KIND
+        object_fqn = f"{kind}.{name}"
+        project = self.config.scratch_project
+        created = self._assert_did(
+            self._call("edit_metadata",
+                       {"projectName": project, "operation": "create_object",
+                        "objectType": kind, "name": name}, timeout=180),
+            "create unique deletion fixture")
+        assert '"alreadyExists":true' not in self._squeeze(created), \
+            "the deletion fixture already existed, so this run did not create it"
+        assert self._lookup_unique_fixture(name, kind), \
+            "the created fixture is not visible to an independent metadata lookup"
+
+        self._assert_deletion_preview("default remove_object", {
+            "projectName": project, "operation": "remove_object", "objectFqn": object_fqn})
+        assert self._lookup_unique_fixture(name, kind), \
+            "the default preview deleted the fixture"
+
+        for operation in ("remove_object", "delete_metadata_object"):
+            self._assert_deletion_preview(f"confirm+dryRun {operation}", {
+                "projectName": project, "operation": operation, "objectFqn": object_fqn,
+                "confirm": True, "dryRun": True})
+            assert self._lookup_unique_fixture(name, kind), \
+                f"confirm+dryRun through {operation} deleted the fixture"
+
+        deleted = self._assert_did(
+            self._call("edit_metadata",
+                       {"projectName": project, "operation": "delete_metadata_object",
+                        "objectFqn": object_fqn, "confirm": True}, timeout=180),
+            "confirm deletion of the unique fixture")
+        assert '"action":"executed"' in self._squeeze(deleted), \
+            f"confirmed deletion did not report execution: {deleted[:400]}"
+        assert not self._lookup_unique_fixture(name, kind), \
+            "confirmed deletion left the unique fixture visible to an independent lookup"
 
     def test_table_defaults_are_infobase_safe(self):
         """A generated table must not carry values the infobase rejects.
