@@ -16,6 +16,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Comparator;
+import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
 
@@ -33,17 +34,27 @@ import com.google.gson.JsonObject;
  * {@code ОтчетыОЗапускеТестов.ПолучитьКаталогОтчетаAllure} (189-196), and the session then holds
  * that directory as its Allure output (main form 43562-43590). A filled base directory is extended
  * with a subdirectory named after up to 40 sanitized characters of the current build name; the
- * plain output directory is used as it stands. The build name is a setting of the document this
- * route writes, so a saved value or an extra parameter fills it without the route asking
- * (main form 44945-44947 and 44981-44984, the two build settings of the stock name table).
+ * plain output directory is used as it stands.
  * </p>
  * <p>
- * The named route reads the terminal evidence from the run directory it owns - VanessaTool hands
- * that directory to {@link NamedProfileConnectEvidence} - so the document must resolve to that
- * same directory whatever the build name says. These checks build the real document, resolve the
- * destination the way the pinned stock resolves it, and - in the last check - leave the pair of
- * report files where the resolver points, so the answer is the reading a run would get, not a key
- * name. Nothing here starts a client, reads a setting of the workstation or opens a project.
+ * The session object reaches that state in two applications, and the order is what the checks here
+ * model. Stock first restores what it already has: the stored common settings are saved at main
+ * 43396-43406 and restored at 43935-43938 through the exported structure (filled from the form at
+ * 45686-45690, applied at 43995-44011), and the defaults structure names both Allure keys inside
+ * its group (object module {@code СтруктураОбщихНастроек}, 157-158 and 243-244) and is applied at
+ * 43970. Only then does the command-line document run, from main 26500 into
+ * {@code ЗапускВРежимеКоманднойСтроки} (43474) and {@code ЗагрузитьНастройкиНаСервере} (43548),
+ * and it is the last word on the object. A saved non-empty base therefore survives into the run
+ * unless the document clears it, and with a non-empty build name - also a stored setting - stock
+ * moves the report one level below the directory the evidence is read from.
+ * </p>
+ * <p>
+ * The named route reads that evidence from the run directory it owns (VanessaTool hands that
+ * directory to {@link NamedProfileConnectEvidence}), so the document must leave the object
+ * resolving to it whatever was saved before. These checks apply the stored state, apply the real
+ * document over it in document order, resolve the destination the way the pinned stock resolves
+ * it, and - in the last check - leave the pair of report files where the resolver points. Nothing
+ * here starts a client, reads a stored setting of the workstation or opens a project.
  * </p>
  */
 public class NamedProfileAllureDestinationTest
@@ -62,6 +73,18 @@ public class NamedProfileAllureDestinationTest
 
     /** The build name the stock command-line fixtures use. */
     private static final String SAVED_BUILD_NAME = "Сборка 8.3.16 UF"; //$NON-NLS-1$
+
+    /** The base a stored common settings document can leave behind. */
+    private static final String SAVED_BASE = "C:\\saved\\allure"; //$NON-NLS-1$
+
+    /** The session attribute the plain Allure directory is kept in. */
+    private static final String ATTR_ALLURE = "КаталогВыгрузкиAllure"; //$NON-NLS-1$
+
+    /** The session attribute the build-named base is kept in. */
+    private static final String ATTR_BASE = "КаталогВыгрузкиAllureБазовый"; //$NON-NLS-1$
+
+    /** The session attribute the current build name is kept in. */
+    private static final String ATTR_BUILD = "ИмяТекущейСборки"; //$NON-NLS-1$
 
     /** The root of the temporary fixture. */
     private Path root;
@@ -103,15 +126,18 @@ public class NamedProfileAllureDestinationTest
     }
 
     /**
-     * A document with no build name resolves to the owned directory: this is the shape that
-     * already worked and must keep working.
+     * The document over the defaults resolves to the owned directory: the shape that already worked
+     * and must keep working.
      *
      * @throws IOException when the document cannot be built
      */
     @Test
     public void anEmptyBuildNameLandsInTheOwnedDirectory() throws IOException
     {
-        assertEquals(runDir.getAbsoluteFile(), stockAllureDirectory(document(null, null)));
+        Map<String, String> session = savedSettings(null, null);
+        applyDocument(session, document(null, null));
+
+        assertEquals(runDir.getAbsoluteFile(), stockAllureDirectory(session));
     }
 
     /**
@@ -134,41 +160,58 @@ public class NamedProfileAllureDestinationTest
             for (String name : new String[] {SAVED_BUILD_NAME, "Build/2026:07*12", //$NON-NLS-1$
                 "A build name longer than forty characters, which stock cuts."}) //$NON-NLS-1$
             {
+                Map<String, String> session = savedSettings(null, null);
+                applyDocument(session, document(key, name));
+
                 assertEquals(key + " with " + name, runDir.getAbsoluteFile(), //$NON-NLS-1$
-                    stockAllureDirectory(document(key, name)));
+                    stockAllureDirectory(session));
             }
         }
     }
 
     /**
-     * The document names the plain output directory and no base: a base is what makes stock append
-     * the build name.
+     * A base the stored settings left behind is cleared by the document, so the owned directory
+     * wins over the build-named subdirectory stock would otherwise append.
      *
      * @throws IOException when the document cannot be built
      */
     @Test
-    public void theDocumentDoesNotAskStockForABuildBase() throws IOException
+    public void aSavedNonEmptyBaseIsClearedByTheDocument() throws IOException
     {
-        for (String key : new String[] {"ИмяСборки", "NameCurrentBuild"}) //$NON-NLS-1$ //$NON-NLS-2$
-        {
-            JsonObject document = document(key, SAVED_BUILD_NAME);
-            assertNull(key, firstOf(document, "КаталогВыгрузкиAllureБазовый", //$NON-NLS-1$
-                "КаталогOutputAllureБазовый")); //$NON-NLS-1$
-            assertNotNull(key, firstOf(document, "КаталогВыгрузкиAllure", //$NON-NLS-1$
-                "КаталогOutputAllure")); //$NON-NLS-1$
-        }
+        Map<String, String> session = savedSettings(SAVED_BASE, SAVED_BUILD_NAME);
+        applyDocument(session, document(null, null));
+
+        assertEquals(runDir.getAbsoluteFile(), stockAllureDirectory(session));
+    }
+
+    /**
+     * The document names the plain output directory and clears the base explicitly, which is what
+     * the stored state needs to be overridden.
+     *
+     * @throws IOException when the document cannot be built
+     */
+    @Test
+    public void theDocumentClearsTheBaseAndNamesTheOwnedDirectory() throws IOException
+    {
+        JsonObject document = document("ИмяСборки", SAVED_BUILD_NAME); //$NON-NLS-1$
+        assertEquals("", firstOf(document, "КаталогВыгрузкиAllureБазовый", //$NON-NLS-1$ //$NON-NLS-2$
+            "КаталогOutputAllureБазовый")); //$NON-NLS-1$
+        assertEquals(runDir.getAbsolutePath(),
+            firstOf(document, "КаталогВыгрузкиAllure", "КаталогOutputAllure")); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     /**
      * The files a run writes where the resolver points are the evidence the named route reads from
-     * the directory it owns.
+     * the directory it owns, even when the stored settings carried a non-empty base.
      *
      * @throws IOException when the fake report cannot be written
      */
     @Test
     public void theOwnedDestinationIsWhereTheEvidenceIsRead() throws IOException
     {
-        File destination = stockAllureDirectory(document("ИмяСборки", SAVED_BUILD_NAME)); //$NON-NLS-1$
+        Map<String, String> session = savedSettings(SAVED_BASE, SAVED_BUILD_NAME);
+        applyDocument(session, document(null, null));
+        File destination = stockAllureDirectory(session);
         assertNotNull(destination);
         Files.createDirectories(destination.toPath());
         writeEvidence(destination);
@@ -199,22 +242,93 @@ public class NamedProfileAllureDestinationTest
     }
 
     /**
-     * The pinned stock resolver of the run's report directory.
+     * The session object before the command-line document is applied.
+     * <p>
+     * The defaults structure names both Allure keys with empty values, and the stored common
+     * settings can carry the values a previous session saved; the document is applied over them.
+     * </p>
      *
-     * @param document the settings document the run starts with
-     * @return the directory stock writes the report into, or {@code null} when the document names
-     *         none
+     * @param base the stored base directory, or {@code null}
+     * @param buildName the stored build name, or {@code null}
+     * @return the attribute values, in the order the document will be applied over them
      */
-    private static File stockAllureDirectory(JsonObject document)
+    private static Map<String, String> savedSettings(String base, String buildName)
     {
-        String base = firstOf(document, "КаталогВыгрузкиAllureБазовый", //$NON-NLS-1$
-            "КаталогOutputAllureБазовый"); //$NON-NLS-1$
+        Map<String, String> attributes = new LinkedHashMap<>();
+        attributes.put(ATTR_ALLURE, ""); //$NON-NLS-1$
+        attributes.put(ATTR_BASE, base == null ? "" : base); //$NON-NLS-1$
+        attributes.put(ATTR_BUILD, buildName == null ? "" : buildName); //$NON-NLS-1$
+        return attributes;
+    }
+
+    /**
+     * Applies the document to the session object, in document order, the way
+     * {@code ЗагрузитьНастройкиНаСервере} assigns each known setting to its attribute.
+     *
+     * @param attributes the session attributes, changed in place
+     * @param document the document
+     */
+    private static void applyDocument(Map<String, String> attributes, JsonObject document)
+    {
+        for (Map.Entry<String, JsonElement> entry : document.entrySet())
+        {
+            JsonElement value = entry.getValue();
+            if (!value.isJsonPrimitive() || !value.getAsJsonPrimitive().isString())
+            {
+                continue;
+            }
+            String attribute = attributeOf(entry.getKey());
+            if (attribute != null)
+            {
+                attributes.put(attribute, value.getAsString());
+            }
+        }
+    }
+
+    /**
+     * The attribute a document key names, or {@code null} for a setting this model does not read.
+     *
+     * @param key the document key
+     * @return the attribute the stock loader assigns it to
+     */
+    private static String attributeOf(String key)
+    {
+        String lower = key.toLowerCase(Locale.ROOT);
+        if ("allurepathbase".equals(lower) //$NON-NLS-1$
+            || "каталогвыгрузкиallureбазовый".equals(lower) //$NON-NLS-1$
+            || "каталогoutputallureбазовый".equals(lower)) //$NON-NLS-1$
+        {
+            return ATTR_BASE;
+        }
+        if ("allurepath".equals(lower) //$NON-NLS-1$
+            || "каталогвыгрузкиallure".equals(lower) //$NON-NLS-1$
+            || "каталогoutputallure".equals(lower) //$NON-NLS-1$
+            || "каталогutputallure".equals(lower)) //$NON-NLS-1$
+        {
+            return ATTR_ALLURE;
+        }
+        if ("имясборки".equals(lower) || "имятекущейсборки".equals(lower) //$NON-NLS-1$ //$NON-NLS-2$
+            || "buildname".equals(lower) || "namecurrentbuild".equals(lower)) //$NON-NLS-1$ //$NON-NLS-2$
+        {
+            return ATTR_BUILD;
+        }
+        return null;
+    }
+
+    /**
+     * The pinned stock resolver of the run's report directory, over the session attributes.
+     *
+     * @param attributes the session attributes
+     * @return the directory stock writes the report into
+     */
+    private static File stockAllureDirectory(Map<String, String> attributes)
+    {
+        String base = attributes.get(ATTR_BASE);
         if (base != null && !base.trim().isEmpty())
         {
-            return new File(slashed(slashed(base)) + directoryNameOf(buildNameOf(document)));
+            return new File(slashed(slashed(base)) + directoryNameOf(attributes.get(ATTR_BUILD)));
         }
-        String plain = firstOf(document, "КаталогВыгрузкиAllure", "КаталогOutputAllure"); //$NON-NLS-1$ //$NON-NLS-2$
-        return plain == null ? null : new File(slashed(plain));
+        return new File(slashed(attributes.get(ATTR_ALLURE)));
     }
 
     /**
@@ -249,64 +363,16 @@ public class NamedProfileAllureDestinationTest
     }
 
     /**
-     * The build name the settings loader leaves in the session's own attribute.
-     * <p>
-     * The loader resolves both build settings the stock name table carries: {@code ИмяСборки}, with
-     * its alias {@code buildname}, through the loader's own branch, and {@code ИмяТекущейСборки},
-     * with its alias {@code NameCurrentBuild}, through the attribute the loader assigns by name.
-     * Both end in the same attribute, so either spelling moves the report under a filled base.
-     * </p>
-     *
-     * @param document the settings document
-     * @return the build name, empty when the document names none
-     */
-    private static String buildNameOf(JsonObject document)
-    {
-        for (Map.Entry<String, JsonElement> entry : document.entrySet())
-        {
-            JsonElement value = entry.getValue();
-            if (!value.isJsonPrimitive() || !value.getAsJsonPrimitive().isString())
-            {
-                continue;
-            }
-            String canonical = canonicalName(entry.getKey().toLowerCase(Locale.ROOT));
-            if ("имясборки".equals(canonical) || "имятекущейсборки".equals(canonical)) //$NON-NLS-1$ //$NON-NLS-2$
-            {
-                return value.getAsString();
-            }
-        }
-        return ""; //$NON-NLS-1$
-    }
-
-    /**
-     * The Russian name of a setting, as the stock name table maps the English one.
-     *
-     * @param lowerCased the key the document carries, lower-cased
-     * @return the Russian name the loader works with
-     */
-    private static String canonicalName(String lowerCased)
-    {
-        if ("buildname".equals(lowerCased)) //$NON-NLS-1$
-        {
-            return "имясборки"; //$NON-NLS-1$
-        }
-        if ("namecurrentbuild".equals(lowerCased)) //$NON-NLS-1$
-        {
-            return "имятекущейсборки"; //$NON-NLS-1$
-        }
-        return lowerCased;
-    }
-
-    /**
      * The directory name stock makes of a build name: the first forty characters, the forbidden
      * ones removed and the surrounding spaces trimmed.
      *
-     * @param buildName the build name
+     * @param buildName the build name, possibly absent
      * @return the directory name
      */
     private static String directoryNameOf(String buildName)
     {
-        String head = buildName.length() > 40 ? buildName.substring(0, 40) : buildName;
+        String given = buildName == null ? "" : buildName; //$NON-NLS-1$
+        String head = given.length() > 40 ? given.substring(0, 40) : given;
         StringBuilder kept = new StringBuilder();
         for (int i = 0; i < head.length(); i++)
         {

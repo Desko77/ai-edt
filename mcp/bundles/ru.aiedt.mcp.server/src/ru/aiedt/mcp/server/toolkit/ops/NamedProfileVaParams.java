@@ -661,9 +661,14 @@ final class NamedProfileVaParams
      * evidence is read from. Stock extends only a filled <em>base</em> directory with a
      * subdirectory named after up to 40 sanitized characters of the current build name
      * ({@code ОтчетыОЗапускеТестов.ПолучитьКаталогОтчетаAllure}, 189-196), and that build name is
-     * a setting a saved value or an extra parameter can fill, so a base would move the report of
-     * such a run one level down and out of reach. The plain output directory is used as it stands,
-     * so the document names that one and no base.
+     * a setting a saved value or an extra parameter can fill. A base therefore would move the
+     * report of such a run one level down and out of reach, and the base itself can be left behind
+     * by the settings stock restores before this document is applied: the defaults structure names
+     * it with an empty value (object module {@code СтруктураОбщихНастроек}, 157-158 and 243-244),
+     * the stored common settings can carry a non-empty one (saved at main 43396-43406, restored at
+     * 43935-43938 and applied at 43995-44011), and both run before the command-line document
+     * (main 26500 to 43548), which is the last word on the session object. The document therefore
+     * clears the base explicitly and names the one plain output directory.
      * </p>
      *
      * @param featurePath the one prepared feature.
@@ -705,6 +710,11 @@ final class NamedProfileVaParams
         document.addProperty("ДелатьОтчетВФорматеАллюр", true); //$NON-NLS-1$
         document.addProperty("КаталогВыгрузкиAllure", //$NON-NLS-1$
             junitFile.getAbsoluteFile().getParentFile().getAbsolutePath());
+        // Stock restores the stored and default settings before it applies this document (main
+        // 43927-44011, object module СтруктураОбщихНастроек 157-158), and this document is applied
+        // last (main 26500 to 43548), so an explicit empty base is what keeps a saved non-empty
+        // one from making the resolver append the build name.
+        document.addProperty("КаталогOutputAllureБазовый", ""); //$NON-NLS-1$ //$NON-NLS-2$
         document.addProperty("ДелатьСкриншотПриВозникновенииОшибки", screenshots); //$NON-NLS-1$
         document.addProperty("КаталогOutputСкриншоты", shotsDir.getAbsolutePath()); //$NON-NLS-1$
         // Stock's end-of-run close acts on every client connected in the session, and a connected
