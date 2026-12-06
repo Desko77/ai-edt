@@ -54,6 +54,12 @@ public final class FakeLaunchConfigurations
         /** How many times {@code doSave} committed a working copy. */
         int saves;
 
+        /**
+         * Whether Eclipse stores the configuration locally in the workspace metadata rather than
+         * sharing it through a project, which is what the saved-account route admits.
+         */
+        boolean local = true;
+
         /** When set, the configuration cannot be read at all, the way a broken file behaves. */
         boolean unreadable;
 
@@ -94,6 +100,18 @@ public final class FakeLaunchConfigurations
             return this;
         }
 
+        /**
+         * Makes the configuration shared, which the saved-account route refuses: it takes only a
+         * configuration Eclipse stores locally in the workspace metadata.
+         *
+         * @return this configuration
+         */
+        public Configuration shared()
+        {
+            local = false;
+            return this;
+        }
+
         ILaunchConfiguration asLaunchConfiguration()
         {
             return (ILaunchConfiguration)Proxy.newProxyInstance(
@@ -117,6 +135,18 @@ public final class FakeLaunchConfigurations
                         return launchType(typeId);
                     case "exists": //$NON-NLS-1$
                         return Boolean.TRUE;
+                    case "isLocal": //$NON-NLS-1$
+                        return Boolean.valueOf(local);
+                    case "getAttributes": //$NON-NLS-1$
+                        if (unreadable)
+                        {
+                            throw new CoreException(status("the .launch file could not be read")); //$NON-NLS-1$
+                        }
+                        if (attributeFailure != null)
+                        {
+                            throw new CoreException(status(attributeFailure));
+                        }
+                        return new LinkedHashMap<>(stored);
                     case "getAttribute": //$NON-NLS-1$
                         if (unreadable)
                         {

@@ -6,13 +6,13 @@ other than the server are named with the bundle in front (`oform:ops`).
 
 | Bucket | Classes | Meaning |
 |---|---:|---|
-| direct | 188 | a test class named after it |
+| direct | 189 | a test class named after it |
 | exercised | 335 | reached by some other test |
 | tool-sweep | 26 | declaration checked by the registry-wide contract sweep |
 | ui-bound | 39 | needs a display or an extension point |
 | workspace-bound | 19 | drives a live EDT project or debug session |
 | untested | 0 | plain logic nothing touches |
-| **total** | **607** | across 1021 test classes |
+| **total** | **608** | across 1022 test classes |
 
 ## untested (0)
 
@@ -533,7 +533,7 @@ _none_
 **workbench**
 - McpStatusBarItem
 
-## direct (188)
+## direct (189)
 
 **(root)**
 - BrowserOrigin
@@ -662,6 +662,7 @@ _none_
 - ResultRefusal
 - ResultUnit
 - ResultWindow
+- RuntimeClientAccountPreparation
 - RuntimeClientInfobaseBinding
 - RuntimeClientLaunchSelection
 - ScopeClosure
@@ -773,11 +774,11 @@ closes.
 | 3-4 | 23 |
 | 5-8 | 54 |
 | 9-16 | 69 |
-| 17+ | 39 |
+| 17+ | 40 |
 
-7400 test methods across 1021 test classes; 188 classes have a test of their own, median 10 methods each.
+7420 test methods across 1022 test classes; 189 classes have a test of their own, median 10 methods each.
 
-Read the total against the width table, not on its own. Where a class has a named test it is not thin, but only 188 of 607 classes have one: 26 are covered by the registry-wide contract sweep and 19 need a live EDT project, so their assurance comes from live verification rather than from this number. Comparing the total with another suite compares how much is unit-testable as much as how much is tested.
+Read the total against the width table, not on its own. Where a class has a named test it is not thin, but only 189 of 608 classes have one: 26 are covered by the registry-wide contract sweep and 19 need a live EDT project, so their assurance comes from live verification rather than from this number. Comparing the total with another suite compares how much is unit-testable as much as how much is tested.
 
 ### Resting on 2 test method(s) or fewer (3)
 
