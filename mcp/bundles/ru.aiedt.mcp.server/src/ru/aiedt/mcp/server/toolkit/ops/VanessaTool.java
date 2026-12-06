@@ -1048,7 +1048,10 @@ public class VanessaTool implements IMcpTool
         File featurePath = bound.file();
         if (!featurePath.exists())
         {
-            return featurePathNotFound(featurePath);
+            // The legacy refusal names the path and the files beside it. This route may not: the
+            // path is bound to the project of the selected configuration and the neighbouring
+            // names are the workstation's, not the call's.
+            return NamedProfileVaParams.whyTheFeatureIsNotThere();
         }
         return NamedProfileVaParams.whyTheFeatureCannotCarryTheProfile(featurePath);
     }

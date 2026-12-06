@@ -468,6 +468,25 @@ final class NamedProfileVaParams
     }
 
     /**
+     * The one sentence the named route answers when its prepared feature is not there.
+     * <p>
+     * The legacy refusal names the path and the nearest {@code .feature} files beside it, which
+     * helps a caller who typed a path into the legacy route. In this route the path is bound to
+     * the project of the selected launch configuration and the files beside it are the
+     * workstation's, not the call's, so the answer carries neither and nothing else of the
+     * caller's input either.
+     * </p>
+     *
+     * @return the refusal
+     */
+    static String whyTheFeatureIsNotThere()
+    {
+        return "featurePath not found: the named-profile launch takes one prepared .feature " //$NON-NLS-1$
+            + "file, and no file exists at the path the call named. This route answers without " //$NON-NLS-1$
+            + "the path and without the files beside it. Nothing was started."; //$NON-NLS-1$
+    }
+
+    /**
      * Why the feature cannot supply the profile name to the stock steps.
      * <p>
      * Stock loads every feature under the directory it is given, so a directory would run files
