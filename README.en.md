@@ -28,7 +28,9 @@ Instead of treating an EDT workspace as a directory of XML and BSL files, an ass
 
 ### New in 1.3.0
 
-**An ordinary form in the AI-EDT editor now has two tabs, `Форма` (Form) and `Модуль` (Module).** Edit the layout and BSL in one window and save both with one save command (Ctrl+S). The `Модуль` tab colors directives, keywords, comments and string literals, numbers the lines and searches the text. Text undo and redo are its own, separate from the layout history. The code is stored in `Form.oform`; there is no separate module file. On a conflict with an outside change the draft stays until you discard it explicitly.
+**An ordinary form in the AI-EDT editor now has two tabs, `Форма` (Form) and `Модуль` (Module).** Edit the layout and BSL in one window and save both with Ctrl+S.
+
+The `Форма` tab edits the layout as before. Find an element by name or caption, add a label, field or button to a page, and set exact coordinates or an edge anchor in the inspector. The `Модуль` tab colors directives, keywords, comments and string literals, numbers the lines and searches the text. Text undo and redo are separate from the layout history. The code is stored in `Form.oform`; there is no separate module file. On a conflict with an outside change the draft stays until you discard it explicitly.
 
 `validate_module_queries` checks the queries of one BSL module from one snapshot and reports each query's place and verdict: `valid`, `invalid` or `notChecked`. `remove_method` previews the exact removal and returns a snapshot token. If the source changed after the preview, the module is left unchanged. See the [changelog](CHANGELOG.md).
 
@@ -110,7 +112,7 @@ The server exposes more than one hundred operations. Related actions are grouped
 
 **Edit ordinary forms in EDT.** Open `Form.oform`: the form has two tabs, `Форма` (Form) and `Модуль` (Module). On the `Форма` tab find elements by name or caption, add a Label, Field or Button to a chosen page, and enter exact coordinates and dimensions or edit supported edge anchors in the inspector. Undo and Redo on this tab use the shared draft. The canvas shows the base geometry without running the 1C client.
 
-**The form module is edited in the same window.** On the `Модуль` tab edit the BSL: coloring, line numbers, search, and its own text undo and redo. One save command writes both. On a conflict with an outside change the file is not overwritten and the draft stays until you discard it. [Details](docs/ordinary-forms.md#editor-in-edt).
+**The form module is edited in the same window.** On the `Модуль` tab edit the BSL with coloring, line numbers and search. On a conflict with an outside change the file is not overwritten and the draft stays until you discard it. [Details](docs/ordinary-forms.md#editor-in-edt).
 
 **Read a large module by line ranges.** `read_module_source` takes `projectName`, `modulePath`, `startLine` and `endLine` (inclusive, 1-based), returning at most 5000 lines per call. `read_method_source` takes `projectName`, `modulePath`, `methodName` and optional `includeDoc`. For exploration, obtain `get_module_structure` first, then read the method you need.
 
