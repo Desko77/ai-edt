@@ -502,5 +502,3 @@ public class RuntimeClientInfobaseBindingTest
         return null;
     }
 }
-
-
