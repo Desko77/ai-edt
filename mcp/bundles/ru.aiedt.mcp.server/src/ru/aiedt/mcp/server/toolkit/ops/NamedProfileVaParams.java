@@ -656,9 +656,18 @@ final class NamedProfileVaParams
      * own stock steps. The builder takes no connection string, login or password, so there is no
      * value it could write into the file.
      * </p>
+     * <p>
+     * The report is written straight into the directory this run owns, which is the directory the
+     * evidence is read from. Stock extends only a filled <em>base</em> directory with a
+     * subdirectory named after up to 40 sanitized characters of the current build name
+     * ({@code ОтчетыОЗапускеТестов.ПолучитьКаталогОтчетаAllure}, 189-196), and that build name is
+     * a setting a saved value or an extra parameter can fill, so a base would move the report of
+     * such a run one level down and out of reach. The plain output directory is used as it stands,
+     * so the document names that one and no base.
+     * </p>
      *
      * @param featurePath the one prepared feature.
-     * @param junitFile where the report this run is read from is written.
+     * @param junitFile the report file whose directory is the one output directory of this run.
      * @param shotsDir where failure screenshots are written.
      * @param screenshots whether to capture one when a step fails.
      * @param keepOpen whether to leave the system running afterwards; the end-of-run close of
@@ -694,7 +703,7 @@ final class NamedProfileVaParams
         only.add(featurePath.getAbsolutePath());
         document.add("СписокФичДляВыполнения", only); //$NON-NLS-1$
         document.addProperty("ДелатьОтчетВФорматеАллюр", true); //$NON-NLS-1$
-        document.addProperty("КаталогOutputAllureБазовый", //$NON-NLS-1$
+        document.addProperty("КаталогВыгрузкиAllure", //$NON-NLS-1$
             junitFile.getAbsoluteFile().getParentFile().getAbsolutePath());
         document.addProperty("ДелатьСкриншотПриВозникновенииОшибки", screenshots); //$NON-NLS-1$
         document.addProperty("КаталогOutputСкриншоты", shotsDir.getAbsolutePath()); //$NON-NLS-1$
