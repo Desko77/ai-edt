@@ -6,13 +6,13 @@ other than the server are named with the bundle in front (`oform:ops`).
 
 | Bucket | Classes | Meaning |
 |---|---:|---|
-| direct | 187 | a test class named after it |
+| direct | 188 | a test class named after it |
 | exercised | 335 | reached by some other test |
 | tool-sweep | 26 | declaration checked by the registry-wide contract sweep |
 | ui-bound | 39 | needs a display or an extension point |
 | workspace-bound | 19 | drives a live EDT project or debug session |
 | untested | 0 | plain logic nothing touches |
-| **total** | **606** | across 1020 test classes |
+| **total** | **607** | across 1021 test classes |
 
 ## untested (0)
 
@@ -533,7 +533,7 @@ _none_
 **workbench**
 - McpStatusBarItem
 
-## direct (187)
+## direct (188)
 
 **(root)**
 - BrowserOrigin
@@ -662,6 +662,7 @@ _none_
 - ResultRefusal
 - ResultUnit
 - ResultWindow
+- RuntimeClientInfobaseBinding
 - RuntimeClientLaunchSelection
 - ScopeClosure
 - SensitivePatternLibrary
@@ -772,11 +773,11 @@ closes.
 | 3-4 | 23 |
 | 5-8 | 54 |
 | 9-16 | 69 |
-| 17+ | 38 |
+| 17+ | 39 |
 
-7381 test methods across 1020 test classes; 187 classes have a test of their own, median 10 methods each.
+7400 test methods across 1021 test classes; 188 classes have a test of their own, median 10 methods each.
 
-Read the total against the width table, not on its own. Where a class has a named test it is not thin, but only 187 of 606 classes have one: 26 are covered by the registry-wide contract sweep and 19 need a live EDT project, so their assurance comes from live verification rather than from this number. Comparing the total with another suite compares how much is unit-testable as much as how much is tested.
+Read the total against the width table, not on its own. Where a class has a named test it is not thin, but only 188 of 607 classes have one: 26 are covered by the registry-wide contract sweep and 19 need a live EDT project, so their assurance comes from live verification rather than from this number. Comparing the total with another suite compares how much is unit-testable as much as how much is tested.
 
 ### Resting on 2 test method(s) or fewer (3)
 

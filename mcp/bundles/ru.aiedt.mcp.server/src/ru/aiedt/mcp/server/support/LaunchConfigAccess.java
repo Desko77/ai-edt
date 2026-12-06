@@ -114,6 +114,14 @@ public final class LaunchConfigAccess
     public static final String ATTR_LAUNCH_USER_USE_INFOBASE_ACCESS =
         "com._1c.g5.v8.dt.launching.core.ATTR_LAUNCH_USER_USE_INFOBASE_ACCESS"; //$NON-NLS-1$
 
+    /**
+     * Launch attribute: sign in with the operating-system identity rather than with a user and a
+     * password carried by the launch itself. Read only when the stored-access attribute is off;
+     * the pinned launch delegate defaults it on.
+     */
+    public static final String ATTR_LAUNCH_OS_INFOBASE_ACCESS =
+        "com._1c.g5.v8.dt.launching.core.ATTR_LAUNCH_OS_INFOBASE_ACCESS"; //$NON-NLS-1$
+
     /** Launch attribute: auto-select the 1C platform runtime for the launch. */
     public static final String ATTR_RUNTIME_INSTALLATION_USE_AUTO =
         "com._1c.g5.v8.dt.debug.core.ATTR_RUNTIME_INSTALLATION_USE_AUTO"; //$NON-NLS-1$

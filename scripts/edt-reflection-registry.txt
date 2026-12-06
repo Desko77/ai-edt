@@ -129,6 +129,7 @@ com._1c.g5.v8.dt.platform.services.core.runtimes.execution.impl.DesignerSessionT
 com._1c.g5.v8.dt.internal.search.core.SearchCorePlugin
 id com._1c.g5.v8.dt.launching.core.ATTR_CLIENT_AUTO_SELECT
 id com._1c.g5.v8.dt.launching.core.ATTR_CLIENT_TYPE
+id com._1c.g5.v8.dt.launching.core.ATTR_LAUNCH_OS_INFOBASE_ACCESS
 id com._1c.g5.v8.dt.launching.core.ATTR_LAUNCH_USER_USE_INFOBASE_ACCESS
 id com._1c.g5.v8.dt.launching.core.ATTR_STARTUP_OPTION
 id com._1c.g5.v8.dt.launching.core.RuntimeClient
