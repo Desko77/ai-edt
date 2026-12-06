@@ -5,39 +5,54 @@
 
 package ru.aiedt.mcp.server.toolkit.ops;
 
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.nio.charset.CharsetDecoder;
+import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 
-import com.google.gson.JsonArray;
-import com.google.gson.JsonElement;
-import com.google.gson.JsonObject;
-import com.google.gson.JsonParser;
+import com.google.gson.stream.JsonReader;
+import com.google.gson.stream.JsonToken;
 
 /**
  * What the terminal Allure report of one run says about the named-profile selection steps.
  * <p>
- * Vanessa records a scenario in {@code <uuid>-result.json}; a step of its body is in the result's
- * {@code steps}, and a step of its {@code Контекст} is in the {@code befores} of a separate
- * {@code *-container.json} whose {@code children} names the result's GUID and whose name begins
- * with that GUID too. The answer is one of two fixed values and nothing else: a report item with
- * the exact stock step text, the explicit {@code failed} status and an associated finished failed
- * scenario is {@link #SETUP_STEP_FAILED}; everything else is {@link #UNKNOWN}.
+ * The pinned writer puts a scenario in {@code <uuid>-result.json} and its {@code Контекст} in
+ * {@code <uuid>-container.json}. The container's {@code children} names the scenario's GUID, and
+ * its JSON {@code name} is written as {@code Контекст_<scenario name>} - it is not the GUID and is
+ * not what links the two files. A step of the scenario body is in the result's {@code steps}; a
+ * step of the {@code Контекст} is in the container's {@code befores}. The answer is one of two
+ * fixed values and nothing else: when a scenario result is finished and failed, and one of its
+ * selection steps is the exact prepared header with the explicit {@code failed} status and the
+ * {@code finished} stage, the answer is {@link #SETUP_STEP_FAILED}; every other report is
+ * {@link #UNKNOWN}.
  * </p>
  * <p>
- * The read is bounded and terminal by construction. It opens only the result and container files
- * of the one directory it is given, within a file count, a per-file size and a whole-read budget;
- * a file that is not those, an attachment, a text log or the manager's output is not read. A null
- * or unreadable, torn, oversized or ambiguous set gives {@code unknown} rather than a partial
- * answer. No name, message, trace, path or value from the report reaches the answer, an exception
- * or a log: the only text this class produces is one of the two constants.
+ * The read is terminal, bounded and strict. It enumerates the one directory it is given through a
+ * stream, refusing a symlink, a non-regular entry, too many entries or too many result and
+ * container files before allocating any list of them. Each file is opened without following a
+ * link and read within a per-file byte bound and a whole-read budget. The bytes are decoded as
+ * strict UTF-8 and walked with a strict {@link JsonReader}: malformed JSON, malformed UTF-8, a
+ * second top-level value, a duplicate member name, or a duplicate {@code name}/{@code status}/
+ * {@code stage} inside a step is a damaged report, not a fact read last-wins. Every candidate is
+ * validated before any failure is claimed, so a damaged or duplicate file that sorts after a
+ * proven one turns the answer into {@code unknown} rather than being missed. No name, message,
+ * trace, path or value from the report reaches the answer, an exception or a log: the only text
+ * this class produces is one of the two constants.
  * </p>
  */
 final class NamedProfileConnectEvidence
@@ -54,6 +69,9 @@ final class NamedProfileConnectEvidence
     /** How many container files one run directory may hold before it is not read. */
     static final int CONTAINER_FILE_LIMIT = 32;
 
+    /** How many directory entries one read may enumerate before it is not read. */
+    static final int DIRECTORY_ENTRY_LIMIT = 4096;
+
     /** The largest file one read opens. */
     static final long FILE_BYTE_LIMIT = 256L * 1024L;
 
@@ -63,16 +81,19 @@ final class NamedProfileConnectEvidence
     /** The tail every scenario result file carries. */
     private static final String RESULT_SUFFIX = "-result.json"; //$NON-NLS-1$
 
-    /** The tail every Контекст container file carries. */
+    /** The tail every {@code Контекст} container file carries. */
     private static final String CONTAINER_SUFFIX = "-container.json"; //$NON-NLS-1$
 
     /** The only scenario status that can carry a failed setup step. */
     private static final String FAILED = "failed"; //$NON-NLS-1$
 
+    /** The only step stage a completed step carries. */
+    private static final String FINISHED = "finished"; //$NON-NLS-1$
+
     /** The step list of a scenario body. */
     private static final String STEPS = "steps"; //$NON-NLS-1$
 
-    /** The step list of a Контекст. */
+    /** The step list of a {@code Контекст}. */
     private static final String BEFORES = "befores"; //$NON-NLS-1$
 
     /** The GUIDs a container belongs to. */
@@ -81,11 +102,14 @@ final class NamedProfileConnectEvidence
     /** The GUID of a scenario result. */
     private static final String UUID = "uuid"; //$NON-NLS-1$
 
-    /** The name of a step or of a container. */
+    /** The name of a step. */
     private static final String NAME = "name"; //$NON-NLS-1$
 
-    /** The explicit status of a step. */
+    /** The explicit status of a scenario or a step. */
     private static final String STATUS = "status"; //$NON-NLS-1$
+
+    /** The stage of a step. */
+    private static final String STAGE = "stage"; //$NON-NLS-1$
 
     /** The moment a scenario ended; absent while it is still running. */
     private static final String STOP = "stop"; //$NON-NLS-1$
@@ -130,7 +154,7 @@ final class NamedProfileConnectEvidence
     }
 
     /**
-     * The bounded read itself.
+     * The bounded, all-candidates-first read.
      *
      * @param runDir the run directory.
      * @param profile the profile the feature names.
@@ -139,100 +163,123 @@ final class NamedProfileConnectEvidence
      */
     private static String readBounded(File runDir, String profile) throws IOException
     {
-        File[] results = matching(runDir, RESULT_SUFFIX, RESULT_FILE_LIMIT);
-        File[] containers = matching(runDir, CONTAINER_SUFFIX, CONTAINER_FILE_LIMIT);
-        if (results == null || containers == null)
+        Candidates candidates = candidates(runDir);
+        if (candidates == null)
         {
             return UNKNOWN;
         }
         long[] budget = {RUN_BYTE_LIMIT};
-        List<Context> contexts = new ArrayList<>();
-        for (File file : containers)
+        List<Container> containers = new ArrayList<>();
+        for (File file : candidates.containers)
         {
-            JsonObject document = readObject(file, budget);
+            Scanned document = readScanned(file, budget);
             if (document == null)
             {
                 return UNKNOWN;
             }
-            contexts.add(new Context(document));
+            containers.add(new Container(file.getName(), document));
         }
-        for (File file : results)
+        boolean proven = false;
+        Set<String> guids = new HashSet<>();
+        for (File file : candidates.results)
         {
-            JsonObject document = readObject(file, budget);
+            Scanned document = readScanned(file, budget);
             if (document == null)
             {
                 return UNKNOWN;
             }
-            if (!isFinishedFailure(document))
+            if (document.uuid == null || document.status == null || document.steps == null)
+            {
+                // A result without its identity, its status or its step list is damaged: nothing
+                // proves which scenario it is or that it has no steps.
+                return UNKNOWN;
+            }
+            if (!guids.add(document.uuid))
+            {
+                // Two results with one GUID make the container attribution ambiguous.
+                return UNKNOWN;
+            }
+            if (!FAILED.equals(document.status) || !document.finished)
             {
                 continue;
             }
-            if (hasFailedSetupStep(optionalArray(document, STEPS), profile))
+            if (hasFailedSetupStep(document.steps, profile))
             {
-                return SETUP_STEP_FAILED;
-            }
-            String uuid = optionalString(document, UUID);
-            if (uuid == null)
-            {
+                proven = true;
                 continue;
             }
-            Context context = associatedContext(uuid, contexts);
-            if (context == Context.AMBIGUOUS)
+            Container context = contextOf(document.uuid, containers);
+            if (context == Container.AMBIGUOUS)
             {
                 return UNKNOWN;
             }
-            if (context != null && hasFailedSetupStep(context.befores(), profile))
+            if (context != null && hasFailedSetupStep(context.befores, profile))
             {
-                return SETUP_STEP_FAILED;
+                proven = true;
             }
         }
-        return UNKNOWN;
+        return proven ? SETUP_STEP_FAILED : UNKNOWN;
     }
 
     /**
-     * Whether a scenario result is a finished scenario that failed.
+     * The container the scenario is linked to: the file named after its GUID and carrying that
+     * GUID in {@code children}.
      *
-     * @param result the result file's object.
-     * @return true only for the explicit {@code failed} status with a recorded end
+     * @param uuid the scenario result's GUID.
+     * @param containers every container of the run.
+     * @return the linked container, {@code null} when there is none, or
+     *         {@link Container#AMBIGUOUS} when the association cannot be proven
      */
-    private static boolean isFinishedFailure(JsonObject result)
+    private static Container contextOf(String uuid, List<Container> containers)
     {
-        if (!FAILED.equals(optionalString(result, STATUS)))
+        String expectedName = uuid + CONTAINER_SUFFIX;
+        Container named = null;
+        for (Container container : containers)
         {
-            return false;
+            int carried = container.carried(uuid);
+            if (carried > 1)
+            {
+                return Container.AMBIGUOUS;
+            }
+            boolean isNamed = expectedName.equals(container.fileName());
+            if (isNamed)
+            {
+                if (named != null)
+                {
+                    return Container.AMBIGUOUS;
+                }
+                named = container;
+            }
+            if (carried == 1 && !isNamed)
+            {
+                // A file claims the GUID without being named after it: the pinned writer does not
+                // do that, so the set cannot be attributed.
+                return Container.AMBIGUOUS;
+            }
         }
-        JsonElement stop = result.get(STOP);
-        if (stop == null)
+        if (named == null)
         {
-            return false;
+            return null;
         }
-        if (!stop.isJsonPrimitive() || !stop.getAsJsonPrimitive().isNumber())
+        if (named.carried(uuid) != 1)
         {
-            throw new DamagedReport();
+            return Container.AMBIGUOUS;
         }
-        return true;
+        return named;
     }
 
     /**
-     * Whether a step list carries one exact failed selection step.
+     * Whether a step list carries one exact finished failed selection step.
      *
-     * @param steps the list, or <code>null</code> when the report carries none.
+     * @param steps the list.
      * @param profile the profile the feature names.
      * @return true when one step matches exactly
      */
-    private static boolean hasFailedSetupStep(JsonArray steps, String profile)
+    private static boolean hasFailedSetupStep(List<Step> steps, String profile)
     {
-        if (steps == null)
+        for (Step step : steps)
         {
-            return false;
-        }
-        for (JsonElement element : steps)
-        {
-            if (!element.isJsonObject())
-            {
-                throw new DamagedReport();
-            }
-            if (isFailedSetupStep(element.getAsJsonObject(), profile))
+            if (isFailedSetupStep(step, profile))
             {
                 return true;
             }
@@ -241,28 +288,26 @@ final class NamedProfileConnectEvidence
     }
 
     /**
-     * Whether one step is the stock selection step for this profile, explicitly failed.
+     * Whether one step is the stock selection step for this profile, explicit and finished.
      *
-     * @param step the step's object.
+     * @param step the step.
      * @param profile the profile the feature names.
      * @return true only for one of the two full stock texts with an exact argument
      */
-    private static boolean isFailedSetupStep(JsonObject step, String profile)
+    private static boolean isFailedSetupStep(Step step, String profile)
     {
-        String status = optionalString(step, STATUS);
-        String name = optionalString(step, NAME);
-        if (status == null || name == null)
+        if (step.name == null || step.status == null)
         {
             throw new DamagedReport();
         }
-        if (!FAILED.equals(status))
+        if (!FAILED.equals(step.status) || !FINISHED.equals(step.stage))
         {
             return false;
         }
         for (String argument : new String[] {NamedProfileVaParams.PROFILE_VARIABLE, profile})
         {
-            if (name.equals(ACTIVATE + argument + "'") //$NON-NLS-1$
-                || name.equals(CONNECT + argument + "\"")) //$NON-NLS-1$
+            if (step.name.equals(ACTIVATE + argument + "'") //$NON-NLS-1$
+                || step.name.equals(CONNECT + argument + "\"")) //$NON-NLS-1$
             {
                 return true;
             }
@@ -271,161 +316,405 @@ final class NamedProfileConnectEvidence
     }
 
     /**
-     * The one container the scenario result is linked to.
+     * The result and container files of the run directory, within the enumeration bounds.
      *
-     * @param uuid the scenario result's GUID.
-     * @param contexts every container of the run.
-     * @return the linked container, {@code null} when there is none, or
-     *         {@link Context#AMBIGUOUS} when the association cannot be proven
+     * @param runDir the run directory.
+     * @return the two lists sorted by name, or <code>null</code> when the directory or the set is
+     *         not one this read may enumerate
+     * @throws IOException when the directory cannot be opened
      */
-    private static Context associatedContext(String uuid, List<Context> contexts)
+    private static Candidates candidates(File runDir) throws IOException
     {
-        Context found = null;
-        for (Context context : contexts)
-        {
-            boolean named = context.names(uuid);
-            boolean carried = context.carries(uuid);
-            if (!named && !carried)
-            {
-                continue;
-            }
-            if (found != null || !named || !carried)
-            {
-                return Context.AMBIGUOUS;
-            }
-            found = context;
-        }
-        return found;
-    }
-
-    /**
-     * The files of one suffix in the run directory, within the count bound.
-     *
-     * @param dir the run directory.
-     * @param suffix the file-name tail.
-     * @param limit the most such files a read accepts.
-     * @return the files sorted by name, or <code>null</code> when the directory or the set is not
-     *         one this read may open
-     */
-    private static File[] matching(File dir, String suffix, int limit)
-    {
-        if (!dir.isDirectory())
+        Path dir = runDir.toPath();
+        if (Files.isSymbolicLink(dir) || !Files.isDirectory(dir, LinkOption.NOFOLLOW_LINKS))
         {
             return null;
         }
-        File[] found = dir.listFiles((ignored, name) ->
-            name.toLowerCase(Locale.ROOT).endsWith(suffix));
-        if (found == null || found.length > limit)
+        List<File> results = new ArrayList<>();
+        List<File> containers = new ArrayList<>();
+        int entries = 0;
+        try (DirectoryStream<Path> stream = Files.newDirectoryStream(dir))
         {
-            return null;
-        }
-        for (File file : found)
-        {
-            if (!file.isFile())
+            for (Path entry : stream)
             {
-                return null;
+                entries++;
+                if (entries > DIRECTORY_ENTRY_LIMIT)
+                {
+                    return null;
+                }
+                String name = entry.getFileName().toString();
+                String lower = name.toLowerCase(Locale.ROOT);
+                boolean isResult = lower.endsWith(RESULT_SUFFIX);
+                boolean isContainer = lower.endsWith(CONTAINER_SUFFIX);
+                if (!isResult && !isContainer)
+                {
+                    continue;
+                }
+                if (!Files.isRegularFile(entry, LinkOption.NOFOLLOW_LINKS))
+                {
+                    return null;
+                }
+                if (isResult)
+                {
+                    if (results.size() >= RESULT_FILE_LIMIT)
+                    {
+                        return null;
+                    }
+                    results.add(entry.toFile());
+                }
+                if (isContainer)
+                {
+                    if (containers.size() >= CONTAINER_FILE_LIMIT)
+                    {
+                        return null;
+                    }
+                    containers.add(entry.toFile());
+                }
             }
         }
-        Arrays.sort(found, Comparator.comparing(File::getName));
-        return found;
+        results.sort(Comparator.comparing(File::getName));
+        containers.sort(Comparator.comparing(File::getName));
+        return new Candidates(results, containers);
     }
 
     /**
-     * One JSON object of the run, inside the byte bounds.
+     * One file of the run, inside the byte bounds and the whole-read budget.
      *
      * @param file the file.
      * @param budget the bytes the read has left; reduced by what is read.
-     * @return the object, or <code>null</code> when the file is too large, not one JSON object or
-     *         changed size while it was read
-     * @throws IOException when the file cannot be read
+     * @return the scanned document, or <code>null</code> when the file is too large for the bounds
+     * @throws IOException when the file cannot be read or is not well-formed UTF-8/JSON
      */
-    private static JsonObject readObject(File file, long[] budget) throws IOException
+    private static Scanned readScanned(File file, long[] budget) throws IOException
     {
-        long size = Files.size(file.toPath());
-        if (size > FILE_BYTE_LIMIT || size > budget[0])
+        long limit = Math.min(FILE_BYTE_LIMIT, budget[0]);
+        byte[] bytes = readBytes(file, limit);
+        if (bytes == null)
         {
             return null;
         }
-        byte[] bytes = new byte[(int)size];
-        int read = 0;
-        try (InputStream stream = Files.newInputStream(file.toPath()))
+        budget[0] -= bytes.length;
+        return scan(bytes);
+    }
+
+    /**
+     * Reads a file whole, up to a byte limit, without following a link.
+     *
+     * @param file the file.
+     * @param limit the most bytes this read accepts.
+     * @return the bytes, or <code>null</code> when the file is longer than the limit
+     * @throws IOException when the file cannot be opened or read
+     */
+    private static byte[] readBytes(File file, long limit) throws IOException
+    {
+        ByteArrayOutputStream collected = new ByteArrayOutputStream();
+        byte[] chunk = new byte[8192];
+        long read = 0;
+        try (InputStream stream = Files.newInputStream(file.toPath(), LinkOption.NOFOLLOW_LINKS))
         {
-            while (read < bytes.length)
+            while (true)
             {
-                int now = stream.read(bytes, read, bytes.length - read);
+                int now = stream.read(chunk);
                 if (now < 0)
                 {
                     break;
                 }
                 read += now;
-            }
-            // A file that shrank or grew between its size and its bytes is not the file that was
-            // bounded: reading part of it would answer about a different report.
-            if (read != bytes.length || stream.read() != -1)
-            {
-                return null;
+                if (read > limit)
+                {
+                    return null;
+                }
+                collected.write(chunk, 0, now);
             }
         }
-        budget[0] -= size;
-        try
-        {
-            JsonElement parsed = JsonParser.parseString(new String(bytes, StandardCharsets.UTF_8));
-            if (parsed == null || !parsed.isJsonObject())
-            {
-                return null;
-            }
-            return parsed.getAsJsonObject();
-        }
-        catch (RuntimeException notJson)
-        {
-            return null;
-        }
+        return collected.toByteArray();
     }
 
     /**
-     * A member that has to be a string when it is there.
+     * Walks one run file with a strict JSON reader and keeps only the members this class reads.
      *
-     * @param owner the object.
-     * @param member the member name.
-     * @return the string, or <code>null</code> when the member is absent
+     * @param bytes the file's bytes.
+     * @return the scanned document
+     * @throws IOException when the bytes are not well-formed UTF-8 or strict JSON
      */
-    private static String optionalString(JsonObject owner, String member)
+    private static Scanned scan(byte[] bytes) throws IOException
     {
-        JsonElement value = owner.get(member);
-        if (value == null)
+        int offset = bytes.length >= 3 && (bytes[0] & 0xFF) == 0xEF && (bytes[1] & 0xFF) == 0xBB
+            && (bytes[2] & 0xFF) == 0xBF ? 3 : 0;
+        CharsetDecoder decoder = StandardCharsets.UTF_8.newDecoder()
+            .onMalformedInput(CodingErrorAction.REPORT)
+            .onUnmappableCharacter(CodingErrorAction.REPORT);
+        JsonReader reader = new JsonReader(new InputStreamReader(
+            new ByteArrayInputStream(bytes, offset, bytes.length - offset), decoder));
+        reader.setLenient(false);
+        Scanned scanned = new Scanned();
+        Set<String> seen = new HashSet<>();
+        reader.beginObject();
+        while (reader.hasNext())
         {
-            return null;
+            String member = reader.nextName();
+            if (!seen.add(member))
+            {
+                // The last value would win, and which one it is would be an accident of the
+                // writer: an ambiguous document proves nothing.
+                throw new DamagedReport();
+            }
+            if (UUID.equals(member))
+            {
+                scanned.uuid = string(reader);
+            }
+            else if (STATUS.equals(member))
+            {
+                scanned.status = string(reader);
+            }
+            else if (STOP.equals(member))
+            {
+                scanned.finished = number(reader);
+            }
+            else if (STEPS.equals(member))
+            {
+                scanned.steps = steps(reader);
+            }
+            else if (CHILDREN.equals(member))
+            {
+                scanned.children = strings(reader);
+            }
+            else if (BEFORES.equals(member))
+            {
+                scanned.befores = steps(reader);
+            }
+            else
+            {
+                reader.skipValue();
+            }
         }
-        if (!value.isJsonPrimitive() || !value.getAsJsonPrimitive().isString())
+        reader.endObject();
+        if (reader.peek() != JsonToken.END_DOCUMENT)
         {
             throw new DamagedReport();
         }
-        return value.getAsString();
+        return scanned;
     }
 
     /**
-     * A member that has to be an array when it is there.
+     * A member that has to be a JSON string.
      *
-     * @param owner the object.
-     * @param member the member name.
-     * @return the array, or <code>null</code> when the member is absent
+     * @param reader the reader.
+     * @return the string
+     * @throws IOException when the member is not a string
      */
-    private static JsonArray optionalArray(JsonObject owner, String member)
+    private static String string(JsonReader reader) throws IOException
     {
-        JsonElement value = owner.get(member);
-        if (value == null)
-        {
-            return null;
-        }
-        if (!value.isJsonArray())
+        if (reader.peek() != JsonToken.STRING)
         {
             throw new DamagedReport();
         }
-        return value.getAsJsonArray();
+        return reader.nextString();
     }
 
     /**
-     * A report whose server data does not have the shape its writer gives it.
+     * A member that has to be a JSON number.
+     *
+     * @param reader the reader.
+     * @return true when the member was a number
+     * @throws IOException when the member is not a number
+     */
+    private static boolean number(JsonReader reader) throws IOException
+    {
+        if (reader.peek() != JsonToken.NUMBER)
+        {
+            throw new DamagedReport();
+        }
+        reader.nextDouble();
+        return true;
+    }
+
+    /**
+     * A member that has to be an array of strings.
+     *
+     * @param reader the reader.
+     * @return the strings
+     * @throws IOException when the member is not an array of strings
+     */
+    private static List<String> strings(JsonReader reader) throws IOException
+    {
+        List<String> values = new ArrayList<>();
+        reader.beginArray();
+        while (reader.hasNext())
+        {
+            values.add(string(reader));
+        }
+        reader.endArray();
+        return values;
+    }
+
+    /**
+     * A member that has to be an array of step objects.
+     *
+     * @param reader the reader.
+     * @return the steps
+     * @throws IOException when the member is not an array of objects
+     */
+    private static List<Step> steps(JsonReader reader) throws IOException
+    {
+        List<Step> steps = new ArrayList<>();
+        reader.beginArray();
+        while (reader.hasNext())
+        {
+            steps.add(step(reader));
+        }
+        reader.endArray();
+        return steps;
+    }
+
+    /**
+     * One step object; only its name, status and stage are read, and each only once.
+     *
+     * @param reader the reader.
+     * @return the step
+     * @throws IOException when the value is not an object or a read member is not a string
+     */
+    private static Step step(JsonReader reader) throws IOException
+    {
+        Step step = new Step();
+        Set<String> seen = new HashSet<>();
+        reader.beginObject();
+        while (reader.hasNext())
+        {
+            String member = reader.nextName();
+            boolean named = NAME.equals(member);
+            boolean stated = STATUS.equals(member);
+            boolean staged = STAGE.equals(member);
+            if (!named && !stated && !staged)
+            {
+                reader.skipValue();
+                continue;
+            }
+            if (!seen.add(member))
+            {
+                throw new DamagedReport();
+            }
+            if (named)
+            {
+                step.name = string(reader);
+            }
+            else if (stated)
+            {
+                step.status = string(reader);
+            }
+            else
+            {
+                step.stage = string(reader);
+            }
+        }
+        reader.endObject();
+        return step;
+    }
+
+    /**
+     * The files of one run that this class reads.
+     */
+    private static final class Candidates
+    {
+        final List<File> results;
+        final List<File> containers;
+
+        Candidates(List<File> results, List<File> containers)
+        {
+            this.results = results;
+            this.containers = containers;
+        }
+    }
+
+    /**
+     * The members of one run file that this class reads.
+     */
+    private static final class Scanned
+    {
+        String uuid;
+        String status;
+        boolean finished;
+        List<Step> steps;
+        List<String> children;
+        List<Step> befores;
+    }
+
+    /**
+     * One step's name, status and stage.
+     */
+    private static final class Step
+    {
+        String name;
+        String status;
+        String stage;
+    }
+
+    /**
+     * One {@code Контекст} container of the run.
+     */
+    private static final class Container
+    {
+        /** The container an association cannot be proven to be. */
+        static final Container AMBIGUOUS = new Container(null, null, null);
+
+        private final String fileName;
+        private final List<String> children;
+        private final List<Step> befores;
+
+        private Container(String fileName, List<String> children, List<Step> befores)
+        {
+            this.fileName = fileName;
+            this.children = children;
+            this.befores = befores;
+        }
+
+        /**
+         * A container read from its file.
+         *
+         * @param fileName the file's base name.
+         * @param document the scanned file.
+         */
+        Container(String fileName, Scanned document)
+        {
+            if (document.children == null || document.befores == null)
+            {
+                throw new DamagedReport();
+            }
+            this.fileName = fileName;
+            this.children = document.children;
+            this.befores = document.befores;
+        }
+
+        /**
+         * @return the file's base name
+         */
+        String fileName()
+        {
+            return fileName;
+        }
+
+        /**
+         * How many children are exactly the given GUID.
+         *
+         * @param uuid the scenario result's GUID.
+         * @return the count
+         */
+        int carried(String uuid)
+        {
+            int count = 0;
+            for (String child : children)
+            {
+                if (child.equals(uuid))
+                {
+                    count++;
+                }
+            }
+            return count;
+        }
+    }
+
+    /**
+     * A report whose data does not have the shape the pinned writer gives it.
      */
     private static final class DamagedReport extends RuntimeException
     {
@@ -434,89 +723,6 @@ final class NamedProfileConnectEvidence
         DamagedReport()
         {
             super();
-        }
-    }
-
-    /**
-     * One {@code Контекст} container of the run.
-     */
-    private static final class Context
-    {
-        /** The container an association cannot be proven to be. */
-        static final Context AMBIGUOUS = new Context();
-
-        private final String name;
-        private final JsonArray children;
-        private final JsonArray befores;
-
-        private Context()
-        {
-            this.name = null;
-            this.children = null;
-            this.befores = null;
-        }
-
-        /**
-         * A container read from its file.
-         *
-         * @param container the container's object.
-         */
-        Context(JsonObject container)
-        {
-            name = optionalString(container, NAME);
-            children = optionalArray(container, CHILDREN);
-            befores = optionalArray(container, BEFORES);
-            if (children != null)
-            {
-                for (JsonElement child : children)
-                {
-                    if (!child.isJsonPrimitive() || !child.getAsJsonPrimitive().isString())
-                    {
-                        throw new DamagedReport();
-                    }
-                }
-            }
-        }
-
-        /**
-         * Whether the container's name carries the scenario's GUID.
-         *
-         * @param uuid the scenario result's GUID.
-         * @return true when the name begins with it
-         */
-        boolean names(String uuid)
-        {
-            return name != null && name.startsWith(uuid);
-        }
-
-        /**
-         * Whether the container's {@code children} names the scenario's GUID.
-         *
-         * @param uuid the scenario result's GUID.
-         * @return true when one child is exactly it
-         */
-        boolean carries(String uuid)
-        {
-            if (children == null)
-            {
-                return false;
-            }
-            for (JsonElement child : children)
-            {
-                if (uuid.equals(child.getAsString()))
-                {
-                    return true;
-                }
-            }
-            return false;
-        }
-
-        /**
-         * @return the {@code Контекст} step list, or <code>null</code> when there is none
-         */
-        JsonArray befores()
-        {
-            return befores;
         }
     }
 }

@@ -25,13 +25,14 @@ import org.junit.Test;
 /**
  * What the terminal Allure report of one run says about the two stock selection steps.
  * <p>
- * Vanessa records a scenario in {@code <uuid>-result.json} and its {@code Контекст} in a
- * separate {@code *-container.json} linked to the result by {@code children}. The reader here is
- * given only the directory of one run and the profile name the caller supplied, and it answers
- * exactly one of two fixed values: {@code setupStepFailed} when a finished failed scenario
- * carries an explicit failed selection step, and {@code unknown} for everything else. It reads
- * no attachment, no text log and no process output, and it puts no name, value, message or path
- * from the report into its answer or a log.
+ * Vanessa writes a scenario to {@code <uuid>-result.json} and its {@code Контекст} to
+ * {@code <uuid>-container.json}; the container's {@code children} names the scenario's GUID, and
+ * its JSON {@code name} is written as {@code Контекст_<scenario name>}, not as the GUID. The
+ * reader here is given only the directory of one run and the profile name the caller supplied,
+ * and it answers exactly one of two fixed values: {@code setupStepFailed} when a finished failed
+ * scenario carries an explicit failed selection step whose own {@code stage} is {@code finished},
+ * and {@code unknown} for everything else. It reads no attachment, no text log and no process
+ * output, and it puts no name, value, message or path from the report into its answer or a log.
  * </p>
  */
 public class NamedProfileConnectEvidenceTest
@@ -113,16 +114,31 @@ public class NamedProfileConnectEvidenceTest
     }
 
     /**
-     * A failed step of the Контекст is read from the container the result is linked to by GUID.
+     * A failed step of the {@code Контекст} is read from the file the pinned writer names after
+     * the scenario's GUID, and its JSON display name is the scenario's, not the GUID.
      */
     @Test
-    public void aFailedConnectStepInTheLinkedContextIsSetupStepFailed() throws IOException
+    public void aFailedConnectStepInThePinnedContextIsSetupStepFailed() throws IOException
     {
         writeResult(UUID, "failed", steps(step("Когда я открываю форму", "passed"))); //$NON-NLS-1$ //$NON-NLS-2$
-        writeContainer("a-container.json", UUID, UUID, //$NON-NLS-1$
-            steps(step(CONNECT + PROFILE + "\"", "failed"))); //$NON-NLS-1$ //$NON-NLS-2$
+        writeContainer(UUID + "-container.json", "Контекст_Открытие формы", //$NON-NLS-1$ //$NON-NLS-2$
+            new String[] {UUID}, steps(step(CONNECT + PROFILE + "\"", "failed"))); //$NON-NLS-1$ //$NON-NLS-2$
 
         assertEquals(NamedProfileConnectEvidence.SETUP_STEP_FAILED, value());
+    }
+
+    /**
+     * The JSON display name is not what links a container: a file named otherwise carries no
+     * evidence, even when its display name is the GUID.
+     */
+    @Test
+    public void theContextDisplayNameIsNotTheLink() throws IOException
+    {
+        writeResult(UUID, "failed", steps());
+        writeContainer("a-container.json", UUID, new String[] {UUID}, //$NON-NLS-1$
+            steps(step(CONNECT + PROFILE + "\"", "failed"))); //$NON-NLS-1$ //$NON-NLS-2$
+
+        assertEquals(NamedProfileConnectEvidence.UNKNOWN, value());
     }
 
     /** A finished scenario that passed says nothing about the setup. */
@@ -134,7 +150,7 @@ public class NamedProfileConnectEvidenceTest
         assertEquals(NamedProfileConnectEvidence.UNKNOWN, value());
     }
 
-    /** A step that ended broken is not the explicit failed status the answer needs. */
+    /** A scenario report in a status other than the closed failed one is not an observation. */
     @Test
     public void aBrokenReportIsUnknown() throws IOException
     {
@@ -157,6 +173,68 @@ public class NamedProfileConnectEvidenceTest
     public void aBrokenStepIsUnknown() throws IOException
     {
         writeResult(UUID, "failed", steps(step(CONNECT + PROFILE + "\"", "broken"))); //$NON-NLS-1$ //$NON-NLS-2$
+
+        assertEquals(NamedProfileConnectEvidence.UNKNOWN, value());
+    }
+
+    /**
+     * The step's own stage has to say it finished: a failed status alone does not, and the
+     * scenario's stop does not speak for the step.
+     */
+    @Test
+    public void aStepThatDidNotFinishIsUnknown() throws IOException
+    {
+        writeResult(UUID, "failed", steps(stepWithStage(
+            CONNECT + PROFILE + "\"", "failed", "running"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+
+        assertEquals(NamedProfileConnectEvidence.UNKNOWN, value());
+    }
+
+    /** A step without a recorded stage is not a finished step either. */
+    @Test
+    public void aStepWithoutAStageIsUnknown() throws IOException
+    {
+        writeResult(UUID, "failed", steps("{\"name\":\"" //$NON-NLS-1$
+            + esc(CONNECT + PROFILE + "\"") + "\",\"status\":\"failed\"}")); //$NON-NLS-1$ //$NON-NLS-2$
+
+        assertEquals(NamedProfileConnectEvidence.UNKNOWN, value());
+    }
+
+    /** Two stages in one step leave its end ambiguous, so it proves nothing. */
+    @Test
+    public void aDuplicateStepStageIsUnknown() throws IOException
+    {
+        writeResult(UUID, "failed", steps("{\"name\":\"" //$NON-NLS-1$
+            + esc(CONNECT + PROFILE + "\"") //$NON-NLS-1$
+            + "\",\"status\":\"failed\",\"stage\":\"finished\",\"stage\":\"running\"}")); //$NON-NLS-1$
+
+        assertEquals(NamedProfileConnectEvidence.UNKNOWN, value());
+    }
+
+    /** Two status members leave the scenario's status ambiguous, so nothing is read. */
+    @Test
+    public void aDuplicateStatusMemberIsUnknown() throws IOException
+    {
+        write("a-result.json", "{\"uuid\":\"" + UUID + "\",\"status\":\"passed\"," //$NON-NLS-1$ //$NON-NLS-2$
+            + "\"status\":\"failed\",\"stop\":2,\"steps\":[]}"); //$NON-NLS-1$
+
+        assertEquals(NamedProfileConnectEvidence.UNKNOWN, value());
+    }
+
+    /** Bytes that are not well-formed UTF-8 are not read as text with replacements. */
+    @Test
+    public void malformedUtf8IsUnknown() throws IOException
+    {
+        byte[] prefix = ("{\"uuid\":\"" + UUID + "\",\"status\":\"failed\",\"stop\":2," //$NON-NLS-1$ //$NON-NLS-2$
+            + "\"steps\":[{\"name\":\"").getBytes(StandardCharsets.UTF_8); //$NON-NLS-1$
+        byte[] suffix = ("\",\"status\":\"failed\",\"stage\":\"finished\"}]}") //$NON-NLS-1$
+            .getBytes(StandardCharsets.UTF_8);
+        byte[] body = new byte[prefix.length + 2 + suffix.length];
+        System.arraycopy(prefix, 0, body, 0, prefix.length);
+        body[prefix.length] = (byte)0xC3;
+        body[prefix.length + 1] = (byte)0x28;
+        System.arraycopy(suffix, 0, body, prefix.length + 2, suffix.length);
+        Files.write(new File(dir, "a-result.json").toPath(), body); //$NON-NLS-1$
 
         assertEquals(NamedProfileConnectEvidence.UNKNOWN, value());
     }
@@ -188,8 +266,9 @@ public class NamedProfileConnectEvidenceTest
     {
         writeResult(UUID, "failed", steps(step(CONNECT + PROFILE //$NON-NLS-1$
             + "\" один на информационную базу", "failed"))); //$NON-NLS-1$ //$NON-NLS-2$
-        writeContainer("a-container.json", UUID, UUID, //$NON-NLS-1$
-            steps(step(CONNECT + PROFILE + "\" один на информационную базу", "failed"))); //$NON-NLS-1$ //$NON-NLS-2$
+        writeContainer(UUID + "-container.json", "Контекст_Открытие формы", //$NON-NLS-1$ //$NON-NLS-2$
+            new String[] {UUID}, steps(step(CONNECT + PROFILE //$NON-NLS-1$
+                + "\" один на информационную базу", "failed"))); //$NON-NLS-1$ //$NON-NLS-2$
 
         assertEquals(NamedProfileConnectEvidence.UNKNOWN, value());
     }
@@ -229,8 +308,8 @@ public class NamedProfileConnectEvidenceTest
     public void aContainerOfAnotherResultIsNotEvidence() throws IOException
     {
         writeResult(UUID, "failed", steps());
-        writeContainer("a-container.json", OTHER_UUID, OTHER_UUID, //$NON-NLS-1$
-            steps(step(CONNECT + PROFILE + "\"", "failed"))); //$NON-NLS-1$ //$NON-NLS-2$
+        writeContainer(OTHER_UUID + "-container.json", "Контекст_Другой", //$NON-NLS-1$ //$NON-NLS-2$
+            new String[] {OTHER_UUID}, steps(step(CONNECT + PROFILE + "\"", "failed"))); //$NON-NLS-1$ //$NON-NLS-2$
 
         assertEquals(NamedProfileConnectEvidence.UNKNOWN, value());
     }
@@ -240,20 +319,9 @@ public class NamedProfileConnectEvidenceTest
     public void twoContainersForOneResultAreUnknown() throws IOException
     {
         writeResult(UUID, "failed", steps());
-        writeContainer("a-container.json", UUID, UUID, //$NON-NLS-1$
-            steps(step(CONNECT + PROFILE + "\"", "failed"))); //$NON-NLS-1$ //$NON-NLS-2$
-        writeContainer("b-container.json", UUID + "-second", UUID, //$NON-NLS-1$ //$NON-NLS-2$
-            steps(step(CONNECT + PROFILE + "\"", "failed"))); //$NON-NLS-1$ //$NON-NLS-2$
-
-        assertEquals(NamedProfileConnectEvidence.UNKNOWN, value());
-    }
-
-    /** A container whose name does not carry the result's GUID is not the linked one. */
-    @Test
-    public void aContainerNamedOtherwiseIsUnknown() throws IOException
-    {
-        writeResult(UUID, "failed", steps());
-        writeContainer("a-container.json", "Контекст", UUID, //$NON-NLS-1$ //$NON-NLS-2$
+        writeContainer(UUID + "-container.json", "Контекст_Первый", //$NON-NLS-1$ //$NON-NLS-2$
+            new String[] {UUID}, steps(step(CONNECT + PROFILE + "\"", "failed"))); //$NON-NLS-1$ //$NON-NLS-2$
+        writeContainer("b-container.json", "Контекст_Второй", new String[] {UUID}, //$NON-NLS-1$ //$NON-NLS-2$
             steps(step(CONNECT + PROFILE + "\"", "failed"))); //$NON-NLS-1$ //$NON-NLS-2$
 
         assertEquals(NamedProfileConnectEvidence.UNKNOWN, value());
@@ -264,6 +332,29 @@ public class NamedProfileConnectEvidenceTest
     public void aTornJsonFileIsUnknown() throws IOException
     {
         write("a-result.json", "{\"uuid\":\"" + UUID + "\",\"status\":\"failed\","); //$NON-NLS-1$ //$NON-NLS-2$
+
+        assertEquals(NamedProfileConnectEvidence.UNKNOWN, value());
+    }
+
+    /**
+     * A damaged file that sorts after a proven result still refuses the answer: every bounded
+     * candidate is validated before any failure is claimed.
+     */
+    @Test
+    public void aDamagedLaterResultIsUnknown() throws IOException
+    {
+        writeResult(UUID, "failed", steps(step(CONNECT + PROFILE + "\"", "failed"))); //$NON-NLS-1$ //$NON-NLS-2$
+        write("z-result.json", "{\"uuid\":\"" + OTHER_UUID + "\",\"status\":\"failed\","); //$NON-NLS-1$ //$NON-NLS-2$
+
+        assertEquals(NamedProfileConnectEvidence.UNKNOWN, value());
+    }
+
+    /** Two results with the same GUID make the container attribution ambiguous. */
+    @Test
+    public void duplicateGuidsAcrossResultsAreUnknown() throws IOException
+    {
+        writeResult(UUID, "failed", steps(step(CONNECT + PROFILE + "\"", "failed"))); //$NON-NLS-1$ //$NON-NLS-2$
+        writeResultTo("b-result.json", UUID, "passed", steps()); //$NON-NLS-1$
 
         assertEquals(NamedProfileConnectEvidence.UNKNOWN, value());
     }
@@ -301,6 +392,16 @@ public class NamedProfileConnectEvidenceTest
         write("attachment.bin", "not a report"); //$NON-NLS-1$ //$NON-NLS-2$
 
         assertEquals(NamedProfileConnectEvidence.SETUP_STEP_FAILED, value());
+    }
+
+    /** A directory whose name looks like a result is not opened as one. */
+    @Test
+    public void aDirectoryNamedLikeAResultIsUnknown() throws IOException
+    {
+        writeResult(UUID, "failed", steps(step(CONNECT + PROFILE + "\"", "failed"))); //$NON-NLS-1$ //$NON-NLS-2$
+        Files.createDirectory(new File(dir, "z-result.json").toPath()); //$NON-NLS-1$
+
+        assertEquals(NamedProfileConnectEvidence.UNKNOWN, value());
     }
 
     /** Neither the profile nor anything else read comes back in the answer. */
@@ -359,11 +460,18 @@ public class NamedProfileConnectEvidenceTest
         return NamedProfileConnectEvidence.read(dir, PROFILE);
     }
 
-    /** One step of a report. */
+    /** One finished step of a report. */
     private static String step(String name, String status)
     {
+        return stepWithStage(name, status, "finished"); //$NON-NLS-1$
+    }
+
+    /** One step of a report with an explicit stage. */
+    private static String stepWithStage(String name, String status, String stage)
+    {
         return "{\"name\":\"" + esc(name) + "\",\"status\":\"" + status //$NON-NLS-1$ //$NON-NLS-2$
-            + "\",\"statusDetails\":{\"message\":\"step-detail-marker\"}}"; //$NON-NLS-1$
+            + "\",\"stage\":\"" + stage + "\"," //$NON-NLS-1$ //$NON-NLS-2$
+            + "\"statusDetails\":{\"message\":\"step-detail-marker\"}}"; //$NON-NLS-1$
     }
 
     /** A step array. */
@@ -372,10 +480,17 @@ public class NamedProfileConnectEvidenceTest
         return "[" + String.join(",", members) + "]"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
     }
 
-    /** A finished result of one scenario. */
+    /** A finished result of one scenario, written to the pinned result file name. */
     private void writeResult(String uuid, String status, String steps) throws IOException
     {
-        write("a-result.json", "{\"uuid\":\"" + uuid + "\",\"name\":\"scenario\"," //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        writeResultTo("a-result.json", uuid, status, steps); //$NON-NLS-1$
+    }
+
+    /** A finished result of one scenario. */
+    private void writeResultTo(String fileName, String uuid, String status, String steps)
+        throws IOException
+    {
+        write(fileName, "{\"uuid\":\"" + uuid + "\",\"name\":\"scenario\"," //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             + "\"status\":\"" + status + "\",\"start\":1000,\"stop\":2000," //$NON-NLS-1$ //$NON-NLS-2$
             + "\"statusDetails\":{\"message\":\"detail-marker\",\"trace\":\"trace-marker\"}," //$NON-NLS-1$
             + "\"steps\":" + steps + "}"); //$NON-NLS-1$ //$NON-NLS-2$
@@ -396,12 +511,21 @@ public class NamedProfileConnectEvidenceTest
             + "\"},\"steps\":[]}"; //$NON-NLS-1$
     }
 
-    /** A Контекст of one scenario, linked by its GUID. */
-    private void writeContainer(String fileName, String name, String child, String befores)
-        throws IOException
+    /** A {@code Контекст}, written to the pinned file name and linked by its children. */
+    private void writeContainer(String fileName, String displayName, String[] children,
+        String befores) throws IOException
     {
-        write(fileName, "{\"uuid\":\"container-own-uuid\",\"name\":\"" + esc(name) //$NON-NLS-1$ //$NON-NLS-2$
-            + "\",\"children\":[\"" + child + "\"],\"befores\":" + befores + "}"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        StringBuilder linked = new StringBuilder();
+        for (int i = 0; i < children.length; i++)
+        {
+            if (i > 0)
+            {
+                linked.append(',');
+            }
+            linked.append('"').append(children[i]).append('"');
+        }
+        write(fileName, "{\"uuid\":\"container-own-uuid\",\"name\":\"" + esc(displayName) //$NON-NLS-1$ //$NON-NLS-2$
+            + "\",\"children\":[" + linked + "],\"befores\":" + befores + "}"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
     }
 
     /** One file of the run directory. */
