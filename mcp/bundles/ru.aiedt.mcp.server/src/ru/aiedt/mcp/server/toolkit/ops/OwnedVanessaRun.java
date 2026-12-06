@@ -31,6 +31,7 @@ final class OwnedVanessaRun
         ru.aiedt.mcp.server.support.ClientDialogReader.Outcome.none();
     final long startedAt = System.currentTimeMillis();
     volatile String projectName;
+    boolean statusOnly;
     volatile BooleanSupplier ownershipHeld = () -> false;
 
     boolean cleanupRequired()

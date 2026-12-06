@@ -6,13 +6,13 @@ other than the server are named with the bundle in front (`oform:ops`).
 
 | Bucket | Classes | Meaning |
 |---|---:|---|
-| direct | 180 | a test class named after it |
+| direct | 187 | a test class named after it |
 | exercised | 335 | reached by some other test |
 | tool-sweep | 26 | declaration checked by the registry-wide contract sweep |
 | ui-bound | 39 | needs a display or an extension point |
 | workspace-bound | 19 | drives a live EDT project or debug session |
 | untested | 0 | plain logic nothing touches |
-| **total** | **599** | across 1010 test classes |
+| **total** | **606** | across 1021 test classes |
 
 ## untested (0)
 
@@ -533,7 +533,7 @@ _none_
 **workbench**
 - McpStatusBarItem
 
-## direct (180)
+## direct (187)
 
 **(root)**
 - BrowserOrigin
@@ -660,6 +660,9 @@ _none_
 - ResultRefusal
 - ResultUnit
 - ResultWindow
+- RuntimeClientAccountPreparation
+- RuntimeClientInfobaseBinding
+- RuntimeClientLaunchSelection
 - ScopeClosure
 - SensitivePatternLibrary
 - SensitiveTextMasker
@@ -678,6 +681,7 @@ _none_
 - UpdateReport
 - WalkNarrowing
 - WindowsCommandLine
+- WindowsEnvironmentBlock
 - WindowsJobContainment
 - WindowsSocketPeer
 - WorkspacePhase
@@ -715,6 +719,9 @@ _none_
 - MethodRemovalPlans
 - ModuleQueryValidator
 - ModuleSourceWriter
+- NamedProfileCommandPreparation
+- NamedProfileConnectEvidence
+- NamedProfileVaParams
 - ObjectCopier
 - OwnedVanessaRun
 - QueryValidator
@@ -763,13 +770,13 @@ closes.
 | 1 | 0 |
 | 2 | 3 |
 | 3-4 | 23 |
-| 5-8 | 51 |
-| 9-16 | 67 |
-| 17+ | 36 |
+| 5-8 | 52 |
+| 9-16 | 69 |
+| 17+ | 40 |
 
-7271 test methods across 1010 test classes; 180 classes have a test of their own, median 10 methods each.
+7410 test methods across 1021 test classes; 187 classes have a test of their own, median 10 methods each.
 
-Read the total against the width table, not on its own. Where a class has a named test it is not thin, but only 180 of 599 classes have one: 26 are covered by the registry-wide contract sweep and 19 need a live EDT project, so their assurance comes from live verification rather than from this number. Comparing the total with another suite compares how much is unit-testable as much as how much is tested.
+Read the total against the width table, not on its own. Where a class has a named test it is not thin, but only 187 of 606 classes have one: 26 are covered by the registry-wide contract sweep and 19 need a live EDT project, so their assurance comes from live verification rather than from this number. Comparing the total with another suite compares how much is unit-testable as much as how much is tested.
 
 ### Resting on 2 test method(s) or fewer (3)
 

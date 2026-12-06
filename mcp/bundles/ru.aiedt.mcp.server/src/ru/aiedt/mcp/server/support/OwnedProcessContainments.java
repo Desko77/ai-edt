@@ -10,6 +10,7 @@ import java.io.File;
 import java.io.IOException;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 
 /**
  * Chooses the owned-process containment for this machine and refuses when there is none.
@@ -95,6 +96,34 @@ public final class OwnedProcessContainments
             throw new ContainmentUnavailableException(unavailable);
         }
         return WindowsJobContainment.spawn(command, workingDirectory);
+    }
+
+    /**
+     * Starts the configured client under an authoritative containment with an explicit
+     * environment block.
+     * <p>
+     * A {@code null} environment keeps the legacy inheritance; a non-null map, including an empty
+     * one, becomes the child's whole environment. Whether a named run may supply one is a separate
+     * admission decision and is not made here.
+     * </p>
+     *
+     * @param command the executable first, then its arguments
+     * @param workingDirectory the directory the client runs in, or {@code null} to inherit
+     * @param environment the explicit variables, or {@code null} to inherit
+     * @return the containment that owns the tree
+     * @throws IOException when the operating system refuses a step; nothing is left running
+     * @throws ContainmentUnavailableException when this machine has no such backend
+     * @throws IllegalArgumentException when the explicit environment is malformed or too large
+     */
+    public static OwnedProcessContainment spawn(List<String> command, File workingDirectory,
+        Map<String, String> environment) throws IOException, ContainmentUnavailableException
+    {
+        String unavailable = Backend.REASON;
+        if (unavailable != null)
+        {
+            throw new ContainmentUnavailableException(unavailable);
+        }
+        return WindowsJobContainment.spawn(command, workingDirectory, environment);
     }
 
     /**
