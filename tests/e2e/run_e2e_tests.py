@@ -233,7 +233,10 @@ class TestRunner:
         try:
             fn()
             duration_ms = (time.time() - start) * 1000
-            result = TestResult(name=name, passed=True, duration_ms=duration_ms)
+            recorded = getattr(fn, "issue68_recorded_response", None)
+            result = TestResult(
+                name=name, passed=True, duration_ms=duration_ms,
+                response=recorded if isinstance(recorded, dict) else {})
             self.results.append(result)
             print(f"  PASS  {name} ({duration_ms:.0f}ms)")
         except SkipTest as e:
@@ -364,7 +367,12 @@ class TestRunner:
         return payload
 
     def _assert_did(self, resp: dict, msg: str) -> str:
-        """The operation must claim success; returns its payload."""
+        """The operation must claim success; returns its payload.
+
+        Kept for the older write-phase checks. It rejects an explicit failure, but
+        an empty or missing payload is not a positive observation. The deletion
+        regression does not use it for that reason.
+        """
         payload = self._payload(resp)
         squeezed = self._squeeze(payload)
         assert '"success":false' not in squeezed and not squeezed.startswith("Error:"), \
@@ -626,19 +634,147 @@ class TestRunner:
         self._assert_success(resp, "create_project")
         assert '"alreadyExists":true' not in self._squeeze(self._payload(resp)), \
             "create_project found the project already there, so nothing was created"
+        # The deletion regression cannot read this result from the suite summary:
+        # _test continues after a failure and otherwise stores no response.
+        self.test_create_project_really_creates.issue68_recorded_response = resp
         listed = self._get_result_text(self._call("list_projects", {}, timeout=120))
         assert self.config.scratch_project in listed, \
             "create_project reported success but the project is not in the workspace"
 
     # Adapted from the E2E regression in
-    # https://github.com/Desko77/ai-edt/pull/70 by smartybit. Only the scenario is
+    # https://github.com/Desko77/ai-edt/pull/70 by smartko77. Only the scenario is
     # transplanted: the production deletion fix is already integrated and is not
     # copied from that pull request. CommandGroup is not a create_object type in
     # this baseline, so the uniquely named fixture is a Catalog the scratch project
     # can actually create. Presence and absence come only from a separate metadata
     # lookup; a deletion response is never evidence about the model.
+    #
+    # run_all continues after a failed scratch-project creation, and _assert_did
+    # only rejects an explicit failure. This regression therefore proves its own
+    # project and fixture before any deletion call. A malformed observation raises
+    # here, so it cannot pass the mutating gate.
     ISSUE68_FIXTURE = "Issue68DryRun"
     ISSUE68_KIND = "Catalog"
+    ISSUE68_MUTATING_OPERATIONS = frozenset({
+        "remove_object", "delete_metadata_object"})
+
+    @staticmethod
+    def _positive_json_object(resp: dict, msg: str) -> dict:
+        """Return one successful tool JSON object, or refuse the observation.
+
+        A transport error, an MCP isError, an empty body, a missing result, and a
+        tool payload that is not one JSON object are all refusals. None of them is
+        rewritten into a success.
+        """
+        if not isinstance(resp, dict):
+            raise AssertionError(f"{msg}: response is not an object")
+        error = resp.get("error", None)
+        if error is not None:
+            raise AssertionError(f"{msg}: JSON-RPC error {error}")
+        result = resp.get("result")
+        if not isinstance(result, dict):
+            raise AssertionError(f"{msg}: response has no result object")
+        if result.get("isError") is True:
+            raise AssertionError(f"{msg}: MCP tool result is an error")
+        content = result.get("content")
+        if not isinstance(content, list) or not content:
+            raise AssertionError(f"{msg}: tool result has no content")
+        text = content[0].get("text", "") if isinstance(content[0], dict) else ""
+        if not isinstance(text, str) or not text.strip():
+            raise AssertionError(f"{msg}: tool result text is empty")
+        try:
+            payload = json.loads(text)
+        except json.JSONDecodeError as exc:
+            raise AssertionError(f"{msg}: tool result is not JSON") from exc
+        if not isinstance(payload, dict):
+            raise AssertionError(f"{msg}: tool result JSON is not one object")
+        if payload.get("success") is not True:
+            raise AssertionError(f"{msg}: tool result is not success:true")
+        if "error" in payload and payload.get("error") not in (None, ""):
+            raise AssertionError(f"{msg}: successful payload still carries an error")
+        return payload
+
+    @staticmethod
+    def _require_created_object(payload: dict, kind: str, name: str) -> None:
+        """Require the real create_object success shape from ObjectOps.
+
+        The production answer is success plus operation, objectType, name, and
+        dryRun:false. alreadyExists or a dry run is not a create this run observed.
+        """
+        expected = {
+            "operation": "create_object",
+            "objectType": kind,
+            "name": name,
+            "dryRun": False,
+        }
+        mismatches = {
+            key: payload.get(key) for key, value in expected.items()
+            if payload.get(key) != value}
+        if mismatches:
+            raise AssertionError(
+                "create_object did not return the observed success shape: "
+                f"{mismatches}")
+        if payload.get("alreadyExists") is True:
+            raise AssertionError(
+                "the deletion fixture already existed, so this run did not create it")
+
+    @staticmethod
+    def _project_listing_names(text: str) -> set[str]:
+        """Read project names from one complete list_projects table.
+
+        An empty body, an error line, a missing count, or a table whose rows do
+        not match that count is not an observation of absence.
+        """
+        if not isinstance(text, str) or not text.strip():
+            raise ValueError("project listing is empty")
+        if "**Error:**" in text:
+            raise ValueError("project listing reported an error")
+        count_matches = re.findall(
+            r"(?m)^\*\*Project count:\*\* (\d+) projects in the workspace$", text)
+        if len(count_matches) != 1:
+            raise ValueError("project listing has no single explicit project count")
+        total = int(count_matches[0])
+        if total == 0:
+            if "*The workspace has no projects.*" not in text:
+                raise ValueError("empty project listing does not say the workspace is empty")
+            return set()
+        rows = re.findall(r"(?m)^\| ([^|\n]+) \| [^|\n]* \| [^|\n]* \| [^|\n]* \| [^|\n]* \| [^|\n]* \|$", text)
+        names = []
+        for name in rows:
+            if name.strip("- ") == "" or name.strip() == "Name":
+                continue
+            names.append(name.strip())
+        if len(names) != total:
+            raise ValueError("project listing count does not match its displayed rows")
+        return set(names)
+
+    def _require_scratch_created_by_this_run(self) -> None:
+        """Stop this test unless this run positively created the scratch project.
+
+        The suite continues after a failed create_project, so a later write test
+        cannot inherit that result. This check is local: it reads the recorded
+        result and confirms the same project through a fresh listing.
+        """
+        project = self.config.scratch_project
+        created = next((
+            result for result in self.results
+            if result.name == "create_project_really_creates"), None)
+        if created is None or not created.passed or created.skipped:
+            raise AssertionError(
+                f"scratch project '{project}' was not positively created by this run")
+        response = created.response
+        self._assert_success(response, "recorded create_project")
+        payload = self._positive_json_object(response, "recorded create_project")
+        if (payload.get("operation") != "create_project"
+                or payload.get("projectName") != project
+                or payload.get("created") is not True
+                or payload.get("alreadyExists") is True):
+            raise AssertionError(
+                f"recorded create_project did not create '{project}' in this run")
+        listing = self._get_result_text(self._call("list_projects", {}, timeout=120))
+        if project not in self._project_listing_names(listing):
+            raise AssertionError(
+                f"scratch project '{project}' is not visible after its recorded creation")
 
     @staticmethod
     def _metadata_lookup_rows(text: str) -> tuple[int, list[tuple[str, str]]]:
@@ -674,12 +810,24 @@ class TestRunner:
 
     def _lookup_unique_fixture(self, name: str, kind: str) -> bool:
         """Ask get_metadata_objects whether this exact object exists. Nothing else counts."""
-        listing = self._get_result_text(self._call(
+        resp = self._call(
             "get_metadata_objects",
             {"projectName": self.config.scratch_project, "metadataType": "catalogs",
              "nameFilter": name, "limit": 1000},
-            timeout=180))
-        _total, rows = self._metadata_lookup_rows(listing)
+            timeout=180)
+        self._assert_success(resp, f"metadata lookup for {kind}.{name}")
+        if resp.get("result", {}).get("isError") is True:
+            raise AssertionError(f"metadata lookup for {kind}.{name} is an MCP error")
+        listing = self._get_result_text(resp)
+        if not listing.strip():
+            raise AssertionError(f"metadata lookup for {kind}.{name} is empty")
+        if listing.lstrip().startswith("**Error:**") or listing.lstrip().startswith("Error:"):
+            raise AssertionError(f"metadata lookup for {kind}.{name} reported an error")
+        try:
+            _total, rows = self._metadata_lookup_rows(listing)
+        except ValueError as exc:
+            raise AssertionError(
+                f"metadata lookup for {kind}.{name} is not an exact observation: {exc}") from exc
         matches = [row for row in rows if row == (name, kind)]
         if len(matches) > 1:
             raise AssertionError(f"fixture '{kind}.{name}' is not unique in the metadata lookup")
@@ -687,35 +835,41 @@ class TestRunner:
 
     def _assert_deletion_preview(self, operation: str, arguments: dict) -> None:
         """A dry deletion must answer preview and must not claim execution."""
-        payload = self._assert_did(
+        payload = self._positive_json_object(
             self._call("edit_metadata", arguments, timeout=180),
             f"{operation} dry deletion")
-        squeezed = self._squeeze(payload)
-        assert '"action":"preview"' in squeezed, \
-            f"{operation} did not stay a preview: {payload[:400]}"
-        assert '"action":"executed"' not in squeezed, \
-            f"{operation} claimed execution during a dry deletion: {payload[:400]}"
+        assert payload.get("action") == "preview", \
+            f"{operation} did not stay a preview: {payload}"
+        assert payload.get("action") != "executed", \
+            f"{operation} claimed execution during a dry deletion: {payload}"
 
     def test_dry_run_deletion_keeps_the_unique_fixture(self):
         """Explicit dry-run wins over confirmation, then only the unique fixture is deleted.
 
-        The default call and both facade operation names are checked with confirm
-        plus dryRun. Each non-mutating call is followed by its own metadata lookup.
-        The final confirm omits dryRun and names only Catalog.Issue68DryRun.
+        The first observation is exact fixture absence in this run's scratch project.
+        Only a positively observed create may be followed by a deletion. The default
+        call and both facade operation names are checked with confirm plus dryRun.
+        Each non-mutating call is followed by its own metadata lookup. The final
+        confirm omits dryRun and names only Catalog.Issue68DryRun.
         """
         name = self.ISSUE68_FIXTURE
         kind = self.ISSUE68_KIND
         object_fqn = f"{kind}.{name}"
         project = self.config.scratch_project
-        created = self._assert_did(
+        self._require_scratch_created_by_this_run()
+        if self._lookup_unique_fixture(name, kind):
+            raise AssertionError(
+                f"fixture '{object_fqn}' already exists; refusing every deletion")
+
+        created = self._positive_json_object(
             self._call("edit_metadata",
                        {"projectName": project, "operation": "create_object",
                         "objectType": kind, "name": name}, timeout=180),
             "create unique deletion fixture")
-        assert '"alreadyExists":true' not in self._squeeze(created), \
-            "the deletion fixture already existed, so this run did not create it"
-        assert self._lookup_unique_fixture(name, kind), \
-            "the created fixture is not visible to an independent metadata lookup"
+        self._require_created_object(created, kind, name)
+        if not self._lookup_unique_fixture(name, kind):
+            raise AssertionError(
+                "the created fixture is not visible to an independent metadata lookup")
 
         self._assert_deletion_preview("default remove_object", {
             "projectName": project, "operation": "remove_object", "objectFqn": object_fqn})
@@ -729,15 +883,18 @@ class TestRunner:
             assert self._lookup_unique_fixture(name, kind), \
                 f"confirm+dryRun through {operation} deleted the fixture"
 
-        deleted = self._assert_did(
+        deleted = self._positive_json_object(
             self._call("edit_metadata",
                        {"projectName": project, "operation": "delete_metadata_object",
                         "objectFqn": object_fqn, "confirm": True}, timeout=180),
             "confirm deletion of the unique fixture")
-        assert '"action":"executed"' in self._squeeze(deleted), \
-            f"confirmed deletion did not report execution: {deleted[:400]}"
-        assert not self._lookup_unique_fixture(name, kind), \
-            "confirmed deletion left the unique fixture visible to an independent lookup"
+        assert deleted.get("action") == "executed", \
+            f"confirmed deletion did not report execution: {deleted}"
+        assert deleted.get("objectFqn") == object_fqn, \
+            f"confirmed deletion did not name only {object_fqn}: {deleted}"
+        if self._lookup_unique_fixture(name, kind):
+            raise AssertionError(
+                "confirmed deletion left the unique fixture visible to an independent lookup")
 
     def test_table_defaults_are_infobase_safe(self):
         """A generated table must not carry values the infobase rejects.
