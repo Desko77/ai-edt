@@ -391,6 +391,83 @@ final class NamedProfileVaParams
     }
 
     /**
+     * The feature file of the named route, bound to the project of the selected configuration.
+     */
+    static final class BoundFeature
+    {
+        private final File file;
+        private final String refusal;
+
+        private BoundFeature(File file, String refusal)
+        {
+            this.file = file;
+            this.refusal = refusal;
+        }
+
+        /**
+         * @return true when the path was bound to a file
+         */
+        boolean bound()
+        {
+            return refusal == null;
+        }
+
+        /**
+         * @return the bound file, or {@code null} when the path was refused
+         */
+        File file()
+        {
+            return file;
+        }
+
+        /**
+         * @return the fixed refusal sentence, or {@code null} when the path was bound
+         */
+        String refusal()
+        {
+            return refusal;
+        }
+    }
+
+    /**
+     * Binds the feature path to the project of the selected launch configuration.
+     * <p>
+     * The named route has no working directory of its own: a relative path is resolved against
+     * the project the selected configuration starts in, and when that project is not available the
+     * path is refused instead of being resolved against the process working directory. An absolute
+     * path names itself and needs no project.
+     * </p>
+     *
+     * @param featurePathArg the feature the call named.
+     * @param selectedProjectLocation where the selected configuration's project lives, or
+     *            <code>null</code> when it is not available.
+     * @return the bound file, or the fixed reason it cannot be bound
+     */
+    static BoundFeature bindFeaturePath(String featurePathArg, File selectedProjectLocation)
+    {
+        if (featurePathArg == null || featurePathArg.trim().isEmpty())
+        {
+            return new BoundFeature(null, "featurePath is empty. The named-profile launch takes " //$NON-NLS-1$
+                + "one prepared .feature file whose header selects the profile. Nothing was " //$NON-NLS-1$
+                + "started."); //$NON-NLS-1$
+        }
+        String path = featurePathArg.trim();
+        File given = new File(path);
+        if (given.isAbsolute())
+        {
+            return new BoundFeature(given.getAbsoluteFile(), null);
+        }
+        if (selectedProjectLocation == null)
+        {
+            return new BoundFeature(null, "featurePath is relative and the project of the launch " //$NON-NLS-1$
+                + "configuration named by launchConfigurationName is not available to bind it " //$NON-NLS-1$
+                + "to. Name the feature by an absolute path or open that project. Nothing was " //$NON-NLS-1$
+                + "started."); //$NON-NLS-1$
+        }
+        return new BoundFeature(new File(selectedProjectLocation, path).getAbsoluteFile(), null);
+    }
+
+    /**
      * Why the feature cannot supply the profile name to the stock steps.
      * <p>
      * Stock loads every feature under the directory it is given, so a directory would run files

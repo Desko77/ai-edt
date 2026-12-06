@@ -6,6 +6,7 @@
 
 package ru.aiedt.mcp.server.toolkit.ops;
 
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 import java.io.IOException;
@@ -17,6 +18,8 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 
 import org.junit.Test;
+
+import ru.aiedt.mcp.server.support.FakeLaunchConfigurations;
 
 /**
  * The dispatcher of the named-profile launch: the two arguments are declared, and a call that
@@ -57,7 +60,11 @@ public class NamedProfileLaunchRefusesBeforeItStartsTest
     }
 
     /**
-     * A complete named call is refused with the missing proof, before any launch.
+     * A complete named call reaches the missing proof and is refused, before any launch.
+     * <p>
+     * The launch configuration is supplied by the test: a headless runtime has no EDT
+     * runtime-client launch type to select, and the selection itself is weighed in its own test.
+     * </p>
      *
      * @throws IOException when the temporary fixture cannot be written
      */
@@ -72,10 +79,39 @@ public class NamedProfileLaunchRefusesBeforeItStartsTest
             call.put("launchConfigurationName", "Demo thin"); //$NON-NLS-1$ //$NON-NLS-2$
             call.put("testClientProfile", "Smoke thin"); //$NON-NLS-1$ //$NON-NLS-2$
             call.put("featurePath", feature.toAbsolutePath().toString()); //$NON-NLS-1$
-            String answer = new VanessaTool().execute(call);
+            String answer = VanessaTool.namedProfile(call, "Demo thin", "Smoke thin", //$NON-NLS-1$ //$NON-NLS-2$
+                namedConfiguration().manager());
             assertTrue(answer, answer.contains("not admitted")); //$NON-NLS-1$
             assertTrue(answer, answer.contains("bounded environment")); //$NON-NLS-1$
             assertTrue(answer, answer.contains("Nothing was started")); //$NON-NLS-1$
+        }
+        finally
+        {
+            deleteRecursively(dir);
+        }
+    }
+
+    /**
+     * Through the dispatcher the same complete call is still refused, and it never falls through
+     * to the legacy route that would name an infobase.
+     *
+     * @throws IOException when the temporary fixture cannot be written
+     */
+    @Test
+    public void theDispatcherKeepsTheCompleteCallOutOfTheLegacyRoute() throws IOException
+    {
+        Path dir = Files.createTempDirectory("va-named-dispatch-closed"); //$NON-NLS-1$
+        try
+        {
+            Path feature = prepared(dir);
+            Map<String, String> call = new LinkedHashMap<>();
+            call.put("launchConfigurationName", "Demo thin"); //$NON-NLS-1$ //$NON-NLS-2$
+            call.put("testClientProfile", "Smoke thin"); //$NON-NLS-1$ //$NON-NLS-2$
+            call.put("featurePath", feature.toAbsolutePath().toString()); //$NON-NLS-1$
+            String answer = new VanessaTool().execute(call);
+            assertTrue(answer, answer.contains("Nothing was started")); //$NON-NLS-1$
+            assertFalse("the legacy infobase route is not taken", //$NON-NLS-1$
+                answer.contains("infobase is not named")); //$NON-NLS-1$
         }
         finally
         {
@@ -99,13 +135,27 @@ public class NamedProfileLaunchRefusesBeforeItStartsTest
             call.put("launchConfigurationName", "Demo thin"); //$NON-NLS-1$ //$NON-NLS-2$
             call.put("testClientProfile", "Smoke thin"); //$NON-NLS-1$ //$NON-NLS-2$
             call.put("featurePath", dir.toAbsolutePath().toString()); //$NON-NLS-1$
-            String answer = new VanessaTool().execute(call);
+            String answer = VanessaTool.namedProfile(call, "Demo thin", "Smoke thin", //$NON-NLS-1$ //$NON-NLS-2$
+                namedConfiguration().manager());
             assertTrue(answer, answer.contains("directory")); //$NON-NLS-1$
         }
         finally
         {
             deleteRecursively(dir);
         }
+    }
+
+    /**
+     * A runtime-client configuration of the call's name, bound the way the route requires.
+     *
+     * @return the configurations
+     */
+    private static FakeLaunchConfigurations namedConfiguration()
+    {
+        FakeLaunchConfigurations fakes = new FakeLaunchConfigurations();
+        fakes.add("m-named", "Demo thin", "project-one", "app-one") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            .usingStoredAccess();
+        return fakes;
     }
 
     /**

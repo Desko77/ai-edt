@@ -36,13 +36,13 @@ import org.eclipse.debug.core.ILaunchManager;
  * {@code IInfobaseManager.update} to the stripped working copy's {@code doSave} runs before that
  * call returns.</p>
  */
-final class FakeLaunchConfigurations
+public final class FakeLaunchConfigurations
 {
     /** The attribute the guard minds. */
     static final String APP_ID = LaunchConfigAccess.ATTR_APPLICATION_ID;
 
     /** One configuration as Eclipse holds it. */
-    static final class Configuration
+    public static final class Configuration
     {
         final String memento;
         final String name;
@@ -80,6 +80,18 @@ final class FakeLaunchConfigurations
         String applicationId()
         {
             return (String)stored.get(APP_ID);
+        }
+
+        /**
+         * Makes the configuration one that signs in with the infobase access stored in the
+         * project, which is what the named-profile route requires.
+         *
+         * @return this configuration
+         */
+        public Configuration usingStoredAccess()
+        {
+            stored.put(LaunchConfigAccess.ATTR_LAUNCH_USER_USE_INFOBASE_ACCESS, Boolean.TRUE);
+            return this;
         }
 
         ILaunchConfiguration asLaunchConfiguration()
@@ -176,9 +188,11 @@ final class FakeLaunchConfigurations
      * A runtime-client configuration of {@code projectName}, bound to {@code applicationId} when
      * one is given.
      */
-    Configuration add(String memento, String name, String projectName, String applicationId)
+    public Configuration add(String memento, String name, String projectName,
+        String applicationId)
     {
-        Configuration configuration = add(memento, name, LaunchConfigAccess.LAUNCH_CONFIG_TYPE_ID);
+        Configuration configuration =
+            add(memento, name, LaunchConfigAccess.LAUNCH_CONFIG_TYPE_ID);
         configuration.stored.put(LaunchConfigAccess.ATTR_PROJECT_NAME, projectName);
         if (applicationId != null)
         {
@@ -188,7 +202,7 @@ final class FakeLaunchConfigurations
     }
 
     /** A configuration of an arbitrary launch type. */
-    Configuration add(String memento, String name, String typeId)
+    public Configuration add(String memento, String name, String typeId)
     {
         Configuration configuration = new Configuration(memento, name, typeId);
         configurations.add(configuration);
@@ -216,7 +230,7 @@ final class FakeLaunchConfigurations
         }
     }
 
-    ILaunchManager manager()
+    public ILaunchManager manager()
     {
         ILaunchConfiguration[] all = new ILaunchConfiguration[configurations.size()];
         for (int i = 0; i < configurations.size(); i++)
@@ -233,7 +247,25 @@ final class FakeLaunchConfigurations
                     {
                         throw new CoreException(status(listFailure));
                     }
+                    // Eclipse lists per type when it is asked for one, and a caller that asks for
+                    // the runtime-client type must not be handed a configuration of another type
+                    // that happens to carry the same name.
+                    if (args != null && args.length == 1 && args[0] instanceof ILaunchConfigurationType)
+                    {
+                        String wanted = ((ILaunchConfigurationType)args[0]).getIdentifier();
+                        List<ILaunchConfiguration> matching = new ArrayList<>();
+                        for (Configuration configuration : configurations)
+                        {
+                            if (configuration.typeId.equals(wanted))
+                            {
+                                matching.add(configuration.asLaunchConfiguration());
+                            }
+                        }
+                        return matching.toArray(new ILaunchConfiguration[0]);
+                    }
                     return all;
+                case "getLaunchConfigurationType": //$NON-NLS-1$
+                    return launchType((String)args[0]);
                 case "getLaunchConfiguration": //$NON-NLS-1$
                     return byMemento((String)args[0]);
                 default:

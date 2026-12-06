@@ -473,6 +473,97 @@ public class NamedProfileVaParamsTest
     }
 
     /**
+     * A relative feature is bound to the project of the selected launch configuration, not to
+     * the process working directory and not to a project the call named on its own.
+     *
+     * @throws IOException when the fixture cannot be written
+     */
+    @Test
+    public void aRelativeFeatureIsBoundToTheSelectedProject() throws IOException
+    {
+        Path project = Files.createTempDirectory("va-named-project"); //$NON-NLS-1$
+        try
+        {
+            File feature = prepared(project);
+            NamedProfileVaParams.BoundFeature bound = NamedProfileVaParams.bindFeaturePath(
+                "prepared.feature", project.toFile()); //$NON-NLS-1$
+            assertTrue(bound.refusal(), bound.bound());
+            assertNull(bound.refusal());
+            assertEquals(feature.getAbsolutePath(), bound.file().getAbsolutePath());
+            assertNull("the bound file passes the marker check", //$NON-NLS-1$
+                NamedProfileVaParams.whyTheFeatureCannotCarryTheProfile(bound.file()));
+        }
+        finally
+        {
+            deleteRecursively(project);
+        }
+    }
+
+    /**
+     * An absolute feature names itself; it is not rebased onto the selected project.
+     *
+     * @throws IOException when the fixture cannot be written
+     */
+    @Test
+    public void anAbsoluteFeatureNeedsNoSelectedProject() throws IOException
+    {
+        Path dir = Files.createTempDirectory("va-named-absolute"); //$NON-NLS-1$
+        try
+        {
+            File feature = prepared(dir);
+            NamedProfileVaParams.BoundFeature bound = NamedProfileVaParams.bindFeaturePath(
+                feature.getAbsolutePath(), null);
+            assertTrue(bound.refusal(), bound.bound());
+            assertEquals(feature.getAbsoluteFile(), bound.file());
+        }
+        finally
+        {
+            deleteRecursively(dir);
+        }
+    }
+
+    /**
+     * A relative feature with no selected project is refused: the named route has no working
+     * directory of its own to fall back to.
+     */
+    @Test
+    public void aRelativeFeatureWithoutTheSelectedProjectIsRefused()
+    {
+        NamedProfileVaParams.BoundFeature bound = NamedProfileVaParams.bindFeaturePath(
+            "prepared.feature", null); //$NON-NLS-1$
+        assertFalse(bound.bound());
+        assertNull(bound.file());
+        assertTrue(bound.refusal(), bound.refusal().contains("relative")); //$NON-NLS-1$
+        assertTrue(bound.refusal(), bound.refusal().contains("Nothing was started")); //$NON-NLS-1$
+    }
+
+    /**
+     * A blank feature path is refused before a project is asked for.
+     *
+     * @throws IOException when the fixture directory cannot be made
+     */
+    @Test
+    public void aBlankFeaturePathIsRefused() throws IOException
+    {
+        Path project = Files.createTempDirectory("va-named-blank"); //$NON-NLS-1$
+        try
+        {
+            for (String blank : new String[] {null, "", "  "}) //$NON-NLS-1$ //$NON-NLS-2$
+            {
+                NamedProfileVaParams.BoundFeature bound = NamedProfileVaParams.bindFeaturePath(
+                    blank, project.toFile());
+                assertFalse(bound.bound());
+                assertNull(bound.file());
+                assertTrue(bound.refusal(), bound.refusal().contains("featurePath")); //$NON-NLS-1$
+            }
+        }
+        finally
+        {
+            deleteRecursively(project);
+        }
+    }
+
+    /**
      * The named document names one file, carries the profile and cannot close every client.
      *
      * @throws IOException when the temporary fixture cannot be written

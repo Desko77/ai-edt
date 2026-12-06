@@ -25,6 +25,7 @@ import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
 
 import org.eclipse.core.resources.IProject;
+import org.eclipse.debug.core.ILaunchManager;
 import org.eclipse.jface.preference.IPreferenceStore;
 
 import ru.aiedt.mcp.server.Activator;
@@ -35,10 +36,12 @@ import ru.aiedt.mcp.server.support.ContainmentUnavailableException;
 import ru.aiedt.mcp.server.support.ErrorTags;
 import ru.aiedt.mcp.server.support.InfobaseAddress;
 import ru.aiedt.mcp.server.support.InfobaseIdentity;
+import ru.aiedt.mcp.server.support.LaunchConfigAccess;
 import ru.aiedt.mcp.server.support.MonopolyLock;
 import ru.aiedt.mcp.server.support.OwnedProcessContainment;
 import ru.aiedt.mcp.server.support.OwnedProcessContainments;
 import ru.aiedt.mcp.server.support.ProjectResolver;
+import ru.aiedt.mcp.server.support.RuntimeClientLaunchSelection;
 import ru.aiedt.mcp.server.wire.SchemaComposer;
 import ru.aiedt.mcp.server.wire.JsonUtils;
 import ru.aiedt.mcp.server.wire.ToolResult;
@@ -925,11 +928,12 @@ public class VanessaTool implements IMcpTool
      * fault, so a caller repairs the call instead of guessing which rule it met.
      * </p>
      * <p>
-     * A relative {@code featurePath} is resolved against the project the call names, or the
-     * working directory when it names none, before any launch configuration is bound. The selected
-     * configuration will name the project the manager starts in, so when the admission opens that
-     * binding has to become the basis of the resolution, or the resolved file has to be re-checked
-     * against it. Neither is done here: this slice does not widen the manager path.
+     * The launch configuration is selected before the feature is read: the runtime-client type is
+     * enumerated, exactly one configuration has to carry the exact name, and that configuration
+     * has to name a project, an application and the stored infobase access. The selected project,
+     * not the request and not the process working directory, is what a relative {@code featurePath}
+     * is bound to. The selection reads the stored configuration only: no working copy is saved and
+     * no configuration is created or repaired as a side effect of the call.
      * </p>
      *
      * @param params the call's arguments.
@@ -939,6 +943,26 @@ public class VanessaTool implements IMcpTool
      */
     static String namedProfile(Map<String, String> params,
         String launchConfigurationName, String testClientProfile)
+    {
+        return namedProfile(params, launchConfigurationName, testClientProfile,
+            LaunchConfigAccess.getLaunchManager());
+    }
+
+    /**
+     * Answers a call that names the named-profile launch against a given launch manager.
+     * <p>
+     * The launch manager is a parameter so the selection can be weighed without an EDT session;
+     * the dispatcher passes the live one. Everything else is the same answer.
+     * </p>
+     *
+     * @param params the call's arguments.
+     * @param launchConfigurationName the value under the launch configuration argument.
+     * @param testClientProfile the value under the profile argument.
+     * @param launchManager the launch manager the configuration is selected from.
+     * @return the refusal as a tool result document
+     */
+    static String namedProfile(Map<String, String> params, String launchConfigurationName,
+        String testClientProfile, ILaunchManager launchManager)
     {
         String refusal = NamedProfileVaParams.whyThePairIsNotNamed(launchConfigurationName,
             testClientProfile);
@@ -974,41 +998,59 @@ public class VanessaTool implements IMcpTool
         }
         if (refusal == null)
         {
-            String featurePathArg = JsonUtils.extractStringArgument(params, "featurePath"); //$NON-NLS-1$
-            if (featurePathArg == null || featurePathArg.trim().isEmpty())
-            {
-                refusal = "featurePath is not named. The named-profile launch takes one prepared " //$NON-NLS-1$
-                    + ".feature file whose header selects the profile."; //$NON-NLS-1$
-            }
-            else
-            {
-                File workingDir = null;
-                String projectName = JsonUtils.extractStringArgument(params, "projectName"); //$NON-NLS-1$
-                if (projectName != null && !projectName.isEmpty())
-                {
-                    IProject project = ProjectResolver.resolve(projectName);
-                    if (project == null)
-                    {
-                        return ProjectResolver.notFound(projectName).toJson();
-                    }
-                    if (project.getLocation() != null)
-                    {
-                        workingDir = project.getLocation().toFile();
-                    }
-                }
-                File featurePath = resolveFeaturePath(featurePathArg.trim(), workingDir);
-                if (!featurePath.exists())
-                {
-                    return featurePathNotFound(featurePath);
-                }
-                refusal = NamedProfileVaParams.whyTheFeatureCannotCarryTheProfile(featurePath);
-            }
+            refusal = namedProfileFeature(params, launchConfigurationName, launchManager);
         }
         if (refusal == null)
         {
             refusal = NamedProfileVaParams.whyTheNamedLaunchIsNotAdmitted();
         }
         return ToolResult.error(refusal).toJson();
+    }
+
+    /**
+     * Selects the launch configuration, binds the feature to its project and checks the file.
+     *
+     * @param params the call's arguments.
+     * @param launchConfigurationName the exact name under the launch configuration argument.
+     * @param launchManager the launch manager the configuration is selected from.
+     * @return the refusal, or {@code null} when the selected project carries the prepared feature
+     */
+    private static String namedProfileFeature(Map<String, String> params,
+        String launchConfigurationName, ILaunchManager launchManager)
+    {
+        String featurePathArg = JsonUtils.extractStringArgument(params, "featurePath"); //$NON-NLS-1$
+        if (featurePathArg == null || featurePathArg.trim().isEmpty())
+        {
+            return "featurePath is not named. The named-profile launch takes one prepared " //$NON-NLS-1$
+                + ".feature file whose header selects the profile."; //$NON-NLS-1$
+        }
+        RuntimeClientLaunchSelection.Selection selection = RuntimeClientLaunchSelection.select(
+            launchManager, launchConfigurationName,
+            JsonUtils.extractStringArgument(params, "projectName")); //$NON-NLS-1$
+        if (!selection.selected())
+        {
+            return selection.reason();
+        }
+        String path = featurePathArg.trim();
+        File projectLocation = null;
+        if (!new File(path).isAbsolute())
+        {
+            IProject project = ProjectResolver.resolve(selection.projectName());
+            projectLocation = project == null || project.getLocation() == null ? null
+                : project.getLocation().toFile();
+        }
+        NamedProfileVaParams.BoundFeature bound = NamedProfileVaParams.bindFeaturePath(path,
+            projectLocation);
+        if (!bound.bound())
+        {
+            return bound.refusal();
+        }
+        File featurePath = bound.file();
+        if (!featurePath.exists())
+        {
+            return featurePathNotFound(featurePath);
+        }
+        return NamedProfileVaParams.whyTheFeatureCannotCarryTheProfile(featurePath);
     }
 
     /**

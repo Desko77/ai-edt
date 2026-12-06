@@ -6,13 +6,13 @@ other than the server are named with the bundle in front (`oform:ops`).
 
 | Bucket | Classes | Meaning |
 |---|---:|---|
-| direct | 183 | a test class named after it |
+| direct | 185 | a test class named after it |
 | exercised | 335 | reached by some other test |
 | tool-sweep | 26 | declaration checked by the registry-wide contract sweep |
 | ui-bound | 39 | needs a display or an extension point |
 | workspace-bound | 19 | drives a live EDT project or debug session |
 | untested | 0 | plain logic nothing touches |
-| **total** | **602** | across 1015 test classes |
+| **total** | **604** | across 1017 test classes |
 
 ## untested (0)
 
@@ -533,7 +533,7 @@ _none_
 **workbench**
 - McpStatusBarItem
 
-## direct (183)
+## direct (185)
 
 **(root)**
 - BrowserOrigin
@@ -662,6 +662,7 @@ _none_
 - ResultRefusal
 - ResultUnit
 - ResultWindow
+- RuntimeClientLaunchSelection
 - ScopeClosure
 - SensitivePatternLibrary
 - SensitiveTextMasker
@@ -717,6 +718,7 @@ _none_
 - MethodRemovalPlans
 - ModuleQueryValidator
 - ModuleSourceWriter
+- NamedProfileCommandPreparation
 - NamedProfileVaParams
 - ObjectCopier
 - OwnedVanessaRun
@@ -766,13 +768,13 @@ closes.
 | 1 | 0 |
 | 2 | 3 |
 | 3-4 | 23 |
-| 5-8 | 53 |
-| 9-16 | 67 |
+| 5-8 | 54 |
+| 9-16 | 68 |
 | 17+ | 37 |
 
-7314 test methods across 1015 test classes; 183 classes have a test of their own, median 10 methods each.
+7335 test methods across 1017 test classes; 185 classes have a test of their own, median 10 methods each.
 
-Read the total against the width table, not on its own. Where a class has a named test it is not thin, but only 183 of 602 classes have one: 26 are covered by the registry-wide contract sweep and 19 need a live EDT project, so their assurance comes from live verification rather than from this number. Comparing the total with another suite compares how much is unit-testable as much as how much is tested.
+Read the total against the width table, not on its own. Where a class has a named test it is not thin, but only 185 of 604 classes have one: 26 are covered by the registry-wide contract sweep and 19 need a live EDT project, so their assurance comes from live verification rather than from this number. Comparing the total with another suite compares how much is unit-testable as much as how much is tested.
 
 ### Resting on 2 test method(s) or fewer (3)
 
