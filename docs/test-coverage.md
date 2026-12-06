@@ -6,13 +6,13 @@ other than the server are named with the bundle in front (`oform:ops`).
 
 | Bucket | Classes | Meaning |
 |---|---:|---|
-| direct | 182 | a test class named after it |
-| exercised | 334 | reached by some other test |
+| direct | 183 | a test class named after it |
+| exercised | 335 | reached by some other test |
 | tool-sweep | 26 | declaration checked by the registry-wide contract sweep |
 | ui-bound | 39 | needs a display or an extension point |
 | workspace-bound | 19 | drives a live EDT project or debug session |
 | untested | 0 | plain logic nothing touches |
-| **total** | **600** | across 1008 test classes |
+| **total** | **602** | across 1015 test classes |
 
 ## untested (0)
 
@@ -59,11 +59,11 @@ _none_
 - McpAutoStart
 
 **editor:(root)**
+- FormChrome
 - FormEditDialog
 - FormResourceWatcher
 - FormSaveOperation
 - FormSessionListener
-- OrdinaryFormEditor
 - OrdinaryFormEditorAssociation
 - OrdinaryFormEditorPage
 
@@ -146,7 +146,7 @@ _none_
 - SelfStatusTool
 - UninstallExtensionTool
 
-## exercised (334)
+## exercised (335)
 
 **(root)**
 - Activator
@@ -156,6 +156,7 @@ _none_
 
 **editor:(root)**
 - FormModulePage
+- OrdinaryFormEditor
 
 **folders**
 - ClusterKeys
@@ -532,7 +533,7 @@ _none_
 **workbench**
 - McpStatusBarItem
 
-## direct (182)
+## direct (183)
 
 **(root)**
 - BrowserOrigin
@@ -716,6 +717,7 @@ _none_
 - MethodRemovalPlans
 - ModuleQueryValidator
 - ModuleSourceWriter
+- NamedProfileVaParams
 - ObjectCopier
 - OwnedVanessaRun
 - QueryValidator
@@ -766,11 +768,11 @@ closes.
 | 3-4 | 23 |
 | 5-8 | 53 |
 | 9-16 | 67 |
-| 17+ | 36 |
+| 17+ | 37 |
 
-7274 test methods across 1008 test classes; 182 classes have a test of their own, median 10 methods each.
+7314 test methods across 1015 test classes; 183 classes have a test of their own, median 10 methods each.
 
-Read the total against the width table, not on its own. Where a class has a named test it is not thin, but only 182 of 600 classes have one: 26 are covered by the registry-wide contract sweep and 19 need a live EDT project, so their assurance comes from live verification rather than from this number. Comparing the total with another suite compares how much is unit-testable as much as how much is tested.
+Read the total against the width table, not on its own. Where a class has a named test it is not thin, but only 183 of 602 classes have one: 26 are covered by the registry-wide contract sweep and 19 need a live EDT project, so their assurance comes from live verification rather than from this number. Comparing the total with another suite compares how much is unit-testable as much as how much is tested.
 
 ### Resting on 2 test method(s) or fewer (3)
 

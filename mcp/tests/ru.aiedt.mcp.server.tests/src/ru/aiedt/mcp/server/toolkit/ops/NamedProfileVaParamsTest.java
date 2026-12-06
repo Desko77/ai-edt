@@ -15,9 +15,11 @@ import static org.junit.Assert.fail;
 
 import java.io.File;
 import java.io.IOException;
+import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Arrays;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -40,6 +42,51 @@ public class NamedProfileVaParamsTest
 {
     /** The step word Vanessa ships as the default start step. */
     private static final String DEFAULT_START_STEP = "Я запускаю сценарий открытия TestClient или подключаю уже существующий"; //$NON-NLS-1$
+
+    /**
+     * The stock name table of Vanessa Automation 1.2.043.52, main form: every pair the named route
+     * depends on. The English name is the one the settings loader reads through
+     * {@code ТаблицаИменНоваяСтрока}; the Russian one is the name the document carries. A
+     * passthrough may use either spelling, so both are refused for the same setting.
+     */
+    private static final String[] UNSAFE_STOCK_NAMES = {
+        // The saved profile table and the setting loaders that decide where it comes from.
+        "GlobalVars", //$NON-NLS-1$
+        "TestClient", //$NON-NLS-1$
+        "КлиентыТестирования", "testclienttable", //$NON-NLS-1$ //$NON-NLS-2$
+        "ДанныеКлиентовТестирования", "datatestclients", //$NON-NLS-1$ //$NON-NLS-2$
+        "DisableLoadTestClientsTable", //$NON-NLS-1$
+        "NoLoadTestClientsTable", //$NON-NLS-1$
+        "DisableUserSettingsLoader", //$NON-NLS-1$
+        "DisableLoadConfig", "NoLoadConfig", //$NON-NLS-1$ //$NON-NLS-2$
+        // What closes or refuses a client: the named route owns neither.
+        "ЗакрытьTestClientПослеЗапускаСценариев", "closetestclient", //$NON-NLS-1$ //$NON-NLS-2$
+        "ЗавершитьРаботуСистемы", "vanessashutdown", //$NON-NLS-1$ //$NON-NLS-2$
+        "ЗакрыватьКлиентТестированияПринудительно", "forceclosetestclient", //$NON-NLS-1$ //$NON-NLS-2$
+        "ТаймаутПередПринудительнымЗакрытиемКлиентаТестирования", //$NON-NLS-1$
+        "timeoutbeforeforciblyclosingtestclient", //$NON-NLS-1$
+        "РазрешеноЗапускатьТолькоОдинКлиентТестирования", "OnlyOneTestClientAllowedToRun", //$NON-NLS-1$ //$NON-NLS-2$
+        // Which scenarios run at all, and from where.
+        "ВыполнитьСценарии", "vanessarun", //$NON-NLS-1$ //$NON-NLS-2$
+        "КаталогФич", "featurepath", //$NON-NLS-1$ //$NON-NLS-2$
+        "СписокФичДляВыполнения", "FeaturesToRun", //$NON-NLS-1$ //$NON-NLS-2$
+        // The client's command line and launch.
+        "ДополнительныеПараметрыЗапускаКлиентаТестирования", //$NON-NLS-1$
+        "AdditionalParametersForLaunchingTheTestingClient", //$NON-NLS-1$
+        "КаталогФайловВыводаСлужебныхСообщений", "DirectoryFilesOutputServiceMessages", //$NON-NLS-1$ //$NON-NLS-2$
+        "ДиапазонПортовTestclient", "testclientports", //$NON-NLS-1$ //$NON-NLS-2$
+        "ТаймаутЗапуска1С", "testclienttimeout", //$NON-NLS-1$ //$NON-NLS-2$
+        "ТипКлиента", "ClientType", //$NON-NLS-1$ //$NON-NLS-2$
+        "ИспользоватьКомпонентуVanessaExt", "useaddin", //$NON-NLS-1$ //$NON-NLS-2$
+        // What stock writes, which is what the run is read from.
+        "ДелатьЛогВыполненияСценариевВЖР", "logtogr", //$NON-NLS-1$ //$NON-NLS-2$
+        "ДелатьЛогВыполненияСценариевВТекстовыйФайл", "logtotext", //$NON-NLS-1$ //$NON-NLS-2$
+        "ДелатьОтчетВФорматеАллюр", "allurecreatereport", //$NON-NLS-1$ //$NON-NLS-2$
+        "КаталогOutputAllureБазовый", "allurepathbase", //$NON-NLS-1$ //$NON-NLS-2$
+        "ДелатьСкриншотПриВозникновенииОшибки", "onerrorscreenshot", //$NON-NLS-1$ //$NON-NLS-2$
+        "КаталогOutputСкриншоты", "outputscreenshot", "КаталогВыгрузкиСкриншотов", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        "ИспользоватьВнешнююКомпонентуДляСкриншотов", "useaddinforscreencapture", //$NON-NLS-1$ //$NON-NLS-2$
+        "СпособСнятияСкриншотовВнешнейКомпонентой", "screencaptureaddinmethod" }; //$NON-NLS-1$ //$NON-NLS-2$
 
     /**
      * A complete named-profile call without the feature file.
@@ -159,6 +206,113 @@ public class NamedProfileVaParamsTest
     }
 
     /**
+     * The refused testManager value is not echoed: the answer names the argument, not what the
+     * caller put in it.
+     */
+    @Test
+    public void theManagerRefusalDoesNotEchoTheValue()
+    {
+        Map<String, String> p = named();
+        p.put("testManager", "SYNTHETIC-MANAGER-VALUE-73"); //$NON-NLS-1$ //$NON-NLS-2$
+        String why = NamedProfileVaParams.whyAnArgumentIsRefused(p, DEFAULT_START_STEP);
+        assertNotNull(why);
+        assertTrue(why, why.contains("testManager")); //$NON-NLS-1$
+        assertFalse("the given value is not repeated", //$NON-NLS-1$
+            why.contains("SYNTHETIC-MANAGER-VALUE-73")); //$NON-NLS-1$
+    }
+
+    /**
+     * Every spelling the stock name table gives an unsafe setting is refused, in either case.
+     */
+    @Test
+    public void theStockSpellingsOfTheUnsafeSettingsAreRefused()
+    {
+        for (String key : UNSAFE_STOCK_NAMES)
+        {
+            JsonObject extra = new JsonObject();
+            extra.addProperty(key, "given"); //$NON-NLS-1$
+            String why = NamedProfileVaParams.whyVaParamsIsUnsafe(extra);
+            assertNotNull(key, why);
+            assertTrue(key, why.contains(key));
+        }
+        for (String key : new String[] {"ForceCloseTestClient", "ONLYONETESTCLIENTALLOWEDTORUN", //$NON-NLS-1$ //$NON-NLS-2$
+            "LogToGR", "VanessaShutdown", "FeaturesTorun"}) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        {
+            JsonObject extra = new JsonObject();
+            extra.addProperty(key, "given"); //$NON-NLS-1$
+            assertNotNull(key, NamedProfileVaParams.whyVaParamsIsUnsafe(extra));
+        }
+    }
+
+    /**
+     * A setting that changes neither the saved profile, the launch, the feature source nor what
+     * stock writes is still an approved passthrough.
+     */
+    @Test
+    public void theApprovedSettingsStayApproved()
+    {
+        for (String key : new String[] {"ТегиСценариев", "filtertags", "ignoretags"}) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        {
+            JsonObject extra = new JsonObject();
+            extra.addProperty(key, "smoke"); //$NON-NLS-1$
+            assertNull(key, NamedProfileVaParams.whyVaParamsIsUnsafe(extra));
+        }
+        JsonObject list = new JsonObject();
+        JsonArray tags = new JsonArray();
+        tags.add("smoke"); //$NON-NLS-1$
+        list.add("filtertags", tags); //$NON-NLS-1$
+        assertNull("a list of values stays approved", //$NON-NLS-1$
+            NamedProfileVaParams.whyVaParamsIsUnsafe(list));
+    }
+
+    /**
+     * The named route answers a bad vanessaParams with its own sentence: no parser tail and no key
+     * or value of the caller's.
+     */
+    @Test
+    public void theNamedVaParamsRefusalCarriesNoParseTail()
+    {
+        Map<String, String> p = named();
+        p.put("vanessaParams", "{\"SyntheticMarkerTail\": }"); //$NON-NLS-1$ //$NON-NLS-2$
+        String answer = VanessaTool.namedProfile(p, "Demo thin", "Smoke thin"); //$NON-NLS-1$ //$NON-NLS-2$
+        assertNotNull(answer);
+        assertTrue(answer, answer.contains("vanessaParams")); //$NON-NLS-1$
+        assertFalse("the parser tail is not forwarded", //$NON-NLS-1$
+            answer.contains("SyntheticMarkerTail")); //$NON-NLS-1$
+        assertFalse("no parser detail is forwarded", //$NON-NLS-1$
+            answer.contains("MalformedJson") || answer.contains("line 1")); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    /**
+     * The named route does not repeat a provided key, whether it is known or invented.
+     */
+    @Test
+    public void theNamedVaParamsRefusalCarriesNoProvidedKey()
+    {
+        Map<String, String> p = named();
+        p.put("vanessaParams", "{\"SyntheticMarkerPwd\": \"x\"}"); //$NON-NLS-1$ //$NON-NLS-2$
+        String answer = VanessaTool.namedProfile(p, "Demo thin", "Smoke thin"); //$NON-NLS-1$ //$NON-NLS-2$
+        assertNotNull(answer);
+        assertTrue(answer, answer.contains("vanessaParams")); //$NON-NLS-1$
+        assertFalse("the provided key is not repeated", //$NON-NLS-1$
+            answer.contains("SyntheticMarkerPwd")); //$NON-NLS-1$
+    }
+
+    /**
+     * A recognized stock alias is refused on the named route without being echoed back.
+     */
+    @Test
+    public void theNamedRouteRefusesTheRecognizedAliasWithoutEchoingIt()
+    {
+        Map<String, String> p = named();
+        p.put("vanessaParams", "{\"forceclosetestclient\": true}"); //$NON-NLS-1$ //$NON-NLS-2$
+        String answer = VanessaTool.namedProfile(p, "Demo thin", "Smoke thin"); //$NON-NLS-1$ //$NON-NLS-2$
+        assertNotNull(answer);
+        assertTrue("the refusal is about vanessaParams", answer.contains("vanessaParams")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertFalse("the key is not repeated", answer.contains("forceclosetestclient")); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    /**
      * This slice admits one prepared feature file and no composed scenario.
      */
     @Test
@@ -223,6 +377,94 @@ public class NamedProfileVaParamsTest
 
             assertNotNull("a feature must be named", //$NON-NLS-1$
                 NamedProfileVaParams.whyTheFeatureCannotCarryTheProfile(null));
+        }
+        finally
+        {
+            deleteRecursively(dir);
+        }
+    }
+
+    /**
+     * Stock loads features by file, so the file has to be one, in either case of the extension.
+     *
+     * @throws IOException when the fixture cannot be written
+     */
+    @Test
+    public void theFeatureMustCarryTheFeatureExtension() throws IOException
+    {
+        Path dir = Files.createTempDirectory("va-named-extension"); //$NON-NLS-1$
+        try
+        {
+            Path text = dir.resolve("prepared.txt"); //$NON-NLS-1$
+            Files.writeString(text, preparedText(), StandardCharsets.UTF_8);
+            String why = NamedProfileVaParams.whyTheFeatureCannotCarryTheProfile(text.toFile());
+            assertNotNull("a .txt file is not a feature", why); //$NON-NLS-1$
+            assertTrue(why, why.contains(".feature")); //$NON-NLS-1$
+
+            Path upper = dir.resolve("PREPARED.FEATURE"); //$NON-NLS-1$
+            Files.writeString(upper, preparedText(), StandardCharsets.UTF_8);
+            assertNull("the extension is read without case", //$NON-NLS-1$
+                NamedProfileVaParams.whyTheFeatureCannotCarryTheProfile(upper.toFile()));
+        }
+        finally
+        {
+            deleteRecursively(dir);
+        }
+    }
+
+    /**
+     * The marker search is bounded: a file over the bound is refused instead of read whole.
+     *
+     * @throws IOException when the fixture cannot be written
+     */
+    @Test
+    public void theFeatureMarkerSearchStopsAtItsBound() throws IOException
+    {
+        Path dir = Files.createTempDirectory("va-named-bound"); //$NON-NLS-1$
+        try
+        {
+            Path big = dir.resolve("big.feature"); //$NON-NLS-1$
+            byte[] padding = new byte[2 * 1024 * 1024];
+            Arrays.fill(padding, (byte) 'x');
+            try (OutputStream out = Files.newOutputStream(big))
+            {
+                out.write(padding);
+                out.write("$$TestClientProfile$$".getBytes(StandardCharsets.UTF_8)); //$NON-NLS-1$
+            }
+            String why = NamedProfileVaParams.whyTheFeatureCannotCarryTheProfile(big.toFile());
+            assertNotNull("the bounded search refuses a file over the bound", why); //$NON-NLS-1$
+            assertTrue(why, why.contains("larger than")); //$NON-NLS-1$
+        }
+        finally
+        {
+            deleteRecursively(dir);
+        }
+    }
+
+    /**
+     * The marker is found when the read boundary splits it: the search carries the tail of one
+     * chunk into the next.
+     *
+     * @throws IOException when the fixture cannot be written
+     */
+    @Test
+    public void theFeatureMarkerIsFoundAcrossTheReadBoundary() throws IOException
+    {
+        Path dir = Files.createTempDirectory("va-named-chunk"); //$NON-NLS-1$
+        try
+        {
+            byte[] needle = "$$TestClientProfile$$".getBytes(StandardCharsets.UTF_8); //$NON-NLS-1$
+            byte[] padding = new byte[NamedProfileVaParams.FEATURE_READ_CHUNK - needle.length / 2];
+            Arrays.fill(padding, (byte) 'x');
+            Path straddling = dir.resolve("straddling.feature"); //$NON-NLS-1$
+            try (OutputStream out = Files.newOutputStream(straddling))
+            {
+                out.write(padding);
+                out.write(needle);
+                out.write('\n');
+            }
+            assertNull("the marker split between two reads is found", //$NON-NLS-1$
+                NamedProfileVaParams.whyTheFeatureCannotCarryTheProfile(straddling.toFile()));
         }
         finally
         {
@@ -360,6 +602,42 @@ public class NamedProfileVaParamsTest
     }
 
     /**
+     * The builder refuses the stock spelling of a setting the named route depends on, not only its
+     * Russian name.
+     *
+     * @throws IOException when the temporary fixture cannot be written
+     */
+    @Test
+    public void theBuilderRefusesARecognizedAlias() throws IOException
+    {
+        Path dir = Files.createTempDirectory("va-named-builder-alias"); //$NON-NLS-1$
+        try
+        {
+            File feature = prepared(dir);
+            for (String alias : new String[] {"forceclosetestclient", "logtogr", //$NON-NLS-1$ //$NON-NLS-2$
+                "vanessashutdown", "featurepath", "FeaturesToRun"}) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            {
+                JsonObject extra = new JsonObject();
+                extra.addProperty(alias, true);
+                try
+                {
+                    NamedProfileVaParams.build(feature, dir.resolve("junit.xml").toFile(), //$NON-NLS-1$
+                        dir.resolve("shots").toFile(), true, false, "Smoke thin", extra); //$NON-NLS-1$ //$NON-NLS-2$
+                    fail("the builder wrote a document with " + alias); //$NON-NLS-1$
+                }
+                catch (IllegalArgumentException expected)
+                {
+                    assertTrue(expected.getMessage(), expected.getMessage().contains(alias));
+                }
+            }
+        }
+        finally
+        {
+            deleteRecursively(dir);
+        }
+    }
+
+    /**
      * Writes the prepared fixture once for the tests that need a feature file.
      *
      * @param dir the fixture directory
@@ -369,10 +647,19 @@ public class NamedProfileVaParamsTest
     private static File prepared(Path dir) throws IOException
     {
         Path feature = dir.resolve("prepared.feature"); //$NON-NLS-1$
-        Files.writeString(feature, "#language: ru\n\nФункционал: prepared\n\nКонтекст:\n" //$NON-NLS-1$
-            + "    И я подключаю профиль TestClient \"$$TestClientProfile$$\"\n", //$NON-NLS-1$
-            StandardCharsets.UTF_8);
+        Files.writeString(feature, preparedText(), StandardCharsets.UTF_8);
         return feature.toFile();
+    }
+
+    /**
+     * The prepared feature's text, with the literal the stock steps substitute.
+     *
+     * @return the text
+     */
+    private static String preparedText()
+    {
+        return "#language: ru\n\nФункционал: prepared\n\nКонтекст:\n" //$NON-NLS-1$
+            + "    И я подключаю профиль TestClient \"$$TestClientProfile$$\"\n"; //$NON-NLS-1$
     }
 
     /**

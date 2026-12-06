@@ -7,6 +7,7 @@ package ru.aiedt.mcp.server.toolkit.ops;
 
 import java.io.File;
 import java.io.IOException;
+import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.Locale;
@@ -53,6 +54,39 @@ final class NamedProfileVaParams
     private static final int PROFILE_MAX_LENGTH = 200;
 
     /**
+     * The read size of the bounded marker search.
+     * <p>
+     * The feature is read in chunks and never held whole: the marker is a literal, so a rolling
+     * window of the previous chunk plus the next one answers the same question as reading every
+     * byte, at a cost the file size no longer drives.
+     * </p>
+     */
+    static final int FEATURE_READ_CHUNK = 8192;
+
+    /**
+     * The largest feature the marker search reads.
+     * <p>
+     * A prepared feature is a handful of scenarios; a file past this size is not the caller's
+     * ready feature but something a search should not answer by reading it whole. The bound is
+     * checked while reading, so a file that grows after it was stat-ed is refused too.
+     * </p>
+     */
+    static final long FEATURE_MAX_BYTES = 1024L * 1024L;
+
+    /**
+     * What the bounded marker search found.
+     */
+    private enum MarkerSearch
+    {
+        /** The literal was seen on or before the bound. */
+        FOUND,
+        /** The whole file was read and the literal was not there. */
+        ABSENT,
+        /** The read passed the bound before the literal was seen. */
+        OVER_BOUND
+    }
+
+    /**
      * The characters stock would read as syntax inside a step argument: a quote closes the
      * argument, a dollar and the braces open a variable or an inline expression, a vertical bar
      * splits a table cell, and a backslash and a line break change the step text itself.
@@ -62,27 +96,61 @@ final class NamedProfileVaParams
     /**
      * The stock setting names a passthrough may not carry.
      * <p>
-     * Each one changes what this route relies on: the saved profile table, the client's command
-     * line, what stock writes, or the two keys this tool sets itself. The list names the Russian
-     * and the English name of the stock table, because the settings loader reads both.
+     * Each one changes what this route relies on: the saved profile table, which scenarios run and
+     * from where, the client's command line, what stock writes, or how a client or the manager is
+     * closed. The names are the pairs of the stock name table of the pinned Vanessa Automation
+     * release (main form, {@code ТаблицаИменНоваяСтрока}): the English name the settings loader
+     * reads and the Russian name the document carries. A passthrough may use either spelling, so
+     * both are here.
+     * </p>
+     * <p>
+     * {@code datatestclients} is the alias of the testing-client data, not of the table itself, so
+     * the table's own Russian name is listed beside it. The settings the loader reads without an
+     * alias - the two {@code Disable...}/{@code No...} switches and {@code GlobalVars} - are listed
+     * by their only name. {@code TestClient} is not a stock setting: it is the block this tool
+     * writes for the legacy route, and a named run may not carry it either.
      * </p>
      */
     private static final Set<String> UNSAFE_PASSTHROUGH = lowerCased(
+        // The saved profile table and the loaders that decide where it comes from.
         "GlobalVars", //$NON-NLS-1$
         "TestClient", //$NON-NLS-1$
-        "КлиентыТестирования", //$NON-NLS-1$
-        "datatestclients", //$NON-NLS-1$
+        "КлиентыТестирования", "testclienttable", //$NON-NLS-1$ //$NON-NLS-2$
+        "ДанныеКлиентовТестирования", "datatestclients", //$NON-NLS-1$ //$NON-NLS-2$
         "DisableLoadTestClientsTable", //$NON-NLS-1$
         "NoLoadTestClientsTable", //$NON-NLS-1$
         "DisableUserSettingsLoader", //$NON-NLS-1$
-        "DisableLoadConfig", //$NON-NLS-1$
-        "NoLoadConfig", //$NON-NLS-1$
-        "ЗакрытьTestClientПослеЗапускаСценариев", //$NON-NLS-1$
-        "ЗавершитьРаботуСистемы", //$NON-NLS-1$
+        "DisableLoadConfig", "NoLoadConfig", //$NON-NLS-1$ //$NON-NLS-2$
+        // What closes or refuses a client: the named route owns neither.
+        "ЗакрытьTestClientПослеЗапускаСценариев", "closetestclient", //$NON-NLS-1$ //$NON-NLS-2$
+        "ЗавершитьРаботуСистемы", "vanessashutdown", //$NON-NLS-1$ //$NON-NLS-2$
+        "ЗакрыватьКлиентТестированияПринудительно", "forceclosetestclient", //$NON-NLS-1$ //$NON-NLS-2$
+        "ТаймаутПередПринудительнымЗакрытиемКлиентаТестирования", //$NON-NLS-1$
+        "timeoutbeforeforciblyclosingtestclient", //$NON-NLS-1$
+        "РазрешеноЗапускатьТолькоОдинКлиентТестирования", //$NON-NLS-1$
+        "OnlyOneTestClientAllowedToRun", //$NON-NLS-1$
+        // Which scenarios run at all, and from where. The route names one file of its own.
+        "ВыполнитьСценарии", "vanessarun", //$NON-NLS-1$ //$NON-NLS-2$
+        "КаталогФич", "featurepath", //$NON-NLS-1$ //$NON-NLS-2$
+        "СписокФичДляВыполнения", "FeaturesToRun", //$NON-NLS-1$ //$NON-NLS-2$
+        // The client's command line and launch.
         "ДополнительныеПараметрыЗапускаКлиентаТестирования", //$NON-NLS-1$
+        "AdditionalParametersForLaunchingTheTestingClient", //$NON-NLS-1$
         "КаталогФайловВыводаСлужебныхСообщений", //$NON-NLS-1$
-        "ДелатьЛогВыполненияСценариевВЖР", //$NON-NLS-1$
-        "ДелатьЛогВыполненияСценариевВТекстовыйФайл"); //$NON-NLS-1$
+        "DirectoryFilesOutputServiceMessages", //$NON-NLS-1$
+        "ДиапазонПортовTestclient", "testclientports", //$NON-NLS-1$ //$NON-NLS-2$
+        "ТаймаутЗапуска1С", "testclienttimeout", //$NON-NLS-1$ //$NON-NLS-2$
+        "ТипКлиента", "ClientType", //$NON-NLS-1$ //$NON-NLS-2$
+        "ИспользоватьКомпонентуVanessaExt", "useaddin", //$NON-NLS-1$ //$NON-NLS-2$
+        // What stock writes, which is what this run is read from.
+        "ДелатьЛогВыполненияСценариевВЖР", "logtogr", //$NON-NLS-1$ //$NON-NLS-2$
+        "ДелатьЛогВыполненияСценариевВТекстовыйФайл", "logtotext", //$NON-NLS-1$ //$NON-NLS-2$
+        "ДелатьОтчетВФорматеАллюр", "allurecreatereport", //$NON-NLS-1$ //$NON-NLS-2$
+        "КаталогOutputAllureБазовый", "allurepathbase", //$NON-NLS-1$ //$NON-NLS-2$
+        "ДелатьСкриншотПриВозникновенииОшибки", "onerrorscreenshot", //$NON-NLS-1$ //$NON-NLS-2$
+        "КаталогOutputСкриншоты", "КаталогВыгрузкиСкриншотов", "outputscreenshot", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        "ИспользоватьВнешнююКомпонентуДляСкриншотов", "useaddinforscreencapture", //$NON-NLS-1$ //$NON-NLS-2$
+        "СпособСнятияСкриншотовВнешнейКомпонентой", "screencaptureaddinmethod"); //$NON-NLS-1$ //$NON-NLS-2$
 
     private NamedProfileVaParams()
     {
@@ -253,12 +321,34 @@ final class NamedProfileVaParams
         {
             if (!"true".equalsIgnoreCase(testManager.trim())) //$NON-NLS-1$
             {
-                return "testManager=" + testManager + " is refused in the named-profile launch: " //$NON-NLS-1$ //$NON-NLS-2$
-                    + "the manager is the process that reads the saved profile, so it is always " //$NON-NLS-1$
-                    + "started and the argument may only be left out or true."; //$NON-NLS-1$
+                // The value that was given is not repeated: an answer is a place a caller's text
+                // does not come back from.
+                return "testManager is refused in the named-profile launch: the manager is the " //$NON-NLS-1$
+                    + "process that reads the saved profile, so it is always started and the " //$NON-NLS-1$
+                    + "argument may only be left out or true. Nothing was started."; //$NON-NLS-1$
             }
         }
         return null;
+    }
+
+    /**
+     * The one sentence the named route answers when {@code vanessaParams} is refused.
+     * <p>
+     * It names no key and quotes no value. The legacy reader's reason can repeat the caller's own
+     * text - the key it refused and the parser's tail - and the named route is a different answer
+     * from a different call shape, so it says what class of setting was refused without carrying
+     * any of that text into the answer or a log built from it.
+     * </p>
+     *
+     * @return the refusal
+     */
+    static String whyTheVaParamsWereRefused()
+    {
+        return "vanessaParams is refused in the named-profile launch: one of the settings it " //$NON-NLS-1$
+            + "carries changes the saved profile, the client's command line, the feature the " //$NON-NLS-1$
+            + "run plays, the files stock writes or how a client is closed, or it is not one " //$NON-NLS-1$
+            + "JSON object of Vanessa settings given as values or lists of them. Nothing was " //$NON-NLS-1$
+            + "started."; //$NON-NLS-1$
     }
 
     /**
@@ -304,8 +394,10 @@ final class NamedProfileVaParams
      * Why the feature cannot supply the profile name to the stock steps.
      * <p>
      * Stock loads every feature under the directory it is given, so a directory would run files
-     * the caller did not name. The literal is searched in the bytes and not parsed: the tool needs
-     * to know that the caller's own selection header is there, not to understand the scenario.
+     * the caller did not name, and it loads by file, so the file has to carry the feature
+     * extension. The literal is searched in the bytes and not parsed: the tool needs to know that
+     * the caller's own selection header is there, not to understand the scenario. The bytes are
+     * read in bounded chunks and left untouched on disk.
      * </p>
      *
      * @param featurePath the feature the call named.
@@ -328,22 +420,73 @@ final class NamedProfileVaParams
         {
             return "featurePath not found: " + file.getAbsolutePath(); //$NON-NLS-1$
         }
-        byte[] bytes;
+        if (!file.getName().toLowerCase(Locale.ROOT).endsWith(".feature")) //$NON-NLS-1$
+        {
+            return "featurePath does not name a .feature file: stock loads features by the file " //$NON-NLS-1$
+                + "it is given, and this route admits only the caller's prepared .feature file."; //$NON-NLS-1$
+        }
+        byte[] needle = PROFILE_VARIABLE.getBytes(StandardCharsets.UTF_8);
+        MarkerSearch search;
         try
         {
-            bytes = Files.readAllBytes(file.toPath());
+            search = searchMarker(file, needle);
         }
         catch (IOException unreadable)
         {
             return "featurePath cannot be read: " + file.getName(); //$NON-NLS-1$
         }
-        if (!contains(bytes, PROFILE_VARIABLE.getBytes(StandardCharsets.UTF_8)))
+        if (search == MarkerSearch.OVER_BOUND)
+        {
+            return "featurePath is larger than " + FEATURE_MAX_BYTES //$NON-NLS-1$
+                + " bytes; the marker search is bounded and stopped before the whole file was " //$NON-NLS-1$
+                + "read. Name the prepared feature."; //$NON-NLS-1$
+        }
+        if (search == MarkerSearch.ABSENT)
         {
             return "featurePath does not contain " + PROFILE_VARIABLE + ": the run would " //$NON-NLS-1$
                 + "connect no profile the caller named. Put the literal in the feature, in the " //$NON-NLS-1$
                 + "selection header."; //$NON-NLS-1$
         }
         return null;
+    }
+
+    /**
+     * Searches a file for one literal, in bounded chunks, carrying a split match across the
+     * boundary.
+     *
+     * @param file the file to read
+     * @param needle the bytes to look for
+     * @return what the search found before the bound
+     * @throws IOException when the file cannot be read
+     */
+    private static MarkerSearch searchMarker(File file, byte[] needle) throws IOException
+    {
+        long seen = 0;
+        byte[] carry = new byte[0];
+        try (InputStream stream = Files.newInputStream(file.toPath()))
+        {
+            byte[] chunk = new byte[FEATURE_READ_CHUNK];
+            int read;
+            while ((read = stream.read(chunk)) != -1)
+            {
+                seen += read;
+                if (seen > FEATURE_MAX_BYTES)
+                {
+                    return MarkerSearch.OVER_BOUND;
+                }
+                byte[] combined = new byte[carry.length + read];
+                System.arraycopy(carry, 0, combined, 0, carry.length);
+                System.arraycopy(chunk, 0, combined, carry.length, read);
+                if (contains(combined, needle))
+                {
+                    return MarkerSearch.FOUND;
+                }
+                int keep = Math.min(needle.length - 1, combined.length);
+                carry = new byte[keep];
+                System.arraycopy(combined, combined.length - keep, carry, 0, keep);
+            }
+        }
+        return MarkerSearch.ABSENT;
     }
 
     /**

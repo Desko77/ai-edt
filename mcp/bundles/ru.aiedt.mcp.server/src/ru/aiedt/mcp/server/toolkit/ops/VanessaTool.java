@@ -924,13 +924,20 @@ public class VanessaTool implements IMcpTool
      * process is touched, and the answer is always a refusal. The checks still name the argument at
      * fault, so a caller repairs the call instead of guessing which rule it met.
      * </p>
+     * <p>
+     * A relative {@code featurePath} is resolved against the project the call names, or the
+     * working directory when it names none, before any launch configuration is bound. The selected
+     * configuration will name the project the manager starts in, so when the admission opens that
+     * binding has to become the basis of the resolution, or the resolved file has to be re-checked
+     * against it. Neither is done here: this slice does not widen the manager path.
+     * </p>
      *
      * @param params the call's arguments.
      * @param launchConfigurationName the value under the launch configuration argument.
      * @param testClientProfile the value under the profile argument.
      * @return the refusal as a tool result document
      */
-    private static String namedProfile(Map<String, String> params,
+    static String namedProfile(Map<String, String> params,
         String launchConfigurationName, String testClientProfile)
     {
         String refusal = NamedProfileVaParams.whyThePairIsNotNamed(launchConfigurationName,
@@ -957,8 +964,13 @@ public class VanessaTool implements IMcpTool
             String[] paramsRefusal = new String[1];
             JsonObject extra = extraParams(
                 JsonUtils.extractStringArgument(params, "vanessaParams"), paramsRefusal); //$NON-NLS-1$
-            refusal = paramsRefusal[0] != null ? paramsRefusal[0]
-                : NamedProfileVaParams.whyVaParamsIsUnsafe(extra);
+            // The legacy reader names the key it refused and quotes the parser's tail, both of
+            // which can carry the caller's own text. A named-profile answer repeats neither: the
+            // route says that vanessaParams was refused, and why, in its own words.
+            if (paramsRefusal[0] != null || NamedProfileVaParams.whyVaParamsIsUnsafe(extra) != null)
+            {
+                refusal = NamedProfileVaParams.whyTheVaParamsWereRefused();
+            }
         }
         if (refusal == null)
         {
