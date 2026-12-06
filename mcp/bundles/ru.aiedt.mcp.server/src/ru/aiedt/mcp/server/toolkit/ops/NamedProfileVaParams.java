@@ -533,8 +533,9 @@ final class NamedProfileVaParams
      * <p>
      * The search reads at most one byte past the bound and never stops at a match: a marker on the
      * first line does not tell whether the file is the caller's prepared feature or a file the
-     * bound exists to refuse. Only the end of the file, or one byte past the bound, lets it answer
-     * FOUND. Memory stays at one chunk plus the carry, whatever the file size.
+     * bound exists to refuse. FOUND is answered only when the end of the file is reached within
+     * the bound; a read that reaches one byte past the bound answers OVER_BOUND, even when the
+     * marker was already seen. Memory stays at one chunk plus the carry, whatever the file size.
      * </p>
      *
      * @param file the file to read

@@ -214,12 +214,6 @@ public final class WindowsJobContainment implements OwnedProcessContainment
         // the legacy inheritance and stays a null pointer to CreateProcessW.
         byte[] environmentBytes = environment == null ? null
             : WindowsEnvironmentBlock.toBytes(environment);
-        Memory environmentBlock = null;
-        if (environmentBytes != null)
-        {
-            environmentBlock = new Memory(environmentBytes.length);
-            environmentBlock.write(0, environmentBytes, 0, environmentBytes.length);
-        }
         String line = WindowsCommandLine.join(command);
 
         Pointer job = api.CreateJobObjectW(null, null);
@@ -261,11 +255,35 @@ public final class WindowsJobContainment implements OwnedProcessContainment
             // The module name is the first token of the command line, as ProcessBuilder's was.
             // Passing NULL here lets Windows resolve a bare name through its search path; the
             // configured 1C executable is an absolute path and does not depend on that.
-            if (!api.CreateProcessW(null, commandLine, null, null, false,
-                CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT, environmentBlock, currentDirectory,
-                startup, created))
+            boolean started;
+            int createError = 0;
+            if (environmentBytes == null)
             {
-                throw new IOException("CreateProcessW failed (" + lastError()
+                started = createProcess(api, commandLine, null, currentDirectory, startup, created);
+                if (!started)
+                {
+                    createError = Native.getLastError();
+                }
+            }
+            else
+            {
+                // CreateProcessW copies the block before it returns, so this call owns the native
+                // memory for exactly its own duration.
+                try (Memory environmentBlock = new Memory(environmentBytes.length))
+                {
+                    environmentBlock.write(0, environmentBytes, 0, environmentBytes.length);
+                    started = createProcess(api, commandLine, environmentBlock, currentDirectory,
+                        startup, created);
+                    if (!started)
+                    {
+                        createError = Native.getLastError();
+                    }
+                }
+            }
+            if (!started)
+            {
+                throw new IOException("CreateProcessW failed ("
+                    + (createError == 0 ? "no error code" : Integer.toString(createError))
                     + "); no client was started.");
             }
             created.read();
@@ -559,6 +577,15 @@ public final class WindowsJobContainment implements OwnedProcessContainment
         }
         accounting.read();
         return accounting.ActiveProcesses;
+    }
+
+    private static boolean createProcess(WindowsJobApi api, Memory commandLine,
+        Pointer environmentBlock, WString currentDirectory, STARTUPINFO startup,
+        PROCESS_INFORMATION created)
+    {
+        return api.CreateProcessW(null, commandLine, null, null, false,
+            CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT, environmentBlock, currentDirectory,
+            startup, created);
     }
 
     private static String lastError()

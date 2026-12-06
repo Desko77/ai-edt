@@ -8,6 +8,7 @@ package ru.aiedt.mcp.server.support;
 
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
@@ -69,8 +70,9 @@ public class WindowsEnvironmentBlockTest
     {
         byte[] block = WindowsEnvironmentBlock.toBytes(Map.of());
 
-        // A block of zero strings is one UTF-16 NUL, not a null pointer and not an empty array.
-        assertArrayEquals(new byte[] {0, 0}, block);
+        // A Unicode environment block is terminated by four zero bytes: two for the last string
+        // and two more for the block. With no strings the terminator is the whole block.
+        assertArrayEquals(new byte[] {0, 0, 0, 0}, block);
         assertEquals(0, entriesOf(block).size());
     }
 
@@ -104,8 +106,40 @@ public class WindowsEnvironmentBlockTest
     }
 
     @Test
-    public void theSerializedBlockIsBoundedAtTheWindowsLimit()
+    public void refusalsDoNotRepeatTheEnvironment()
     {
+        // A refusal is a place caller text does not come back from. Values are the secret half,
+        // and the key is caller text too, so neither may be echoed.
+        String key = "SYNTHETIC_CANARY_KEY"; //$NON-NLS-1$
+        String value = "synthetic-canary-value"; //$NON-NLS-1$
+
+        Map<String, String> nullValue = new LinkedHashMap<>();
+        nullValue.put(key, null);
+        assertRefusalOmits(nullValue, key, value);
+
+        Map<String, String> nulValue = new LinkedHashMap<>();
+        nulValue.put(key, value + "\0"); //$NON-NLS-1$
+        assertRefusalOmits(nulValue, key, value);
+
+        Map<String, String> nulName = new LinkedHashMap<>();
+        nulName.put(key + "\0", value); //$NON-NLS-1$
+        assertRefusalOmits(nulName, key, value);
+
+        Map<String, String> equalsName = new LinkedHashMap<>();
+        equalsName.put(key + "=", value); //$NON-NLS-1$
+        assertRefusalOmits(equalsName, key, value);
+
+        Map<String, String> duplicate = new LinkedHashMap<>();
+        duplicate.put(key, value);
+        duplicate.put(key.toLowerCase(java.util.Locale.ROOT), value);
+        assertRefusalOmits(duplicate, key, value);
+    }
+
+    @Test
+    public void theSerializedBlockIsBoundedByTheProductCap()
+    {
+        // A defensive cap of this product, not a CreateProcessW limit: the documented 32,767
+        // character limit belongs to CreateProcessA.
         assertEquals(32767, WindowsEnvironmentBlock.MAX_BLOCK_CHARS);
 
         // "K=" plus the entry NUL plus the final NUL costs four characters around the value.
@@ -163,7 +197,7 @@ public class WindowsEnvironmentBlockTest
             List.of("synthetic-client.exe"), null, Map.of(), api)) //$NON-NLS-1$
         {
             assertNotNull("an explicit empty block is still a block", api.environment); //$NON-NLS-1$
-            assertArrayEquals(new byte[] {0, 0}, api.environmentBytes);
+            assertArrayEquals(new byte[] {0, 0, 0, 0}, api.environmentBytes);
         }
     }
 
@@ -220,6 +254,23 @@ public class WindowsEnvironmentBlockTest
         }
     }
 
+    private static void assertRefusalOmits(Map<String, String> environment, String... canaries)
+    {
+        try
+        {
+            WindowsEnvironmentBlock.toBytes(environment);
+            fail("the environment must be refused"); //$NON-NLS-1$
+        }
+        catch (IllegalArgumentException expected)
+        {
+            for (String canary : canaries)
+            {
+                assertFalse("the refusal repeats caller text: " + expected.getMessage(), //$NON-NLS-1$
+                    expected.getMessage().contains(canary));
+            }
+        }
+    }
+
     private static List<String> namesOf(byte[] block)
     {
         List<String> names = new ArrayList<>();
@@ -235,7 +286,8 @@ public class WindowsEnvironmentBlockTest
     private static List<String> entriesOf(byte[] block)
     {
         assertTrue("the block carries at least its final NUL", //$NON-NLS-1$
-            block.length >= 2 && block[block.length - 2] == 0 && block[block.length - 1] == 0);
+            block.length >= 4 && block[block.length - 4] == 0 && block[block.length - 3] == 0
+                && block[block.length - 2] == 0 && block[block.length - 1] == 0);
         String text = new String(block, StandardCharsets.UTF_16LE);
         List<String> entries = new ArrayList<>();
         int start = 0;
@@ -243,13 +295,14 @@ public class WindowsEnvironmentBlockTest
         {
             if (text.charAt(index) == '\0')
             {
-                entries.add(text.substring(start, index));
+                if (index > start)
+                {
+                    entries.add(text.substring(start, index));
+                }
                 start = index + 1;
             }
         }
         assertEquals("the last NUL closes the block", text.length(), start); //$NON-NLS-1$
-        assertEquals("the block terminator is not an entry", "", //$NON-NLS-1$ //$NON-NLS-2$
-            entries.remove(entries.size() - 1));
         return entries;
     }
 

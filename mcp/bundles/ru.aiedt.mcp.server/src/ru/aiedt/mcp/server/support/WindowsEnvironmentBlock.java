@@ -19,16 +19,21 @@ import java.util.TreeMap;
  * <p>
  * The block is serialized as UTF-16LE the way {@code CREATE_UNICODE_ENVIRONMENT} reads it: one
  * {@code NAME=VALUE} string per variable, each closed by a NUL, and the block closed by one more
- * NUL. The order is case-insensitive by name and does not follow the caller's insertion order, so
- * the same map always gives the same bytes. Names that differ only in case are refused: Windows
- * names are case-insensitive, and two entries would make one of them unreachable.
+ * NUL - four zero bytes at the end, as the Unicode documentation states. The order is
+ * case-insensitive by name and does not follow the caller's insertion order, so the same map always
+ * gives the same bytes. Names that differ only in case are refused: Windows names are
+ * case-insensitive, and two entries would make one of them unreachable.
  * </p>
  */
 final class WindowsEnvironmentBlock
 {
     /**
-     * The largest environment block {@code CreateProcessW} accepts, in UTF-16 characters, the final
-     * NUL included.
+     * The largest block this product will build, in UTF-16 characters, the terminator included.
+     * <p>
+     * This is a defensive cap of this code, not a documented {@code CreateProcessW} limit: the
+     * 32,767-character limit in the Windows documentation belongs to {@code CreateProcessA}. The
+     * Unicode block has no comparable documented character limit here.
+     * </p>
      */
     static final int MAX_BLOCK_CHARS = 32767;
 
@@ -42,7 +47,7 @@ final class WindowsEnvironmentBlock
      * @param environment the variables; never {@code null}
      * @return the UTF-16LE block, final NUL included
      * @throws IllegalArgumentException when a name or a value cannot be written, two names differ
-     *             only in case, or the block would pass the Windows limit
+     *             only in case, or the block would pass this product's cap
      */
     static byte[] toBytes(Map<String, String> environment)
     {
@@ -54,7 +59,7 @@ final class WindowsEnvironmentBlock
         // Windows names are case-insensitive, and the order has to be fixed here rather than taken
         // from the caller's map: the same variables must give the same block every time.
         TreeMap<String, String> ordered = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
-        long characters = 1L; // the final NUL that closes the block
+        long characters = 1L; // one NUL terminates the block
         for (Map.Entry<String, String> entry : environment.entrySet())
         {
             String name = entry.getKey();
@@ -62,13 +67,13 @@ final class WindowsEnvironmentBlock
             requireName(name);
             if (value == null)
             {
-                throw new IllegalArgumentException("The environment variable '" + name //$NON-NLS-1$
-                    + "' has a null value; an empty string is a value, null is not."); //$NON-NLS-1$
+                throw new IllegalArgumentException("An environment variable has a null value; " //$NON-NLS-1$
+                    + "an empty string is a value, null is not."); //$NON-NLS-1$
             }
             if (value.indexOf('\0') >= 0)
             {
-                throw new IllegalArgumentException("The value of environment variable '" + name //$NON-NLS-1$
-                    + "' contains a NUL character, which would end the string early."); //$NON-NLS-1$
+                throw new IllegalArgumentException("An environment variable value contains a NUL " //$NON-NLS-1$
+                    + "character, which would end the string early."); //$NON-NLS-1$
             }
             if (ordered.put(name, value) != null)
             {
@@ -80,8 +85,14 @@ final class WindowsEnvironmentBlock
             if (characters > MAX_BLOCK_CHARS)
             {
                 throw new IllegalArgumentException("The environment block would need " + characters //$NON-NLS-1$
-                    + " characters; CreateProcessW accepts at most " + MAX_BLOCK_CHARS + "."); //$NON-NLS-1$
+                    + " characters; this product caps it at " + MAX_BLOCK_CHARS + "."); //$NON-NLS-1$
             }
+        }
+        if (ordered.isEmpty())
+        {
+            // A Unicode block ends with four zero bytes: two for the last string and two more for
+            // the block. With no strings, the whole terminator is the block.
+            characters++;
         }
         byte[] block = new byte[(int)(characters * 2L)];
         int offset = 0;
@@ -92,7 +103,8 @@ final class WindowsEnvironmentBlock
             offset = write(block, offset, entry.getValue());
             offset = writeNul(block, offset);
         }
-        // The remaining two bytes are the final NUL; the array is zero-initialized.
+        // The remaining bytes are the terminator and the array is zero-initialized: a non-empty
+        // block already ended its last string, an empty block has all four zero bytes ahead of it.
         return block;
     }
 
