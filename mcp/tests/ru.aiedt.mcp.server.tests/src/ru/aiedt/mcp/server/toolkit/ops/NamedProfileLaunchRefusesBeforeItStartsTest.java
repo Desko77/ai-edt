@@ -91,6 +91,25 @@ public class NamedProfileLaunchRefusesBeforeItStartsTest
         }
     }
 
+    @Test
+    public void aLocalAccountCallReachesTheSameHardRefusal() throws IOException
+    {
+        Path dir = Files.createTempDirectory("va-local-dispatch"); //$NON-NLS-1$
+        try
+        {
+            FakeLaunchConfigurations fakes = new FakeLaunchConfigurations();
+            // No stored-project access: the approved local account branch has this switch off.
+            fakes.add("m-local", "Demo thin", "project-one", "app-one"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            String answer = VanessaTool.namedProfile(Map.of("featurePath", //$NON-NLS-1$
+                prepared(dir).toString()), "Demo thin", "Smoke thin", fakes.manager()); //$NON-NLS-1$ //$NON-NLS-2$
+            assertTrue(answer, answer.contains("not admitted")); //$NON-NLS-1$
+        }
+        finally
+        {
+            deleteRecursively(dir);
+        }
+    }
+
     /**
      * Through the dispatcher the same complete call is still refused, and it never falls through
      * to the legacy route that would name an infobase.

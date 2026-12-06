@@ -35,11 +35,10 @@ import com.google.gson.stream.JsonToken;
  * {@code <uuid>-container.json}. The container's {@code children} names the scenario's GUID, and
  * its JSON {@code name} is written as {@code Контекст_<scenario name>} - it is not the GUID and is
  * not what links the two files. A step of the scenario body is in the result's {@code steps}; a
- * step of the {@code Контекст} is in the container's {@code befores}. The answer is one of two
- * fixed values and nothing else: when a scenario result is finished and failed, and one of its
- * selection steps is the exact prepared header with the explicit {@code failed} status and the
- * {@code finished} stage, the answer is {@link #SETUP_STEP_FAILED}; every other report is
- * {@link #UNKNOWN}.
+ * step of the {@code Контекст} is in the container's {@code befores}. A finished failed scenario
+ * with an exact finished failed selection step supplies {@link #SETUP_STEP_FAILED}; the setup is
+ * otherwise {@link #UNKNOWN}. A single finished scenario can independently report passed or failed.
+ * Neither observation identifies the connected peer.
  * </p>
  * <p>
  * The read is terminal, bounded and strict. It enumerates the one directory it is given through a
@@ -137,9 +136,19 @@ final class NamedProfileConnectEvidence
      */
     static String read(File runDir, String testClientProfile)
     {
+        return terminal(runDir, testClientProfile).setup();
+    }
+
+    /** Fixed independent setup and scenario observations from the same bounded read. */
+    record Terminal(String setup, String scenario) { }
+
+    private static final Terminal UNOBSERVED = new Terminal(UNKNOWN, UNKNOWN);
+
+    static Terminal terminal(File runDir, String testClientProfile)
+    {
         if (runDir == null || testClientProfile == null || testClientProfile.isEmpty())
         {
-            return UNKNOWN;
+            return UNOBSERVED;
         }
         try
         {
@@ -149,7 +158,7 @@ final class NamedProfileConnectEvidence
         {
             // The fixed value is the whole answer: a name, a message, a trace or a path from the
             // report must not come back out of here, and an exception's text could carry one.
-            return UNKNOWN;
+            return UNOBSERVED;
         }
     }
 
@@ -161,12 +170,12 @@ final class NamedProfileConnectEvidence
      * @return the fixed value
      * @throws IOException when a file of the set cannot be read
      */
-    private static String readBounded(File runDir, String profile) throws IOException
+    private static Terminal readBounded(File runDir, String profile) throws IOException
     {
         Candidates candidates = candidates(runDir);
         if (candidates == null)
         {
-            return UNKNOWN;
+            return UNOBSERVED;
         }
         long[] budget = {RUN_BYTE_LIMIT};
         List<Container> containers = new ArrayList<>();
@@ -175,29 +184,30 @@ final class NamedProfileConnectEvidence
             Scanned document = readScanned(file, budget);
             if (document == null)
             {
-                return UNKNOWN;
+                return UNOBSERVED;
             }
             containers.add(new Container(file.getName(), document));
         }
         boolean proven = false;
+        String scenario = UNKNOWN;
         Set<String> guids = new HashSet<>();
         for (File file : candidates.results)
         {
             Scanned document = readScanned(file, budget);
-            if (document == null)
+            if (document == null || document.uuid == null || document.status == null || document.steps == null)
             {
-                return UNKNOWN;
-            }
-            if (document.uuid == null || document.status == null || document.steps == null)
-            {
-                // A result without its identity, its status or its step list is damaged: nothing
-                // proves which scenario it is or that it has no steps.
-                return UNKNOWN;
+                return UNOBSERVED;
             }
             if (!guids.add(document.uuid))
             {
                 // Two results with one GUID make the container attribution ambiguous.
-                return UNKNOWN;
+                return UNOBSERVED;
+            }
+            // This slice classifies one terminal scenario only, not a feature-wide aggregate.
+            if (candidates.results.size() == 1 && document.finished)
+            {
+                if (FAILED.equals(document.status)) scenario = FAILED;
+                else if ("passed".equals(document.status)) scenario = "passed"; //$NON-NLS-1$ //$NON-NLS-2$
             }
             if (!FAILED.equals(document.status) || !document.finished)
             {
@@ -211,14 +221,14 @@ final class NamedProfileConnectEvidence
             Container context = contextOf(document.uuid, containers);
             if (context == Container.AMBIGUOUS)
             {
-                return UNKNOWN;
+                return new Terminal(UNKNOWN, scenario);
             }
             if (context != null && hasFailedSetupStep(context.befores, profile))
             {
                 proven = true;
             }
         }
-        return proven ? SETUP_STEP_FAILED : UNKNOWN;
+        return new Terminal(proven ? SETUP_STEP_FAILED : UNKNOWN, scenario);
     }
 
     /**

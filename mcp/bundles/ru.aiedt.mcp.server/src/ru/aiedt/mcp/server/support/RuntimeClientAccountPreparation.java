@@ -274,6 +274,35 @@ public final class RuntimeClientAccountPreparation
             return refused(Refusal.NOT_FOUND);
         }
 
+        return prepare(match, requestedProjectName, requestedApplicationId,
+            () -> new RuntimeExecutionCommandBuilder(RuntimeExecutionCommandBuilder.ThickClientMode.ENTERPRISE));
+    }
+
+    /** Applies the explicit saved account to the SDK builder for the already bound manager. */
+    public static Preparation prepareManager(RuntimeClientLaunchSelection.Selection selection,
+        RuntimeClientInfobaseBinding.Binding binding, java.io.File executable, java.io.File epf,
+        String startupOption)
+    {
+        if (!selection.selected() || !binding.bound()
+            || binding.access() != RuntimeClientInfobaseBinding.Access.INFOBASE
+            || !selection.projectName().equals(binding.projectName())
+            || !selection.applicationId().equals(binding.applicationId()))
+        {
+            return refused(Refusal.AUTHENTICATION_NOT_EXPLICIT);
+        }
+        return prepare(selection.configuration(), binding.projectName(), binding.applicationId(),
+            () -> new RuntimeExecutionCommandBuilder(executable,
+                RuntimeExecutionCommandBuilder.ThickClientMode.ENTERPRISE)
+                    .forInfobase(binding.infobase(), true)
+                    .disableStartupMessages()
+                    .testManagerMode()
+                    .execute(epf.getAbsolutePath())
+                    .startupOption(startupOption));
+    }
+
+    private static Preparation prepare(ILaunchConfiguration match, String requestedProjectName,
+        String requestedApplicationId, java.util.function.Supplier<RuntimeExecutionCommandBuilder> builder)
+    {
         boolean local;
         try
         {
@@ -347,9 +376,7 @@ public final class RuntimeClientAccountPreparation
         ProcessBuilder command;
         try
         {
-            command = new RuntimeExecutionCommandBuilder(
-                RuntimeExecutionCommandBuilder.ThickClientMode.ENTERPRISE)
-                    .osAuthentication(false)
+            command = builder.get().osAuthentication(false)
                     .userName(userName)
                     .userPassword(userPassword)
                     .toProcessBuilder();

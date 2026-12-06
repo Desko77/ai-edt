@@ -41,7 +41,10 @@ import ru.aiedt.mcp.server.support.MonopolyLock;
 import ru.aiedt.mcp.server.support.OwnedProcessContainment;
 import ru.aiedt.mcp.server.support.OwnedProcessContainments;
 import ru.aiedt.mcp.server.support.ProjectResolver;
+import ru.aiedt.mcp.server.support.RuntimeClientAccountPreparation;
+import ru.aiedt.mcp.server.support.RuntimeClientInfobaseBinding;
 import ru.aiedt.mcp.server.support.RuntimeClientLaunchSelection;
+import com.e1c.g5.dt.applications.IApplicationManager;
 import ru.aiedt.mcp.server.wire.SchemaComposer;
 import ru.aiedt.mcp.server.wire.JsonUtils;
 import ru.aiedt.mcp.server.wire.ToolResult;
@@ -81,6 +84,30 @@ import com.google.gson.JsonObject;
 public class VanessaTool implements IMcpTool
 {
     public static final String NAME = "vanessa"; //$NON-NLS-1$
+
+    /** The named branch has no live runtime implementation installed. */
+    private final NamedFixture namedFixture;
+
+    public VanessaTool()
+    {
+        namedFixture = null;
+    }
+
+    VanessaTool(NamedFixture fixture)
+    {
+        namedFixture = java.util.Objects.requireNonNull(fixture);
+    }
+
+    /** A terminal, synthetic owned run; never installed by the public constructor. */
+    record NamedFixture(ILaunchManager launches, IProject project, IApplicationManager applications,
+        File executable, File epf, File runDir, Map<String, String> environment, NamedRunner runner) { }
+
+    @FunctionalInterface
+    interface NamedRunner
+    {
+        OwnedProcessContainment start(List<String> command, File dir, Map<String, String> environment)
+            throws Exception;
+    }
 
     private static final int DEFAULT_TIMEOUT_SEC = 300;
     static final int MAX_TIMEOUT_SEC = 3600;
@@ -613,7 +640,10 @@ public class VanessaTool implements IMcpTool
             "testClientProfile"); //$NON-NLS-1$
         if (NamedProfileVaParams.isNamed(launchConfigurationName, testClientProfile))
         {
-            return namedProfile(params, launchConfigurationName, testClientProfile);
+            return namedFixture == null
+                ? namedProfile(params, launchConfigurationName, testClientProfile)
+                : namedProfile(params, launchConfigurationName, testClientProfile,
+                    namedFixture.launches(), namedFixture);
         }
         IPreferenceStore store = Activator.getDefault().getPreferenceStore();
         String epf = trimmed(store.getString(PrefKeys.PREF_VANESSA_EPF));
@@ -921,17 +951,15 @@ public class VanessaTool implements IMcpTool
      * Answers a call that names the named-profile launch: the argument to fix, or the missing
      * admission.
      * <p>
-     * The route is not admitted yet. The manager would inherit the environment of the EDT process,
-     * and stock writes that environment to the infobase event log; a bounded environment is not
-     * proven from source. Every check here therefore runs before a preference, an infobase or a
-     * process is touched, and the answer is always a refusal. The checks still name the argument at
-     * fault, so a caller repairs the call instead of guessing which rule it met.
+     * The live route is not admitted. Its checks run before credentials, preferences, infobase
+     * access or process launch, and the answer is always a refusal. The checks still name the
+     * argument at fault.
      * </p>
      * <p>
      * The launch configuration is selected before the feature is read: the runtime-client type is
      * enumerated, exactly one configuration has to carry the exact name, and that configuration
-     * has to name a project, an application and the stored infobase access. The selected project,
-     * not the request and not the process working directory, is what a relative {@code featurePath}
+     * has to name a project and an application. The selected project, not the request and not the
+     * process working directory, is what a relative {@code featurePath}
      * is bound to. The selection reads the stored configuration only: no working copy is saved and
      * no configuration is created or repaired as a side effect of the call.
      * </p>
@@ -964,6 +992,12 @@ public class VanessaTool implements IMcpTool
     static String namedProfile(Map<String, String> params, String launchConfigurationName,
         String testClientProfile, ILaunchManager launchManager)
     {
+        return namedProfile(params, launchConfigurationName, testClientProfile, launchManager, null);
+    }
+
+    private static String namedProfile(Map<String, String> params, String launchConfigurationName,
+        String testClientProfile, ILaunchManager launchManager, NamedFixture fixture)
+    {
         String refusal = NamedProfileVaParams.whyThePairIsNotNamed(launchConfigurationName,
             testClientProfile);
         if (refusal == null)
@@ -983,10 +1017,11 @@ public class VanessaTool implements IMcpTool
         {
             refusal = NamedProfileVaParams.whyAnArgumentIsRefused(params, START_STEP);
         }
+        JsonObject extra = null;
         if (refusal == null)
         {
             String[] paramsRefusal = new String[1];
-            JsonObject extra = extraParams(
+            extra = extraParams(
                 JsonUtils.extractStringArgument(params, "vanessaParams"), paramsRefusal); //$NON-NLS-1$
             // The legacy reader names the key it refused and quotes the parser's tail, both of
             // which can carry the caller's own text. A named-profile answer repeats neither: the
@@ -996,46 +1031,29 @@ public class VanessaTool implements IMcpTool
                 refusal = NamedProfileVaParams.whyTheVaParamsWereRefused();
             }
         }
-        if (refusal == null)
+        if (refusal != null)
         {
-            refusal = namedProfileFeature(params, launchConfigurationName, launchManager);
+            return ToolResult.error(refusal).toJson();
         }
-        if (refusal == null)
-        {
-            refusal = NamedProfileVaParams.whyTheNamedLaunchIsNotAdmitted();
-        }
-        return ToolResult.error(refusal).toJson();
-    }
-
-    /**
-     * Selects the launch configuration, binds the feature to its project and checks the file.
-     *
-     * @param params the call's arguments.
-     * @param launchConfigurationName the exact name under the launch configuration argument.
-     * @param launchManager the launch manager the configuration is selected from.
-     * @return the refusal, or {@code null} when the selected project carries the prepared feature
-     */
-    private static String namedProfileFeature(Map<String, String> params,
-        String launchConfigurationName, ILaunchManager launchManager)
-    {
         String featurePathArg = JsonUtils.extractStringArgument(params, "featurePath"); //$NON-NLS-1$
         if (featurePathArg == null || featurePathArg.trim().isEmpty())
         {
-            return "featurePath is not named. The named-profile launch takes one prepared " //$NON-NLS-1$
-                + ".feature file whose header selects the profile."; //$NON-NLS-1$
+            return ToolResult.error("featurePath is not named. The named-profile launch takes " //$NON-NLS-1$
+                + "one prepared .feature file whose header selects the profile.").toJson(); //$NON-NLS-1$
         }
-        RuntimeClientLaunchSelection.Selection selection = RuntimeClientLaunchSelection.select(
+        RuntimeClientLaunchSelection.Selection selection = RuntimeClientLaunchSelection.selectIdentity(
             launchManager, launchConfigurationName,
             JsonUtils.extractStringArgument(params, "projectName")); //$NON-NLS-1$
         if (!selection.selected())
         {
-            return selection.reason();
+            return ToolResult.error(selection.reason()).toJson();
         }
         String path = featurePathArg.trim();
         File projectLocation = null;
         if (!new File(path).isAbsolute())
         {
-            IProject project = ProjectResolver.resolve(selection.projectName());
+            IProject project = fixture == null ? ProjectResolver.resolve(selection.projectName())
+                : fixture.project();
             projectLocation = project == null || project.getLocation() == null ? null
                 : project.getLocation().toFile();
         }
@@ -1043,17 +1061,93 @@ public class VanessaTool implements IMcpTool
             projectLocation);
         if (!bound.bound())
         {
-            return bound.refusal();
+            return ToolResult.error(bound.refusal()).toJson();
         }
         File featurePath = bound.file();
-        if (!featurePath.exists())
+        refusal = featurePath.exists() ? NamedProfileVaParams.whyTheFeatureCannotCarryTheProfile(featurePath)
+            : NamedProfileVaParams.whyTheFeatureIsNotThere();
+        if (refusal != null)
         {
-            // The legacy refusal names the path and the files beside it. This route may not: the
-            // path is bound to the project of the selected configuration and the neighbouring
-            // names are the workstation's, not the call's.
-            return NamedProfileVaParams.whyTheFeatureIsNotThere();
+            return ToolResult.error(refusal).toJson();
         }
-        return NamedProfileVaParams.whyTheFeatureCannotCarryTheProfile(featurePath);
+        // No MCP argument, setting or environment variable can install a named runtime. The
+        // registered tool always stops here, before reading credentials, settings or the infobase.
+        if (fixture == null)
+        {
+            return ToolResult.error(NamedProfileVaParams.whyTheNamedLaunchIsNotAdmitted()).toJson();
+        }
+        return runNamedFixture(fixture, selection, featurePath, testClientProfile, extra);
+    }
+
+    private static String runNamedFixture(NamedFixture fixture,
+        RuntimeClientLaunchSelection.Selection selection, File feature, String profile, JsonObject extra)
+    {
+        RuntimeClientInfobaseBinding.Binding binding = RuntimeClientInfobaseBinding.bind(
+            selection.configuration(), fixture.project(), fixture.applications());
+        if (!binding.bound())
+        {
+            return ToolResult.error(binding.reason()).toJson();
+        }
+        if (!fixture.executable().isFile() || !fixture.epf().isFile())
+        {
+            return ToolResult.error("The manager executable or Vanessa EPF is missing. Nothing was started.").toJson();
+        }
+        File runDir = fixture.runDir();
+        File vaParams = new File(runDir, "VAParams.json"); //$NON-NLS-1$
+        String key = java.util.UUID.randomUUID().toString();
+        AtomicReference<OwnedProcessContainment> ref = new AtomicReference<>();
+        try
+        {
+            JsonObject settings = NamedProfileVaParams.build(feature, new File(runDir, "junit.xml"), //$NON-NLS-1$
+                new File(runDir, "screenshots"), false, false, profile, extra); //$NON-NLS-1$
+            writeUtf8Bom(vaParams, prettyJson(settings));
+            RuntimeClientAccountPreparation.Preparation command = RuntimeClientAccountPreparation.prepareManager(
+                selection, binding, fixture.executable(), fixture.epf(),
+                "StartFeaturePlayer;VAParams=" + vaParams.getAbsolutePath()); //$NON-NLS-1$
+            if (!command.prepared())
+            {
+                return ToolResult.error(command.reason()).toJson();
+            }
+            // This path never logs argv or reads stdout, stderr, screenshots or the legacy report.
+            ref.set(launchOwned(key, () -> fixture.runner().start(List.copyOf(command.command().command()),
+                runDir, Map.copyOf(fixture.environment()))));
+        }
+        catch (Exception failed)
+        {
+            return ToolResult.error("The named manager could not be prepared or started.").toJson();
+        }
+        OwnedProcessContainment process = ref.get();
+        if (process == null)
+        {
+            return ToolResult.error("The named manager was not started.").toJson();
+        }
+        OwnedVanessaRun run = ownRun(key, ref, () -> namedTerminal(process, runDir, profile),
+            () -> releaseContainmentFirst(process, () -> { }));
+        run.observe();
+        if (run.result() != null)
+        {
+            return run.result();
+        }
+        // This seam exercises terminal fakes only. It does not expose a polling or live contract.
+        return ToolResult.error("The synthetic manager run did not reach confirmed terminal cleanup.").toJson();
+    }
+
+    private static String namedTerminal(OwnedProcessContainment process, File runDir, String profile)
+    {
+        String setup = NamedProfileConnectEvidence.UNKNOWN;
+        String scenario = NamedProfileConnectEvidence.UNKNOWN;
+        if (process.established()
+            && process.proof() == OwnedProcessContainment.Proof.JOB_OBJECT_ACTIVE_PROCESSES_ZERO)
+        {
+            NamedProfileConnectEvidence.Terminal terminal = NamedProfileConnectEvidence.terminal(runDir, profile);
+            setup = terminal.setup();
+            scenario = terminal.scenario();
+        }
+        ToolResult result = process.established() && "passed".equals(scenario) //$NON-NLS-1$
+            ? ToolResult.success() : ToolResult.error("The named scenario did not report a pass."); //$NON-NLS-1$
+        return result.put("managerLaunch", process.established() ? "started" : "containmentFailed") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            .put("stockSetup", setup).put("scenario", scenario) //$NON-NLS-1$ //$NON-NLS-2$
+            .put("exactPeer", NamedProfileConnectEvidence.UNKNOWN).toJson(); //$NON-NLS-1$
     }
 
     /**

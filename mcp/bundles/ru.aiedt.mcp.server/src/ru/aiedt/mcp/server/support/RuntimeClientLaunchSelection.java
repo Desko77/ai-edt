@@ -163,6 +163,19 @@ public final class RuntimeClientLaunchSelection
     public static Selection select(ILaunchManager launchManager, String launchConfigurationName,
         String requestedProjectName)
     {
+        return select(launchManager, launchConfigurationName, requestedProjectName, true);
+    }
+
+    /** Selects the launch identity without reading authentication settings. */
+    public static Selection selectIdentity(ILaunchManager launchManager, String launchConfigurationName,
+        String requestedProjectName)
+    {
+        return select(launchManager, launchConfigurationName, requestedProjectName, false);
+    }
+
+    private static Selection select(ILaunchManager launchManager, String launchConfigurationName,
+        String requestedProjectName, boolean requireStoredAccess)
+    {
         if (launchConfigurationName == null || launchConfigurationName.trim().isEmpty())
         {
             return refused(Refusal.NAME_EMPTY);
@@ -229,7 +242,7 @@ public final class RuntimeClientLaunchSelection
         {
             projectName = match.getAttribute(LaunchConfigAccess.ATTR_PROJECT_NAME, ""); //$NON-NLS-1$
             applicationId = match.getAttribute(LaunchConfigAccess.ATTR_APPLICATION_ID, ""); //$NON-NLS-1$
-            usesStoredAccess = match.getAttribute(
+            usesStoredAccess = !requireStoredAccess || match.getAttribute(
                 LaunchConfigAccess.ATTR_LAUNCH_USER_USE_INFOBASE_ACCESS, false);
         }
         catch (CoreException unreadable)

@@ -740,10 +740,8 @@ final class NamedProfileVaParams
     /**
      * Why the named route still refuses every launch.
      * <p>
-     * The manager inherits the environment of the EDT process, and stock writes that environment
-     * to the infobase event log. A bounded environment is not proven from source, so the run is
-     * refused before any process exists. This is not a temporary wording: it stays until the
-     * admission is established.
+     * Stock can write the manager's environment to the infobase event log. Passing an explicit
+     * environment to a synthetic runner does not verify the live environment or admit a launch.
      * </p>
      *
      * @return the refusal
@@ -751,8 +749,7 @@ final class NamedProfileVaParams
     static String whyTheNamedLaunchIsNotAdmitted()
     {
         return "The named-profile launch is not admitted yet: the bounded environment of the " //$NON-NLS-1$
-            + "manager is not proven, and the stock safety admission is pending. Nothing was " //$NON-NLS-1$
-            + "started. Use the legacy route, without launchConfigurationName and " //$NON-NLS-1$
-            + "testClientProfile, or wait for the admission."; //$NON-NLS-1$
+            + "manager has not been verified in the runtime, and stock safety admission is pending. " //$NON-NLS-1$
+            + "Nothing was started."; //$NON-NLS-1$
     }
 }
