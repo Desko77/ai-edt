@@ -28,12 +28,17 @@ import org.eclipse.jface.layout.GridDataFactory;
 import org.eclipse.jface.layout.GridLayoutFactory;
 import org.eclipse.jface.window.Window;
 import org.eclipse.swt.SWT;
+import org.eclipse.swt.accessibility.ACC;
+import org.eclipse.swt.accessibility.AccessibleControlAdapter;
+import org.eclipse.swt.accessibility.AccessibleControlEvent;
 import org.eclipse.swt.custom.CTabFolder;
 import org.eclipse.swt.custom.CTabItem;
 import org.eclipse.swt.custom.SashForm;
 import org.eclipse.swt.widgets.Button;
 import org.eclipse.swt.widgets.Combo;
 import org.eclipse.swt.widgets.Composite;
+import org.eclipse.swt.widgets.Control;
+import org.eclipse.swt.widgets.Label;
 import org.eclipse.swt.widgets.Menu;
 import org.eclipse.swt.widgets.MenuItem;
 import org.eclipse.swt.widgets.Table;
@@ -171,8 +176,8 @@ public final class OrdinaryFormEditor extends EditorPart implements ISaveablePar
         createTreePane(panes);
         Composite center = new Composite(panes, SWT.NONE);
         GridLayoutFactory.fillDefaults().applyTo(center);
-        Composite toolbar = new Composite(center, SWT.NONE);
-        GridLayoutFactory.fillDefaults().numColumns(4).applyTo(toolbar);
+        FormChrome header = new FormChrome(center);
+        Composite toolbar = header.controls();
         undoButton = new Button(toolbar, SWT.PUSH); undoButton.setText("Undo"); //$NON-NLS-1$
         undoButton.addListener(SWT.Selection, e -> undo());
         redoButton = new Button(toolbar, SWT.PUSH); redoButton.setText("Redo"); //$NON-NLS-1$
@@ -181,22 +186,27 @@ public final class OrdinaryFormEditor extends EditorPart implements ISaveablePar
         saveButton.addListener(SWT.Selection, e -> doSave(null));
         discardButton = new Button(toolbar, SWT.PUSH); discardButton.setText("Discard my changes"); //$NON-NLS-1$
         discardButton.addListener(SWT.Selection, e -> discard());
-        // The page and zoom selectors go on their own row: eight columns in one row need more
-        // width than a narrow center pane has, which clipped the page label and both selectors
-        // out of reach. The controls, handlers and read-only combo semantics are unchanged.
-        Composite selectors = new Composite(center, SWT.NONE);
-        GridLayoutFactory.fillDefaults().numColumns(4).applyTo(selectors);
-        new org.eclipse.swt.widgets.Label(selectors, SWT.NONE).setText("Root page:"); //$NON-NLS-1$
-        rootPages = new Combo(selectors, SWT.READ_ONLY);
+        Label pageLabel = new Label(toolbar, SWT.NONE);
+        pageLabel.setText("Root page:"); //$NON-NLS-1$
+        rootPages = new Combo(toolbar, SWT.READ_ONLY);
+        rootPages.getAccessible().addAccessibleControlListener(new AccessibleControlAdapter() {
+            @Override public void getValue(AccessibleControlEvent event) {
+                if (event.childID == ACC.CHILDID_SELF) { event.result = selectedRootPageTitle(); }
+            }
+        });
         rootPages.addListener(SWT.Selection, e -> {
             if (snapshot != null && rootPages.getSelectionIndex() >= 0) {
+                updateRootPageTooltip();
                 view.page("root", snapshot.pages.get(rootPages.getSelectionIndex()).name); redraw(); //$NON-NLS-1$
             }
         });
-        new org.eclipse.swt.widgets.Label(selectors, SWT.NONE).setText("Zoom:"); //$NON-NLS-1$
-        Combo zoom = new Combo(selectors, SWT.READ_ONLY);
+        Label zoomLabel = new Label(toolbar, SWT.NONE);
+        zoomLabel.setText("Zoom:"); //$NON-NLS-1$
+        Combo zoom = new Combo(toolbar, SWT.READ_ONLY);
         zoom.setItems("50%", "75%", "100%", "125%", "150%", "200%"); zoom.select(2); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$
         zoom.addListener(SWT.Selection, e -> drawing.setScale(new double[] {.5,.75,1,1.25,1.5,2}[zoom.getSelectionIndex()]));
+        header.center(new Control[] {undoButton, redoButton, saveButton, discardButton}, pageLabel, rootPages,
+            zoomLabel, zoom);
         canvas = new FigureCanvas(center, SWT.BORDER | SWT.H_SCROLL | SWT.V_SCROLL);
         GridDataFactory.fillDefaults().grab(true, true).applyTo(canvas);
         drawing = new ScalableLayeredPane(); drawing.setLayoutManager(new XYLayout());
@@ -252,19 +262,25 @@ public final class OrdinaryFormEditor extends EditorPart implements ISaveablePar
     {
         Composite navigation = new Composite(panes, SWT.NONE);
         GridLayoutFactory.fillDefaults().applyTo(navigation);
-        new org.eclipse.swt.widgets.Label(navigation, SWT.NONE).setText("&Find element by name or caption:");
-        search = new Text(navigation, SWT.SEARCH | SWT.ICON_SEARCH | SWT.ICON_CANCEL);
-        search.setMessage("Name or caption");
-        GridDataFactory.fillDefaults().grab(true, false).applyTo(search);
+        FormChrome filter = new FormChrome(navigation);
+        Label instruction = new Label(filter.controls(), SWT.WRAP);
+        instruction.setText("&Find element by name or caption:"); //$NON-NLS-1$
+        search = new Text(filter.controls(), SWT.SEARCH | SWT.ICON_SEARCH | SWT.ICON_CANCEL);
+        filter.filter(instruction, search);
         search.addModifyListener(e -> { if (snapshot != null) { rebuildTree(); } });
         search.addListener(SWT.DefaultSelection, e -> {
             if (e.detail == SWT.CANCEL) { search.setText(""); }
             else if (e.detail == SWT.NONE) { tree.setFocus(); }
         });
-        addButton = new Button(navigation, SWT.PUSH);
+        // Keep Add's preferred minimum from setting the filter column's minimum. The
+        // remaining pane uses the same grid policy for Add and the grabbing tree as before.
+        Composite elements = new Composite(navigation, SWT.NO_FOCUS);
+        GridLayoutFactory.fillDefaults().applyTo(elements);
+        GridDataFactory.fillDefaults().grab(true, true).applyTo(elements);
+        addButton = new Button(elements, SWT.PUSH);
         addButton.setText("&Add element...");
         addButton.addListener(SWT.Selection, e -> addElement());
-        tree = new Tree(navigation, SWT.BORDER | SWT.SINGLE | SWT.V_SCROLL | SWT.H_SCROLL);
+        tree = new Tree(elements, SWT.BORDER | SWT.SINGLE | SWT.V_SCROLL | SWT.H_SCROLL);
         GridDataFactory.fillDefaults().grab(true, true).applyTo(tree);
         for (int type : new int[] {SWT.Expand, SWT.Collapse})
         {
@@ -479,6 +495,18 @@ public final class OrdinaryFormEditor extends EditorPart implements ISaveablePar
         {
             if (Objects.equals(snapshot.pages.get(i).name, page)) { rootPages.select(i); break; }
         }
+        updateRootPageTooltip();
+    }
+
+    private String selectedRootPageTitle()
+    {
+        int index = rootPages.getSelectionIndex();
+        return index < 0 ? null : rootPages.getItem(index);
+    }
+
+    private void updateRootPageTooltip()
+    {
+        rootPages.setToolTipText(selectedRootPageTitle());
     }
 
     private void select(FormSnapshot.Element element)
