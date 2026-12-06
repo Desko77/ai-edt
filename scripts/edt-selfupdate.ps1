@@ -1306,18 +1306,15 @@ if (-not $repoVersion -or (Test-VersionAtLeast $repoVersion $script:SharedDelive
 # PROGRAMMATIC workbench close - it does NOT raise the "Exit 1C:EDT?" confirmation
 # that a window close (CloseMainWindow) does, which is what stalls an unattended
 # run. Fall back to CloseMainWindow for older plugins without the tool. The body
-# goes through a temp file so curl, not PowerShell, owns the JSON quoting.
+# is piped to curl's standard input, so no temporary request file is needed.
 Write-Step "Closing dev session gracefully (no force-kill)..."
 $proc = Get-Process -Id $targetPid
 $closed = $false
 
 $curlExe = Join-Path $env:SystemRoot 'System32\curl.exe'
 if (Test-Path -LiteralPath $curlExe) {
-    $bodyFile = Join-Path $env:TEMP ('restart_edt_' + [System.Guid]::NewGuid().ToString('N') + '.json')
-    Set-Content -LiteralPath $bodyFile -Encoding ascii -Value '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"restart_edt","arguments":{"action":"shutdown","delayMs":500}}}'
     Write-Note "Requesting programmatic shutdown via restart_edt (port $McpPort)..."
-    $shutResp = & $curlExe -sS -m 15 -X POST "http://localhost:$McpPort/mcp" -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' --data-binary "@$bodyFile" 2>&1
-    try { [System.IO.File]::Delete($bodyFile) } catch { }
+    $shutResp = '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"restart_edt","arguments":{"action":"shutdown","delayMs":500}}}' | & $curlExe -sS -m 15 -X POST "http://localhost:$McpPort/mcp" -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' --data-binary '@-' 2>&1
     if ("$shutResp" -match 'shutdown|"success"|EDT will') {
         Write-Note "  restart_edt accepted; waiting for exit..."
         if ($proc.WaitForExit($CloseTimeoutSec * 1000)) { $closed = $true }
