@@ -91,13 +91,19 @@ def created_object():
 
 
 class FakeRunner(E2E.TestRunner):
-    def __init__(self, answers):
+    def __init__(self, answers, record_scratch=False):
         super().__init__(E2E.Config(write_phase=True, scratch_project=PROJECT))
         self.answers = list(answers)
         self.calls = []
-        self.results = [E2E.TestResult(
-            name="create_project_really_creates", passed=True,
-            response=created_project())]
+        self.results = []
+        if not record_scratch:
+            self.results.append(E2E.TestResult(
+                name="create_project_really_creates", passed=True,
+                response=created_project()))
+        if record_scratch:
+            self._test(
+                "create_project_really_creates",
+                self.test_create_project_really_creates)
 
     def _call(self, tool_name, args=None, timeout=120):
         self.calls.append((tool_name, dict(args or {})))
@@ -121,6 +127,41 @@ def assert_stopped(label, answers, needle):
     assert not reached, f"{label}: deletion was reached: {runner.calls}"
     assert not runner.answers, f"{label}: scripted answers were not consumed"
     print(f"PASS stop {label}")
+
+
+def assert_real_scratch_gate():
+    runner = FakeRunner([
+        tool_result(""),
+        tool_result(projects([])),
+        created_project(),
+        tool_result(projects([PROJECT])),
+        tool_result(projects([PROJECT])),
+        tool_result(listing([])),
+        created_object(),
+        tool_result(listing([(FIXTURE, KIND)])),
+        tool_result(json.dumps({
+            "success": True, "action": "preview", "objectFqn": FQN})),
+        tool_result(listing([(FIXTURE, KIND)])),
+        tool_result(json.dumps({
+            "success": True, "action": "preview", "objectFqn": FQN})),
+        tool_result(listing([(FIXTURE, KIND)])),
+        tool_result(json.dumps({
+            "success": True, "action": "preview", "objectFqn": FQN})),
+        tool_result(listing([(FIXTURE, KIND)])),
+        tool_result(json.dumps({
+            "success": True, "action": "executed", "objectFqn": FQN})),
+        tool_result(listing([])),
+    ], record_scratch=True)
+    created = next(result for result in runner.results
+                   if result.name == "create_project_really_creates")
+    assert created.passed and created.response["result"]["content"][0]["text"]
+    runner.test_dry_run_deletion_keeps_the_unique_fixture()
+    deletions = [
+        args for tool, args in runner.calls
+        if tool == "edit_metadata" and args.get("operation") in FORBIDDEN]
+    assert len(deletions) == 4, runner.calls
+    assert not runner.answers
+    print("PASS real scratch gate")
 
 
 def assert_happy():
@@ -157,6 +198,7 @@ def assert_happy():
     assert "dryRun" not in deletions[-1]
     assert not runner.answers
     print("PASS happy path")
+    assert_real_scratch_gate()
 
 
 def main():

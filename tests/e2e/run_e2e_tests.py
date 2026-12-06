@@ -231,12 +231,11 @@ class TestRunner:
     def _test(self, name: str, fn):
         start = time.time()
         try:
-            fn()
+            returned = fn()
             duration_ms = (time.time() - start) * 1000
-            recorded = getattr(fn, "issue68_recorded_response", None)
             result = TestResult(
                 name=name, passed=True, duration_ms=duration_ms,
-                response=recorded if isinstance(recorded, dict) else {})
+                response=returned if isinstance(returned, dict) else {})
             self.results.append(result)
             print(f"  PASS  {name} ({duration_ms:.0f}ms)")
         except SkipTest as e:
@@ -634,15 +633,15 @@ class TestRunner:
         self._assert_success(resp, "create_project")
         assert '"alreadyExists":true' not in self._squeeze(self._payload(resp)), \
             "create_project found the project already there, so nothing was created"
-        # The deletion regression cannot read this result from the suite summary:
-        # _test continues after a failure and otherwise stores no response.
-        self.test_create_project_really_creates.issue68_recorded_response = resp
         listed = self._get_result_text(self._call("list_projects", {}, timeout=120))
         assert self.config.scratch_project in listed, \
             "create_project reported success but the project is not in the workspace"
+        # _test continues after a failure and otherwise stores no response. A bound
+        # method rejects setattr, so the real runner records this returned object.
+        return resp
 
     # Adapted from the E2E regression in
-    # https://github.com/Desko77/ai-edt/pull/70 by smartko77. Only the scenario is
+    # https://github.com/Desko77/ai-edt/pull/70 by smartybit. Only the scenario is
     # transplanted: the production deletion fix is already integrated and is not
     # copied from that pull request. CommandGroup is not a create_object type in
     # this baseline, so the uniquely named fixture is a Catalog the scratch project
