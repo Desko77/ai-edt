@@ -54,8 +54,7 @@ public class NamedProfileFeaturePathIsNotEchoedTest
             call.put("testClientProfile", "Smoke thin"); //$NON-NLS-1$ //$NON-NLS-2$
             call.put("featurePath", missing.toAbsolutePath().toString()); //$NON-NLS-1$
             String answer = refused(
-                VanessaTool.namedProfile(call, "Demo thin", "Smoke thin", //$NON-NLS-1$ //$NON-NLS-2$
-                    namedConfiguration().manager()));
+                NamedProfileLaunchRefusesBeforeItStartsTest.withLaunches(namedConfiguration().manager()).execute(call));
 
             assertTrue(answer, answer.contains("featurePath not found")); //$NON-NLS-1$
             assertTrue(answer, answer.contains("Nothing was started")); //$NON-NLS-1$

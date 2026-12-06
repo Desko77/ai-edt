@@ -22,14 +22,7 @@ import org.junit.Test;
 import ru.aiedt.mcp.server.support.FakeLaunchConfigurations;
 
 /**
- * The dispatcher of the named-profile launch: the two arguments are declared, and a call that
- * names them is refused before anything is read from the environment or started.
- * <p>
- * The route stays closed until the manager's bounded environment is proven, so every call in this
- * test must end in a refusal. A call that started a process would be the failure this class is
- * here to catch; the fixture carries no connection string and no project, so a call that slipped
- * past the named gate would stop at the legacy infobase refusal rather than launch.
- * </p>
+ * Invalid named arguments are refused before reading preferences, allocating a run, or starting a client.
  */
 public class NamedProfileLaunchRefusesBeforeItStartsTest
 {
@@ -60,85 +53,6 @@ public class NamedProfileLaunchRefusesBeforeItStartsTest
     }
 
     /**
-     * A complete named call reaches the missing proof and is refused, before any launch.
-     * <p>
-     * The launch configuration is supplied by the test: a headless runtime has no EDT
-     * runtime-client launch type to select, and the selection itself is weighed in its own test.
-     * </p>
-     *
-     * @throws IOException when the temporary fixture cannot be written
-     */
-    @Test
-    public void aCompleteNamedCallIsRefusedBeforeAnyLaunch() throws IOException
-    {
-        Path dir = Files.createTempDirectory("va-named-dispatch"); //$NON-NLS-1$
-        try
-        {
-            Path feature = prepared(dir);
-            Map<String, String> call = new LinkedHashMap<>();
-            call.put("launchConfigurationName", "Demo thin"); //$NON-NLS-1$ //$NON-NLS-2$
-            call.put("testClientProfile", "Smoke thin"); //$NON-NLS-1$ //$NON-NLS-2$
-            call.put("featurePath", feature.toAbsolutePath().toString()); //$NON-NLS-1$
-            String answer = VanessaTool.namedProfile(call, "Demo thin", "Smoke thin", //$NON-NLS-1$ //$NON-NLS-2$
-                namedConfiguration().manager());
-            assertTrue(answer, answer.contains("not admitted")); //$NON-NLS-1$
-            assertTrue(answer, answer.contains("bounded environment")); //$NON-NLS-1$
-            assertTrue(answer, answer.contains("Nothing was started")); //$NON-NLS-1$
-        }
-        finally
-        {
-            deleteRecursively(dir);
-        }
-    }
-
-    @Test
-    public void aLocalAccountCallReachesTheSameHardRefusal() throws IOException
-    {
-        Path dir = Files.createTempDirectory("va-local-dispatch"); //$NON-NLS-1$
-        try
-        {
-            FakeLaunchConfigurations fakes = new FakeLaunchConfigurations();
-            // No stored-project access: the approved local account branch has this switch off.
-            fakes.add("m-local", "Demo thin", "project-one", "app-one"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
-            String answer = VanessaTool.namedProfile(Map.of("featurePath", //$NON-NLS-1$
-                prepared(dir).toString()), "Demo thin", "Smoke thin", fakes.manager()); //$NON-NLS-1$ //$NON-NLS-2$
-            assertTrue(answer, answer.contains("not admitted")); //$NON-NLS-1$
-        }
-        finally
-        {
-            deleteRecursively(dir);
-        }
-    }
-
-    /**
-     * Through the dispatcher the same complete call is still refused, and it never falls through
-     * to the legacy route that would name an infobase.
-     *
-     * @throws IOException when the temporary fixture cannot be written
-     */
-    @Test
-    public void theDispatcherKeepsTheCompleteCallOutOfTheLegacyRoute() throws IOException
-    {
-        Path dir = Files.createTempDirectory("va-named-dispatch-closed"); //$NON-NLS-1$
-        try
-        {
-            Path feature = prepared(dir);
-            Map<String, String> call = new LinkedHashMap<>();
-            call.put("launchConfigurationName", "Demo thin"); //$NON-NLS-1$ //$NON-NLS-2$
-            call.put("testClientProfile", "Smoke thin"); //$NON-NLS-1$ //$NON-NLS-2$
-            call.put("featurePath", feature.toAbsolutePath().toString()); //$NON-NLS-1$
-            String answer = new VanessaTool().execute(call);
-            assertTrue(answer, answer.contains("Nothing was started")); //$NON-NLS-1$
-            assertFalse("the legacy infobase route is not taken", //$NON-NLS-1$
-                answer.contains("infobase is not named")); //$NON-NLS-1$
-        }
-        finally
-        {
-            deleteRecursively(dir);
-        }
-    }
-
-    /**
      * A directory is not the one prepared file the route takes.
      *
      * @throws IOException when the temporary fixture cannot be written
@@ -154,8 +68,7 @@ public class NamedProfileLaunchRefusesBeforeItStartsTest
             call.put("launchConfigurationName", "Demo thin"); //$NON-NLS-1$ //$NON-NLS-2$
             call.put("testClientProfile", "Smoke thin"); //$NON-NLS-1$ //$NON-NLS-2$
             call.put("featurePath", dir.toAbsolutePath().toString()); //$NON-NLS-1$
-            String answer = VanessaTool.namedProfile(call, "Demo thin", "Smoke thin", //$NON-NLS-1$ //$NON-NLS-2$
-                namedConfiguration().manager());
+            String answer = withLaunches(namedConfiguration().manager()).execute(call);
             assertTrue(answer, answer.contains("directory")); //$NON-NLS-1$
         }
         finally
@@ -169,6 +82,16 @@ public class NamedProfileLaunchRefusesBeforeItStartsTest
      *
      * @return the configurations
      */
+    static VanessaTool withLaunches(org.eclipse.debug.core.ILaunchManager launches)
+    {
+        return new VanessaTool(new VanessaTool.NamedRuntime(() -> launches, name -> null,
+            () -> null, key -> { throw new AssertionError("Unexpected preference read"); },
+            key -> { throw new AssertionError("Unexpected environment read"); },
+            () -> { throw new AssertionError("Unexpected output allocation"); }, () -> false,
+            (project, binding) -> { throw new AssertionError("Unexpected lease"); },
+            (argv, dir, env) -> { throw new AssertionError("Unexpected spawn"); }));
+    }
+
     private static FakeLaunchConfigurations namedConfiguration()
     {
         FakeLaunchConfigurations fakes = new FakeLaunchConfigurations();

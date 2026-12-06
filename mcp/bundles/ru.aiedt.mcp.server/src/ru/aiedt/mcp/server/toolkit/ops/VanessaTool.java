@@ -85,22 +85,38 @@ public class VanessaTool implements IMcpTool
 {
     public static final String NAME = "vanessa"; //$NON-NLS-1$
 
-    /** The named branch has no live runtime implementation installed. */
-    private final NamedFixture namedFixture;
+    private final NamedRuntime namedRuntime;
 
     public VanessaTool()
     {
-        namedFixture = null;
+        this(new NamedRuntime(LaunchConfigAccess::getLaunchManager, ProjectResolver::resolve,
+            () -> Activator.getDefault().getApplicationManager(),
+            key -> Activator.getDefault().getPreferenceStore().getString(key), System::getenv,
+            () -> Files.createTempDirectory("ai-edt-vanessa-named").toFile(),
+            OwnedProcessContainments::isAvailable, VanessaTool::leaseNamedInfobase,
+            OwnedProcessContainments::spawn));
     }
 
-    VanessaTool(NamedFixture fixture)
+    VanessaTool(NamedRuntime runtime)
     {
-        namedFixture = java.util.Objects.requireNonNull(fixture);
+        namedRuntime = java.util.Objects.requireNonNull(runtime);
     }
 
-    /** A terminal, synthetic owned run; never installed by the public constructor. */
-    record NamedFixture(ILaunchManager launches, IProject project, IApplicationManager applications,
-        File executable, File epf, File runDir, Map<String, String> environment, NamedRunner runner) { }
+    /** Side-effect boundaries of the named branch; admission and the lifecycle stay in this tool. */
+    record NamedRuntime(Supplier<ILaunchManager> launches,
+        java.util.function.Function<String, IProject> project, Supplier<IApplicationManager> applications,
+        java.util.function.Function<String, String> preference,
+        java.util.function.Function<String, String> windowsLocation, NamedDirectory newDirectory,
+        BooleanSupplier containmentAvailable, NamedLease lease, NamedRunner runner) { }
+
+    @FunctionalInterface
+    interface NamedDirectory { File create() throws java.io.IOException; }
+
+    @FunctionalInterface
+    interface NamedLease
+    {
+        BooleanSupplier acquire(IProject project, RuntimeClientInfobaseBinding.Binding binding);
+    }
 
     @FunctionalInterface
     interface NamedRunner
@@ -289,7 +305,7 @@ public class VanessaTool implements IMcpTool
                 OWNED.forEach((key, run) -> {
                     run.observe();
                     OwnedProcessContainment process = RUNNING.get(key);
-                    if (run.result() == null && process != null && process.isTreeAlive()) {
+                    if (!run.statusOnly && run.result() == null && process != null && process.isTreeAlive()) {
                         if (!process.established()) {
                             run.setPhase("containmentFailed");
                         }
@@ -379,12 +395,24 @@ public class VanessaTool implements IMcpTool
     static OwnedVanessaRun ownRun(String key, AtomicReference<OwnedProcessContainment> reference,
         Supplier<String> finish, BooleanSupplier cleanup)
     {
+        return ownRun(key, reference, finish, cleanup, null);
+    }
+
+    private static OwnedVanessaRun ownRun(String key, AtomicReference<OwnedProcessContainment> reference,
+        Supplier<String> finish, BooleanSupplier cleanup, Runnable onCancel)
+    {
         return new OwnedVanessaRun(() -> {
             OwnedProcessContainment process = reference.get();
             return process == null || process.isTreeAlive();
         }, () -> {
             OwnedProcessContainment process = cancellationTarget(key, reference);
             if (process == null) return false;
+            if (onCancel != null)
+            {
+                if (!process.isTreeAlive()) return true; // observation retries cleanup, without re-stopping
+                onCancel.run();
+                return process.terminateAndAwait(STOP_WAIT_SEC * 1000L);
+            }
             boolean stopped = process.terminateAndAwait(STOP_WAIT_SEC * 1000L);
             if (!stopped) return false;
             return process.tryClose();
@@ -551,10 +579,11 @@ public class VanessaTool implements IMcpTool
                 .put("phase", "cleanupRequired") //$NON-NLS-1$ //$NON-NLS-2$
                 .put("cleanupRequired", true) //$NON-NLS-1$
                 .put("retryable", true) //$NON-NLS-1$
-                .put("heldResource", "owned client containment") //$NON-NLS-1$ //$NON-NLS-2$
+                .put("heldResource", run.statusOnly ? "named manager cleanup" : "owned client containment")
                 .put("containment", containmentOf(live)) //$NON-NLS-1$
                 .put("containmentProof", containmentProofOf(live)) //$NON-NLS-1$
-                .put("hint", "The client tree is stopped, but its containment release is not " //$NON-NLS-1$
+                .put("hint", run.statusOnly ? "Named manager cleanup is not confirmed. Poll this key again."
+                    : "The client tree is stopped, but its containment release is not " //$NON-NLS-1$
                     + "confirmed. The infobase and the claim stay held. Poll this key again or " //$NON-NLS-1$
                     + "cancel it; the retry is bounded and does not claim a termination it did " //$NON-NLS-1$
                     + "not observe.") //$NON-NLS-1$
@@ -575,16 +604,20 @@ public class VanessaTool implements IMcpTool
             return result;
         }
         OwnedProcessContainment live = RUNNING.get(key);
-        return ToolResult.success().put("operation", NAME).put("status", "Pending")
+        ToolResult pending = ToolResult.success().put("operation", NAME).put("status", "Pending")
             .put("runKey", key).put("elapsedMs", System.currentTimeMillis() - run.startedAt)
             .put("phase", run.phase()).put("phaseSource", "ownedProcessLifecycle")
             .put("containment", containmentOf(live)) //$NON-NLS-1$
             .put("containmentProof", containmentProofOf(live)) //$NON-NLS-1$
             .put("phaseObservedAt", run.phaseObservedAt).put("progressAvailable", false)
-            .put(ClientDialogReader.WINDOWS, run.windows.fields())
-            .put(ClientDialogReader.ERROR, run.windows.error())
             .put("progressUnavailableReason", "No verified Vanessa live-step feed is available.")
-            .put("hint", "The owned client is retained. Poll this key or explicitly cancel it.").toJson();
+            .put("hint", "The owned client is retained. Poll this key or explicitly cancel it.");
+        if (!run.statusOnly)
+        {
+            pending.put(ClientDialogReader.WINDOWS, run.windows.fields())
+                .put(ClientDialogReader.ERROR, run.windows.error());
+        }
+        return pending.toJson();
     }
 
     private String collect(String runKey, Map<String, String> params)
@@ -640,10 +673,14 @@ public class VanessaTool implements IMcpTool
             "testClientProfile"); //$NON-NLS-1$
         if (NamedProfileVaParams.isNamed(launchConfigurationName, testClientProfile))
         {
-            return namedFixture == null
-                ? namedProfile(params, launchConfigurationName, testClientProfile)
-                : namedProfile(params, launchConfigurationName, testClientProfile,
-                    namedFixture.launches(), namedFixture);
+            try
+            {
+                return namedProfile(params, launchConfigurationName, testClientProfile);
+            }
+            catch (RuntimeException | LinkageError unavailable)
+            {
+                return ToolResult.error("The named manager inputs could not be resolved. Nothing was started.").toJson();
+            }
         }
         IPreferenceStore store = Activator.getDefault().getPreferenceStore();
         String epf = trimmed(store.getString(PrefKeys.PREF_VANESSA_EPF));
@@ -948,13 +985,7 @@ public class VanessaTool implements IMcpTool
     }
 
     /**
-     * Answers a call that names the named-profile launch: the argument to fix, or the missing
-     * admission.
-     * <p>
-     * The live route is not admitted. Its checks run before credentials, preferences, infobase
-     * access or process launch, and the answer is always a refusal. The checks still name the
-     * argument at fault.
-     * </p>
+     * Starts the named-profile route, without falling through to the legacy TestClient path.
      * <p>
      * The launch configuration is selected before the feature is read: the runtime-client type is
      * enumerated, exactly one configuration has to carry the exact name, and that configuration
@@ -967,36 +998,10 @@ public class VanessaTool implements IMcpTool
      * @param params the call's arguments.
      * @param launchConfigurationName the value under the launch configuration argument.
      * @param testClientProfile the value under the profile argument.
-     * @return the refusal as a tool result document
+     * @return a refusal, a Pending key, or the terminal status
      */
-    static String namedProfile(Map<String, String> params,
+    private String namedProfile(Map<String, String> params,
         String launchConfigurationName, String testClientProfile)
-    {
-        return namedProfile(params, launchConfigurationName, testClientProfile,
-            LaunchConfigAccess.getLaunchManager());
-    }
-
-    /**
-     * Answers a call that names the named-profile launch against a given launch manager.
-     * <p>
-     * The launch manager is a parameter so the selection can be weighed without an EDT session;
-     * the dispatcher passes the live one. Everything else is the same answer.
-     * </p>
-     *
-     * @param params the call's arguments.
-     * @param launchConfigurationName the value under the launch configuration argument.
-     * @param testClientProfile the value under the profile argument.
-     * @param launchManager the launch manager the configuration is selected from.
-     * @return the refusal as a tool result document
-     */
-    static String namedProfile(Map<String, String> params, String launchConfigurationName,
-        String testClientProfile, ILaunchManager launchManager)
-    {
-        return namedProfile(params, launchConfigurationName, testClientProfile, launchManager, null);
-    }
-
-    private static String namedProfile(Map<String, String> params, String launchConfigurationName,
-        String testClientProfile, ILaunchManager launchManager, NamedFixture fixture)
     {
         String refusal = NamedProfileVaParams.whyThePairIsNotNamed(launchConfigurationName,
             testClientProfile);
@@ -1042,20 +1047,18 @@ public class VanessaTool implements IMcpTool
                 + "one prepared .feature file whose header selects the profile.").toJson(); //$NON-NLS-1$
         }
         RuntimeClientLaunchSelection.Selection selection = RuntimeClientLaunchSelection.selectIdentity(
-            launchManager, launchConfigurationName,
+            namedRuntime.launches().get(), launchConfigurationName,
             JsonUtils.extractStringArgument(params, "projectName")); //$NON-NLS-1$
         if (!selection.selected())
         {
             return ToolResult.error(selection.reason()).toJson();
         }
         String path = featurePathArg.trim();
+        IProject project = namedRuntime.project().apply(selection.projectName());
         File projectLocation = null;
-        if (!new File(path).isAbsolute())
+        if (!new File(path).isAbsolute() && project != null && project.getLocation() != null)
         {
-            IProject project = fixture == null ? ProjectResolver.resolve(selection.projectName())
-                : fixture.project();
-            projectLocation = project == null || project.getLocation() == null ? null
-                : project.getLocation().toFile();
+            projectLocation = project.getLocation().toFile();
         }
         NamedProfileVaParams.BoundFeature bound = NamedProfileVaParams.bindFeaturePath(path,
             projectLocation);
@@ -1070,73 +1073,243 @@ public class VanessaTool implements IMcpTool
         {
             return ToolResult.error(refusal).toJson();
         }
-        // No MCP argument, setting or environment variable can install a named runtime. The
-        // registered tool always stops here, before reading credentials, settings or the infobase.
-        if (fixture == null)
-        {
-            return ToolResult.error(NamedProfileVaParams.whyTheNamedLaunchIsNotAdmitted()).toJson();
-        }
-        return runNamedFixture(fixture, selection, featurePath, testClientProfile, extra);
-    }
-
-    private static String runNamedFixture(NamedFixture fixture,
-        RuntimeClientLaunchSelection.Selection selection, File feature, String profile, JsonObject extra)
-    {
         RuntimeClientInfobaseBinding.Binding binding = RuntimeClientInfobaseBinding.bind(
-            selection.configuration(), fixture.project(), fixture.applications());
+            selection.configuration(), project, namedRuntime.applications().get());
         if (!binding.bound())
         {
             return ToolResult.error(binding.reason()).toJson();
         }
-        if (!fixture.executable().isFile() || !fixture.epf().isFile())
+        File executable = namedConfiguredFile(PrefKeys.PREF_VANESSA_1C_EXE);
+        File epf = namedConfiguredFile(PrefKeys.PREF_VANESSA_EPF);
+        if (executable == null || epf == null)
         {
-            return ToolResult.error("The manager executable or Vanessa EPF is missing. Nothing was started.").toJson();
+            return ToolResult.error("Configure the Vanessa EPF and 1C thick client before starting the named manager.").toJson();
         }
-        File runDir = fixture.runDir();
-        File vaParams = new File(runDir, "VAParams.json"); //$NON-NLS-1$
-        String key = java.util.UUID.randomUUID().toString();
-        AtomicReference<OwnedProcessContainment> ref = new AtomicReference<>();
-        try
+        if (!namedRuntime.containmentAvailable().getAsBoolean())
         {
-            JsonObject settings = NamedProfileVaParams.build(feature, new File(runDir, "junit.xml"), //$NON-NLS-1$
-                new File(runDir, "screenshots"), false, false, profile, extra); //$NON-NLS-1$
-            writeUtf8Bom(vaParams, prettyJson(settings));
-            RuntimeClientAccountPreparation.Preparation command = RuntimeClientAccountPreparation.prepareManager(
-                selection, binding, fixture.executable(), fixture.epf(),
-                "StartFeaturePlayer;VAParams=" + vaParams.getAbsolutePath()); //$NON-NLS-1$
-            if (!command.prepared())
-            {
-                return ToolResult.error(command.reason()).toJson();
-            }
-            // This path never logs argv or reads stdout, stderr, screenshots or the legacy report.
-            ref.set(launchOwned(key, () -> fixture.runner().start(List.copyOf(command.command().command()),
-                runDir, Map.copyOf(fixture.environment()))));
+            return ToolResult.error("The named manager requires Windows job-object containment. Nothing was started.").toJson();
         }
-        catch (Exception failed)
+
+        String key = PendingWorkRegistry.computeRunKey(NAME, java.util.UUID.randomUUID().toString());
+        boolean async = JsonUtils.extractBooleanArgument(params, "async", false);
+        int timeout = Math.min(MAX_TIMEOUT_SEC, Math.max(1,
+            JsonUtils.extractIntArgument(params, "timeoutSeconds", DEFAULT_TIMEOUT_SEC)));
+        PendingWorkRegistry registry = PendingWorkRegistry.VANESSA;
+        registry.pruneExpired();
+        PendingWorkRegistry.PendingEntry entry;
+        JsonObject settings = extra;
+        synchronized (ADMISSION)
         {
-            return ToolResult.error("The named manager could not be prepared or started.").toJson();
+            if (SHUTDOWN.get() || OWNED_MONITOR.isShutdown())
+                return ToolResult.error("Vanessa is shutting down; no client was started.").toJson();
+            List<String> going = new ArrayList<>(registry.unfinishedKeys());
+            going.addAll(OWNED.keySet());
+            if (!going.isEmpty()) return ToolResult.error(alreadyGoing(going)).toJson();
+            entry = registry.getOrStart(key, () -> playNamed(key, selection, binding, project,
+                executable, epf, featurePath, testClientProfile, settings));
+            entry.startedBy = NAME;
+            AtomicBoolean exited = new AtomicBoolean();
+            PREPARATION_EXIT.put(key, exited);
+            entry.attachWorkExit(() -> exited.set(true));
         }
-        OwnedProcessContainment process = ref.get();
-        if (process == null)
+        String done = entry.await(async ? 0L : timeout * 1000L);
+        if (done != null && preparationLeft(key))
         {
-            return ToolResult.error("The named manager was not started.").toJson();
+            registry.remove(key, entry);
+            if (OWNED.containsKey(key)) return collectOwned(key, Map.of("runKey", key, "waitSeconds",
+                String.valueOf(async ? 0 : Math.max(0, timeout - entry.elapsedMs() / 1000L))));
+            PREPARATION_EXIT.remove(key);
+            return done;
         }
-        OwnedVanessaRun run = ownRun(key, ref, () -> namedTerminal(process, runDir, profile),
-            () -> releaseContainmentFirst(process, () -> { }));
-        run.observe();
-        if (run.result() != null)
-        {
-            return run.result();
-        }
-        // This seam exercises terminal fakes only. It does not expose a polling or live contract.
-        return ToolResult.error("The synthetic manager run did not reach confirmed terminal cleanup.").toJson();
+        return ToolResult.success().put("operation", NAME).put("status", "Pending")
+            .put(ru.aiedt.mcp.server.support.PendingEnvelope.MARK, true).put("runKey", key)
+            .put("elapsedMs", entry.elapsedMs()).toJson();
     }
 
-    private static String namedTerminal(OwnedProcessContainment process, File runDir, String profile)
+    private File namedConfiguredFile(String preference)
+    {
+        String value = trimmed(namedRuntime.preference().apply(preference));
+        if (value == null) return null;
+        File file = new File(value);
+        return file.isAbsolute() && file.isFile() ? file : null;
+    }
+
+    private String playNamed(String key, RuntimeClientLaunchSelection.Selection selection,
+        RuntimeClientInfobaseBinding.Binding binding, IProject project, File executable, File epf,
+        File feature, String profile, JsonObject extra)
+    {
+        if (!THE_CLIENT.tryAcquire())
+            return ToolResult.error("Another Vanessa client still owns the launch slot. Nothing was started.").toJson();
+        AtomicBoolean slotReleased = new AtomicBoolean();
+        Runnable releaseSlot = () -> {
+            if (slotReleased.compareAndSet(false, true)) THE_CLIENT.release();
+        };
+        File runDir = null;
+        BooleanSupplier releaseLease = null;
+        boolean handedOff = false;
+        String failedStart = ToolResult.error("The named manager could not be prepared or started.").toJson();
+        try
+        {
+            String refused = refusedBeforeLaunch(key);
+            if (refused != null) return refused;
+            runDir = namedRuntime.newDirectory().create();
+            Map<String, String> environment = namedEnvironment(executable, runDir,
+                namedRuntime.windowsLocation());
+            if (environment == null)
+                return ToolResult.error("Required Windows locations for the named manager are unavailable. Nothing was started.").toJson();
+
+            File vaParams = new File(runDir, "VAParams.json");
+            RuntimeClientAccountPreparation.Preparation command = RuntimeClientAccountPreparation.prepareManager(
+                selection, binding, executable, epf, "StartFeaturePlayer;VAParams=" + vaParams.getAbsolutePath());
+            if (!command.prepared()) return ToolResult.error(command.reason()).toJson();
+            File reportDir = runDir;
+            JsonObject settings = NamedProfileVaParams.build(feature, new File(reportDir, "junit.xml"),
+                new File(runDir, "screenshots"), false, false, profile, extra);
+            writeUtf8Bom(vaParams, prettyJson(settings));
+            // Avoid taking a lease after an already-observed preparation cancellation.
+            refused = refusedBeforeLaunch(key);
+            if (refused != null) return refused;
+            releaseLease = namedRuntime.lease().acquire(project, binding);
+            if (releaseLease == null)
+                return ToolResult.error("The selected infobase lease could not be confirmed. Nothing was started. Check its synchronization state in EDT.").toJson();
+            BooleanSupplier ownedLease = releaseLease;
+            AtomicReference<OwnedProcessContainment> ref = new AtomicReference<>();
+            AtomicBoolean cancelled = new AtomicBoolean();
+            OwnedVanessaRun owned = ownRun(key, ref,
+                () -> namedTerminal(ref.get(), reportDir, profile, cancelled.get()), () -> {
+                    OwnedProcessContainment process = ref.get();
+                    if (!releaseNamedContainment(process) || !deleteNamedParams(vaParams)
+                        || !releaseNamedLease(ownedLease)) return false;
+                    RUNNING.remove(key, process);
+                    CANCELLED.remove(key);
+                    releaseSlot.run();
+                    return true;
+                }, () -> cancelled.set(true));
+            owned.projectName = selection.projectName();
+            owned.statusOnly = true;
+            synchronized (LAUNCHING)
+            {
+                // Publish ownership and the returned handle together, under the cancellation lock.
+                OwnedProcessContainment process = launchOwned(key, () -> namedRuntime.runner().start(
+                    List.copyOf(command.command().command()), reportDir, environment));
+                if (process == null)
+                {
+                    refused = refusedBeforeLaunch(key);
+                    return refused != null ? refused : ToolResult.error("The named manager was not started.").toJson();
+                }
+                ref.set(process);
+                RUNNING.put(key, process);
+                OWNED.put(key, owned);
+                handedOff = true;
+                if (!process.established()) owned.setPhase("containmentFailed");
+            }
+            try { monitorOwnedRuns(); }
+            catch (RuntimeException unavailable) { /* polling still observes the owned run */ }
+            return "owned";
+        }
+        catch (Exception | LinkageError failed)
+        {
+            return handedOff ? "owned" : failedStart;
+        }
+        finally
+        {
+            if (!handedOff)
+            {
+                File params = runDir == null ? null : new File(runDir, "VAParams.json");
+                BooleanSupplier lease = releaseLease;
+                BooleanSupplier cleanup = () -> {
+                    boolean removed = params == null || deleteNamedParams(params);
+                    boolean restored = lease == null || releaseNamedLease(lease);
+                    if (removed && restored) releaseSlot.run();
+                    return removed && restored;
+                };
+                if (!cleanup.getAsBoolean())
+                {
+                    // No process was handed off, but an EDT lease or our parameters may remain.
+                    // Retain the same key; even this failure is not terminal until cleanup settles.
+                    OwnedVanessaRun retained = new OwnedVanessaRun(() -> false, () -> true,
+                        () -> failedStart, cleanup);
+                    retained.projectName = selection.projectName();
+                    retained.statusOnly = true;
+                    OWNED.put(key, retained);
+                    try { monitorOwnedRuns(); }
+                    catch (RuntimeException unavailable) { /* polling still observes the owned run */ }
+                }
+                CANCELLED.remove(key);
+            }
+        }
+    }
+
+    private static boolean deleteNamedParams(File params)
+    {
+        try { Files.deleteIfExists(params.toPath()); return true; }
+        catch (java.io.IOException | RuntimeException unavailable) { return false; }
+    }
+
+    private static boolean releaseNamedContainment(OwnedProcessContainment process)
+    {
+        try { return process.tryClose(); }
+        catch (RuntimeException unavailable) { return false; }
+    }
+
+    private static boolean releaseNamedLease(BooleanSupplier lease)
+    {
+        try { return lease.getAsBoolean(); }
+        catch (RuntimeException | LinkageError unavailable) { return false; }
+    }
+
+    private static Map<String, String> namedEnvironment(File executable, File runDir,
+        java.util.function.Function<String, String> location)
+    {
+        java.util.LinkedHashMap<String, String> variables = new java.util.LinkedHashMap<>();
+        for (String key : List.of("SystemRoot", "APPDATA", "LOCALAPPDATA", "USERPROFILE"))
+        {
+            String value = location.apply(key);
+            if (value == null || value.length() > 1024) return null;
+            Path path = Path.of(value);
+            if (!path.isAbsolute() || !Files.isDirectory(path) || path.toString().contains(";")) return null;
+            variables.put(key, path.normalize().toString());
+        }
+        Path system = Path.of(variables.get("SystemRoot")).resolve("System32");
+        if (!Files.isDirectory(system) || executable.getParent().contains(";")) return null;
+        variables.put("PATH", executable.getParent() + ";" + system);
+        variables.put("TEMP", runDir.getAbsolutePath());
+        variables.put("TMP", runDir.getAbsolutePath());
+        return Map.copyOf(variables);
+    }
+
+    private static BooleanSupplier leaseNamedInfobase(IProject project,
+        RuntimeClientInfobaseBinding.Binding binding)
+    {
+        String subject = InfobaseIdentity.of(binding.infobase());
+        if (subject == null) return null;
+        MonopolyLock.Claim claim = MonopolyLock.claim(subject, NAME);
+        if (!claim.granted()) return null;
+        boolean transferred = false;
+        try
+        {
+            if (claim.held.unprotectedReason() != null || !claim.held.isStillHeld()) return null;
+            BooleanSupplier restore = InfobaseAddress.releaseExact(project, binding.infobase());
+            if (restore == null) return null;
+            transferred = true;
+            return () -> {
+                if (!restore.getAsBoolean()) return false;
+                claim.close();
+                return !claim.held.isStillHeld();
+            };
+        }
+        finally
+        {
+            if (!transferred) claim.close();
+        }
+    }
+
+    private static String namedTerminal(OwnedProcessContainment process, File runDir, String profile,
+        boolean cancelled)
     {
         String setup = NamedProfileConnectEvidence.UNKNOWN;
         String scenario = NamedProfileConnectEvidence.UNKNOWN;
-        if (process.established()
+        if (!cancelled && process.established()
             && process.proof() == OwnedProcessContainment.Proof.JOB_OBJECT_ACTIVE_PROCESSES_ZERO)
         {
             NamedProfileConnectEvidence.Terminal terminal = NamedProfileConnectEvidence.terminal(runDir, profile);
@@ -1145,6 +1318,10 @@ public class VanessaTool implements IMcpTool
         }
         ToolResult result = process.established() && "passed".equals(scenario) //$NON-NLS-1$
             ? ToolResult.success() : ToolResult.error("The named scenario did not report a pass."); //$NON-NLS-1$
+        if (cancelled)
+        {
+            result = ToolResult.success().put("status", "Cancelled").put("clientStopped", true);
+        }
         return result.put("managerLaunch", process.established() ? "started" : "containmentFailed") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             .put("stockSetup", setup).put("scenario", scenario) //$NON-NLS-1$ //$NON-NLS-2$
             .put("exactPeer", NamedProfileConnectEvidence.UNKNOWN).toJson(); //$NON-NLS-1$
@@ -3773,10 +3950,16 @@ public class VanessaTool implements IMcpTool
             if (produced != null)
             {
                 registry.remove(runKey, entry);
+                OwnedVanessaRun published = OWNED.get(runKey);
+                if (published != null && published.statusOnly)
+                    return collectOwned(runKey, Map.of("runKey", runKey, "cancel", "true", "waitSeconds", "0"));
                 return produced;
             }
         }
         PendingWorkRegistry.StopOutcome stopping = stopTheClient(runKey);
+        OwnedVanessaRun published = OWNED.get(runKey);
+        if (published != null && published.statusOnly)
+            return collectOwned(runKey, Map.of("runKey", runKey, "waitSeconds", "0"));
         boolean stopped = stopping != PendingWorkRegistry.StopOutcome.NOTHING_TO_STOP;
         boolean tracked = entry != null;
         // A cancellation mark prevents a queued preparation from spawning; a running body
@@ -3823,17 +4006,22 @@ public class VanessaTool implements IMcpTool
         if (ownedRun != null)
             return ownedRun.cancel() ? PendingWorkRegistry.StopOutcome.STOPPED
                 : PendingWorkRegistry.StopOutcome.STILL_RUNNING;
-        OwnedProcessContainment running;
+        OwnedProcessContainment running = null;
         synchronized (LAUNCHING)
         {
-            // The mark and the lookup happen where a launch cannot fall between them: either the
-            // run has not spawned anything and reads this mark, or it has registered its client
-            // and the lookup finds it. Written here rather than in one caller, because both ways
-            // of cancelling go through this.
-            forgetOldMarks();
-            CANCELLED.put(runKey, Long.valueOf(System.currentTimeMillis()));
-            running = RUNNING.remove(runKey);
+            // A named run can have been registered while cancellation was waiting for spawn.
+            // Cancel via its owner rather than removing its handle from the tracking map.
+            ownedRun = OWNED.get(runKey);
+            if (ownedRun == null)
+            {
+                forgetOldMarks();
+                CANCELLED.put(runKey, Long.valueOf(System.currentTimeMillis()));
+                running = RUNNING.remove(runKey);
+            }
         }
+        if (ownedRun != null)
+            return ownedRun.cancel() ? PendingWorkRegistry.StopOutcome.STOPPED
+                : PendingWorkRegistry.StopOutcome.STILL_RUNNING;
         if (running == null)
         {
             return PendingWorkRegistry.StopOutcome.NOTHING_TO_STOP;

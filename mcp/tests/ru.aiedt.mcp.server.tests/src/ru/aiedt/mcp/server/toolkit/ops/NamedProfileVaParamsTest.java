@@ -274,7 +274,7 @@ public class NamedProfileVaParamsTest
     {
         Map<String, String> p = named();
         p.put("vanessaParams", "{\"SyntheticMarkerTail\": }"); //$NON-NLS-1$ //$NON-NLS-2$
-        String answer = VanessaTool.namedProfile(p, "Demo thin", "Smoke thin"); //$NON-NLS-1$ //$NON-NLS-2$
+        String answer = new VanessaTool().execute(p); //$NON-NLS-1$ //$NON-NLS-2$
         assertNotNull(answer);
         assertTrue(answer, answer.contains("vanessaParams")); //$NON-NLS-1$
         assertFalse("the parser tail is not forwarded", //$NON-NLS-1$
@@ -291,7 +291,7 @@ public class NamedProfileVaParamsTest
     {
         Map<String, String> p = named();
         p.put("vanessaParams", "{\"SyntheticMarkerPwd\": \"x\"}"); //$NON-NLS-1$ //$NON-NLS-2$
-        String answer = VanessaTool.namedProfile(p, "Demo thin", "Smoke thin"); //$NON-NLS-1$ //$NON-NLS-2$
+        String answer = new VanessaTool().execute(p); //$NON-NLS-1$ //$NON-NLS-2$
         assertNotNull(answer);
         assertTrue(answer, answer.contains("vanessaParams")); //$NON-NLS-1$
         assertFalse("the provided key is not repeated", //$NON-NLS-1$
@@ -306,7 +306,7 @@ public class NamedProfileVaParamsTest
     {
         Map<String, String> p = named();
         p.put("vanessaParams", "{\"forceclosetestclient\": true}"); //$NON-NLS-1$ //$NON-NLS-2$
-        String answer = VanessaTool.namedProfile(p, "Demo thin", "Smoke thin"); //$NON-NLS-1$ //$NON-NLS-2$
+        String answer = new VanessaTool().execute(p); //$NON-NLS-1$ //$NON-NLS-2$
         assertNotNull(answer);
         assertTrue("the refusal is about vanessaParams", answer.contains("vanessaParams")); //$NON-NLS-1$ //$NON-NLS-2$
         assertFalse("the key is not repeated", answer.contains("forceclosetestclient")); //$NON-NLS-1$ //$NON-NLS-2$
@@ -331,19 +331,6 @@ public class NamedProfileVaParamsTest
         String list = NamedProfileVaParams.whyTheScenarioIsNotOnePreparedFile(false, false, true);
         assertNotNull(list);
         assertTrue(list, list.contains("featurePath")); //$NON-NLS-1$
-    }
-
-    /**
-     * Until the manager's bounded environment is proven, the named route refuses before a launch.
-     */
-    @Test
-    public void theNamedRouteIsNotAdmittedYet()
-    {
-        String why = NamedProfileVaParams.whyTheNamedLaunchIsNotAdmitted();
-        assertNotNull(why);
-        assertTrue(why, why.contains("not admitted")); //$NON-NLS-1$
-        assertTrue(why, why.contains("bounded environment")); //$NON-NLS-1$
-        assertTrue(why, why.contains("Nothing was started")); //$NON-NLS-1$
     }
 
     /**

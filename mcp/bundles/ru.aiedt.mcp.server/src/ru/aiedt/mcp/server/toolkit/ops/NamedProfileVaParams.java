@@ -26,12 +26,6 @@ import com.google.gson.JsonObject;
  * preference, no project and no process is read here, which lets every rule be weighed without an
  * EDT session.
  * </p>
- * <p>
- * The route stays closed while the bounded environment of the manager is unproven. The gate
- * therefore always ends in {@link #whyTheNamedLaunchIsNotAdmitted()}; what the checks before it buy
- * is a refusal that names the argument the caller has to fix, instead of one sentence for every
- * broken call.
- * </p>
  */
 final class NamedProfileVaParams
 {
@@ -737,19 +731,4 @@ final class NamedProfileVaParams
         return java.util.Collections.unmodifiableSet(set);
     }
 
-    /**
-     * Why the named route still refuses every launch.
-     * <p>
-     * Stock can write the manager's environment to the infobase event log. Passing an explicit
-     * environment to a synthetic runner does not verify the live environment or admit a launch.
-     * </p>
-     *
-     * @return the refusal
-     */
-    static String whyTheNamedLaunchIsNotAdmitted()
-    {
-        return "The named-profile launch is not admitted yet: the bounded environment of the " //$NON-NLS-1$
-            + "manager has not been verified in the runtime, and stock safety admission is pending. " //$NON-NLS-1$
-            + "Nothing was started."; //$NON-NLS-1$
-    }
 }

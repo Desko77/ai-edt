@@ -73,7 +73,107 @@ public class NamedProfileDispatcherTest
         assertEquals("unknown", value(answer, "scenario"));
     }
 
+    @Test
+    public void anExitedManagerWithAJobChildStaysPendingUntilCancellationStopsTheJob() throws Exception
+    {
+        FakeProcess process = new FakeProcess(true, true, true);
+        process.rootExited = true;
+        JsonObject start = dispatch("passed", false, process, true);
+        assertEquals("Pending", value(start, "status"));
+        assertFalse(start.has("scenario"));
+        String key = value(start, "runKey");
+        JsonObject polled = poll(key, false, 1);
+        assertEquals("Pending", value(polled, "status"));
+        assertFalse(polled.has("blockingWindows"));
+        assertFalse(polled.has("scenario"));
+        assertEquals(0, process.releases.get());
+        JsonObject cancelled = poll(key, true, 2);
+        assertEquals("Cancelled", value(cancelled, "status"));
+        assertEquals("unknown", value(cancelled, "scenario"));
+        assertEquals(1, process.stops.get());
+    }
+
+    @Test
+    public void failedContainmentReleaseRetainsTheKeyAndWithholdsTheFinalReport() throws Exception
+    {
+        FakeProcess process = new FakeProcess(true, false, false);
+        JsonObject pending = dispatch("passed", false, process, false);
+        assertEquals("Pending", value(pending, "status"));
+        assertEquals("cleanupRequired", value(pending, "phase"));
+        assertFalse(pending.has("scenario"));
+        assertTrue(pending.get("cleanupRequired").getAsBoolean());
+        assertTrue(Files.exists(process.settings));
+        process.releasable = true;
+        JsonObject finished = poll(value(pending, "runKey"), false, 3);
+        assertEquals("passed", value(finished, "scenario"));
+        assertFalse(Files.exists(process.settings));
+    }
+
+    @Test
+    public void nativeFailureDoesNotExposeCommandEnvironmentOrExceptionText() throws Exception
+    {
+        FakeProcess process = new FakeProcess(true, false, true);
+        process.failSpawn = true;
+        JsonObject answer = dispatch("passed", false, process, false);
+        assertFalse(answer.get("success").getAsBoolean());
+        assertTrue(value(answer, "error").contains("could not be prepared or started"));
+        assertFalse(Files.exists(process.settings));
+    }
+
+    @Test
+    public void aSpawnFailureRetainsTheKeyIfEdtRestorationIsUnconfirmed() throws Exception
+    {
+        FakeProcess process = new FakeProcess(true, false, true);
+        process.failSpawn = true;
+        process.leaseRestored = false;
+        JsonObject pending = dispatch("passed", false, process, false);
+        assertEquals("Pending", value(pending, "status"));
+        assertEquals("notStarted", value(pending, "containment"));
+        assertEquals("cleanupRequired", value(pending, "phase"));
+        process.leaseRestored = true;
+        JsonObject failed = poll(value(pending, "runKey"), false, 3);
+        assertFalse(failed.get("success").getAsBoolean());
+        assertTrue(value(failed, "error").contains("could not be prepared or started"));
+    }
+
+    @Test
+    public void missingWindowsLocationRefusesBeforeTheLeaseOrSpawn() throws Exception
+    {
+        FakeProcess process = new FakeProcess(true, false, true);
+        process.missingLocation = true;
+        JsonObject answer = dispatch("passed", false, process, false);
+        assertTrue(value(answer, "error").contains("Required Windows locations"));
+        assertEquals(0, process.leases.get());
+        assertEquals(null, process.settings);
+    }
+
+    @Test
+    public void anUnconfirmedInfobaseLeaseDoesNotSpawn() throws Exception
+    {
+        FakeProcess process = new FakeProcess(true, false, true);
+        process.leaseDenied = true;
+        JsonObject answer = dispatch("passed", false, process, false);
+        assertTrue(value(answer, "error").contains("lease could not be confirmed"));
+        assertEquals(1, process.leases.get());
+        assertEquals(null, process.settings);
+    }
+
+    private static JsonObject poll(String key, boolean cancel, int waitSeconds)
+    {
+        return JsonParser.parseString(new VanessaTool().execute(Map.of("runKey", key,
+            "waitSeconds", String.valueOf(waitSeconds), "cancel", String.valueOf(cancel))))
+            .getAsJsonObject();
+    }
+
     private JsonObject dispatch(String status, boolean setupFailed, boolean established) throws Exception
+    {
+        FakeProcess process = new FakeProcess(established, false, true);
+        JsonObject answer = dispatch(status, setupFailed, process, false);
+        assertEquals(answer.toString(), 1, process.releases.get());
+        return answer;
+    }
+
+    private JsonObject dispatch(String status, boolean setupFailed, FakeProcess process, boolean async) throws Exception
     {
         Path dir = temp.getRoot().toPath();
         Path feature = Files.writeString(dir.resolve("prepared.feature"),
@@ -81,9 +181,8 @@ public class NamedProfileDispatcherTest
                 + "    И я подключаю профиль TestClient \"$$TestClientProfile$$\"\n");
         File executable = temp.newFile("fake client.exe");
         File epf = temp.newFile("fake Vanessa.epf");
-        Map<String, String> env = Map.of("SYNTHETIC_ENV", "fixture only");
+        Path win = temp.newFolder("Windows", "System32").toPath().getParent();
         AtomicInteger listings = new AtomicInteger();
-        AtomicInteger releases = new AtomicInteger();
         ILaunchManager launches = launches(listings);
         IProject project = proxy(IProject.class, Map.of("getName", "fixture-project",
             "getLocation", org.eclipse.core.runtime.Path.fromOSString(dir.toString())));
@@ -93,8 +192,28 @@ public class NamedProfileDispatcherTest
         IInfobaseApplication app = proxy(IInfobaseApplication.class, Map.of("getProject", project,
             "getId", "fixture-app", "getInfobase", ib));
         IApplicationManager apps = proxy(IApplicationManager.class, Map.of("getApplications", List.of(app)));
-        VanessaTool tool = new VanessaTool(new VanessaTool.NamedFixture(launches, project, apps,
-            executable, epf, temp.newFolder("run"), env,
+        File output = temp.newFolder("run");
+        Map<String, String> locations = Map.of("SystemRoot", win.toString(), "APPDATA", dir.toString(),
+            "LOCALAPPDATA", dir.toString(), "USERPROFILE", dir.toString());
+        Map<String, String> env = Map.of("SystemRoot", win.toString(), "APPDATA", dir.toString(),
+            "LOCALAPPDATA", dir.toString(), "USERPROFILE", dir.toString(),
+            "PATH", executable.getParent() + ";" + win.resolve("System32"),
+            "TEMP", output.getAbsolutePath(), "TMP", output.getAbsolutePath());
+        VanessaTool tool = new VanessaTool(new VanessaTool.NamedRuntime(() -> launches, name -> project, () -> apps,
+            pref -> switch (pref) {
+                case ru.aiedt.mcp.server.settings.PrefKeys.PREF_VANESSA_1C_EXE -> executable.getAbsolutePath();
+                case ru.aiedt.mcp.server.settings.PrefKeys.PREF_VANESSA_EPF -> epf.getAbsolutePath();
+                default -> throw new AssertionError("Unexpected preference");
+            }, variable -> {
+                assertTrue("Only fixed locations may be read", locations.containsKey(variable));
+                return process.missingLocation && variable.equals("SystemRoot") ? null : locations.get(variable);
+            }, () -> output, () -> true,
+            (selectedProject, binding) -> {
+                assertTrue(selectedProject == project);
+                assertTrue(binding.infobase() == ib);
+                process.leases.incrementAndGet();
+                return process.leaseDenied ? null : () -> !process.alive && process.leaseRestored;
+            },
             (argv, workingDir, environment) -> {
                 assertEquals(env, environment);
                 assertEquals(executable.getAbsolutePath(), argv.get(0));
@@ -118,27 +237,57 @@ public class NamedProfileDispatcherTest
                 Files.writeString(settings.resolveSibling("fixture-result.json"),
                     "{\"uuid\":\"fixture\",\"status\":\"" + status + "\",\"stop\":1,\"steps\":["
                         + step + "],\"description\":\"" + RAW + "\"}");
-                return new OwnedProcessContainment() {
-                    @Override public long pid() { return 0; }
-                    @Override public boolean isTreeAlive() { return false; }
-                    @Override public int exitCode() { return 0; }
-                    @Override public boolean terminateAndAwait(long waitMs) { throw new AssertionError("already exited"); }
-                    @Override public boolean established() { return established; }
-                    @Override public Proof proof() { return established ? Proof.JOB_OBJECT_ACTIVE_PROCESSES_ZERO : Proof.ROOT_HANDLE_EXIT; }
-                    @Override public boolean tryClose() { releases.incrementAndGet(); return true; }
-                    @Override public void close() { throw new AssertionError("use checked release"); }
-                    @Override public String backend() { return "synthetic"; }
-                };
+                process.settings = settings;
+                if (process.failSpawn) throw new java.io.IOException(SECRET + RAW + env);
+                return process;
             }));
         String answer = tool.execute(Map.of("launchConfigurationName", "fixture-launch",
             "projectName", "fixture-project", "testClientProfile", PROFILE,
-            "featurePath", feature.getFileName().toString()));
+            "featurePath", feature.getFileName().toString(), "async", String.valueOf(async),
+            "timeoutSeconds", "1"));
         assertFalse(answer.contains(SECRET));
         assertFalse(answer.contains(RAW));
         assertFalse(answer.contains(dir.toString()));
         assertEquals(answer, 1, listings.get());
-        assertEquals(answer, 1, releases.get());
         return JsonParser.parseString(answer).getAsJsonObject();
+    }
+
+    private static final class FakeProcess implements OwnedProcessContainment
+    {
+        final AtomicInteger releases = new AtomicInteger();
+        final AtomicInteger stops = new AtomicInteger();
+        final AtomicInteger leases = new AtomicInteger();
+        final boolean established;
+        boolean rootExited;
+        boolean missingLocation;
+        boolean leaseDenied;
+        volatile boolean alive;
+        volatile boolean releasable;
+        volatile boolean leaseRestored = true;
+        boolean failSpawn;
+        Path settings;
+
+        FakeProcess(boolean established, boolean alive, boolean releasable)
+        {
+            this.established = established;
+            this.alive = alive;
+            this.releasable = releasable;
+        }
+
+        @Override public long pid() { return 0; }
+        @Override public boolean isTreeAlive() { return alive; }
+        @Override public int exitCode() {
+            if (alive && !rootExited) throw new AssertionError("root is still running");
+            return 0;
+        }
+        @Override public boolean terminateAndAwait(long waitMs) { stops.incrementAndGet(); alive = false; return true; }
+        @Override public boolean established() { return established; }
+        @Override public Proof proof() {
+            return alive ? Proof.NOT_PROVEN : established ? Proof.JOB_OBJECT_ACTIVE_PROCESSES_ZERO : Proof.ROOT_HANDLE_EXIT;
+        }
+        @Override public boolean tryClose() { releases.incrementAndGet(); return releasable; }
+        @Override public void close() { throw new AssertionError("use checked release"); }
+        @Override public String backend() { return "synthetic"; }
     }
 
     private static String value(JsonObject answer, String key)
