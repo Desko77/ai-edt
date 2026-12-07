@@ -632,6 +632,39 @@ public class NamedProfileVaParamsTest
     }
 
     /**
+     * Stock restores the saved TestClient table only when the main form is enabled.
+     *
+     * @throws IOException when the temporary fixture cannot be written
+     */
+    @Test
+    public void theDocumentEnablesTheMainForm() throws IOException
+    {
+        Path dir = Files.createTempDirectory("va-named-main-form"); //$NON-NLS-1$
+        try
+        {
+            JsonObject document = NamedProfileVaParams.build(prepared(dir),
+                dir.resolve("junit.xml").toFile(), dir.resolve("shots").toFile(), //$NON-NLS-1$ //$NON-NLS-2$
+                false, false, "Smoke thin", null); //$NON-NLS-1$
+            assertEquals(new com.google.gson.JsonPrimitive(true), document.get("ShowMainForm")); //$NON-NLS-1$
+        }
+        finally
+        {
+            deleteRecursively(dir);
+        }
+    }
+
+    /**
+     * A caller cannot turn off the main form required to restore the saved table.
+     */
+    @Test
+    public void thePassthroughCannotOverrideShowMainForm()
+    {
+        JsonObject extra = new JsonObject();
+        extra.addProperty("ShowMainForm", false); //$NON-NLS-1$
+        assertNotNull("ShowMainForm must be refused", NamedProfileVaParams.whyVaParamsIsUnsafe(extra)); //$NON-NLS-1$
+    }
+
+    /**
      * The passthrough may not carry a setting the named route depends on.
      */
     @Test

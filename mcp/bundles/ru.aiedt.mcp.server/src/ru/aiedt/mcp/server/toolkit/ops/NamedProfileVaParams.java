@@ -115,6 +115,7 @@ final class NamedProfileVaParams
         "NoLoadTestClientsTable", //$NON-NLS-1$
         "DisableUserSettingsLoader", //$NON-NLS-1$
         "DisableLoadConfig", "NoLoadConfig", //$NON-NLS-1$ //$NON-NLS-2$
+        "ShowMainForm", //$NON-NLS-1$
         // What closes or refuses a client: the named route owns neither.
         "ЗакрытьTestClientПослеЗапускаСценариев", "closetestclient", //$NON-NLS-1$ //$NON-NLS-2$
         "ЗавершитьРаботуСистемы", "vanessashutdown", //$NON-NLS-1$ //$NON-NLS-2$
@@ -700,6 +701,8 @@ final class NamedProfileVaParams
             throw new IllegalArgumentException(unsafe);
         }
         JsonObject document = new JsonObject();
+        // Stock Vanessa skips restoring the saved TestClient table in no-form mode.
+        document.addProperty("ShowMainForm", true); //$NON-NLS-1$
         document.addProperty("ВыполнитьСценарии", true); //$NON-NLS-1$
         File directory = featurePath.getAbsoluteFile().getParentFile();
         document.addProperty("КаталогФич", directory != null //$NON-NLS-1$
