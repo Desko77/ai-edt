@@ -86,7 +86,7 @@ public final class RuntimeClientAccountPreparation
         /** The launch stores no user name and password of its own. */
         ACCOUNT_NOT_SAVED,
 
-        /** The stored user name or password is empty. */
+        /** The stored user name is empty, or the stored password is blank without being exactly empty. */
         ACCOUNT_INCOMPLETE,
 
         /** The SDK command builder did not accept the account and the mode. */
@@ -368,7 +368,10 @@ public final class RuntimeClientAccountPreparation
         {
             return refused(Refusal.ACCOUNT_NOT_SAVED);
         }
-        if (blank(userName) || blank(userPassword))
+        // A 1C user may legitimately have no password, and EDT stores that as an explicit empty
+        // string: exactly "" is passed on as stored. A blank user name, or a password that is
+        // non-empty but whitespace only, is not a saved account.
+        if (blank(userName) || blank(userPassword) && !userPassword.isEmpty())
         {
             return refused(Refusal.ACCOUNT_INCOMPLETE);
         }
@@ -488,8 +491,10 @@ public final class RuntimeClientAccountPreparation
             break;
         case ACCOUNT_INCOMPLETE:
             reason = "The saved account of the launch configuration named by " //$NON-NLS-1$
-                + "launchConfigurationName has an empty user name or password. This route takes " //$NON-NLS-1$
-                + "a complete saved account. Nothing was started."; //$NON-NLS-1$
+                + "launchConfigurationName has an empty user name, or a password that is blank " //$NON-NLS-1$
+                + "without being exactly empty. This route takes a saved account with a user " //$NON-NLS-1$
+                + "name; an exactly empty password names a user with no password. Nothing was " //$NON-NLS-1$
+                + "started."; //$NON-NLS-1$
             break;
         case SDK_PREPARATION_FAILED:
         default:

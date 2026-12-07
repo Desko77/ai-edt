@@ -179,7 +179,11 @@ public class RuntimeClientAccountPreparationTest
             prepare(booleanUser.manager()));
     }
 
-    /** A blank half refuses preparation: there is no default account to fall back to. */
+    /**
+     * A blank user name or a whitespace-only password refuses preparation: a 1C user may have
+     * no password at all, which EDT stores as an explicit empty string, but a string of spaces
+     * is not that and there is no default account to fall back to.
+     */
     @Test
     public void aBlankAccountIsRefused()
     {
@@ -188,11 +192,29 @@ public class RuntimeClientAccountPreparationTest
         assertRefused(RuntimeClientAccountPreparation.Refusal.ACCOUNT_INCOMPLETE,
             prepare(blankUser.manager()));
 
-        FakeLaunchConfigurations emptyPassword = new FakeLaunchConfigurations();
-        savedAccount(emptyPassword).stored.put(LaunchConfigAccess.ATTR_LAUNCH_USER_PASSWORD,
-            ""); //$NON-NLS-1$
+        FakeLaunchConfigurations whitespacePassword = new FakeLaunchConfigurations();
+        savedAccount(whitespacePassword).stored
+            .put(LaunchConfigAccess.ATTR_LAUNCH_USER_PASSWORD, "  "); //$NON-NLS-1$
         assertRefused(RuntimeClientAccountPreparation.Refusal.ACCOUNT_INCOMPLETE,
-            prepare(emptyPassword.manager()));
+            prepare(whitespacePassword.manager()));
+    }
+
+    /**
+     * A 1C user may legitimately have no password: EDT stores it as an explicit empty string,
+     * and that account is prepared and carried into the command as stored.
+     */
+    @Test
+    public void anExplicitEmptyPasswordIsPrepared()
+    {
+        FakeLaunchConfigurations fakes = new FakeLaunchConfigurations();
+        savedAccount(fakes).stored.put(LaunchConfigAccess.ATTR_LAUNCH_USER_PASSWORD, ""); //$NON-NLS-1$
+
+        RuntimeClientAccountPreparation.Preparation preparation = prepare(fakes.manager());
+
+        assertTrue(preparation.reason(), preparation.prepared());
+        assertEquals(RuntimeClientAccountPreparation.Refusal.NONE, preparation.refusal());
+        List<String> command = preparation.command().command();
+        assertEquals(USER, command.get(command.indexOf("/N") + 1)); //$NON-NLS-1$
     }
 
     /** A configuration that names no project cannot be the selected one. */
