@@ -150,6 +150,37 @@ public class NamedProfileConnectEvidenceTest
         assertEquals(NamedProfileConnectEvidence.UNKNOWN, value());
     }
 
+    /** Two finished passing results make the run pass. */
+    @Test
+    public void twoFinishedPassedResultsReportPassed() throws IOException
+    {
+        writeResult(UUID, "passed", steps()); //$NON-NLS-1$
+        writeResultTo("b-result.json", OTHER_UUID, "passed", steps()); //$NON-NLS-1$ //$NON-NLS-2$
+
+        assertEquals("passed", NamedProfileConnectEvidence.terminal(dir, PROFILE).scenario()); //$NON-NLS-1$
+    }
+
+    /** A finished failure makes the run fail even when another scenario passed. */
+    @Test
+    public void aPassedAndAFailedResultReportFailed() throws IOException
+    {
+        writeResult(UUID, "passed", steps()); //$NON-NLS-1$
+        writeResultTo("b-result.json", OTHER_UUID, "failed", steps()); //$NON-NLS-1$ //$NON-NLS-2$
+
+        assertEquals("failed", NamedProfileConnectEvidence.terminal(dir, PROFILE).scenario()); //$NON-NLS-1$
+    }
+
+    /** An unfinished result neither proves failure nor lets the run pass. */
+    @Test
+    public void aPassedAndAnUnfinishedResultReportUnknown() throws IOException
+    {
+        writeUnfinishedResult(UUID, steps());
+        writeResultTo("b-result.json", OTHER_UUID, "passed", steps()); //$NON-NLS-1$ //$NON-NLS-2$
+
+        assertEquals(NamedProfileConnectEvidence.UNKNOWN,
+            NamedProfileConnectEvidence.terminal(dir, PROFILE).scenario());
+    }
+
     /** A scenario report in a status other than the closed failed one is not an observation. */
     @Test
     public void aBrokenReportIsUnknown() throws IOException

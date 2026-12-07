@@ -37,8 +37,9 @@ import com.google.gson.stream.JsonToken;
  * not what links the two files. A step of the scenario body is in the result's {@code steps}; a
  * step of the {@code Контекст} is in the container's {@code befores}. A finished failed scenario
  * with an exact finished failed selection step supplies {@link #SETUP_STEP_FAILED}; the setup is
- * otherwise {@link #UNKNOWN}. A single finished scenario can independently report passed or failed.
- * Neither observation identifies the connected peer.
+ * otherwise {@link #UNKNOWN}. Independently, the scenario outcome is failed if any result is a
+ * finished failure, passed if at least one result exists and all results finished and passed,
+ * and unknown otherwise. Neither observation identifies the connected peer.
  * </p>
  * <p>
  * The read is terminal, bounded and strict. It enumerates the one directory it is given through a
@@ -51,7 +52,7 @@ import com.google.gson.stream.JsonToken;
  * validated before any failure is claimed, so a damaged or duplicate file that sorts after a
  * proven one turns the answer into {@code unknown} rather than being missed. No name, message,
  * trace, path or value from the report reaches the answer, an exception or a log: the only text
- * this class produces is one of the two constants.
+ * this class produces consists of fixed status constants.
  * </p>
  */
 final class NamedProfileConnectEvidence
@@ -85,6 +86,9 @@ final class NamedProfileConnectEvidence
 
     /** The only scenario status that can carry a failed setup step. */
     private static final String FAILED = "failed"; //$NON-NLS-1$
+
+    /** The status of a passing scenario. */
+    private static final String PASSED = "passed"; //$NON-NLS-1$
 
     /** The only step stage a completed step carries. */
     private static final String FINISHED = "finished"; //$NON-NLS-1$
@@ -189,7 +193,9 @@ final class NamedProfileConnectEvidence
             containers.add(new Container(file.getName(), document));
         }
         boolean proven = false;
-        String scenario = UNKNOWN;
+        boolean ambiguousContext = false;
+        boolean allPassed = !candidates.results.isEmpty();
+        boolean anyFailed = false;
         Set<String> guids = new HashSet<>();
         for (File file : candidates.results)
         {
@@ -203,13 +209,10 @@ final class NamedProfileConnectEvidence
                 // Two results with one GUID make the container attribution ambiguous.
                 return UNOBSERVED;
             }
-            // This slice classifies one terminal scenario only, not a feature-wide aggregate.
-            if (candidates.results.size() == 1 && document.finished)
-            {
-                if (FAILED.equals(document.status)) scenario = FAILED;
-                else if ("passed".equals(document.status)) scenario = "passed"; //$NON-NLS-1$ //$NON-NLS-2$
-            }
-            if (!FAILED.equals(document.status) || !document.finished)
+            boolean finishedFailed = document.finished && FAILED.equals(document.status);
+            anyFailed |= finishedFailed;
+            allPassed &= document.finished && PASSED.equals(document.status);
+            if (!finishedFailed || ambiguousContext)
             {
                 continue;
             }
@@ -221,14 +224,16 @@ final class NamedProfileConnectEvidence
             Container context = contextOf(document.uuid, containers);
             if (context == Container.AMBIGUOUS)
             {
-                return new Terminal(UNKNOWN, scenario);
+                ambiguousContext = true;
+                continue;
             }
             if (context != null && hasFailedSetupStep(context.befores, profile))
             {
                 proven = true;
             }
         }
-        return new Terminal(proven ? SETUP_STEP_FAILED : UNKNOWN, scenario);
+        String scenario = anyFailed ? FAILED : (allPassed ? PASSED : UNKNOWN);
+        return new Terminal(proven && !ambiguousContext ? SETUP_STEP_FAILED : UNKNOWN, scenario);
     }
 
     /**
