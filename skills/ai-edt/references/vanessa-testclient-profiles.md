@@ -1,20 +1,24 @@
-# Сохраненные профили TestClient
+# Saved Vanessa TestClient profiles
 
-Справочник для штатной Vanessa Automation 1.2.042+: как создать именованный профиль TestClient, сохранить его и запускать один `.feature` под разными профилями. Проверено на демо-базе БСП 3.1 с Vanessa single 1.2.042 и AI-EDT 1.3.0.
+How to prepare named TestClient profiles in stock Vanessa Automation 1.2.042+ and run one `.feature`
+under several of them with `vanessa` `launchConfigurationName` + `testClientProfile`. Verified on a
+BSP 3.1 demo infobase with Vanessa single 1.2.042.
 
-## Где хранится профиль
+## Where a profile lives
 
-Таблица профилей `ДанныеКлиентовТестирования` хранится в `ХранилищеОбщихНастроек` базы менеджера тестирования:
+Vanessa keeps the profile table `ДанныеКлиентовТестирования` in the manager infobase's
+`ХранилищеОбщихНастроек`:
 
-- объект настроек: `VanessaAutomationUF` для поставки standart, `VanessaAutomationUF_single` для single;
-- ключ: `vanessabehavior_` (у single `vanessabehavior__single`) плюс `ДанныеКлиентовТестирования`;
-- при запуске без главной формы ключ получает добавку `NoForm_`.
+- settings object: `VanessaAutomationUF` (standart delivery) or `VanessaAutomationUF_single` (single);
+- key: `vanessabehavior_` (single: `vanessabehavior__single`) + `ДанныеКлиентовТестирования`;
+- a run without the main form adds `NoForm_` to the key.
 
-Профили хранятся отдельно для каждого пользователя 1С. Профиль, сохраненный под одним пользователем, не виден менеджеру, который вошел под другим. Готовить профили нужно под тем же пользователем и в том же режиме, в котором их потом читают.
+Profiles are stored **per 1C user**. A profile saved under one user is invisible to a manager that
+logged in as another. Prepare profiles under the same user and in the same mode that will read them.
+The simplest way: prepare them with the very same `vanessa` call (same `launchConfigurationName` and
+`testClientProfile`) and a preparation `.feature`.
 
-## Создать и сохранить профиль
-
-Удобнее всего готовить профиль тем же запуском, которым его потом используют. Через AI-EDT это `vanessa` с теми же `launchConfigurationName` и `testClientProfile`, только с подготовительным `.feature`. Тогда совпадут пользователь менеджера и режим с главной формой.
+## Preparation feature
 
 ```gherkin
 # language: ru
@@ -40,12 +44,15 @@
 		| 'Ванесса.СохранитьКлиентовТестирования();' |
 ```
 
-- Шаг копирования добавляет новую строку и берет из текущего профиля строку соединения, тип клиента и дополнительные параметры. В таблице указывают только то, что меняется: имя, синоним, порт, при необходимости логин и пароль.
-- Повторное копирование с тем же именем дает вторую строку. Поэтому сценарий сначала удаляет строки с этими именами.
-- Шаг копирования сам таблицу не сохраняет, а пакетный запуск не сохраняет ее и после подключения. Сохраняет `Ванесса.СохранитьКлиентовТестирования()`.
-- Пароль тестового пользователя остается в настройках Vanessa в базе. Рабочие пароли в такой сценарий не кладите.
+- The copy step adds a row and inherits the connection string, client type and extra parameters
+  from the current profile; list only what changes (name, synonym, port, optionally login/password).
+- Copying again under the same name adds a second row, so the feature deletes rows with those names first.
+- The copy step does not persist the table, and a batch run does not persist it after connecting
+  either. `Ванесса.СохранитьКлиентовТестирования()` does.
+- `vanessa` refuses a named-profile feature without the literal `$$TestClientProfile$$`; a comment line is enough.
+- The test user's password stays in Vanessa's settings in the infobase. Never put a real password there.
 
-## Запуск по имени профиля
+## Run feature
 
 ```gherkin
 Контекст:
@@ -59,19 +66,18 @@
 	И я закрываю TestClient "$$TestClientProfile$$"
 ```
 
-- Шаг активизации требует ровно одну строку с этим именем. Иначе он падает с `Найдено несколько строк с профилем клиента тестирования`.
-- Шаг подключения ищет профиль по имени, затем по синониму. Если таблица не загружена, он падает с `Не найден профиль клиента тестирования <...>`.
-- Последний сценарий закрывает свой TestClient. Без него менеджер завершится, а TestClient останется, и прогон дождется тайм-аута.
+- The last scenario closes the connected TestClient. Without it the manager exits, the TestClient
+  stays, and the run waits for its deadline (`Pending`, then cancel).
+- `vanessa` substitutes the profile name and passes `ShowMainForm`, so Vanessa loads the saved table.
+  The answer reports `scenario=passed` only when every scenario finished and passed.
+- The launch configuration must store an explicit user; an exactly empty password is accepted for a
+  user without one.
 
-Через AI-EDT: `vanessa` с `launchConfigurationName` (конфигурация запуска EDT с явным пользователем, пароль может быть пустым) и `testClientProfile`. AI-EDT подставляет имя в `$$TestClientProfile$$` и передает Vanessa `ShowMainForm`, чтобы загрузилась таблица профилей. Один и тот же `.feature` запускается с разными `testClientProfile`.
+## Refusals
 
-## Типичные отказы
-
-| Сообщение | Причина |
+| Message | Cause |
 |---|---|
-| `Не найден профиль клиента тестирования` | Таблица не загружена: запуск без главной формы, другой пользователь 1С или профиль не сохранен |
-| `Найдено несколько строк с профилем` | Строк с этим именем не ровно одна: профиль копировали повторно без удаления старой строки, или такого профиля нет вовсе. Шаг активизации выдает это сообщение и при нуле строк |
-| `Не получилось подключить TestClient.` | Клиент не вошел в базу: окно входа без пользователя или открыты сеансы другой версии платформы |
-| `Существуют активные сеансы ... другой версии` | Версия `1cv8.exe` для Vanessa не совпадает с версией сеансов базы, например сеанса EDT |
-
-Версию платформы для Vanessa и TestClient берите той же, что у уже открытых сеансов базы.
+| `Не найден профиль клиента тестирования` | Table not loaded: run without the main form, another 1C user, or the profile was never saved |
+| `Найдено несколько строк с профилем` | Not exactly one row with that name: a repeated copy without deleting the old row, or **no such profile at all** - the activation step prints this message for zero rows too |
+| `Не получилось подключить TestClient.` | The client did not log in: a login window without a user, or sessions of another platform version |
+| `Существуют активные сеансы ... другой версии` | The `1cv8.exe` configured for Vanessa differs from the platform version of open sessions, e.g. EDT's |
