@@ -286,3 +286,4 @@ goes to the plugin repository `Desko77/ai-edt` as an issue.
 | A ready order of calls for a concrete task | `references/workflows.md` |
 | What the responses mean and how the server behaves at scale | `references/expected-behavior.md` |
 | `ordinary_forms`: operations, arguments, layout and module editing, delivery | `references/ordinary-forms.md` |
+| Vanessa named-profile runs: preparing and saving TestClient profiles, one `.feature` under several profiles | `references/vanessa-testclient-profiles.md` |
