@@ -150,6 +150,23 @@ public class NamedProfileConnectEvidenceTest
         assertEquals(NamedProfileConnectEvidence.UNKNOWN, value());
     }
 
+    @Test
+    public void anEmptyRunDirectoryDoesNotProveAScenarioOutcome()
+    {
+        assertEquals(NamedProfileConnectEvidence.UNKNOWN,
+            NamedProfileConnectEvidence.terminal(dir, PROFILE).scenario());
+    }
+
+    @Test
+    public void aContainerWithoutAResultDoesNotProveAScenarioOutcome() throws IOException
+    {
+        writeContainer(UUID + "-container.json", "Контекст_Открытие формы", //$NON-NLS-1$ //$NON-NLS-2$
+            new String[] {UUID}, steps(step(CONNECT + PROFILE + "\"", "failed")), "1000", "2000"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+
+        assertEquals(NamedProfileConnectEvidence.UNKNOWN,
+            NamedProfileConnectEvidence.terminal(dir, PROFILE).scenario());
+    }
+
     /** Two finished passing results make the run pass. */
     @Test
     public void twoFinishedPassedResultsReportPassed() throws IOException

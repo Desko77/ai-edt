@@ -283,10 +283,10 @@ public final class InfobaseAddress
 
     /**
      * Releases only the exact, already-bound EDT synchronization connection. A null result
-     * refuses launch; an already disconnected infobase requires neither disconnect nor restore.
-     * EDT's {@code isConnected} answers whether the project has a synchronization record, not
-     * whether this infobase is currently connected, and that record survives a disconnect. The
-     * initial answer is therefore only a lease snapshot, never a post-disconnect verification.
+     * refuses launch. EDT's {@code isConnected} is project-level: if it reports no synchronization
+     * record, neither disconnect nor restore is attempted. The record survives a disconnect, so an
+     * infobase the operator disconnected by hand in a project with a record will be reconnected
+     * during restoration. The initial answer is never a post-disconnect verification.
      * The SDK cannot attribute a state change after a disconnect exception to this caller, so
      * that case requires operator inspection rather than an optimistic automatic reconnect.
      */

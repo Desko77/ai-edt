@@ -65,7 +65,16 @@ public class InfobaseAddressExactReleaseTest
     }
 
     @Test
-    public void aFailedRestoreWaitsForOperatorVerificationRatherThanReplaying()
+    public void anUnavailableConnectionProbeRefusesWithoutChangingAnything()
+    {
+        Sync sync = new Sync(true);
+        sync.probeThrows = true;
+        assertNull(sync.release());
+        assertEquals(List.of("isConnected"), sync.calls);
+    }
+
+    @Test
+    public void aFailedRestoreReportsFailureWithoutReplaying()
     {
         Sync sync = new Sync(true);
         BooleanSupplier restore = sync.release();
@@ -86,6 +95,7 @@ public class InfobaseAddressExactReleaseTest
         boolean connected;
         boolean projectRecord;
         boolean projectLevelAnswer;
+        boolean probeThrows;
         boolean disconnectThrows;
         boolean connectThrows;
 
@@ -100,7 +110,9 @@ public class InfobaseAddressExactReleaseTest
                     assertSame(infobase, a[1]);
                     switch (m.getName())
                     {
-                        case "isConnected": return projectLevelAnswer ? projectRecord : connected;
+                        case "isConnected":
+                            if (probeThrows) throw new IllegalStateException("synthetic secret");
+                            return projectLevelAnswer ? projectRecord : connected;
                         case "disconnectInfobase":
                             connected = false;
                             if (disconnectThrows) throw new IllegalStateException("synthetic secret");

@@ -371,7 +371,7 @@ public final class RuntimeClientAccountPreparation
         // A 1C user may legitimately have no password, and EDT stores that as an explicit empty
         // string: exactly "" is passed on as stored. A blank user name, or a password that is
         // non-empty but whitespace only, is not a saved account.
-        if (blank(userName) || blank(userPassword) && !userPassword.isEmpty())
+        if (blank(userName) || (blank(userPassword) && !userPassword.isEmpty()))
         {
             return refused(Refusal.ACCOUNT_INCOMPLETE);
         }

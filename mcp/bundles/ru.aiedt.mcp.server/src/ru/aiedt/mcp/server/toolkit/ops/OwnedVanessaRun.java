@@ -3,6 +3,7 @@ package ru.aiedt.mcp.server.toolkit.ops;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
+import java.util.function.UnaryOperator;
 
 /** One owned client's exit decision; observation never stops a process. */
 final class OwnedVanessaRun
@@ -20,6 +21,7 @@ final class OwnedVanessaRun
     private final BooleanSupplier stop;
     private final Supplier<String> finish;
     private final BooleanSupplier cleanup;
+    private final UnaryOperator<String> afterCleanup;
     private final AtomicBoolean observing = new AtomicBoolean();
     private final AtomicBoolean finalizing = new AtomicBoolean();
     private volatile String completed;
@@ -69,10 +71,18 @@ final class OwnedVanessaRun
     OwnedVanessaRun(BooleanSupplier alive, BooleanSupplier stop, Supplier<String> finish,
         BooleanSupplier cleanup)
     {
+        this(alive, stop, finish, cleanup, UnaryOperator.identity());
+    }
+
+    /** Lets cleanup add its terminal outcome without reading the report again. */
+    OwnedVanessaRun(BooleanSupplier alive, BooleanSupplier stop, Supplier<String> finish,
+        BooleanSupplier cleanup, UnaryOperator<String> afterCleanup)
+    {
         this.alive = alive;
         this.stop = stop;
         this.finish = finish;
         this.cleanup = cleanup;
+        this.afterCleanup = afterCleanup;
     }
 
     void observe()
@@ -109,10 +119,13 @@ final class OwnedVanessaRun
                 setPhase("cleanupRequired");
                 return;
             }
+            String answer;
+            try { answer = afterCleanup.apply(completed); }
+            catch (RuntimeException failure) { answer = FINISH_FAILED; }
             cleanupPending = false;
             setPhase("completed");
             completedAt = System.currentTimeMillis();
-            result = completed;
+            result = answer;
         }
         finally { observing.set(false); }
     }

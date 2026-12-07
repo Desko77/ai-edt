@@ -23,6 +23,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
+import java.util.function.UnaryOperator;
 
 import org.eclipse.core.resources.IProject;
 import org.eclipse.debug.core.ILaunchManager;
@@ -93,7 +94,9 @@ public class VanessaTool implements IMcpTool
             () -> Activator.getDefault().getApplicationManager(),
             key -> Activator.getDefault().getPreferenceStore().getString(key), System::getenv,
             () -> Files.createTempDirectory("ai-edt-vanessa-named").toFile(),
-            OwnedProcessContainments::isAvailable, VanessaTool::leaseNamedInfobase,
+            OwnedProcessContainments::isAvailable,
+            (project, binding) -> leaseNamedInfobase(InfobaseIdentity.of(binding.infobase()),
+                () -> InfobaseAddress.releaseExact(project, binding.infobase())),
             OwnedProcessContainments::spawn));
     }
 
@@ -115,8 +118,12 @@ public class VanessaTool implements IMcpTool
     @FunctionalInterface
     interface NamedLease
     {
-        BooleanSupplier acquire(IProject project, RuntimeClientInfobaseBinding.Binding binding);
+        Supplier<NamedLeaseRelease> acquire(IProject project, RuntimeClientInfobaseBinding.Binding binding);
     }
+
+    enum NamedLeaseRelease { RESTORED, RESTORE_FAILED, CLAIM_STILL_HELD }
+
+    private static final String NAMED_RESTORE_HINT = "Reconnect the infobase in EDT."; //$NON-NLS-1$
 
     @FunctionalInterface
     interface NamedRunner
@@ -395,11 +402,11 @@ public class VanessaTool implements IMcpTool
     static OwnedVanessaRun ownRun(String key, AtomicReference<OwnedProcessContainment> reference,
         Supplier<String> finish, BooleanSupplier cleanup)
     {
-        return ownRun(key, reference, finish, cleanup, null);
+        return ownRun(key, reference, finish, cleanup, null, UnaryOperator.identity());
     }
 
     private static OwnedVanessaRun ownRun(String key, AtomicReference<OwnedProcessContainment> reference,
-        Supplier<String> finish, BooleanSupplier cleanup, Runnable onCancel)
+        Supplier<String> finish, BooleanSupplier cleanup, Runnable onCancel, UnaryOperator<String> afterCleanup)
     {
         return new OwnedVanessaRun(() -> {
             OwnedProcessContainment process = reference.get();
@@ -416,7 +423,7 @@ public class VanessaTool implements IMcpTool
             boolean stopped = process.terminateAndAwait(STOP_WAIT_SEC * 1000L);
             if (!stopped) return false;
             return process.tryClose();
-        }, finish, cleanup);
+        }, finish, cleanup, afterCleanup);
     }
 
     /**
@@ -1145,9 +1152,11 @@ public class VanessaTool implements IMcpTool
             if (slotReleased.compareAndSet(false, true)) THE_CLIENT.release();
         };
         File runDir = null;
-        BooleanSupplier releaseLease = null;
+        Supplier<NamedLeaseRelease> releaseLease = null;
+        AtomicReference<NamedLeaseRelease> leaseRelease = new AtomicReference<>();
+        UnaryOperator<String> afterCleanup = answer -> namedRestoreAnswer(answer, leaseRelease.get());
         boolean handedOff = false;
-        String failedStart = ToolResult.error("The named manager could not be prepared or started.").toJson();
+        String notStarted = ToolResult.error("The named manager could not be prepared or started.").toJson();
         try
         {
             String refused = refusedBeforeLaunch(key);
@@ -1172,19 +1181,19 @@ public class VanessaTool implements IMcpTool
             releaseLease = namedRuntime.lease().acquire(project, binding);
             if (releaseLease == null)
                 return ToolResult.error("The selected infobase lease could not be confirmed. Nothing was started. Check its synchronization state in EDT.").toJson();
-            BooleanSupplier ownedLease = releaseLease;
+            Supplier<NamedLeaseRelease> ownedLease = releaseLease;
             AtomicReference<OwnedProcessContainment> ref = new AtomicReference<>();
             AtomicBoolean cancelled = new AtomicBoolean();
             OwnedVanessaRun owned = ownRun(key, ref,
                 () -> namedTerminal(ref.get(), reportDir, profile, cancelled.get()), () -> {
                     OwnedProcessContainment process = ref.get();
                     if (!releaseNamedContainment(process) || !deleteNamedParams(vaParams)
-                        || !releaseNamedLease(ownedLease)) return false;
+                        || !releaseNamedLease(ownedLease, leaseRelease)) return false;
                     RUNNING.remove(key, process);
                     CANCELLED.remove(key);
                     releaseSlot.run();
                     return true;
-                }, () -> cancelled.set(true));
+                }, () -> cancelled.set(true), afterCleanup);
             owned.projectName = selection.projectName();
             owned.statusOnly = true;
             synchronized (LAUNCHING)
@@ -1195,40 +1204,47 @@ public class VanessaTool implements IMcpTool
                 if (process == null)
                 {
                     refused = refusedBeforeLaunch(key);
-                    return refused != null ? refused : ToolResult.error("The named manager was not started.").toJson();
+                    notStarted = refused != null ? refused : ToolResult.error("The named manager was not started.").toJson();
                 }
-                ref.set(process);
-                RUNNING.put(key, process);
-                OWNED.put(key, owned);
-                handedOff = true;
-                if (!process.established()) owned.setPhase("containmentFailed");
+                else
+                {
+                    ref.set(process);
+                    RUNNING.put(key, process);
+                    OWNED.put(key, owned);
+                    handedOff = true;
+                    if (!process.established()) owned.setPhase("containmentFailed");
+                }
             }
-            try { monitorOwnedRuns(); }
-            catch (RuntimeException unavailable) { /* polling still observes the owned run */ }
-            return "owned";
+            if (handedOff)
+            {
+                try { monitorOwnedRuns(); }
+                catch (RuntimeException unavailable) { /* polling still observes the owned run */ }
+                return "owned";
+            }
         }
         catch (Exception | LinkageError failed)
         {
-            return handedOff ? "owned" : failedStart;
+            if (handedOff) return "owned";
         }
         finally
         {
             if (!handedOff)
             {
                 File params = runDir == null ? null : new File(runDir, "VAParams.json");
-                BooleanSupplier lease = releaseLease;
+                Supplier<NamedLeaseRelease> lease = releaseLease;
                 BooleanSupplier cleanup = () -> {
                     boolean removed = params == null || deleteNamedParams(params);
-                    boolean restored = lease == null || releaseNamedLease(lease);
-                    if (removed && restored) releaseSlot.run();
-                    return removed && restored;
+                    boolean released = lease == null || releaseNamedLease(lease, leaseRelease);
+                    if (removed && released) releaseSlot.run();
+                    return removed && released;
                 };
                 if (!cleanup.getAsBoolean())
                 {
                     // No process was handed off, but an EDT lease or our parameters may remain.
                     // Retain the same key; even this failure is not terminal until cleanup settles.
+                    String answer = notStarted;
                     OwnedVanessaRun retained = new OwnedVanessaRun(() -> false, () -> true,
-                        () -> failedStart, cleanup);
+                        () -> answer, cleanup, afterCleanup);
                     retained.projectName = selection.projectName();
                     retained.statusOnly = true;
                     OWNED.put(key, retained);
@@ -1238,6 +1254,7 @@ public class VanessaTool implements IMcpTool
                 CANCELLED.remove(key);
             }
         }
+        return afterCleanup.apply(notStarted);
     }
 
     private static boolean deleteNamedParams(File params)
@@ -1252,10 +1269,27 @@ public class VanessaTool implements IMcpTool
         catch (RuntimeException unavailable) { return false; }
     }
 
-    private static boolean releaseNamedLease(BooleanSupplier lease)
+    private static boolean releaseNamedLease(Supplier<NamedLeaseRelease> lease,
+        AtomicReference<NamedLeaseRelease> outcome)
     {
-        try { return lease.getAsBoolean(); }
-        catch (RuntimeException | LinkageError unavailable) { return false; }
+        NamedLeaseRelease release = outcome.get();
+        if (release == null || release == NamedLeaseRelease.CLAIM_STILL_HELD)
+        {
+            try { release = lease.get(); }
+            catch (RuntimeException | LinkageError unavailable) { return false; }
+            outcome.set(release);
+        }
+        return release == NamedLeaseRelease.RESTORED || release == NamedLeaseRelease.RESTORE_FAILED;
+    }
+
+    private static String namedRestoreAnswer(String answer, NamedLeaseRelease outcome)
+    {
+        if (outcome != NamedLeaseRelease.RESTORE_FAILED) return answer;
+        JsonObject result = com.google.gson.JsonParser.parseString(answer).getAsJsonObject();
+        result.addProperty("infobaseRestored", false); //$NON-NLS-1$
+        result.addProperty("retryable", false); //$NON-NLS-1$
+        result.addProperty("hint", NAMED_RESTORE_HINT); //$NON-NLS-1$
+        return result.toString();
     }
 
     private static Map<String, String> namedEnvironment(File executable, File runDir,
@@ -1278,10 +1312,8 @@ public class VanessaTool implements IMcpTool
         return Map.copyOf(variables);
     }
 
-    private static BooleanSupplier leaseNamedInfobase(IProject project,
-        RuntimeClientInfobaseBinding.Binding binding)
+    static Supplier<NamedLeaseRelease> leaseNamedInfobase(String subject, Supplier<BooleanSupplier> disconnect)
     {
-        String subject = InfobaseIdentity.of(binding.infobase());
         if (subject == null) return null;
         MonopolyLock.Claim claim = MonopolyLock.claim(subject, NAME);
         if (!claim.granted()) return null;
@@ -1289,13 +1321,36 @@ public class VanessaTool implements IMcpTool
         try
         {
             if (claim.held.unprotectedReason() != null || !claim.held.isStillHeld()) return null;
-            BooleanSupplier restore = InfobaseAddress.releaseExact(project, binding.infobase());
+            BooleanSupplier restore = disconnect.get();
             if (restore == null) return null;
             transferred = true;
-            return () -> {
-                if (!restore.getAsBoolean()) return false;
-                claim.close();
-                return !claim.held.isStillHeld();
+            return new Supplier<NamedLeaseRelease>()
+            {
+                private NamedLeaseRelease restored;
+
+                @Override public NamedLeaseRelease get()
+                {
+                    if (restored == null)
+                    {
+                        try
+                        {
+                            restored = restore.getAsBoolean()
+                                ? NamedLeaseRelease.RESTORED : NamedLeaseRelease.RESTORE_FAILED;
+                        }
+                        catch (RuntimeException | LinkageError unavailable)
+                        {
+                            restored = NamedLeaseRelease.RESTORE_FAILED;
+                        }
+                        finally
+                        {
+                            claim.close();
+                        }
+                        if (restored == NamedLeaseRelease.RESTORE_FAILED)
+                            Activator.logWarning("Vanessa could not restore the infobase connection. " //$NON-NLS-1$
+                                + NAMED_RESTORE_HINT);
+                    }
+                    return claim.held.isStillHeld() ? NamedLeaseRelease.CLAIM_STILL_HELD : restored;
+                }
             };
         }
         finally

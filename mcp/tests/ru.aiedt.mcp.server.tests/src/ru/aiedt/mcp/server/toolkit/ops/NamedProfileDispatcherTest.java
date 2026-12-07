@@ -21,6 +21,8 @@ import org.eclipse.core.resources.IProject;
 import org.eclipse.debug.core.ILaunchConfiguration;
 import org.eclipse.debug.core.ILaunchConfigurationType;
 import org.eclipse.debug.core.ILaunchManager;
+import org.junit.After;
+import org.junit.Before;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
@@ -33,6 +35,7 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 
 import ru.aiedt.mcp.server.support.LaunchConfigAccess;
+import ru.aiedt.mcp.server.support.MonopolyLock;
 import ru.aiedt.mcp.server.support.OwnedProcessContainment;
 
 /** Exercises the named branch of execute with no EDT, infobase, or native process. */
@@ -43,6 +46,22 @@ public class NamedProfileDispatcherTest
     private static final String USER = "synthetic-account";
     private static final String SECRET = "synthetic-secret-marker";
     private static final String RAW = "synthetic-raw-report-marker";
+    private static final String LOCK_DIR_PROPERTY = "aiedt.locks.dir";
+    private String previousLockDir;
+
+    @Before
+    public void isolateClaims() throws Exception
+    {
+        previousLockDir = System.getProperty(LOCK_DIR_PROPERTY);
+        System.setProperty(LOCK_DIR_PROPERTY, temp.newFolder("claims").getAbsolutePath());
+    }
+
+    @After
+    public void restoreClaimDirectory()
+    {
+        if (previousLockDir == null) System.clearProperty(LOCK_DIR_PROPERTY);
+        else System.setProperty(LOCK_DIR_PROPERTY, previousLockDir);
+    }
 
     @Test
     public void aPassedScenarioIsNotEvidenceOfAnExactPeer() throws Exception
@@ -52,6 +71,7 @@ public class NamedProfileDispatcherTest
         assertEquals("unknown", value(answer, "stockSetup"));
         assertEquals("passed", value(answer, "scenario"));
         assertEquals("unknown", value(answer, "exactPeer"));
+        assertFalse(answer.has("infobaseRestored"));
     }
 
     @Test
@@ -121,19 +141,52 @@ public class NamedProfileDispatcherTest
     }
 
     @Test
-    public void aSpawnFailureRetainsTheKeyIfEdtRestorationIsUnconfirmed() throws Exception
+    public void aFailedRestorePublishesTheScenarioAndReleasesTheSlot() throws Exception
+    {
+        FakeProcess process = new FakeProcess(true, false, true);
+        process.leaseRestored = false;
+        JsonObject answer = dispatch("passed", false, process, false);
+        assertEquals("passed", value(answer, "scenario"));
+        assertTrue(answer.get("success").getAsBoolean());
+        assertRestoreFailed(answer);
+        assertEquals(1, process.restoreAttempts.get());
+        assertFalse(Files.exists(process.settings));
+        assertClaimReleased(process);
+        JsonObject next = dispatch("passed", false, true);
+        assertEquals("passed", value(next, "scenario"));
+        assertFalse(next.has("infobaseRestored"));
+    }
+
+    @Test
+    public void aSpawnFailureAndFailedRestoreAreBothReportedWithoutRetainingTheRun() throws Exception
     {
         FakeProcess process = new FakeProcess(true, false, true);
         process.failSpawn = true;
         process.leaseRestored = false;
-        JsonObject pending = dispatch("passed", false, process, false);
-        assertEquals("Pending", value(pending, "status"));
-        assertEquals("notStarted", value(pending, "containment"));
-        assertEquals("cleanupRequired", value(pending, "phase"));
-        process.leaseRestored = true;
-        JsonObject failed = poll(value(pending, "runKey"), false, 3);
-        assertFalse(failed.get("success").getAsBoolean());
-        assertTrue(value(failed, "error").contains("could not be prepared or started"));
+        JsonObject answer = dispatch("passed", false, process, false);
+        assertTrue(value(answer, "error").contains("could not be prepared or started"));
+        assertFalse(answer.get("success").getAsBoolean());
+        assertRestoreFailed(answer);
+        assertEquals(1, process.restoreAttempts.get());
+        assertFalse(Files.exists(process.settings));
+        assertClaimReleased(process);
+    }
+
+    private static void assertRestoreFailed(JsonObject answer)
+    {
+        assertFalse(answer.has("runKey"));
+        assertFalse(answer.get("infobaseRestored").getAsBoolean());
+        assertFalse(answer.get("retryable").getAsBoolean());
+        assertEquals("Reconnect the infobase in EDT.", value(answer, "hint"));
+    }
+
+    private static void assertClaimReleased(FakeProcess process)
+    {
+        try (MonopolyLock.Claim next = MonopolyLock.claim(process.claimSubject, "fixture-check"))
+        {
+            assertTrue("the claim must be available to another operation", next.granted());
+            assertTrue("the new claim must be protected", next.held.isStillHeld());
+        }
     }
 
     @Test
@@ -175,13 +228,14 @@ public class NamedProfileDispatcherTest
 
     private JsonObject dispatch(String status, boolean setupFailed, FakeProcess process, boolean async) throws Exception
     {
-        Path dir = temp.getRoot().toPath();
+        Path dir = temp.newFolder().toPath();
+        process.claimSubject = "fixture-vanessa-" + dir.getFileName();
         Path feature = Files.writeString(dir.resolve("prepared.feature"),
             "#language: ru\n\nФункционал: prepared\n\nКонтекст:\n"
                 + "    И я подключаю профиль TestClient \"$$TestClientProfile$$\"\n");
-        File executable = temp.newFile("fake client.exe");
-        File epf = temp.newFile("fake Vanessa.epf");
-        Path win = temp.newFolder("Windows", "System32").toPath().getParent();
+        File executable = Files.createFile(dir.resolve("fake client.exe")).toFile();
+        File epf = Files.createFile(dir.resolve("fake Vanessa.epf")).toFile();
+        Path win = Files.createDirectories(dir.resolve("Windows/System32")).getParent();
         AtomicInteger listings = new AtomicInteger();
         ILaunchManager launches = launches(listings);
         IProject project = proxy(IProject.class, Map.of("getName", "fixture-project",
@@ -192,7 +246,7 @@ public class NamedProfileDispatcherTest
         IInfobaseApplication app = proxy(IInfobaseApplication.class, Map.of("getProject", project,
             "getId", "fixture-app", "getInfobase", ib));
         IApplicationManager apps = proxy(IApplicationManager.class, Map.of("getApplications", List.of(app)));
-        File output = temp.newFolder("run");
+        File output = Files.createDirectory(dir.resolve("run")).toFile();
         Map<String, String> locations = Map.of("SystemRoot", win.toString(), "APPDATA", dir.toString(),
             "LOCALAPPDATA", dir.toString(), "USERPROFILE", dir.toString());
         Map<String, String> env = Map.of("SystemRoot", win.toString(), "APPDATA", dir.toString(),
@@ -212,7 +266,14 @@ public class NamedProfileDispatcherTest
                 assertTrue(selectedProject == project);
                 assertTrue(binding.infobase() == ib);
                 process.leases.incrementAndGet();
-                return process.leaseDenied ? null : () -> !process.alive && process.leaseRestored;
+                return VanessaTool.leaseNamedInfobase(process.claimSubject, () -> process.leaseDenied ? null : () -> {
+                    assertFalse(process.alive);
+                    assertTrue("restoration must run under the claim",
+                        MonopolyLock.outstandingHere(process.claimSubject) != null);
+                    process.restoreAttempts.incrementAndGet();
+                    if (!process.leaseRestored) throw new IllegalStateException(SECRET + RAW);
+                    return true;
+                });
             },
             (argv, workingDir, environment) -> {
                 assertEquals(env, environment);
@@ -257,13 +318,15 @@ public class NamedProfileDispatcherTest
         final AtomicInteger releases = new AtomicInteger();
         final AtomicInteger stops = new AtomicInteger();
         final AtomicInteger leases = new AtomicInteger();
+        final AtomicInteger restoreAttempts = new AtomicInteger();
         final boolean established;
         boolean rootExited;
         boolean missingLocation;
         boolean leaseDenied;
         volatile boolean alive;
         volatile boolean releasable;
-        volatile boolean leaseRestored = true;
+        boolean leaseRestored = true;
+        String claimSubject;
         boolean failSpawn;
         Path settings;
 
