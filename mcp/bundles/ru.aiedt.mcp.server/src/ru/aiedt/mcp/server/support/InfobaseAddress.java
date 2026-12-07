@@ -284,6 +284,9 @@ public final class InfobaseAddress
     /**
      * Releases only the exact, already-bound EDT synchronization connection. A null result
      * refuses launch; an already disconnected infobase requires neither disconnect nor restore.
+     * EDT's {@code isConnected} answers whether the project has a synchronization record, not
+     * whether this infobase is currently connected, and that record survives a disconnect. The
+     * initial answer is therefore only a lease snapshot, never a post-disconnect verification.
      * The SDK cannot attribute a state change after a disconnect exception to this caller, so
      * that case requires operator inspection rather than an optimistic automatic reconnect.
      */
@@ -296,39 +299,46 @@ public final class InfobaseAddress
         IInfobaseSynchronizationManager manager)
     {
         if (owner == null || infobase == null || manager == null) return null;
+        final boolean wasConnected;
         try
         {
-            if (!manager.isConnected(owner, infobase)) return () -> true;
-            manager.disconnectInfobase(owner, infobase, false, true, new NullProgressMonitor());
-            if (manager.isConnected(owner, infobase)) return null;
-            return new java.util.function.BooleanSupplier()
-            {
-                private boolean restoreAttempted;
-                private boolean restored;
-
-                @Override public boolean getAsBoolean()
-                {
-                    if (restored) return true;
-                    try
-                    {
-                        if (manager.isConnected(owner, infobase)) return restored = true;
-                        // Do not repeatedly reconnect over a possible intervening operator action.
-                        if (restoreAttempted) return false;
-                        restoreAttempted = true;
-                        manager.connectInfobase(owner, infobase, new NullProgressMonitor());
-                        return restored = manager.isConnected(owner, infobase);
-                    }
-                    catch (Exception | LinkageError unavailable)
-                    {
-                        return false;
-                    }
-                }
-            };
+            wasConnected = manager.isConnected(owner, infobase);
         }
         catch (Exception | LinkageError unavailable)
         {
             return null;
         }
+        if (!wasConnected) return () -> true;
+        try
+        {
+            manager.disconnectInfobase(owner, infobase, false, true, new NullProgressMonitor());
+        }
+        catch (Exception | LinkageError unavailable)
+        {
+            return null;
+        }
+        return new java.util.function.BooleanSupplier()
+        {
+            private boolean restoreAttempted;
+            private boolean restored;
+
+            @Override public boolean getAsBoolean()
+            {
+                if (restored) return true;
+                // Do not repeatedly reconnect over a possible intervening operator action.
+                if (restoreAttempted) return false;
+                restoreAttempted = true;
+                try
+                {
+                    manager.connectInfobase(owner, infobase, new NullProgressMonitor());
+                    return restored = true;
+                }
+                catch (Exception | LinkageError unavailable)
+                {
+                    return false;
+                }
+            }
+        };
     }
 
     /**

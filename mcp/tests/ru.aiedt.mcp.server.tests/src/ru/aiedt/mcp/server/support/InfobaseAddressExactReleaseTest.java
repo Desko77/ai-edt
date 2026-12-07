@@ -34,11 +34,25 @@ public class InfobaseAddressExactReleaseTest
         Sync sync = new Sync(true);
         BooleanSupplier restore = sync.release();
         assertFalse(sync.connected);
-        assertEquals(List.of("isConnected", "disconnectInfobase", "isConnected"), sync.calls);
+        assertEquals(List.of("isConnected", "disconnectInfobase"), sync.calls);
         assertTrue(restore.getAsBoolean());
         assertTrue(restore.getAsBoolean());
         assertEquals(1L, sync.calls.stream().filter("connectInfobase"::equals).count());
         assertTrue(sync.connected);
+    }
+
+    @Test
+    public void aConnectedAnswerThatIgnoresTheDisconnectDoesNotRefuseTheRelease()
+    {
+        Sync sync = new Sync(true);
+        sync.projectLevelAnswer = true;
+        BooleanSupplier restore = sync.release();
+        assertNotNull(restore);
+        assertEquals(List.of("isConnected", "disconnectInfobase"), sync.calls);
+        assertTrue(restore.getAsBoolean());
+        assertEquals(1L, sync.calls.stream().filter("connectInfobase"::equals).count());
+        assertTrue(restore.getAsBoolean());
+        assertEquals(1L, sync.calls.stream().filter("connectInfobase"::equals).count());
     }
 
     @Test
@@ -60,7 +74,8 @@ public class InfobaseAddressExactReleaseTest
         assertFalse(restore.getAsBoolean());
         assertEquals(1L, sync.calls.stream().filter("connectInfobase"::equals).count());
         sync.connected = true;
-        assertTrue(restore.getAsBoolean());
+        assertFalse(restore.getAsBoolean());
+        assertEquals(1L, sync.calls.stream().filter("connectInfobase"::equals).count());
     }
 
     private static final class Sync
@@ -69,10 +84,12 @@ public class InfobaseAddressExactReleaseTest
         final InfobaseReference infobase = distinct(InfobaseReference.class);
         final List<String> calls = new ArrayList<>();
         boolean connected;
+        boolean projectRecord;
+        boolean projectLevelAnswer;
         boolean disconnectThrows;
         boolean connectThrows;
 
-        Sync(boolean connected) { this.connected = connected; }
+        Sync(boolean connected) { this.connected = this.projectRecord = connected; }
 
         BooleanSupplier release()
         {
@@ -83,7 +100,7 @@ public class InfobaseAddressExactReleaseTest
                     assertSame(infobase, a[1]);
                     switch (m.getName())
                     {
-                        case "isConnected": return connected;
+                        case "isConnected": return projectLevelAnswer ? projectRecord : connected;
                         case "disconnectInfobase":
                             connected = false;
                             if (disconnectThrows) throw new IllegalStateException("synthetic secret");
