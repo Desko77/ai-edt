@@ -485,6 +485,49 @@ public class NamedProfileConnectEvidenceTest
             NamedProfileConnectEvidence.read(dir, "")); //$NON-NLS-1$
     }
 
+    /**
+     * The stock writer gives a container it has not closed an explicit JSON null for its end. That
+     * is a file without an end, not a damaged one: the finished passing result still passes.
+     */
+    @Test
+    public void aContainerWithoutAnEndDoesNotDamageTheReport() throws IOException
+    {
+        writeResult(UUID, "passed", steps(step(CONNECT + PROFILE + "\"", "passed"))); //$NON-NLS-1$ //$NON-NLS-2$
+        writeContainer(UUID + "-container.json", "Контекст_Открытие формы", //$NON-NLS-1$ //$NON-NLS-2$
+            new String[] {UUID},
+            steps(step(CONNECT + PROFILE + "\"", "passed"), //$NON-NLS-1$ //$NON-NLS-2$
+                step(ACTIVATE + PROFILE + "'", "passed")), //$NON-NLS-1$ //$NON-NLS-2$
+            "null", "null"); //$NON-NLS-1$ //$NON-NLS-2$
+
+        NamedProfileConnectEvidence.Terminal terminal =
+            NamedProfileConnectEvidence.terminal(dir, PROFILE);
+        assertEquals(NamedProfileConnectEvidence.UNKNOWN, terminal.setup());
+        assertEquals("passed", terminal.scenario()); //$NON-NLS-1$
+    }
+
+    /** A result whose end is a JSON null has not finished, so it cannot make the run pass. */
+    @Test
+    public void aResultWithANullEndIsNotFinished() throws IOException
+    {
+        write("a-result.json", "{\"uuid\":\"" + UUID + "\",\"status\":\"passed\"," //$NON-NLS-1$ //$NON-NLS-2$
+            + "\"start\":1000,\"stop\":null," //$NON-NLS-1$
+            + "\"steps\":" + steps(step(CONNECT + PROFILE + "\"", "passed")) + "}"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+
+        assertEquals(NamedProfileConnectEvidence.UNKNOWN,
+            NamedProfileConnectEvidence.terminal(dir, PROFILE).scenario());
+    }
+
+    /** Only a number or a JSON null is an end; any other token still leaves the report damaged. */
+    @Test
+    public void aTextEndIsStillDamaged() throws IOException
+    {
+        write("a-result.json", "{\"uuid\":\"" + UUID + "\",\"status\":\"passed\"," //$NON-NLS-1$ //$NON-NLS-2$
+            + "\"start\":1000,\"stop\":\"x\",\"steps\":" + steps() + "}"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+
+        assertEquals(NamedProfileConnectEvidence.UNKNOWN,
+            NamedProfileConnectEvidence.terminal(dir, PROFILE).scenario());
+    }
+
     /** The answer for the run's directory and the test's profile. */
     private String value()
     {
@@ -546,6 +589,19 @@ public class NamedProfileConnectEvidenceTest
     private void writeContainer(String fileName, String displayName, String[] children,
         String befores) throws IOException
     {
+        writeContainer(fileName, displayName, children, befores, null, null);
+    }
+
+    /**
+     * A {@code Контекст} whose top-level {@code start} and {@code stop} are written the way the
+     * stock writer writes them.
+     *
+     * @param start the JSON value of the {@code start} member; <code>null</code> leaves it out
+     * @param stop the JSON value of the {@code stop} member; <code>null</code> leaves it out
+     */
+    private void writeContainer(String fileName, String displayName, String[] children,
+        String befores, String start, String stop) throws IOException
+    {
         StringBuilder linked = new StringBuilder();
         for (int i = 0; i < children.length; i++)
         {
@@ -555,7 +611,17 @@ public class NamedProfileConnectEvidenceTest
             }
             linked.append('"').append(children[i]).append('"');
         }
-        write(fileName, "{\"uuid\":\"container-own-uuid\",\"name\":\"" + esc(displayName) //$NON-NLS-1$ //$NON-NLS-2$
+        StringBuilder end = new StringBuilder();
+        if (start != null)
+        {
+            end.append(",\"start\":").append(start); //$NON-NLS-1$
+        }
+        if (stop != null)
+        {
+            end.append(",\"stop\":").append(stop); //$NON-NLS-1$
+        }
+        write(fileName, "{\"uuid\":\"container-own-uuid\"" + end + ",\"name\":\"" //$NON-NLS-1$ //$NON-NLS-2$
+            + esc(displayName)
             + "\",\"children\":[" + linked + "],\"befores\":" + befores + "}"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
     }
 

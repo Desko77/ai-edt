@@ -484,7 +484,7 @@ final class NamedProfileConnectEvidence
             }
             else if (STOP.equals(member))
             {
-                scanned.finished = number(reader);
+                scanned.finished = stop(reader);
             }
             else if (STEPS.equals(member))
             {
@@ -525,6 +525,28 @@ final class NamedProfileConnectEvidence
             throw new DamagedReport();
         }
         return reader.nextString();
+    }
+
+    /**
+     * The {@code stop} member: when the file's own run ended.
+     * <p>
+     * The stock writer states an absent end as a JSON null rather than by leaving the member out,
+     * so a null is a file that has not ended yet - not a damaged one. A number is the end moment.
+     * Any other token is still a report whose data does not have the shape the writer gives it.
+     * </p>
+     *
+     * @param reader the reader.
+     * @return true when the member is a number, false when it is a JSON null
+     * @throws IOException when the member is neither
+     */
+    private static boolean stop(JsonReader reader) throws IOException
+    {
+        if (reader.peek() == JsonToken.NULL)
+        {
+            reader.nextNull();
+            return false;
+        }
+        return number(reader);
     }
 
     /**
