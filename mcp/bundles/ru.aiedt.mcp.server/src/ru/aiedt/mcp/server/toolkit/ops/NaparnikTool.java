@@ -53,11 +53,15 @@ public class NaparnikTool
     implements IMcpTool
 {
     /**
-     * The versions this bridge calls, oldest first. A qualifier after the micro is accepted. Both
-     * were measured on the stand: 1.0.7 carries the 9-argument request this bridge builds, and
-     * 1.0.8.v202609241142 kept every reflected link the bridge walks.
+     * The versions this bridge calls, oldest first. A qualifier after the micro is accepted. The
+     * first two were measured on the stand: 1.0.7 carries the 9-argument request this bridge
+     * builds, and 1.0.8.v202609241142 kept every reflected link the bridge walks.
+     * 1.1.0.v202611201536 kept every reflected link as well. That was compared with {@code javap}
+     * against 1.0.8, class for class: every class, constructor, method and field
+     * {@code OsgiNaparnikHost} reflects has the same signature, and the facade and the tools
+     * implementations stay in {@code com.e1c.edt.ai}.
      */
-    static final List<String> SUPPORTED_VERSIONS = List.of("1.0.7", "1.0.8"); //$NON-NLS-1$ //$NON-NLS-2$
+    static final List<String> SUPPORTED_VERSIONS = List.of("1.0.7", "1.0.8", "1.1.0"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
 
     /** The versions as one line, for the sentences that name them all. */
     static final String SUPPORTED_VERSIONS_TEXT = String.join(", ", SUPPORTED_VERSIONS); //$NON-NLS-1$
@@ -211,8 +215,8 @@ public class NaparnikTool
     @Override
     public String getDescription()
     {
-        return "Asks 1C:Naparnik 1.0.7 or 1.0.8 a question, and reports whether one of them is "
-            + "installed. " //$NON-NLS-1$
+        return "Asks 1C:Naparnik 1.0.7, 1.0.8 or 1.1.0 a question, and reports whether one of "
+            + "them is installed. " //$NON-NLS-1$
             + "operation=status only lists bundles. probe=true starts the Naparnik UI bundle if it " //$NON-NLS-1$
             + "is not already running. operation=ask sends the question. The question, and whatever " //$NON-NLS-1$
             + "Naparnik's tools read, goes to the 1C:Naparnik service. The bridge " //$NON-NLS-1$

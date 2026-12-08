@@ -271,7 +271,10 @@ public class TheToolListHasAWeightBudgetTest
     // Raised to 190177 on 24.11 for validate_module_queries (+1443).
     // Raised to 192355 on 24.11 for remove_method (+2088) and the deleteLines prose on
     // write_module_source.
-    private static final int DOCUMENT_BUDGET = 192355;
+    // Raised to 192362 on 08.12 for naparnik: its description names 1.1.0 among the supported
+    // versions, which grows the entry by 7 bytes. The entry was weighed off the server; the whole
+    // document was not, so this is the entry's growth and not a measurement of the document.
+    private static final int DOCUMENT_BUDGET = 192362;
 
     private LiveServer server;
 
