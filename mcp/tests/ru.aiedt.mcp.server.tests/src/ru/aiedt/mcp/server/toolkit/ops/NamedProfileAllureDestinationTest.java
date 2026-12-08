@@ -326,9 +326,44 @@ public class NamedProfileAllureDestinationTest
         String base = attributes.get(ATTR_BASE);
         if (base != null && !base.trim().isEmpty())
         {
-            return new File(slashed(slashed(base)) + directoryNameOf(attributes.get(ATTR_BUILD)));
+            return new File(withoutTrailingSeparator(
+                slashed(slashed(base)) + directoryNameOf(attributes.get(ATTR_BUILD))));
         }
-        return new File(slashed(attributes.get(ATTR_ALLURE)));
+        return new File(withoutTrailingSeparator(slashed(attributes.get(ATTR_ALLURE))));
+    }
+
+    /**
+     * The path as the stock Windows {@code File} holds it, with the trailing separator removed.
+     * <p>
+     * {@code File} drops a trailing separator on Windows only. On a POSIX file system the backslash
+     * {@link #slashed(String)} appends is an ordinary character, so the same stock path would name
+     * a directory {@code run\} instead of {@code run} and the model would answer a different
+     * directory than the one stock answers on Windows. Removing the separator here keeps the
+     * modelled destination the same on both file systems.
+     * </p>
+     *
+     * @param path the path stock hands to its {@code File}
+     * @return the path without a trailing separator
+     */
+    private static String withoutTrailingSeparator(String path)
+    {
+        String trimmed = path;
+        while (trimmed.length() > 1 && isSeparator(trimmed.charAt(trimmed.length() - 1)))
+        {
+            trimmed = trimmed.substring(0, trimmed.length() - 1);
+        }
+        return trimmed;
+    }
+
+    /**
+     * Whether the character is a separator either file system family reads as one.
+     *
+     * @param c the character
+     * @return {@code true} for a backslash or the platform separator
+     */
+    private static boolean isSeparator(char c)
+    {
+        return c == '\\' || c == File.separatorChar; //$NON-NLS-1$
     }
 
     /**
