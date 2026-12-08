@@ -28,6 +28,12 @@ public final class FakeOwnedProcessContainment implements OwnedProcessContainmen
     /** How many confirmed releases happened. */
     public final AtomicInteger closes = new AtomicInteger();
 
+    /** How many times a release was attempted, confirmed or not. */
+    public final AtomicInteger closeAttempts = new AtomicInteger();
+
+    /** How many more release attempts fail before {@link #closeSucceeds} is asked. */
+    public int closeFailuresRemaining;
+
     /** Whether a stop is allowed to confirm that the tree is gone. */
     public boolean terminateSucceeds = true;
 
@@ -96,9 +102,15 @@ public final class FakeOwnedProcessContainment implements OwnedProcessContainmen
     @Override
     public boolean tryClose()
     {
+        closeAttempts.incrementAndGet();
         if (closed)
         {
             return true;
+        }
+        if (closeFailuresRemaining > 0)
+        {
+            closeFailuresRemaining--;
+            return false;
         }
         if (!closeSucceeds)
         {

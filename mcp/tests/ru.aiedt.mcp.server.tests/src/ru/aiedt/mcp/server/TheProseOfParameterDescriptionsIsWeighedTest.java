@@ -347,6 +347,10 @@ public class TheProseOfParameterDescriptionsIsWeighedTest
         PROSE.put("support_registry", Integer.valueOf(1435));
         PROSE.put("external_object_workshop", Integer.valueOf(1429));
         PROSE.put("validate_query", Integer.valueOf(1319));
+        // Measured 24.11: the module query scanner joined BSL_CODE.
+        PROSE.put("validate_module_queries", Integer.valueOf(510));
+        // Measured 24.11: guarded method removal joined BSL_CODE.
+        PROSE.put("remove_method", Integer.valueOf(762));
         PROSE.put("external_data_source_workshop", Integer.valueOf(1265));
         // Raised from 1170 by 235: find_rls_violations and sensitive_data_scan advertise scope,
         // moduleFqn, methodName and subsystemName, one sentence each. The sentences that say
@@ -733,7 +737,12 @@ public class TheProseOfParameterDescriptionsIsWeighedTest
      * compare_three_way: their conditions stayed, the prose around them did not. Measured 31.10:
      * 106746.
      * </p>
+     * <p>
+     * And from 106746 to 106746 measured 24.11: remove_method joined BSL_CODE (+762) and the
+     * deleteLines sentences on write_module_source; the headroom note records the measured total.
+     * </p>
      */
     // Measured: the current parameter descriptions occupy 105939 UTF-8 bytes.
-    private static final int DOCUMENT_PROSE = 105939;
+    // Raised to 107260 on 24.11 for remove_method (+762) and the deleteLines prose.
+    private static final int DOCUMENT_PROSE = 107260;
 }

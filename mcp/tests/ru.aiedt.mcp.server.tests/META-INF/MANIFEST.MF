@@ -2,7 +2,7 @@ Manifest-Version: 1.0
 Bundle-ManifestVersion: 2
 Bundle-Name: AI-EDT Tests
 Bundle-SymbolicName: ru.aiedt.mcp.server.tests
-Bundle-Version: 1.1.1.qualifier
+Bundle-Version: 1.2.1.qualifier
 Bundle-Vendor: AI-EDT
 Fragment-Host: ru.aiedt.mcp.server;bundle-version="0.1.0"
 Bundle-RequiredExecutionEnvironment: JavaSE-17
@@ -16,6 +16,7 @@ Import-Package: com.e1c.g5.dt.core.api.platform;resolution:=optional,
  com._1c.g5.v8.dt.platform.model;resolution:=optional,
  com._1c.g5.v8.dt.supply,
  org.junit;version="4.13.0",
+ org.junit.rules;version="4.13.0",
  org.junit.runner;version="4.13.0",
  org.junit.runners;version="4.13.0",
  org.eclipse.core.filebuffers,

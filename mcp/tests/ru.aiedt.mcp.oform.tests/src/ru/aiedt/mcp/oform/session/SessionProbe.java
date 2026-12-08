@@ -12,25 +12,22 @@ import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.Comparator;
 
 import org.eclipse.core.resources.IFile;
 import org.eclipse.core.resources.IProject;
-import org.eclipse.core.resources.IProjectDescription;
 import org.eclipse.core.resources.IResource;
-import org.eclipse.core.resources.IWorkspace;
-import org.eclipse.core.resources.ResourcesPlugin;
-import org.eclipse.core.runtime.NullProgressMonitor;
 
 import ru.aiedt.mcp.oform.OrdinaryFormFile;
+import ru.aiedt.mcp.oform.TestFixtureRoot;
 import ru.aiedt.mcp.oform.V8Container;
+import ru.aiedt.mcp.oform.WorkspaceFixture;
 
 /**
  * One throwaway project with one ordinary form in it, for a test that drives a
  * {@link FormEditingSession}: the fixture's layout and a module go into a {@code Form.oform}
  * under {@code src/Catalogs/Products/Forms/ItemForm}, the way the real tool finds them.
  */
-final class SessionProbe
+final class SessionProbe implements AutoCloseable
 {
     /** The container's project-relative path. */
     private static final String CONTAINER = "src/Catalogs/Products/Forms/ItemForm/Form.oform"; //$NON-NLS-1$
@@ -39,11 +36,11 @@ final class SessionProbe
 
     private final IFile file;
 
-    private final Path root;
+    private final TestFixtureRoot root;
 
     private final byte[] original;
 
-    private SessionProbe(IProject project, IFile file, Path root, byte[] original)
+    private SessionProbe(IProject project, IFile file, TestFixtureRoot root, byte[] original)
     {
         this.project = project;
         this.file = file;
@@ -65,6 +62,16 @@ final class SessionProbe
         V8Container v8 = V8Container.empty();
         v8.add(V8Container.Entry.of(OrdinaryFormFile.FORM_ENTRY, withBom(layoutText)));
         v8.add(V8Container.Entry.of(OrdinaryFormFile.MODULE_ENTRY, withBom(module)));
+        return built(projectName, v8);
+    }
+
+    /** Builds a fixture with both a module and a record the writer does not own. */
+    static SessionProbe withOpaqueEntry(String projectName, String layoutText, String module) throws Exception
+    {
+        V8Container v8 = V8Container.empty();
+        v8.add(V8Container.Entry.of(OrdinaryFormFile.FORM_ENTRY, withBom(layoutText)));
+        v8.add(V8Container.Entry.of(OrdinaryFormFile.MODULE_ENTRY, withBom(module)));
+        v8.add(V8Container.Entry.of("unknown", new byte[] { 0, 1, -1, 42 })); //$NON-NLS-1$
         return built(projectName, v8);
     }
 
@@ -95,19 +102,31 @@ final class SessionProbe
     private static SessionProbe built(String projectName, V8Container v8) throws Exception
     {
         byte[] original = v8.write();
-        Path root = Files.createTempDirectory("aiedt-oform-session"); //$NON-NLS-1$
-        Path form = root.resolve(projectName).resolve("src/Catalogs/Products/Forms/ItemForm"); //$NON-NLS-1$
-        Files.createDirectories(form);
-        Path container = form.resolve("Form.oform"); //$NON-NLS-1$
-        Files.write(container, original);
-        IWorkspace workspace = ResourcesPlugin.getWorkspace();
-        IProject project = workspace.getRoot().getProject(projectName);
-        IProjectDescription description = workspace.newProjectDescription(projectName);
-        description.setLocation(new org.eclipse.core.runtime.Path(root.resolve(projectName).toString()));
-        project.create(description, new NullProgressMonitor());
-        project.open(new NullProgressMonitor());
-        IFile file = project.getFile(new org.eclipse.core.runtime.Path(CONTAINER));
-        return new SessionProbe(project, file, root, original);
+        TestFixtureRoot root = TestFixtureRoot.allocate("aiedt-oform-session"); //$NON-NLS-1$
+        try
+        {
+            Path container = root.projectDirectory(projectName).resolve(CONTAINER);
+            Files.createDirectories(container.getParent());
+            Files.write(container, original);
+            IProject project = WorkspaceFixture.open(root, projectName);
+            return new SessionProbe(project, project.getFile(CONTAINER), root, original);
+        }
+        catch (Throwable failure)
+        {
+            // This factory transfers ownership only on success. Until then, roll back like a resource scope.
+            try
+            {
+                root.close();
+            }
+            catch (Throwable cleanup)
+            {
+                if (cleanup != failure)
+                {
+                    failure.addSuppressed(cleanup);
+                }
+            }
+            throw failure;
+        }
     }
 
     /**
@@ -183,23 +202,18 @@ final class SessionProbe
     {
         try
         {
-            if (project.exists())
-            {
-                project.delete(false, true, new NullProgressMonitor());
-            }
+            close();
         }
-        catch (Exception e)
+        catch (IOException failure)
         {
-            // the temp directory goes anyway
+            throw new UncheckedIOException(failure);
         }
-        try (var walk = Files.walk(root))
-        {
-            walk.sorted(Comparator.reverseOrder()).map(Path::toFile).forEach(java.io.File::delete);
-        }
-        catch (IOException e)
-        {
-            throw new UncheckedIOException(e);
-        }
+    }
+
+    @Override
+    public void close() throws IOException
+    {
+        root.close();
     }
 
     private Path location()

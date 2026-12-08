@@ -6,13 +6,13 @@ other than the server are named with the bundle in front (`oform:ops`).
 
 | Bucket | Classes | Meaning |
 |---|---:|---|
-| direct | 167 | a test class named after it |
-| exercised | 333 | reached by some other test |
+| direct | 187 | a test class named after it |
+| exercised | 335 | reached by some other test |
 | tool-sweep | 26 | declaration checked by the registry-wide contract sweep |
 | ui-bound | 39 | needs a display or an extension point |
 | workspace-bound | 19 | drives a live EDT project or debug session |
 | untested | 0 | plain logic nothing touches |
-| **total** | **584** | across 980 test classes |
+| **total** | **606** | across 1022 test classes |
 
 ## untested (0)
 
@@ -59,11 +59,11 @@ _none_
 - McpAutoStart
 
 **editor:(root)**
-- FormFigures
+- FormChrome
+- FormEditDialog
 - FormResourceWatcher
 - FormSaveOperation
 - FormSessionListener
-- OrdinaryFormEditor
 - OrdinaryFormEditorAssociation
 - OrdinaryFormEditorPage
 
@@ -146,13 +146,17 @@ _none_
 - SelfStatusTool
 - UninstallExtensionTool
 
-## exercised (333)
+## exercised (335)
 
 **(root)**
 - Activator
 - McpHistory
 - McpHttpEndpoint
 - RunningToolCall
+
+**editor:(root)**
+- FormModulePage
+- OrdinaryFormEditor
 
 **folders**
 - ClusterKeys
@@ -263,7 +267,6 @@ _none_
 
 **oform:session**
 - FormEditingSession
-- FormSnapshot
 - OpenFormSessions
 - OwnerWords
 - RenderKinds
@@ -467,6 +470,7 @@ _none_
 - MetadataObjectDeleter
 - MetadataObjectRenamer
 - MetadataObjectsReader
+- MethodRemover
 - MethodSourceReader
 - MiscOps
 - ModuleOutlineReader
@@ -529,11 +533,19 @@ _none_
 **workbench**
 - McpStatusBarItem
 
-## direct (167)
+## direct (187)
 
 **(root)**
 - BrowserOrigin
 - OperatorSignal
+
+**editor:(root)**
+- BslLexicalScanner
+- BslPresentation
+- FormFigures
+- FormSchematic
+- InspectorRows
+- PanelPageChoice
 
 **folders/handlers**
 - ClusterCommandHandler
@@ -549,7 +561,9 @@ _none_
 - Messages
 
 **oform:session**
+- FormEditorCommands
 - FormGeometry
+- FormSnapshot
 - FormSummary
 - FormViewState
 - LayoutChangeOperation
@@ -632,6 +646,7 @@ _none_
 - MutatorIdempotencyStore
 - OperationParameters
 - OriginCheck
+- OwnedLoopbackRelay
 - PendingExecutor
 - PinnedResult
 - PinnedResultCache
@@ -645,6 +660,9 @@ _none_
 - ResultRefusal
 - ResultUnit
 - ResultWindow
+- RuntimeClientAccountPreparation
+- RuntimeClientInfobaseBinding
+- RuntimeClientLaunchSelection
 - ScopeClosure
 - SensitivePatternLibrary
 - SensitiveTextMasker
@@ -663,7 +681,9 @@ _none_
 - UpdateReport
 - WalkNarrowing
 - WindowsCommandLine
+- WindowsEnvironmentBlock
 - WindowsJobContainment
+- WindowsSocketPeer
 - WorkspacePhase
 - YamlFrontMatter
 - YaxunitHelp
@@ -681,6 +701,7 @@ _none_
 - AiContextTool
 - BranchInfobaseTool
 - BslMethodDeclarations
+- BslQueryTexts
 - BslSyntaxValidator
 - ClientSessionStarter
 - ConfigurationBinaryImporter
@@ -695,7 +716,12 @@ _none_
 - FormModuleStubs
 - InfobaseRegistrar
 - MarkerCorrectionTool
+- MethodRemovalPlans
+- ModuleQueryValidator
 - ModuleSourceWriter
+- NamedProfileCommandPreparation
+- NamedProfileConnectEvidence
+- NamedProfileVaParams
 - ObjectCopier
 - OwnedVanessaRun
 - QueryValidator
@@ -742,18 +768,19 @@ closes.
 | Test methods | Classes |
 |---:|---:|
 | 1 | 0 |
-| 2 | 2 |
-| 3-4 | 18 |
-| 5-8 | 48 |
-| 9-16 | 65 |
-| 17+ | 34 |
+| 2 | 3 |
+| 3-4 | 23 |
+| 5-8 | 52 |
+| 9-16 | 69 |
+| 17+ | 40 |
 
-7089 test methods across 980 test classes; 167 classes have a test of their own, median 10 methods each.
+7429 test methods across 1022 test classes; 187 classes have a test of their own, median 10 methods each.
 
-Read the total against the width table, not on its own. Where a class has a named test it is not thin, but only 167 of 584 classes have one: 26 are covered by the registry-wide contract sweep and 19 need a live EDT project, so their assurance comes from live verification rather than from this number. Comparing the total with another suite compares how much is unit-testable as much as how much is tested.
+Read the total against the width table, not on its own. Where a class has a named test it is not thin, but only 187 of 606 classes have one: 26 are covered by the registry-wide contract sweep and 19 need a live EDT project, so their assurance comes from live verification rather than from this number. Comparing the total with another suite compares how much is unit-testable as much as how much is tested.
 
-### Resting on 2 test method(s) or fewer (2)
+### Resting on 2 test method(s) or fewer (3)
 
 - folders/handlers/ClusterCommandHandler - 2
+- oform:session/FormSnapshot - 2
 - support/BmInfobaseCredentialsHelper - 2
 

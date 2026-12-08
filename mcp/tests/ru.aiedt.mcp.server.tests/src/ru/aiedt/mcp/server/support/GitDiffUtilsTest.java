@@ -8,11 +8,15 @@ package ru.aiedt.mcp.server.support;
 
 import static org.junit.Assert.*;
 
+import java.io.UncheckedIOException;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.DirectoryNotEmptyException;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 
 import org.eclipse.jgit.api.Git;
@@ -117,22 +121,64 @@ public class GitDiffUtilsTest
      *
      * @param root directory to remove, ignored when it does not exist
      * @throws java.io.IOException when a path cannot be removed
+     * @throws InterruptedException when interrupted between cleanup passes
      */
-    private static void deleteTree(Path root) throws java.io.IOException
+    private static void deleteTree(Path root) throws java.io.IOException, InterruptedException
     {
-        if (root == null || !Files.exists(root))
+        if (root == null)
         {
             return;
         }
-        java.util.List<Path> paths;
-        try (var walk = Files.walk(root))
+        for (int pass = 0; pass < 5; pass++)
         {
-            paths = walk.sorted(java.util.Comparator.reverseOrder()).toList();
+            if (Files.notExists(root, LinkOption.NOFOLLOW_LINKS))
+            {
+                return;
+            }
+            // A late repository write can add entries after the walk takes its snapshot.
+            try
+            {
+                java.util.List<Path> paths;
+                try (var walk = Files.walk(root))
+                {
+                    paths = walk.sorted(java.util.Comparator.reverseOrder()).toList();
+                }
+                for (Path path : paths)
+                {
+                    try
+                    {
+                        if (!Files.isSymbolicLink(path))
+                        {
+                            path.toFile().setWritable(true);
+                        }
+                        Files.deleteIfExists(path);
+                    }
+                    catch (DirectoryNotEmptyException | NoSuchFileException ignored)
+                    {
+                        // Continue with the remaining paths and revisit the tree on the next pass.
+                    }
+                }
+            }
+            catch (NoSuchFileException ignored)
+            {
+                // The walk could not start because the root disappeared.
+            }
+            catch (UncheckedIOException e)
+            {
+                if (!(e.getCause() instanceof NoSuchFileException))
+                {
+                    throw e.getCause();
+                }
+            }
+            if (Files.notExists(root, LinkOption.NOFOLLOW_LINKS))
+            {
+                return;
+            }
+            if (pass < 4)
+            {
+                Thread.sleep(25);
+            }
         }
-        for (Path path : paths)
-        {
-            path.toFile().setWritable(true);
-            Files.deleteIfExists(path);
-        }
+        throw new DirectoryNotEmptyException(root.toString());
     }
 }

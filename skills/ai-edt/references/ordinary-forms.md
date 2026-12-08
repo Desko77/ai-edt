@@ -6,9 +6,27 @@ layout model nor a BSL model for these entries. The tool is part of the main AI-
 
 ## Editor in EDT
 
-`Form.oform` opens as an element tree, a zoomable schematic, and a property table. Selecting an element reveals its containing pages. The schematic is not a 1C client screenshot.
+Opening `Form.oform` in the AI-EDT editor shows two bottom tabs: **Форма** (Form) first, then
+**Модуль** (Module). Switching tabs keeps both drafts and writes nothing.
 
-In AI-EDT 1.1, drag an element to move it or drag its lower-right corner to resize it within the current parent and page. Edit caption, tooltip or form title in the property table. Save, undo and redo use the shared editing session. When an external change conflicts with the draft, Save refuses without overwriting the file. Use `ordinary_forms` for structural changes and `write_module_source` for module edits.
+- **Форма** shows a searchable element tree, a zoomable schematic and a property table. Selecting
+  an element reveals its containing pages. Drag to move or resize within the current parent and
+  page, or edit the base geometry in the property table. The editor also supports adding a Label,
+  Field or Button and editing captions, tooltips, the form title and supported edge anchors. The
+  schematic is not a running 1C client or a screenshot of one.
+- **Модуль** edits the embedded BSL text with syntax coloring, line numbers and case-insensitive
+  find. It is not EDT's full BSL editor and provides no content assist or semantic diagnostics.
+  The module stays in `Form.oform`; this tab does not create a separate `Module.bsl` file.
+
+The tabs have independent undo and redo histories for layout and text, but share one editing
+session and one Save. Save checks the on-disk container against the session baseline and replaces
+only the entries changed in the draft, preserving untouched entries. On conflict, Save refuses
+without overwriting the file and keeps the draft. Use **Discard my changes** to drop the draft
+explicitly and take the on-disk version.
+
+These tabs are for manual editing in EDT. For agent operations, use `ordinary_forms` for layout
+and structural changes and `write_module_source` for BSL edits at the [module address](#address-a-form).
+Do not write directly to the container.
 
 ## Address a form
 

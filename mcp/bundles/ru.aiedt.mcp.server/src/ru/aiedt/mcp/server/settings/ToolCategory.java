@@ -170,6 +170,7 @@ public enum ToolCategory
         "Read and write BSL modules, inspect structure, search, call hierarchy, and navigation", //$NON-NLS-1$
         "read_module_source", //$NON-NLS-1$
         "write_module_source", //$NON-NLS-1$
+        "remove_method", //$NON-NLS-1$
         "get_module_structure", //$NON-NLS-1$
         "list_modules", //$NON-NLS-1$
         "search_in_code", //$NON-NLS-1$
@@ -178,6 +179,7 @@ public enum ToolCategory
         "go_to_definition", //$NON-NLS-1$
         "get_symbol_info", //$NON-NLS-1$
         "validate_query", //$NON-NLS-1$
+        "validate_module_queries", //$NON-NLS-1$
         "code_search"), //$NON-NLS-1$
 
     /** Changing what a metadata object is called, whether it exists, and what it holds. */

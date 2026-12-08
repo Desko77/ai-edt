@@ -9,6 +9,7 @@ package ru.aiedt.mcp.server.support;
 import java.io.File;
 import java.io.IOException;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.TimeUnit;
 
 import com.sun.jna.Library;
@@ -154,7 +155,31 @@ public final class WindowsJobContainment implements OwnedProcessContainment
     public static OwnedProcessContainment spawn(List<String> command, File workingDirectory)
         throws IOException, ContainmentUnavailableException
     {
-        return spawn(command, workingDirectory, API);
+        return spawn(command, workingDirectory, (Map<String, String>)null);
+    }
+
+    /**
+     * Starts one client under a new private job object, suspended until it is a member, with an
+     * explicit environment block.
+     * <p>
+     * A {@code null} environment keeps the legacy behaviour: {@code CreateProcessW} receives no
+     * block and the child inherits the environment of the EDT process. A non-null map, including
+     * an empty one, is serialized by {@link WindowsEnvironmentBlock} and passed as the block, so
+     * the child sees exactly those variables and no inherited ones.
+     * </p>
+     *
+     * @param command the executable first, then its arguments
+     * @param workingDirectory the directory the client runs in, or {@code null} to inherit
+     * @param environment the explicit variables, or {@code null} to inherit
+     * @return the containment that owns the tree
+     * @throws IOException when the operating system refuses a step; nothing is left running
+     * @throws ContainmentUnavailableException when this machine has no such backend
+     * @throws IllegalArgumentException when the explicit environment is malformed or too large
+     */
+    public static OwnedProcessContainment spawn(List<String> command, File workingDirectory,
+        Map<String, String> environment) throws IOException, ContainmentUnavailableException
+    {
+        return spawn(command, workingDirectory, environment, API);
     }
 
     /**
@@ -163,6 +188,17 @@ public final class WindowsJobContainment implements OwnedProcessContainment
      */
     static OwnedProcessContainment spawn(List<String> command, File workingDirectory,
         WindowsJobApi api) throws IOException, ContainmentUnavailableException
+    {
+        return spawn(command, workingDirectory, null, api);
+    }
+
+    /**
+     * The spawn with an explicit environment and an explicit native API, for the finite unit test
+     * that inspects the block without starting a real client.
+     */
+    static OwnedProcessContainment spawn(List<String> command, File workingDirectory,
+        Map<String, String> environment, WindowsJobApi api)
+        throws IOException, ContainmentUnavailableException
     {
         if (api == null)
         {
@@ -173,6 +209,11 @@ public final class WindowsJobContainment implements OwnedProcessContainment
         {
             throw new IOException("No client command was given.");
         }
+        // The explicit block is validated and serialized before any native object exists, so a
+        // malformed environment cannot leave a job or a suspended process behind. A null map is
+        // the legacy inheritance and stays a null pointer to CreateProcessW.
+        byte[] environmentBytes = environment == null ? null
+            : WindowsEnvironmentBlock.toBytes(environment);
         String line = WindowsCommandLine.join(command);
 
         Pointer job = api.CreateJobObjectW(null, null);
@@ -214,11 +255,35 @@ public final class WindowsJobContainment implements OwnedProcessContainment
             // The module name is the first token of the command line, as ProcessBuilder's was.
             // Passing NULL here lets Windows resolve a bare name through its search path; the
             // configured 1C executable is an absolute path and does not depend on that.
-            if (!api.CreateProcessW(null, commandLine, null, null, false,
-                CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT, null, currentDirectory, startup,
-                created))
+            boolean started;
+            int createError = 0;
+            if (environmentBytes == null)
             {
-                throw new IOException("CreateProcessW failed (" + lastError()
+                started = createProcess(api, commandLine, null, currentDirectory, startup, created);
+                if (!started)
+                {
+                    createError = Native.getLastError();
+                }
+            }
+            else
+            {
+                // CreateProcessW copies the block before it returns, so this call owns the native
+                // memory for exactly its own duration.
+                try (Memory environmentBlock = new Memory(environmentBytes.length))
+                {
+                    environmentBlock.write(0, environmentBytes, 0, environmentBytes.length);
+                    started = createProcess(api, commandLine, environmentBlock, currentDirectory,
+                        startup, created);
+                    if (!started)
+                    {
+                        createError = Native.getLastError();
+                    }
+                }
+            }
+            if (!started)
+            {
+                throw new IOException("CreateProcessW failed ("
+                    + (createError == 0 ? "no error code" : Integer.toString(createError))
                     + "); no client was started.");
             }
             created.read();
@@ -514,10 +579,37 @@ public final class WindowsJobContainment implements OwnedProcessContainment
         return accounting.ActiveProcesses;
     }
 
+    private static boolean createProcess(WindowsJobApi api, Memory commandLine,
+        Pointer environmentBlock, WString currentDirectory, STARTUPINFO startup,
+        PROCESS_INFORMATION created)
+    {
+        return api.CreateProcessW(null, commandLine, null, null, false,
+            CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT, environmentBlock, currentDirectory,
+            startup, created);
+    }
+
     private static String lastError()
     {
         int error = Native.getLastError();
         return error == 0 ? "no error code" : Integer.toString(error);
+    }
+
+    /** Verifies a retained process handle against this exact live job, not a PID snapshot. */
+    boolean ownsRetainedProcess(Pointer candidate)
+    {
+        synchronized (lock)
+        {
+            if (closed || !established || job == null || candidate == null) return false;
+            com.sun.jna.ptr.IntByReference member = new com.sun.jna.ptr.IntByReference();
+            MembershipApi membership = Native.load("kernel32", MembershipApi.class);
+            return api.WaitForSingleObject(candidate, 0) == 258
+                && membership.IsProcessInJob(candidate, job, member) && member.getValue() != 0;
+        }
+    }
+
+    interface MembershipApi extends Library
+    {
+        boolean IsProcessInJob(Pointer process, Pointer job, IntByReference member);
     }
 
     /** The native calls this backend needs; JNA Platform does not declare the job calls. */

@@ -650,10 +650,10 @@ public class EditMetadataTool implements IMcpTool
             .booleanProperty("autoGenerateColumns", "add_table with dataPath: create a column per attribute.") //$NON-NLS-1$
             .booleanProperty("overwriteModel", "repair_report_schema: replace a differing schema (a backup is written first).") //$NON-NLS-1$
             .booleanProperty("dryRun", //$NON-NLS-1$
-                "Preview the operation inside a BM transaction and roll back. Default false.") //$NON-NLS-1$
+                "Preview the operation without applying it. Default false. Existing preset gates still apply.") //$NON-NLS-1$
             .booleanProperty("confirm", //$NON-NLS-1$
-                "delete_metadata_object only: applies the deletion rather than returning a " //$NON-NLS-1$
-                    + "preview.") //$NON-NLS-1$
+                "remove_object / delete_metadata_object only: applies the deletion rather than " //$NON-NLS-1$
+                    + "returning a preview; explicit dryRun=true keeps it a preview.") //$NON-NLS-1$
             .booleanProperty("cascadeForms", //$NON-NLS-1$
                 "Removing an attribute, tabular section or column: also remove the form items bound " //$NON-NLS-1$
                     + "to it.") //$NON-NLS-1$
@@ -3063,7 +3063,7 @@ public class EditMetadataTool implements IMcpTool
         sb.append("add_table with dataPath: auto-create columns for every attribute of the " //$NON-NLS-1$
             + "underlying tabular section / value table. Default false.\n\n"); //$NON-NLS-1$
         sb.append("### batch\n\n"); //$NON-NLS-1$
-        sb.append("Run several operations from ONE call. With batch=true the `operations` array runs in order, each op in its own BM transaction; projectName / ownerFqn / formFqn / dryRun are inherited from the outer call when an op omits them. Later ops may depend on earlier ones (create_object then add_object_attribute to the new object). NOT ATOMIC: each op commits on its own, so a failure partway leaves the earlier ops applied - there is no rollback of the batch. With dryRun each op previews in its own transaction, so an op that needs an object an earlier op would create fails; such a failure, and one that follows from an earlier op that failed to create the object, carries derivedFailure=true and causedByOperation=<index>. Response: batchResults[] (index, operation, ok, response) plus ok / fail counts and stoppedOnError. Use it to author a whole object (attributes + tabular sections + forms) or add many attributes in a single round-trip.\n\n"); //$NON-NLS-1$
+        sb.append("Run several operations from ONE call. With batch=true the `operations` array runs in order, each op in its own BM transaction; projectName / ownerFqn / formFqn / dryRun are inherited from the outer call when an op omits them. For remove_object / delete_metadata_object, inherited dryRun=true keeps the entry a preview even when that entry carries confirm=true. Later ops may depend on earlier ones (create_object then add_object_attribute to the new object). NOT ATOMIC: each op commits on its own, so a failure partway leaves the earlier ops applied - there is no rollback of the batch. With dryRun each op previews in its own transaction, so an op that needs an object an earlier op would create fails; such a failure, and one that follows from an earlier op that failed to create the object, carries derivedFailure=true and causedByOperation=<index>. Response: batchResults[] (index, operation, ok, response) plus ok / fail counts and stoppedOnError. Use it to author a whole object (attributes + tabular sections + forms) or add many attributes in a single round-trip.\n\n"); //$NON-NLS-1$
         sb.append("Before anything runs, the whole batch is read for what can be told without touching the project: an operation this tool does not have, an entry naming no operation, an argument of a name neither the schema nor the operation map knows, an entry carrying batch or operations of its own. If any of that is found the batch is NOT started, nothing is changed, and the answer lists every such entry by its index in refusedBeforeRunning. What is visible only while running - the object is not there, the name is taken - still comes back per operation in batchResults.\n\n"); //$NON-NLS-1$
         sb.append("### cascadeDependencies\n\n"); //$NON-NLS-1$
         sb.append("set_role_right: when granting (value=true), ALSO grant the rights this one REQUIRES per the platform dependency model (Update->Read, Posting->Read+Update, InteractiveInsert->Insert+View+Edit, ...) so the role stays consistent. Grant-direction only - never revokes, never over-grants (granting Read never implies Update). Auto-added prerequisites are listed in cascadedRights. Default false.\n\n"); //$NON-NLS-1$
@@ -3080,10 +3080,12 @@ public class EditMetadataTool implements IMcpTool
         sb.append("### condition\n\n"); //$NON-NLS-1$
         sb.append("set_restriction_template: the RLS restriction-template condition body (referenced by object RLS via #<templateName>(...)). set_role_restriction: the ROW-LEVEL RLS condition written on targetFqn's <right> (<restrictionByCondition><condition>). Ignored by the remove_* variants. Other role content is preserved.\n\n"); //$NON-NLS-1$
         sb.append("### confirm\n\n"); //$NON-NLS-1$
-        sb.append("delete_metadata_object only: applies the deletion rather than returning a " //$NON-NLS-1$
-            + "preview. Call once without confirm to see what would be affected, then " //$NON-NLS-1$
-            + "call again with confirm=true to carry it out. Ignored by every other " //$NON-NLS-1$
-            + "operation.\n\n"); //$NON-NLS-1$
+        sb.append("remove_object / delete_metadata_object only: applies the deletion rather than " //$NON-NLS-1$
+            + "returning a preview. Call once without confirm, or with dryRun=true, to see what " //$NON-NLS-1$
+            + "would be affected. Explicit dryRun=true wins over confirm=true, including when " //$NON-NLS-1$
+            + "inherited by a batch entry. Call with confirm=true and without dryRun=true to carry " //$NON-NLS-1$
+            + "it out. Existing preset gates still apply to both operation names. Ignored by every " //$NON-NLS-1$
+            + "other operation.\n\n"); //$NON-NLS-1$
         sb.append("### currentPerformer\n\n"); //$NON-NLS-1$
         sb.append("set_task_addressing: the SessionParameter the current performer of the Task comes from (текущий исполнитель), as an FQN - SessionParameter.<Name>. One of the four arguments of set_task_addressing.\n\n"); //$NON-NLS-1$
         sb.append("### containerFqn\n\n"); //$NON-NLS-1$
@@ -3389,9 +3391,11 @@ public class EditMetadataTool implements IMcpTool
     }
 
     /**
-     * The writing operations of this facade that have no preview: their handlers do not read
-     * {@code dryRun}, so a call that passes it writes all the same. {@code sync_export} flushes the
-     * model to disk, and the three others remove or rename an object.
+     * The operations whose existing preset gate applies even to a call carrying {@code dryRun}.
+     * {@code sync_export} and {@code rename_metadata_object} have no preview. {@code remove_object}
+     * and {@code delete_metadata_object} honor an explicit dry run after the gate, but deliberately
+     * remain here so this fix does not grant their previews access under a preset that refused the
+     * operation before.
      */
     static final Set<String> WRITES_WITHOUT_PREVIEW = Set.of(
         "sync_export", //$NON-NLS-1$
@@ -3402,12 +3406,12 @@ public class EditMetadataTool implements IMcpTool
     /**
      * Says whether the active preset blocks this operation as a write, before anything runs.
      * <p>
-     * A preview ({@code dryRun}) rolls its transaction back and persists nothing, and the four
-     * reading operations change nothing at all, so neither reaches the preset question. An operation
-     * in {@link #WRITES_WITHOUT_PREVIEW} writes whatever {@code dryRun} says and is asked always. Everything
-     * else this facade does writes the project, and a preset that promises no writes refuses it by
-     * the capability name above - the same decision for the single-operation path and for every
-     * entry of a batch.
+     * A preview ({@code dryRun}) persists nothing, and the four reading operations change nothing at
+     * all, so ordinarily neither reaches the preset question. An operation in
+     * {@link #WRITES_WITHOUT_PREVIEW} keeps its stricter existing gate even with {@code dryRun};
+     * everything else this facade does writes the project, and a preset that promises no writes
+     * refuses it by the capability name above - the same decision for the single-operation path and
+     * for every entry of a batch.
      * </p>
      *
      * @param op the normalized operation name, never {@code null}

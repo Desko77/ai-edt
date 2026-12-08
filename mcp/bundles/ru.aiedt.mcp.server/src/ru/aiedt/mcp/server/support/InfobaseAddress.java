@@ -282,6 +282,66 @@ public final class InfobaseAddress
     }
 
     /**
+     * Releases only the exact, already-bound EDT synchronization connection. A null result
+     * refuses launch. EDT's {@code isConnected} is project-level: if it reports no synchronization
+     * record, neither disconnect nor restore is attempted. The record survives a disconnect, so an
+     * infobase the operator disconnected by hand in a project with a record will be reconnected
+     * during restoration. The initial answer is never a post-disconnect verification.
+     * The SDK cannot attribute a state change after a disconnect exception to this caller, so
+     * that case requires operator inspection rather than an optimistic automatic reconnect.
+     */
+    public static java.util.function.BooleanSupplier releaseExact(IProject owner, InfobaseReference infobase)
+    {
+        return releaseExact(owner, infobase, ServiceAccess.get(IInfobaseSynchronizationManager.class));
+    }
+
+    static java.util.function.BooleanSupplier releaseExact(IProject owner, InfobaseReference infobase,
+        IInfobaseSynchronizationManager manager)
+    {
+        if (owner == null || infobase == null || manager == null) return null;
+        final boolean wasConnected;
+        try
+        {
+            wasConnected = manager.isConnected(owner, infobase);
+        }
+        catch (Exception | LinkageError unavailable)
+        {
+            return null;
+        }
+        if (!wasConnected) return () -> true;
+        try
+        {
+            manager.disconnectInfobase(owner, infobase, false, true, new NullProgressMonitor());
+        }
+        catch (Exception | LinkageError unavailable)
+        {
+            return null;
+        }
+        return new java.util.function.BooleanSupplier()
+        {
+            private boolean restoreAttempted;
+            private boolean restored;
+
+            @Override public boolean getAsBoolean()
+            {
+                if (restored) return true;
+                // Do not repeatedly reconnect over a possible intervening operator action.
+                if (restoreAttempted) return false;
+                restoreAttempted = true;
+                try
+                {
+                    manager.connectInfobase(owner, infobase, new NullProgressMonitor());
+                    return restored = true;
+                }
+                catch (Exception | LinkageError unavailable)
+                {
+                    return false;
+                }
+            }
+        };
+    }
+
+    /**
      * What went wrong, on one line, for an answer that has room for a clause.
      *
      * @param failed the failure.

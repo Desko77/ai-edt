@@ -173,7 +173,8 @@ Constructors are called directly, not through a facade: `dcs_workshop` (data com
 `external_data_source_workshop`.
 
 So are the everyday reading and writing tools: `write_module_source`, `read_module_source`,
-`read_method_source`, `get_module_structure`, `list_modules`, `validate_query`, `ai_context`,
+`read_method_source`, `get_module_structure`, `list_modules`, `validate_query`,
+`validate_module_queries`, `remove_method`, `ai_context`,
 `diff_module`, `get_form_structure`, `get_form_screenshot`, `code_review`, `get_edt_version`.
 
 `ordinary_forms` is one too, with its own `operation` catalogue and a JSON answer. It reads and
@@ -198,17 +199,27 @@ EDT runtime supports.
 
 1. **Write BSL through `write_module_source`**, never by editing `.bsl` files directly. A direct
    file write is invisible to EDT until a refresh, and it skips validation. Prefer the targeted
-   modes (`replaceMethod`, `replaceLines`, `insertBefore` / `insertAfter`) over whole-module
+   modes (`replaceMethod`, `replaceLines`, `deleteLines` for removing a line range,
+   `insertBefore` / `insertAfter`) over whole-module
    `replace`, which overwrites everything. `normalizeInvalidCharacters` (default true) replaces
    U+2012-U+2015 and the minus sign U+2212 with a hyphen, U+00A0 with a space, and drops U+00AD,
    outside BSL string literals; `invalidCharactersReplaced` is the count of changes and
-   `invalidCharactersPositions` their line and column, the first 50 with the list marked when it was cut.
+   `invalidCharactersPositions` their line and column, the first 50 with the list marked when it
+   was cut. To delete a whole method, call `remove_method` in preview first, then apply with the
+   returned `token`: the preview shows the exact span (the method with its attached description
+   and `&` directives), and any edit between preview and apply is a refusal, so nothing is
+   deleted on a stale view.
 2. **Edit managed forms through `edit_metadata` form operations**, not by hand-writing `.form` XML.
 3. **Validate every query you write or change** with `validate_query`, immediately, not in a batch
    at the end. For data composition queries pass `dcsMode=true`. Add `describeResult=true` before
    you write code against the result: it reports the columns and their types, so you stop reading
    them off the query text. Before writing the query, `insights operation=describe_db_tables` tells
-   you which tables the object has and what may be selected from each.
+   you which tables the object has and what may be selected from each. To check a whole module at
+   once - before touching an infobase, or when auditing code you did not write - call
+   `validate_module_queries` with the module address (and optionally `methodName`): it reads one
+   snapshot and reports each recoverable query with its place and one of three verdicts
+   (`valid`, `invalid`, `notChecked`); a dynamically built query is reported `notChecked` with a
+   reason, and an empty scan is not a pass.
 4. **Run `validate_for_export` before writing the configuration into an infobase** and before
    building artifacts. This includes the implicit update that `yaxunit_tests` performs. Findings
    block the operation: fix them first.
@@ -275,3 +286,4 @@ goes to the plugin repository `Desko77/ai-edt` as an issue.
 | A ready order of calls for a concrete task | `references/workflows.md` |
 | What the responses mean and how the server behaves at scale | `references/expected-behavior.md` |
 | `ordinary_forms`: operations, arguments, layout and module editing, delivery | `references/ordinary-forms.md` |
+| Vanessa named-profile runs: preparing and saving TestClient profiles, one `.feature` under several profiles | `references/vanessa-testclient-profiles.md` |

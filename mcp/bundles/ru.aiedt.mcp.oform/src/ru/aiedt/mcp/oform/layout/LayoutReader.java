@@ -77,10 +77,21 @@ public final class LayoutReader
      */
     public static FormLayout read(ListNode root, String ownerKind)
     {
+        return read(root, ownerKind, false);
+    }
+
+    /** Reads the same layout plus the editor-only per-edge disclosure. */
+    public static FormLayout readForEditor(ListNode root, String ownerKind)
+    {
+        return read(root, ownerKind, true);
+    }
+
+    private static FormLayout read(ListNode root, String ownerKind, boolean editor)
+    {
         LayoutReader reader = new LayoutReader();
         reader.layout.ownerKind = ownerKind;
         reader.layout.settingsHolder = "DataProcessor".equalsIgnoreCase(ownerKind) || "Report".equalsIgnoreCase(ownerKind); //$NON-NLS-1$ //$NON-NLS-2$
-        reader.readInto(root);
+        reader.readInto(root, editor);
         return reader.layout;
     }
 
@@ -121,7 +132,7 @@ public final class LayoutReader
         return ElementKinds.idOf(typeName);
     }
 
-    private void readInto(ListNode root)
+    private void readInto(ListNode root, boolean editor)
     {
         if (root.size() > 0)
         {
@@ -178,8 +189,11 @@ public final class LayoutReader
         // the panel's source, the style and the anchors all name other elements by id, so they
         // are read once every element of the form is
         Map<String, String> namesById = new HashMap<>();
+        java.util.Set<String> seenIds = new java.util.HashSet<>();
+        java.util.Set<String> ambiguousIds = new java.util.HashSet<>();
         for (FormLayout.Element element : layout.allElements())
         {
+            if (editor && !seenIds.add(element.id)) { ambiguousIds.add(element.id); }
             if (element.id != null && element.name != null)
             {
                 namesById.put(element.id, element.name);
@@ -194,6 +208,11 @@ public final class LayoutReader
             if (!anchors.isEmpty())
             {
                 one.details.put("anchors", anchors); //$NON-NLS-1$
+            }
+            if (editor)
+            {
+                one.editorAnchors = Anchors.readForEditor(pair.getValue(), namesById, ambiguousIds,
+                    layout.version != null && LayoutEditor.SUPPORTED_VERSIONS.contains(layout.version));
             }
         }
     }

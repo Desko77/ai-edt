@@ -26,9 +26,17 @@ AI-EDT is an MCP server implemented as a plugin running **inside a live 1C:EDT i
 
 Instead of treating an EDT workspace as a directory of XML and BSL files, an assistant can use EDT's own semantic model, indexes, validators and debug services.
 
-### New in 1.1.0
+### New in 1.3.0
 
-Edit ordinary-form layouts in EDT. Use `extension_workshop` with `operation=preview_borrow` to see the borrowing plan without changing the extension. Pass `methodBatch` to `read_method_source` to read up to 25 BSL methods from a single module snapshot. See the [changelog](CHANGELOG.md).
+**A code editor for ordinary forms in EDT.** The module of an ordinary form is now edited right in EDT, in the same window as the layout. The editor has two tabs: **`Форма`** (Form) and **`Модуль`** (Module). The code has highlighting, search, line numbers and its own undo/redo history. **Ctrl+S** saves the layout and the code into one form file; on a conflict with a change on disk the draft stays until you discard it explicitly.
+
+- **Form editor:** find elements by name or caption, add a label, field or button to the selected page, set exact coordinates and anchors in the inspector.
+- **`validate_module_queries`** checks every query of a module in one call and marks the ones assembled in code at run time.
+- **`remove_method`** removes a method only after a preview: if the module changed in between, the removal is refused.
+- **Vanessa:** one `.feature` runs under several saved TestClient profiles - arguments `launchConfigurationName` and `testClientProfile`.
+- **Fixed:** [#67](https://github.com/Desko77/ai-edt/issues/67) - a new managed-form input field accepts text by default; [#68](https://github.com/Desko77/ai-edt/issues/68) - `dryRun` no longer deletes anything when removing an object.
+
+**The skill is updated.** `skills/ai-edt` describes the code editor, module query checks, method removal and preparing TestClient profiles for Vanessa. See the [changelog](CHANGELOG.md).
 
 > [!IMPORTANT]
 > The current line runs on **1C:EDT 2026.2** and **2026.1**. It is built against 2026.1, so one artifact installs on both. The plugin runs wherever EDT runs; only the build and installation scripts documented below assume Windows.
@@ -106,7 +114,9 @@ The server exposes more than one hundred operations. Related actions are grouped
 
 **Existing object presentations are updated per language.** `edit_metadata operation=set_object_property` writes object, list and register-record presentations: plain text in `propertyValue` updates the configuration's default language, while a JSON language map replaces all translations. `dryRun=true` returns the resulting map without writing it.
 
-**Edit ordinary forms in EDT.** Open `Form.oform`. On the current page, you can move and resize elements, edit captions and tooltips, and undo or redo edits. If an external change conflicts with your edits, the editor keeps the draft and leaves the file unchanged. The editor draws the form using the system font without starting the 1C client. [Details](docs/ordinary-forms.md#editor-in-edt).
+**Edit ordinary forms in EDT.** Open `Form.oform`: the form has two tabs, `Форма` (Form) and `Модуль` (Module). On the `Форма` tab find elements by name or caption, add a Label, Field or Button to a chosen page, and enter exact coordinates and dimensions or edit supported edge anchors in the inspector. Undo and Redo on this tab use the shared draft. The canvas shows the base geometry without running the 1C client.
+
+**The form module is edited in the same window.** On the `Модуль` tab edit the BSL with coloring, line numbers and search. On a conflict with an outside change the file is not overwritten and the draft stays until you discard it. [Details](docs/ordinary-forms.md#editor-in-edt).
 
 **Read a large module by line ranges.** `read_module_source` takes `projectName`, `modulePath`, `startLine` and `endLine` (inclusive, 1-based), returning at most 5000 lines per call. `read_method_source` takes `projectName`, `modulePath`, `methodName` and optional `includeDoc`. For exploration, obtain `get_module_structure` first, then read the method you need.
 
@@ -115,6 +125,10 @@ The server exposes more than one hundred operations. Related actions are grouped
 **A query is checked before anyone runs it.** `validate_query` parses the text in the context of the project and returns syntax and semantic errors with line numbers, with a separate mode for DCS queries. Alongside them comes a list of hints for the usual slips: SQL keywords instead of the 1C query language, `УБЫВАНИЕ` where `УБЫВ` belongs. The assistant does not have to start the configuration to find out that a query will not compile.
 
 **And what that query returns, too.** With `describeResult=true` the same tool reports the columns of each result and their types, taken from EDT's query-wizard model rather than read off the text. A package is worked through whole: temporary tables are not passed off as results, but they keep their position in `ВыполнитьПакет()`, so the indexes match the real ones. A type that cannot be determined is left out entirely - a confident wrong answer would cost more than an honest gap. The assistant stops guessing column names, and a whole class of errors that otherwise survives until run time goes with them.
+
+**Every query of a module in one call.** `validate_module_queries` takes a module address and an optional method name, reads one snapshot of the source, and checks each statically recoverable query text independently - through the same path a single `validate_query` takes - reporting each query's place in the module. The verdicts are kept apart: `valid`, `invalid` and `notChecked`; a query built dynamically in code gets a reason instead of silence, and an empty scan says outright that nothing was checked instead of passing as a successful validation.
+
+**Removing a method: preview first, token second.** `remove_method` names the exact span that would leave (the method with its description and `&` directives, nothing else) and issues a snapshot token. Applying demands that same token: any edit to the module between preview and apply is a refusal with the source untouched, an ambiguous name is a refusal rather than a guess, and the write itself runs under every guard `write_module_source` holds.
 
 **A form is built by the EDT generator, not by the assistant.** Describing the form you need is enough: `create_form` takes a purpose - object form, list form, choice form, Russian synonyms accepted - and the form is produced by the same generator the IDE wizard uses, with a main attribute and a working layout. When the generator does not deliver, `create_form` refuses and creates no form, and `layout=empty` creates an empty form without the generator. From there it is refined piece by piece: attributes and columns, fields, dynamic list tables, commands, event handlers, parameters, the command interface, functional options. The result is read back through `get_form_structure` - which also reports the composition settings of every dynamic list on the form: order, filter, groupings and conditional appearance - and looked at through `get_form_screenshot` - in the editor, and through `vanessa` with `formToOpen` in a running 1C as well, where a scenario opens the form and saves a frame of the test client's top window, which the add-in draws into the file whatever covers it - while `validate_for_export` catches the form defects that pass EDT validation and only surface when the infobase loads the configuration; `update_database` runs that same scan itself and refuses on a finding rather than letting the platform meet it.
 
@@ -631,6 +645,8 @@ The client follows the configuration's run mode. A configuration whose default r
 | **BSL Language Server** | Additional source review through `code_review`. | Configure the external JAR in AI-EDT preferences. |
 
 The tool creates the Vanessa process suspended, assigns it to a Windows Job Object, and then resumes it. On explicit cancellation, the tool terminates the processes in that job. On EDT exit, Windows terminates them (`KILL_ON_JOB_CLOSE`). Pending and unresolved-cleanup replies carry `containment` and the recorded `containmentProof`; ordinary terminal results do not necessarily include these fields: `notYetProven` until proof is observed; `jobObjectActiveProcessesZero` only after the root exit and a zero job count; `unassignedSuspended`/`rootHandleExit` for a retained unassigned root. `cleanupRequired=true` with `retryable=true` is retried by the same key; `retryable=false` is the legacy global hold/claim failure and needs investigation. On the Windows acceptance stand, the Vanessa manager and its TestClient were observed in the same job. Explicit cancellation brought its active process count to zero. A separately launched TestClient survived both normal completion and cancellation. This verifies the tested setup, not every possible 1C launcher configuration.
+
+One `.feature` can run under several saved TestClient profiles: `launchConfigurationName` names an EDT launch configuration with an explicit user, and `testClientProfile` names a Vanessa profile, with the scenario required to contain the literal `$$TestClientProfile$$`.
 
 ## ⚠️ Limitations
 

@@ -95,6 +95,12 @@
         },
         "keepOpen": {
           "type": "boolean"
+        },
+        "launchConfigurationName": {
+          "type": "string"
+        },
+        "testClientProfile": {
+          "type": "string"
         }
       },
       "required": []
@@ -134,7 +140,9 @@
     "testClientPort": "Test client listening port (default 48010); change if another run or EDT holds it.",
     "screenshots": "Capture a screenshot on step failure (default true).",
     "keepOpen": "Keep 1C client open for observation (default false); run times out here because the client never exits.",
-    "vanessaExt": "Enable VanessaExt for any input mode. Omitted: enabled for composed form/list actions, unchanged for file/text. Composed actions refuse false; enabling does not prove the add-in is installed."
+    "vanessaExt": "Enable VanessaExt for any input mode. Omitted: enabled for composed form/list actions, unchanged for file/text. Composed actions refuse false; enabling does not prove the add-in is installed.",
+    "launchConfigurationName": "Named-profile launch: the saved EDT launch configuration whose infobase access starts the test manager.",
+    "testClientProfile": "Named-profile launch: exact name of a saved Vanessa TestClient profile."
   },
   "changedKeys": [
     "connectionString",
@@ -156,6 +164,8 @@
     "startStep",
     "projectName",
     "buttonTitle",
-    "buttonName"
+    "buttonName",
+    "launchConfigurationName",
+    "testClientProfile"
   ]
 }

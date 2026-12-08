@@ -510,6 +510,10 @@ public class EditFormTool implements IMcpTool
         {
             helper.applyTableColumnDefaults(field, fieldType, hyperlink);
         }
+        else
+        {
+            helper.applyStandaloneInputFieldDefaults(field, fieldType);
+        }
 
         // The hyperlink flag reaches the element two different ways. A standalone
         // field carries it in LabelFieldExtInfo (the sole field ext-info exposing

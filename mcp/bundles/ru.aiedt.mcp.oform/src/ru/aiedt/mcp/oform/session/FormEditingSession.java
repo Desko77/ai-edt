@@ -173,6 +173,9 @@ public final class FormEditingSession
     /** The session's layout text, or {@code null} while no edit moved it off the baseline. */
     private String formText;
 
+    /** Replaced under the file's session lock whenever the draft layout's identity changes. */
+    private Object layoutRevision = new Object();
+
     /** The held module text; {@code null} also represents an absent entry when held. */
     private String moduleText;
 
@@ -306,6 +309,29 @@ public final class FormEditingSession
         return moduleHeld && !Objects.equals(moduleText, baseModule);
     }
 
+    /**
+     * The session's module text - what a module page shows. A text the session holds is that
+     * text; otherwise the baseline's is. An absent module entry is {@code null}, which is not the
+     * same as the present but empty entry {@code ""}.
+     *
+     * @return the module text, or {@code null} when the container holds no module entry
+     */
+    public String moduleText()
+    {
+        return currentModuleText();
+    }
+
+    /**
+     * The session's layout text, the baseline's while no edit moved it. A view that shows the
+     * module needs it to tell a module-only change from one that also moved the layout.
+     *
+     * @return the layout text
+     */
+    public String layoutText()
+    {
+        return currentFormText();
+    }
+
     // ---- the edit --------------------------------------------------------------------------
 
     /**
@@ -324,12 +350,26 @@ public final class FormEditingSession
      */
     public Edit edit(String operation, Map<String, String> params)
     {
+        return edit(operation, params, null);
+    }
+
+    Edit editFromSnapshot(FormSnapshot shown, String operation, Map<String, String> params)
+    {
+        if (shown == null || shown.revision == null)
+        {
+            return Edit.refused("Refresh the editor before editing this form."); //$NON-NLS-1$
+        }
+        return edit(operation, params, shown.revision);
+    }
+
+    private Edit edit(String operation, Map<String, String> params, Object expectedRevision)
+    {
         OperationSpec spec = OperationsCatalog.find(operation);
         if (spec == null || spec.kind != OperationSpec.Kind.LAYOUT)
         {
             return Edit.refused(operation + " is not a layout operation of ordinary_forms."); //$NON-NLS-1$
         }
-        Edit result = underBinding(() -> Edit.refused(REMOVED), () -> editLocked(spec, params));
+        Edit result = underBinding(() -> Edit.refused(REMOVED), () -> editLocked(spec, params, expectedRevision));
         if (result.done)
         {
             notifyChanged();
@@ -338,7 +378,7 @@ public final class FormEditingSession
     }
 
     /** The edit, with the registry lock of the session's current file already held. */
-    private Edit editLocked(OperationSpec spec, Map<String, String> params)
+    private Edit editLocked(OperationSpec spec, Map<String, String> params, Object expectedRevision)
     {
         if (readOnly)
         {
@@ -355,6 +395,10 @@ public final class FormEditingSession
             String what = reconciliation.message != null ? reconciliation.message : reconciliation.outcome;
             return new Edit(false, "the form changed outside the editor: " + what, null, null, //$NON-NLS-1$
                 reconciliation.outcome);
+        }
+        if (expectedRevision != null && expectedRevision != layoutRevision)
+        {
+            return Edit.refused("The form layout changed while this edit was open. Reopen the edit and try again."); //$NON-NLS-1$
         }
         Applied applied;
         try
@@ -376,13 +420,88 @@ public final class FormEditingSession
         String beforeForm = currentFormText();
         String beforeModule = currentModuleText();
         Pacing.pauseAt(Pacing.BEFORE_EDIT_FIXATION);
-        formText = applied.layoutText;
+        holdForm(applied.layoutText);
         if (applied.moduleText != null)
         {
             holdModule(applied.moduleText);
         }
         record(beforeForm, beforeModule);
         return new Edit(true, applied.message, null, applied.elementId, null);
+    }
+
+    // ---- the module edit --------------------------------------------------------------------
+
+    /**
+     * Holds the module text a module page typed, without a layout operation and without an
+     * operation-history record: the page's own text history is its undo, and the workspace
+     * history stays the layout's. The draft is fixed into the session - the tab switch, the
+     * page's view and the save all read it from there - and no file is touched until a save.
+     *
+     * <p>An empty text is the absence of the entry while the file holds no module, and the
+     * present but empty entry while it does, so opening a module-less form and typing nothing
+     * creates nothing, and emptying the last text of an absent module goes back to absence. A
+     * text equal to the current one is not a change and answers a refusal with no message.</p>
+     *
+     * <p>A file whose layout text, or whose module text the session itself holds changed, changed
+     * outside is not edited over: a module draft the file contradicts is kept and the edit
+     * refuses with {@link Reconciliation#CONFLICT}; any other outside change is reconciled first
+     * and the edit answers what that found, so an external version is never replaced silently.
+     * A container that was removed answers with {@link #REMOVED}; a read-only session refuses
+     * with its {@link #problem()}.</p>
+     *
+     * @param text the module text the page holds; {@code null} is the absence of the entry
+     * @return what the edit did
+     */
+    public Edit editModule(String text)
+    {
+        Edit result = underBinding(() -> Edit.refused(REMOVED), () -> editModuleLocked(text));
+        if (result.done)
+        {
+            notifyChanged();
+        }
+        return result;
+    }
+
+    /** The module edit, with the registry lock of the session's current file already held. */
+    private Edit editModuleLocked(String text)
+    {
+        if (readOnly)
+        {
+            return Edit.refused(problem);
+        }
+        String held = absentIsNoEntry(text);
+        if (!baselineHolds())
+        {
+            if (conflictsLocked())
+            {
+                return new Edit(false, "the module changed outside the editor: " + KEPT + ".", null, null, //$NON-NLS-1$ //$NON-NLS-2$
+                    Reconciliation.CONFLICT);
+            }
+            Reconciliation reconciliation = reconcileLocked();
+            String what = reconciliation.message != null ? reconciliation.message : reconciliation.outcome;
+            return new Edit(false, "the form changed outside the editor: " + what, null, null, //$NON-NLS-1$
+                reconciliation.outcome);
+        }
+        if (Objects.equals(held, currentModuleText()))
+        {
+            return new Edit(false, null, null, null, null);
+        }
+        Pacing.pauseAt(Pacing.BEFORE_EDIT_FIXATION);
+        holdModule(held);
+        return new Edit(true, null, null, null, null);
+    }
+
+    /**
+     * The draft a module page's text stands for. An empty text is the absence of the entry while
+     * the file holds no module, and the present but empty entry while it does; anything else is
+     * itself. An absent entry stays absent instead of becoming an empty one.
+     *
+     * @param text the page's text
+     * @return the text to hold: {@code null} for the absence of the entry
+     */
+    private String absentIsNoEntry(String text)
+    {
+        return text != null && text.isEmpty() && baseModule == null ? null : text;
     }
 
     /**
@@ -493,7 +612,7 @@ public final class FormEditingSession
             return Edit.refused("a gesture names no operation."); //$NON-NLS-1$
         }
         Pacing.pauseAt(Pacing.BEFORE_EDIT_FIXATION);
-        formText = last.layoutText;
+        holdForm(last.layoutText);
         if (moduleWritten)
         {
             holdModule(moduleKept);
@@ -1138,6 +1257,7 @@ public final class FormEditingSession
         boolean dirty = isDirty();
         baseBytes = bytes;
         baseStamp = stamp;
+        layoutRevision = new Object();
         baseForm = form;
         baseModule = module;
         formText = null;
@@ -1164,20 +1284,16 @@ public final class FormEditingSession
      */
     public FormSnapshot snapshot()
     {
+        return underBinding(() -> FormSnapshot.of(null, null, REMOVED), this::snapshotLocked);
+    }
+
+    private FormSnapshot snapshotLocked()
+    {
         if (readOnly || baseForm == null)
         {
             return FormSnapshot.of(null, null, problem);
         }
-        FormLayout layout;
-        try
-        {
-            layout = currentLayout();
-        }
-        catch (RuntimeException e)
-        {
-            return FormSnapshot.of(null, null, e.getMessage());
-        }
-        return FormSnapshot.of(layout, layout.version, null);
+        return FormSnapshot.ofText(currentFormText(), ownerKind, layoutRevision);
     }
 
     /** @return the kinds an editor operation creates, sorted */
@@ -1394,6 +1510,7 @@ public final class FormEditingSession
      */
     void retarget(IFile to)
     {
+        layoutRevision = new Object();
         bindAddress(to);
     }
 
@@ -1593,6 +1710,7 @@ public final class FormEditingSession
      */
     void holdForm(String text)
     {
+        if (!Objects.equals(text, currentFormText())) { layoutRevision = new Object(); }
         formText = Objects.equals(text, baseForm) ? null : text;
     }
 
