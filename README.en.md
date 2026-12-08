@@ -28,11 +28,15 @@ Instead of treating an EDT workspace as a directory of XML and BSL files, an ass
 
 ### New in 1.3.0
 
-**An ordinary form in the AI-EDT editor now has two tabs, `Форма` (Form) and `Модуль` (Module).** Edit the layout and BSL in one window and save both with Ctrl+S.
+**A code editor for ordinary forms in EDT.** The module of an ordinary form is now edited right in EDT, in the same window as the layout. The editor has two tabs: **`Форма`** (Form) and **`Модуль`** (Module). The code has highlighting, search, line numbers and its own undo/redo history. **Ctrl+S** saves the layout and the code into one form file; on a conflict with a change on disk the draft stays until you discard it explicitly.
 
-The `Форма` tab edits the layout as before. Find an element by name or caption, add a label, field or button to a page, and set exact coordinates or an edge anchor in the inspector. The `Модуль` tab colors directives, keywords, comments and string literals, numbers the lines and searches the text. Text undo and redo are separate from the layout history. The code is stored in `Form.oform`; there is no separate module file. On a conflict with an outside change the draft stays until you discard it explicitly.
+- **Form editor:** find elements by name or caption, add a label, field or button to the selected page, set exact coordinates and anchors in the inspector.
+- **`validate_module_queries`** checks every query of a module in one call and marks the ones assembled in code at run time.
+- **`remove_method`** removes a method only after a preview: if the module changed in between, the removal is refused.
+- **Vanessa:** one `.feature` runs under several saved TestClient profiles - arguments `launchConfigurationName` and `testClientProfile`.
+- **Fixed:** [#67](https://github.com/Desko77/ai-edt/issues/67) - a new managed-form input field accepts text by default; [#68](https://github.com/Desko77/ai-edt/issues/68) - `dryRun` no longer deletes anything when removing an object.
 
-`validate_module_queries` checks the queries of one BSL module from one snapshot and reports each query's place and verdict: `valid`, `invalid` or `notChecked`. `remove_method` previews the exact removal and returns a snapshot token. If the source changed after the preview, the module is left unchanged. See the [changelog](CHANGELOG.md).
+**The skill is updated.** `skills/ai-edt` describes the code editor, module query checks, method removal and preparing TestClient profiles for Vanessa. See the [changelog](CHANGELOG.md).
 
 > [!IMPORTANT]
 > The current line runs on **1C:EDT 2026.2** and **2026.1**. It is built against 2026.1, so one artifact installs on both. The plugin runs wherever EDT runs; only the build and installation scripts documented below assume Windows.
