@@ -262,3 +262,21 @@ While EDT holds a file infobase, launching a batch Configurator against that sam
 and hangs. That is a lock, not a fault. Operations that need the thick client are exposed as
 tools - `update_database`, the configuration and extension exports, external object export - and
 they hand the lock over correctly. Use them instead of starting a Configurator yourself.
+
+## A Vanessa run under a named TestClient profile
+
+`launchConfigurationName` names a saved EDT launch configuration that stores an explicit user - an
+exactly empty password is accepted for a user without one - and `testClientProfile` the exact name
+of a saved Vanessa TestClient profile. The feature must contain the literal
+`$$TestClientProfile$$`, which the tool substitutes before passing `ShowMainForm`, so Vanessa loads
+its saved profile table; one `.feature` runs under different profiles this way. The answer reports
+`scenario=passed` only when every scenario finished and passed, and a profile that is not there is a
+refusal, not an empty run. Vanessa stores profiles per 1C user, so prepare them with the same named
+call.
+
+A run that could not restore EDT's infobase connection afterwards carries `infobaseRestored=false`
+with `retryable=false` and the hint `Reconnect the infobase in EDT.` - reconnect the infobase in
+EDT; repeating the call does not repair it. A feature that does not end with
+`И я закрываю TestClient "$$TestClientProfile$$"` leaves the run waiting until its deadline.
+Preparing the profiles and the refusals they produce are in
+`references/vanessa-testclient-profiles.md`.

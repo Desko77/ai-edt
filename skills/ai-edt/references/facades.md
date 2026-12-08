@@ -737,6 +737,8 @@ receipt. `run_yaxunit_tests` is an alias of this tool that declares and answers 
 
 For file and text scenarios, `testManager` defaults to true; explicit false remains supported. `testClient` is still opt-in on those calls. Set `vanessaExt=true` or false to control the add-in; omission preserves Vanessa's existing setting on file/text calls. Composed form/list runs require the add-in and refuse false. Set the dedicated argument rather than the reserved add-in keys in `vanessaParams`. A known UI-testing-type failure with the manager explicitly disabled can return `launchHint`; it is guidance, not evidence that a run passed.
 
+A named-profile run names the pair `launchConfigurationName` - the saved EDT launch configuration whose infobase access stores an explicit user, an exactly empty password accepted for a user without one - and `testClientProfile`, the exact name of a saved Vanessa TestClient profile. The feature must contain the literal `$$TestClientProfile$$`: the tool substitutes it and passes `ShowMainForm`, so Vanessa loads its saved profile table, and one `.feature` runs under different profiles this way. The answer reports `scenario=passed` only when every scenario finished and passed; a profile that is not there is a refusal. Profiles are stored per 1C user, so prepare them with the same named call, and end the feature with the scenario `И я закрываю TestClient "$$TestClientProfile$$"` - without it the run waits until its deadline. See `references/vanessa-testclient-profiles.md`.
+
 A supplied, non-empty `featurePath` that resolves to a nonexistent path is refused before
 starting Vanessa. The refusal suggests up to five
 nearby `.feature` files from one accessible directory, without a recursive search.

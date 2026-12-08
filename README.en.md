@@ -642,6 +642,8 @@ The client follows the configuration's run mode. A configuration whose default r
 
 The tool creates the Vanessa process suspended, assigns it to a Windows Job Object, and then resumes it. On explicit cancellation, the tool terminates the processes in that job. On EDT exit, Windows terminates them (`KILL_ON_JOB_CLOSE`). Pending and unresolved-cleanup replies carry `containment` and the recorded `containmentProof`; ordinary terminal results do not necessarily include these fields: `notYetProven` until proof is observed; `jobObjectActiveProcessesZero` only after the root exit and a zero job count; `unassignedSuspended`/`rootHandleExit` for a retained unassigned root. `cleanupRequired=true` with `retryable=true` is retried by the same key; `retryable=false` is the legacy global hold/claim failure and needs investigation. On the Windows acceptance stand, the Vanessa manager and its TestClient were observed in the same job. Explicit cancellation brought its active process count to zero. A separately launched TestClient survived both normal completion and cancellation. This verifies the tested setup, not every possible 1C launcher configuration.
 
+One `.feature` can run under several saved TestClient profiles: `launchConfigurationName` names an EDT launch configuration with an explicit user, and `testClientProfile` names a Vanessa profile, with the scenario required to contain the literal `$$TestClientProfile$$`.
+
 ## ⚠️ Limitations
 
 - AI-EDT depends on internal and public EDT services; a major EDT update may require a plugin update.
