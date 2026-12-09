@@ -50,6 +50,10 @@ public class NaparnikStatusTest
 
     private static final String NEWER = "1.0.8.v202609241142"; //$NON-NLS-1$
 
+    private static final String LATEST = "1.1.0.v202611201536"; //$NON-NLS-1$
+
+    private static final String SUPPORTED_TEXT = "1.0.7, 1.0.8, 1.1.0"; //$NON-NLS-1$
+
     private static final String OLDER = "1.0.5.v202601010000"; //$NON-NLS-1$
 
     @Test
@@ -85,6 +89,30 @@ public class NaparnikStatusTest
     }
 
     @Test
+    public void theThirdSupportedVersionIsInPolicyAndTheProbeRuns()
+    {
+        FakeHost host = installation(LATEST, "RESOLVED"); //$NON-NLS-1$ //$NON-NLS-2
+
+        JsonObject passive = status(host, false);
+        JsonObject probed = status(host, true);
+
+        assertTrue(passive.get("inPolicy").getAsBoolean()); //$NON-NLS-1$
+        assertFalse(passive.has("refusal")); //$NON-NLS-1$
+        assertEquals(SUPPORTED_TEXT, passive.get("supportedVersion").getAsString()); //$NON-NLS-1$
+        assertEquals(4, passive.getAsJsonArray("bundles").size()); //$NON-NLS-1$
+        for (JsonElement element : passive.getAsJsonArray("bundles")) //$NON-NLS-1$
+        {
+            assertEquals(LATEST, element.getAsJsonObject().get("version").getAsString()); //$NON-NLS-1$
+        }
+        assertTrue(probed.get("inPolicy").getAsBoolean()); //$NON-NLS-1$
+        assertFalse(probed.has("refusal")); //$NON-NLS-1$
+        JsonObject facade = linkNamed(probed, "facade"); //$NON-NLS-1$
+        assertTrue(facade != null && facade.get("ok").getAsBoolean()); //$NON-NLS-1$
+        assertEquals(1, host.injectors);
+        assertEquals(1, host.facades);
+    }
+
+    @Test
     public void aFutureVersionIsRefusedByName()
     {
         JsonObject doc = status(installation("1.0.9.v202612312359", "RESOLVED"), false); //$NON-NLS-1$ //$NON-NLS-2$
@@ -94,6 +122,34 @@ public class NaparnikStatusTest
         assertTrue(refusal, refusal.contains("1.0.9")); //$NON-NLS-1$
         assertTrue(refusal, refusal.contains("1.0.7")); //$NON-NLS-1$
         assertTrue(refusal, refusal.contains("1.0.8")); //$NON-NLS-1$
+        assertTrue(refusal, refusal.contains("1.1.0")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void aMinorAfterTheSupportedOnesIsRefusedByName()
+    {
+        JsonObject doc = status(installation("1.2.0.v202701010000", "RESOLVED"), false); //$NON-NLS-1$ //$NON-NLS-2$
+
+        assertFalse(doc.get("inPolicy").getAsBoolean()); //$NON-NLS-1$
+        assertEquals(SUPPORTED_TEXT, doc.get("supportedVersion").getAsString()); //$NON-NLS-1$
+        String refusal = doc.get("refusal").getAsString(); //$NON-NLS-1$
+        assertTrue(refusal, refusal.contains("outside the supported versions " + SUPPORTED_TEXT //$NON-NLS-1$ //$NON-NLS-2$
+            + ": ")); //$NON-NLS-1$
+        assertTrue(refusal, refusal.contains("com.e1c.edt.ai 1.2.0.v202701010000")); //$NON-NLS-1$
+        assertFalse(refusal, refusal.contains("not installed")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void aPatchAfterTheNewestIsNotAdmittedByItsPrefix()
+    {
+        // 1.1.0 admits 1.1.0.<qualifier>. A version that only starts with 1.1 is still outside.
+        JsonObject doc = status(installation("1.1.1.v202612312359", "RESOLVED"), false); //$NON-NLS-1$ //$NON-NLS-2$
+
+        assertFalse(doc.get("inPolicy").getAsBoolean()); //$NON-NLS-1$
+        String refusal = doc.get("refusal").getAsString(); //$NON-NLS-1$
+        assertTrue(refusal, refusal.contains("com.e1c.edt.ai 1.1.1.v202612312359")); //$NON-NLS-1$
+        assertTrue(refusal, refusal.contains("outside the supported versions " + SUPPORTED_TEXT //$NON-NLS-1$ //$NON-NLS-2$
+            + ": ")); //$NON-NLS-1$
     }
 
     @Test
@@ -106,6 +162,7 @@ public class NaparnikStatusTest
         assertTrue(refusal, refusal.contains("1.0.5")); //$NON-NLS-1$
         assertTrue(refusal, refusal.contains("1.0.7")); //$NON-NLS-1$
         assertTrue(refusal, refusal.contains("1.0.8")); //$NON-NLS-1$
+        assertTrue(refusal, refusal.contains("1.1.0")); //$NON-NLS-1$
         assertFalse(refusal, refusal.contains("not installed")); //$NON-NLS-1$
     }
 
