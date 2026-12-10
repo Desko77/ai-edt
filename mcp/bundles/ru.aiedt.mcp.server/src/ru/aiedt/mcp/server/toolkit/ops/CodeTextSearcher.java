@@ -43,7 +43,10 @@ import ru.aiedt.mcp.server.support.ToolCallScope;
  * is split into lines, which is what makes an unfiltered search over a large configuration
  * bearable. A match may span lines - a pattern whose whitespace runs across a line break - and is
  * filed under the line it starts on. A soft wall-clock budget bounds that search - when it runs out
- * the partial results come back under a banner rather than nothing at all.
+ * the partial results come back under a banner rather than nothing at all. The same budget is read
+ * while a pattern is matching, not only between files: a caller's pattern whose quantifiers
+ * backtrack without progress is stopped in the module it hangs on, that module is named in the
+ * banner, and its hits are reported as incomplete.
  * </p>
  */
 public class CodeTextSearcher
@@ -58,6 +61,13 @@ public class CodeTextSearcher
     private static final int TIMEOUT_MAX_SECONDS = 120;
 
     private static final int TOP_FILES = 5;
+
+    /**
+     * How many characters the matcher may read between two looks at the clock. Small enough that
+     * the delay after the budget runs out is a fraction of a millisecond, large enough that the
+     * check does not weigh on an ordinary scan.
+     */
+    private static final int MATCH_CLOCK_STRIDE = 1 << 12;
 
     @Override
     public String getName()
@@ -390,7 +400,8 @@ public class CodeTextSearcher
         if (collector.timedOut)
         {
             boolean filtered = (fileMask != null && !fileMask.isEmpty()) || metadataFolderPrefix != null;
-            return timeoutBanner(timeoutSeconds, collector.scannedFiles, filtered) + formatted;
+            return timeoutBanner(timeoutSeconds, collector.scannedFiles, filtered,
+                collector.interruptedModule) + formatted;
         }
         return formatted;
     }
@@ -648,13 +659,21 @@ public class CodeTextSearcher
      * @param timeoutSeconds the budget that was spent
      * @param scannedFiles how many files had been scanned
      * @param filtered whether a fileMask or metadataType was already narrowing the search
+     * @param interruptedModule the module whose match the budget stopped, or <code>null</code>
+     *            when the scan stopped between files
      * @return the banner
      */
-    private static String timeoutBanner(int timeoutSeconds, int scannedFiles, boolean filtered)
+    private static String timeoutBanner(int timeoutSeconds, int scannedFiles, boolean filtered,
+        String interruptedModule)
     {
         StringBuilder builder = new StringBuilder();
         builder.append("> [!] SCAN CUT SHORT - stopped after the ").append(timeoutSeconds) //$NON-NLS-1$
             .append("s soft time limit (~").append(scannedFiles).append(" files scanned so far). "); //$NON-NLS-1$ //$NON-NLS-2$
+        if (interruptedModule != null)
+        {
+            builder.append("The pattern was still matching `").append(interruptedModule) //$NON-NLS-1$
+                .append("` when the limit ran out, so that module's hits are incomplete. "); //$NON-NLS-1$
+        }
         if (filtered)
         {
             builder.append("Narrow the filter further, try outputMode=count/files first, or raise " //$NON-NLS-1$
@@ -799,6 +818,85 @@ public class CodeTextSearcher
     }
 
     /**
+     * The text of one module, seen by the matcher through a check of the search's budget.
+     * <p>
+     * A regular expression supplied by the caller runs inside the matcher without a boundary of
+     * its own: a pattern whose quantifiers backtrack over a long line spends its time inside one
+     * {@link Matcher#find()}, while the budget was only read between files. The matcher reads the
+     * text through this view, so every few thousand characters it looks at the clock and throws
+     * when the budget is spent. The exception unwinds the matcher on the thread that ran it - no
+     * worker is left behind to keep a core busy - and the scan keeps the hits it had already found.
+     * </p>
+     * <p>
+     * The characters are the very same ones: this view only counts reads on the way through, so a
+     * match, its position and the order of the hits are whatever they were without it.
+     * </p>
+     */
+    private static final class BudgetCheckedText
+        implements CharSequence
+    {
+        private final CharSequence text;
+
+        private final long deadline;
+
+        private int readsUntilCheck = MATCH_CLOCK_STRIDE;
+
+        BudgetCheckedText(CharSequence text, long deadline)
+        {
+            this.text = text;
+            this.deadline = deadline;
+        }
+
+        @Override
+        public int length()
+        {
+            return text.length();
+        }
+
+        @Override
+        public char charAt(int index)
+        {
+            if (--readsUntilCheck <= 0)
+            {
+                if (System.nanoTime() - deadline > 0)
+                {
+                    throw new MatchBudgetSpentException();
+                }
+                readsUntilCheck = MATCH_CLOCK_STRIDE;
+            }
+            return text.charAt(index);
+        }
+
+        @Override
+        public CharSequence subSequence(int start, int end)
+        {
+            return new BudgetCheckedText(text.subSequence(start, end), deadline);
+        }
+
+        @Override
+        public String toString()
+        {
+            return text.toString();
+        }
+    }
+
+    /**
+     * Ends one module's match when the search's budget is spent. It carries no message and no
+     * stack trace: the answer, not the exception, says which module was interrupted and that its
+     * hits are incomplete.
+     */
+    private static final class MatchBudgetSpentException
+        extends RuntimeException
+    {
+        private static final long serialVersionUID = 1L;
+
+        MatchBudgetSpentException()
+        {
+            super(null, null, false, false);
+        }
+    }
+
+    /**
      * The resource visitor that walks {@code src/}, filters, scans, and accumulates every statistic
      * the three output modes read back.
      */
@@ -839,6 +937,12 @@ public class CodeTextSearcher
 
         boolean cancelled;
 
+        /**
+         * The module whose match the budget stopped, or <code>null</code> when the scan stopped
+         * between files. Named in the banner so the caller knows which module is incomplete.
+         */
+        String interruptedModule;
+
         final Map<String, Integer> matchCountByFile = new LinkedHashMap<>();
 
         final Map<String, List<MatchInfo>> matchesByFile = new LinkedHashMap<>();
@@ -873,7 +977,7 @@ public class CodeTextSearcher
                 cancelled = true;
                 throw new OperationCanceledException();
             }
-            if (System.nanoTime() - deadline > 0)
+            if (timedOut || System.nanoTime() - deadline > 0)
             {
                 timedOut = true;
                 throw new OperationCanceledException();
@@ -936,7 +1040,7 @@ public class CodeTextSearcher
                     cancelled = true;
                     throw new OperationCanceledException();
                 }
-                if (System.nanoTime() - deadline > 0)
+                if (timedOut || System.nanoTime() - deadline > 0)
                 {
                     timedOut = true;
                     throw new OperationCanceledException();
@@ -980,54 +1084,70 @@ public class CodeTextSearcher
          * could span them; whitespace that opens a match across a line break is not where it
          * starts (see {@link #startOfContent}). An empty text has no lines and no hits.
          * </p>
+         * <p>
+         * The text is handed to the matcher through {@link BudgetCheckedText}, so the search's
+         * budget also ends the match inside this module. When it does, the hits found so far are
+         * kept, the scan is marked as timed out, and this module is remembered for the banner.
+         * </p>
          *
          * @param content the module text
          * @param displayPath the address the hits are reported under
          */
         private void searchInText(String content, String displayPath)
         {
-            Matcher matcher = pattern.matcher(content);
-            if (!matcher.find())
-            {
-                return;
-            }
-            List<String> lines = splitIntoLines(content);
-            if (lines.isEmpty())
-            {
-                return;
-            }
-            int[] lineStarts = lineStartOffsets(content, lines.size());
-            int lineCursor = 0;
-            int lastLine = -1;
+            Matcher matcher = pattern.matcher(new BudgetCheckedText(content, deadline));
             int fileMatches = 0;
-            do
+            try
             {
-                int start = startOfContent(content, matcher.start(), matcher.end());
-                while (lineCursor + 1 < lineStarts.length && lineStarts[lineCursor + 1] <= start)
+                if (!matcher.find())
                 {
-                    lineCursor++;
+                    return;
                 }
-                if (lineCursor == lastLine)
+                List<String> lines = splitIntoLines(content);
+                if (lines.isEmpty())
                 {
-                    continue;
+                    return;
                 }
-                lastLine = lineCursor;
-                totalMatches++;
-                fileMatches++;
-                if (collectDetails && collectedMatches < maxResults)
+                int[] lineStarts = lineStartOffsets(content, lines.size());
+                int lineCursor = 0;
+                int lastLine = -1;
+                do
                 {
-                    int from = Math.max(0, lineCursor - linesBefore);
-                    int to = Math.min(lines.size() - 1, lineCursor + linesAfter);
-                    List<String> window = new ArrayList<>();
-                    for (int j = from; j <= to; j++)
+                    int start = startOfContent(content, matcher.start(), matcher.end());
+                    while (lineCursor + 1 < lineStarts.length && lineStarts[lineCursor + 1] <= start)
                     {
-                        window.add((j + 1) + ": " + lines.get(j)); //$NON-NLS-1$
+                        lineCursor++;
                     }
-                    matchesByFile.computeIfAbsent(displayPath, key -> new ArrayList<>())
-                        .add(new MatchInfo(lineCursor + 1, window));
-                    collectedMatches++;
-                }
-            } while (matcher.find());
+                    if (lineCursor == lastLine)
+                    {
+                        continue;
+                    }
+                    lastLine = lineCursor;
+                    totalMatches++;
+                    fileMatches++;
+                    if (collectDetails && collectedMatches < maxResults)
+                    {
+                        int from = Math.max(0, lineCursor - linesBefore);
+                        int to = Math.min(lines.size() - 1, lineCursor + linesAfter);
+                        List<String> window = new ArrayList<>();
+                        for (int j = from; j <= to; j++)
+                        {
+                            window.add((j + 1) + ": " + lines.get(j)); //$NON-NLS-1$
+                        }
+                        matchesByFile.computeIfAbsent(displayPath, key -> new ArrayList<>())
+                            .add(new MatchInfo(lineCursor + 1, window));
+                        collectedMatches++;
+                    }
+                } while (matcher.find());
+            }
+            catch (MatchBudgetSpentException spent)
+            {
+                // The pattern was still matching when the search's budget ran out. The hits found
+                // before that are real and stay; the scan ends and the banner names this module so
+                // the caller can tell which module's hits are incomplete.
+                timedOut = true;
+                interruptedModule = displayPath;
+            }
             if (fileMatches > 0)
             {
                 totalMatchedFiles++;
