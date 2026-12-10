@@ -513,6 +513,8 @@ A facade's help is `operation=help`, one operation or argument with `topic`; `fi
 
 `initialize` and `server/discover` return `instructions` pointing to the MCP resource `aiedt://guidance`. Reading it through `resources/read` with `uri=aiedt://guidance` returns routes for client launch, external-object debugging, import, query validation, export and ordinary forms. Availability is computed from the current registry and preset at read time: `hidden, callable` means a hidden but callable name, while `off` means a disabled route. The call itself makes the final decision.
 
+A client that declares protocol revision 2026-07-28 receives successful `resources/list`, `resources/read` and `resources/templates/list` answers with `ttlMs=0` and `cacheScope=private`. Clients of older revisions get the same answers as before.
+
 ![One facade covers many operations: here code_search reports the outgoing calls of a method.](docs/assets/screenshots/call-hierarchy.png)
 
 ### Long-running operations

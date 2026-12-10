@@ -117,6 +117,14 @@ public class McpRequestRouter
      */
     private static final String CACHE_SCOPE_PRIVATE = "private"; //$NON-NLS-1$
 
+    /**
+     * How long a resource answer stays fresh. Zero: the answer describes what this installation can
+     * hand over at this instant, and the server promises no interval in which a repeated call must
+     * return the same bytes. The member is still required of a cacheable result, so the answer says
+     * zero rather than leaving it out.
+     */
+    private static final long RESOURCE_TTL_MS = 0L;
+
     private final McpToolCatalog toolRegistry;
 
     /**
@@ -234,7 +242,7 @@ public class McpRequestRouter
                 // Part of the resources capability this server declares. It holds no templates -
                 // every resource it returns is named by the call that produced it - so the list is
                 // empty, which is an answer; "method not found" would contradict the declaration.
-                java.util.Map<String, Object> templates = new java.util.LinkedHashMap<>();
+                java.util.Map<String, Object> templates = new CacheableResourceResult();
                 templates.put("resourceTemplates", new java.util.ArrayList<>()); //$NON-NLS-1$
                 return answer(requestId, templates, era);
             }
@@ -704,7 +712,7 @@ public class McpRequestRouter
             resource.put("mimeType", "text/markdown"); //$NON-NLS-1$ //$NON-NLS-2$
             resources.add(resource);
         }
-        Map<String, Object> result = new LinkedHashMap<>();
+        Map<String, Object> result = new CacheableResourceResult();
         result.put("resources", resources); //$NON-NLS-1$
         return result;
     }
@@ -738,7 +746,7 @@ public class McpRequestRouter
             content.put("uri", uri); //$NON-NLS-1$
             content.put("mimeType", "text/markdown"); //$NON-NLS-1$ //$NON-NLS-2$
             content.put("text", AgentGuidance.document()); //$NON-NLS-1$
-            Map<String, Object> result = new LinkedHashMap<>();
+            Map<String, Object> result = new CacheableResourceResult();
             result.put("contents", Collections.singletonList(content)); //$NON-NLS-1$
             return answer(requestId, result, era);
         }
@@ -762,7 +770,7 @@ public class McpRequestRouter
         content.put("uri", uri); //$NON-NLS-1$
         content.put("mimeType", "text/markdown"); //$NON-NLS-1$ //$NON-NLS-2$
         content.put("text", CheckDocReader.getCheckDescription(checkId)); //$NON-NLS-1$
-        Map<String, Object> result = new LinkedHashMap<>();
+        Map<String, Object> result = new CacheableResourceResult();
         result.put("contents", Collections.singletonList(content)); //$NON-NLS-1$
         return answer(requestId, result, era);
     }
@@ -1403,5 +1411,33 @@ public class McpRequestRouter
     private static String failure(Object requestId, int code, String message)
     {
         return GsonHolder.toJson(JsonRpcResponse.error(requestId, code, message));
+    }
+
+    /**
+     * A resource answer that declares itself cacheable to the 2026-07-28 revision.
+     * <p>
+     * It is the same map the resource methods already built - extending the map rather than
+     * wrapping it keeps the document, its members and their order exactly as they were. The hints
+     * are methods and not fields for the reason {@link CacheableResult} is an interface: the
+     * serializer writes fields, so a caller of an older revision receives the bytes it has always
+     * received, and the modern response layer is what adds {@code ttlMs} and {@code cacheScope}.
+     * </p>
+     */
+    private static final class CacheableResourceResult extends LinkedHashMap<String, Object>
+        implements CacheableResult
+    {
+        private static final long serialVersionUID = 1L;
+
+        @Override
+        public long getTtlMs()
+        {
+            return RESOURCE_TTL_MS;
+        }
+
+        @Override
+        public String getCacheScope()
+        {
+            return CACHE_SCOPE_PRIVATE;
+        }
     }
 }

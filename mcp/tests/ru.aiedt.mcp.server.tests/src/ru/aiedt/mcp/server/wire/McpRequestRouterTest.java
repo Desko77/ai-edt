@@ -237,6 +237,88 @@ public class McpRequestRouterTest
             0, result.getAsJsonArray("prompts").size()); //$NON-NLS-1$
     }
 
+    // ---- resource cache hints, and the era they belong to ----
+
+    /**
+     * A successful resource answer says how long it keeps and who may hold it.
+     * <p>
+     * The 2026-07-28 revision asks a cacheable result to carry both members. The resource answers
+     * qualify: they name documents this installation can hand over, so the scope is private and
+     * the freshness window is zero - the server promises no interval in which a repeated call
+     * must return the same bytes. The members are added by the modern serializer for a result
+     * that declares itself cacheable, and the content itself is unchanged.
+     * </p>
+     */
+    @Test
+    public void modernResourceAnswersCarryAZeroTtlAndAPrivateScope()
+    {
+        JsonObject list = modernResult(McpServerMeta.METHOD_RESOURCES_LIST, null);
+        assertResourceCacheHints(list);
+        assertTrue("the listing must still name its resources", //$NON-NLS-1$
+            list.getAsJsonArray("resources").size() > 0);
+
+        JsonObject read = modernResult(McpServerMeta.METHOD_RESOURCES_READ,
+            "\"uri\":\"" + McpServerMeta.RESOURCE_GUIDANCE + "\""); //$NON-NLS-1$ //$NON-NLS-2$
+        assertResourceCacheHints(read);
+        assertEquals("the document must still be handed over", //$NON-NLS-1$
+            1, read.getAsJsonArray("contents").size());
+
+        JsonObject templates = modernResult(McpServerMeta.METHOD_RESOURCES_TEMPLATES_LIST, null);
+        assertResourceCacheHints(templates);
+        assertTrue("the empty list is still the answer", //$NON-NLS-1$
+            templates.has("resourceTemplates"));
+    }
+
+    /**
+     * A caller of an older revision receives the resource answer it has always received.
+     * <p>
+     * The cache hints are members of the 2026-07-28 result, so the serializer adds them only for
+     * a request that speaks that revision. A client of the handshake era parses the same bytes as
+     * before: no hints, and no modern envelope either.
+     * </p>
+     */
+    @Test
+    public void legacyResourceAnswersCarryNoCacheHints()
+    {
+        assertLegacyResourceShape(McpServerMeta.METHOD_RESOURCES_LIST, null, "resources"); //$NON-NLS-1$
+        assertLegacyResourceShape(McpServerMeta.METHOD_RESOURCES_READ,
+            "{\"uri\":\"" + McpServerMeta.RESOURCE_GUIDANCE + "\"}", "contents"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        assertLegacyResourceShape(McpServerMeta.METHOD_RESOURCES_TEMPLATES_LIST, null,
+            "resourceTemplates"); //$NON-NLS-1$
+    }
+
+    /** A refused read is an error response, and an error has no result to carry cache hints. */
+    @Test
+    public void aRefusedReadCarriesNoCacheHints()
+    {
+        String params = "{\"uri\":\"file:///etc/passwd\"," + modernMeta() + "}"; //$NON-NLS-1$ //$NON-NLS-2$
+        JsonObject response = send(request(1, McpServerMeta.METHOD_RESOURCES_READ, params));
+
+        assertEquals("an unknown uri is still invalid params", //$NON-NLS-1$
+            McpServerMeta.ERROR_INVALID_PARAMS,
+            response.getAsJsonObject("error").get("code").getAsInt()); //$NON-NLS-1$
+        assertNull("an error has no result to decorate", response.get("result")); //$NON-NLS-1$
+        assertFalse("a refusal must carry no cache hints", //$NON-NLS-1$
+            response.toString().contains("ttlMs")); //$NON-NLS-1$
+    }
+
+    /**
+     * The hints belong to the resource methods, not to every successful answer.
+     * <p>
+     * {@code prompts/list} is answered empty for clients that probe rather than read the
+     * capabilities. It is not a resource answer, and changing its members would be a change
+     * nobody asked for.
+     * </p>
+     */
+    @Test
+    public void otherMethodsDoNotGainResourceCacheHints()
+    {
+        JsonObject result = modernResult(McpServerMeta.METHOD_PROMPTS_LIST, null);
+
+        assertNull("prompts/list is not a resource answer", result.get("ttlMs")); //$NON-NLS-1$
+        assertNull("prompts/list is not a resource answer", result.get("cacheScope")); //$NON-NLS-1$
+    }
+
     // ---- tools/list ----
 
     @Test
@@ -806,9 +888,70 @@ public class McpRequestRouterTest
 
     private static String modernParams()
     {
-        return "{\"_meta\":{\"io.modelcontextprotocol/protocolVersion\":\""
+        return modernParamsWith(null);
+    }
+
+    /**
+     * Modern per-request metadata, plus the members the method itself needs.
+     *
+     * @param membersJson extra members as JSON, or <code>null</code> for none
+     * @return the params object
+     */
+    private static String modernParamsWith(String membersJson)
+    {
+        return membersJson == null || membersJson.isEmpty()
+            ? "{" + modernMeta() + "}" //$NON-NLS-1$ //$NON-NLS-2$
+            : "{" + membersJson + "," + modernMeta() + "}"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+    }
+
+    private static String modernMeta()
+    {
+        return "\"_meta\":{\"io.modelcontextprotocol/protocolVersion\":\"" //$NON-NLS-1$
             + McpServerMeta.MODERN_PROTOCOL_VERSION
-            + "\",\"io.modelcontextprotocol/clientCapabilities\":{}}}";
+            + "\",\"io.modelcontextprotocol/clientCapabilities\":{}}"; //$NON-NLS-1$
+    }
+
+    /**
+     * Sends a request of the 2026-07-28 era and returns its result.
+     *
+     * @param method the method to send
+     * @param membersJson extra params as JSON, or <code>null</code> for none
+     * @return the result object
+     */
+    private JsonObject modernResult(String method, String membersJson)
+    {
+        JsonObject response = send(request(1, method, modernParamsWith(membersJson)));
+        assertNull("a modern " + method + " must be answered: " + response, //$NON-NLS-1$
+            response.get("error"));
+        return response.getAsJsonObject("result");
+    }
+
+    private static void assertResourceCacheHints(JsonObject result)
+    {
+        JsonElement ttl = result.get("ttlMs"); //$NON-NLS-1$
+        assertNotNull("a cacheable resource answer must say how long it keeps", ttl); //$NON-NLS-1$
+        assertTrue("ttlMs must be a number on the wire, not a string: " + ttl, //$NON-NLS-1$
+            ttl.getAsJsonPrimitive().isNumber());
+        assertEquals("the resource answers declare no freshness window", 0L, ttl.getAsLong()); //$NON-NLS-1$
+        assertEquals("the answer describes this installation, so it stays private", //$NON-NLS-1$
+            "private", result.get("cacheScope").getAsString()); //$NON-NLS-1$
+    }
+
+    private void assertLegacyResourceShape(String method, String params, String member)
+    {
+        JsonObject response = send(request(1, method, params));
+        assertNull("a legacy " + method + " must not be refused: " + response, //$NON-NLS-1$
+            response.get("error"));
+        JsonObject result = response.getAsJsonObject("result");
+        assertTrue("the answer must still carry '" + member + "'", result.has(member)); //$NON-NLS-1$ //$NON-NLS-2$
+        assertNull("ttlMs must not appear for a caller of the older revision", //$NON-NLS-1$
+            result.get("ttlMs")); //$NON-NLS-1$
+        assertNull("cacheScope must not appear for a caller of the older revision", //$NON-NLS-1$
+            result.get("cacheScope")); //$NON-NLS-1$
+        assertNull("the modern envelope must not appear for a caller of the older revision", //$NON-NLS-1$
+            result.get("resultType")); //$NON-NLS-1$
+        assertNull("the modern envelope must not appear for a caller of the older revision", //$NON-NLS-1$
+            result.get("_meta")); //$NON-NLS-1$
     }
 
     private JsonObject send(String document)
