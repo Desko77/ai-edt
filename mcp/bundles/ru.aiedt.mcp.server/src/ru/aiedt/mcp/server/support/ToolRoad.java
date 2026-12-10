@@ -294,9 +294,31 @@ public final class ToolRoad
      */
     public static String runBody(IMcpTool tool, Map<String, String> arguments, Ticket ticket)
     {
+        return runBody(tool, arguments, ticket, PendingExecutor.DEFAULT_SOFT_TIMEOUT_MS);
+    }
+
+    /**
+     * As {@link #runBody(IMcpTool, Map, Ticket)}, with the soft wait the generic flow uses named
+     * by the caller.
+     * <p>
+     * Production always passes {@link PendingExecutor#DEFAULT_SOFT_TIMEOUT_MS}. The parameter
+     * exists so a test can watch a listed tool outlive its wait without keeping the suite sitting
+     * for the real thirty seconds; nothing else chooses this value, and a longer one is what the
+     * Pending path would silently stop being exercised by.
+     * </p>
+     *
+     * @param tool the resolved tool
+     * @param arguments the flattened arguments
+     * @param ticket the call's permit ticket; may be {@code null} or permit-less
+     * @param softTimeoutMs how long the call waits before answering {@code Pending}
+     * @return the finished result, or a {@code Pending} JSON with a runKey
+     */
+    static String runBody(IMcpTool tool, Map<String, String> arguments, Ticket ticket,
+        long softTimeoutMs)
+    {
         try
         {
-            return runBodyAndSpend(tool, arguments, ticket);
+            return runBodyAndSpend(tool, arguments, ticket, softTimeoutMs);
         }
         finally
         {
@@ -312,14 +334,17 @@ public final class ToolRoad
     }
 
     /**
-     * The body of {@link #runBody}, spending the ticket on an answer that came back.
+     * The body of {@link #runBody(IMcpTool, Map, Ticket)}, spending the ticket on an answer that
+     * came back.
      *
      * @param tool the resolved tool
      * @param arguments the flattened arguments
      * @param ticket the call's permit ticket; may be {@code null} or permit-less
+     * @param softTimeoutMs how long the call waits before answering {@code Pending}
      * @return the finished result, or a {@code Pending} JSON with a runKey
      */
-    private static String runBodyAndSpend(IMcpTool tool, Map<String, String> arguments, Ticket ticket)
+    private static String runBodyAndSpend(IMcpTool tool, Map<String, String> arguments, Ticket ticket,
+        long softTimeoutMs)
     {
         String name = tool.getName();
         // An optional client operationId makes an allowlisted mutator at-most-once: a repeat
@@ -346,7 +371,7 @@ public final class ToolRoad
         String runKey = PendingWorkRegistry.computeRunKey(subject,
             GenericPending.canonicalParams(arguments));
         String result = PendingExecutor.execute(PendingWorkRegistry.GENERIC, subject, arguments,
-            runKey, PendingExecutor.DEFAULT_SOFT_TIMEOUT_MS, () -> tool.execute(arguments), null);
+            runKey, softTimeoutMs, () -> tool.execute(arguments), null);
         spend(ticket, result);
         return result;
     }

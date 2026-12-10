@@ -79,9 +79,16 @@ public class TimeoutArgsTest
     }
 
     @Test
-    public void nonPositiveMaxMeansNoUpperBound()
+    public void aMissingUpperBoundStillStopsAtOneRequest()
     {
-        assertEquals(999, TimeoutArgs.readSeconds(args("timeoutSeconds", "999"), 60, 1, 0)); //$NON-NLS-1$ //$NON-NLS-2$
+        // "No caller bound" is not "no bound": the shared ceiling of one HTTP request applies
+        // whatever the caller's maximum is, and it is the tighter value that wins.
+        assertEquals(ResponseDeadline.MAX_WAIT_SECONDS,
+            TimeoutArgs.readSeconds(args("timeoutSeconds", "999"), 60, 1, 0)); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals(ResponseDeadline.MAX_WAIT_SECONDS,
+            TimeoutArgs.readSeconds(args("timeoutSeconds", "1800"), 60, 1, 0)); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("a smaller caller bound is the one applied", 120, //$NON-NLS-1$
+            TimeoutArgs.readSeconds(args("timeoutSeconds", "999"), 30, 5, 120)); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     @Test

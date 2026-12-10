@@ -208,6 +208,11 @@ public final class PendingExecutor
      * is still queued - so a repeat call into a key whose body is holding it learns that time
      * rather than only the time since submission.
      * </p>
+     * <p>
+     * The hint states the one-request ceiling and the key in the same sentence. A caller that
+     * named a longer budget has to be able to tell a cut wait from a tool that ignored its
+     * argument, and the key is how it collects what the wait left running.
+     * </p>
      */
     public static String buildPendingJson(String operationName, String runKey,
         PendingWorkRegistry.PendingEntry entry, long softTimeoutMs, PendingFields pendingFields)
@@ -219,7 +224,9 @@ public final class PendingExecutor
             .put("elapsedMs", entry.elapsedMs()) //$NON-NLS-1$
             .put("bodyRunningMs", entry.bodyRunningMs()) //$NON-NLS-1$
             .put("waitedMs", softTimeoutMs) //$NON-NLS-1$
-            .put("hint", "Still running. Call this tool again with runKey=\"" + runKey //$NON-NLS-1$
+            .put("hint", "Still running. One call waits at most " //$NON-NLS-1$
+                + (softTimeoutMs / 1000L) + " seconds; the work continues in the background. " //$NON-NLS-1$
+                + "Call this tool again with runKey=\"" + runKey //$NON-NLS-1$
                 + "\" to resume waiting (or with the same params - they produce the same runKey)."); //$NON-NLS-1$
         if (pendingFields != null)
         {

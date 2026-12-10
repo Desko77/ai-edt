@@ -75,6 +75,7 @@ import ru.aiedt.mcp.server.support.ModelEditabilityGuard;
 import ru.aiedt.mcp.server.support.PictureValidator;
 import ru.aiedt.mcp.server.support.ProjectResolver;
 import ru.aiedt.mcp.server.support.TextSuggest;
+import ru.aiedt.mcp.server.support.TimeoutArgs;
 import ru.aiedt.mcp.server.support.ToolGate;
 
 /**
@@ -809,8 +810,7 @@ public class EditMetadataTool implements IMcpTool
      */
     private String executeSinglePending(String op, Map<String, String> params)
     {
-        long softTimeoutMs = Math.max(5, Math.min(120,
-            JsonUtils.extractIntArgument(params, "timeoutSeconds", 25))) * 1000L; //$NON-NLS-1$
+        long softTimeoutMs = TimeoutArgs.readSeconds(params, 25, 5, 120) * 1000L;
         String providedRunKey = JsonUtils.extractStringArgument(params, "runKey"); //$NON-NLS-1$
         PendingWorkRegistry reg = PendingWorkRegistry.UPDATE;
         reg.pruneExpired();
@@ -1335,8 +1335,7 @@ public class EditMetadataTool implements IMcpTool
             return ToolResult.error("batch=true requires `operations` parameter").toJson(); //$NON-NLS-1$
         }
         String providedRunKey = JsonUtils.extractStringArgument(params, "runKey"); //$NON-NLS-1$
-        long softTimeoutMs = Math.max(5, Math.min(120,
-            JsonUtils.extractIntArgument(params, "timeoutSeconds", 25))) * 1000L; //$NON-NLS-1$
+        long softTimeoutMs = TimeoutArgs.readSeconds(params, 25, 5, 120) * 1000L;
 
         PendingWorkRegistry reg = PendingWorkRegistry.UPDATE;
         reg.pruneExpired();
