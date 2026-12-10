@@ -13,17 +13,26 @@ import static org.junit.Assert.assertTrue;
 
 import java.util.Arrays;
 import java.util.List;
+import java.util.UUID;
 
 import org.junit.Test;
+
+import com._1c.g5.v8.dt.mcore.McoreFactory;
+import com._1c.g5.v8.dt.mcore.Type;
+import com._1c.g5.v8.dt.mcore.TypeDescription;
+import com._1c.g5.v8.dt.metadata.mdclass.Catalog;
+import com._1c.g5.v8.dt.metadata.mdclass.CatalogAttribute;
+import com._1c.g5.v8.dt.metadata.mdclass.Configuration;
+import com._1c.g5.v8.dt.metadata.mdclass.MdClassFactory;
+import com._1c.g5.v8.dt.metadata.mdclass.ObjectBelonging;
+import com._1c.g5.v8.dt.metadata.mdclass.extension.BasicFeatureExtension;
+import com._1c.g5.v8.dt.metadata.mdclass.extension.MdClassExtensionFactory;
 
 /**
  * Guards the check that asks what a release breaks in an extension.
  * <p>
- * The walk itself needs two loaded configurations and is measured on a stand. What is pinned here
- * is the boundary: a project that is not there is refused by name rather than answered with an
- * empty verdict, because "nothing was found" and "nothing was looked at" read the same in an answer
- * and mean opposite things - and the second one, read as the first, is how an extension ships
- * against a release it does not fit.
+ * Use in-memory EDT configurations to exercise the model walk without workspace projects. A
+ * project that is not there is refused by name rather than answered with an empty verdict.
  * </p>
  */
 public class ExtensionFitnessTest
@@ -118,6 +127,154 @@ public class ExtensionFitnessTest
         assertTrue(ExtensionFitness.MdChildren.NO_OPINION.isEmpty());
         assertNull(ExtensionFitness.MdChildren.renderBorrowed(
             new Composition(new Entry(new Named("")))));
+    }
+
+    @Test
+    public void aSameNamedReplacementDoesNotMatchTheAdoptionLink()
+    {
+        Catalog extension = adoptedCatalog();
+        Catalog delivery = catalog(extension.getUuid());
+
+        assertOnlyFinding(checkModels(extension, delivery), "Catalog.Products", "object UUID",
+            "the delivery has a different object under this name (UUID mismatch)");
+    }
+
+    @Test
+    public void matchingSourceUuidsProduceNoFindingEvenWhenTheExtensionHasItsOwnUuids()
+    {
+        Catalog extension = adoptedCatalog();
+        Catalog delivery = catalog(extension.getExtendedConfigurationObject());
+        CatalogAttribute field = borrowedAttribute();
+        extension.getAttributes().add(field);
+        delivery.getAttributes().add(attribute(field.getExtendedConfigurationObject()));
+
+        ExtensionFitness.Verdict verdict = checkModels(extension, delivery);
+        assertEquals(1, verdict.adoptedObjects);
+        assertTrue(verdict.findings.isEmpty());
+    }
+
+    @Test
+    public void aSameNamedAttributeReplacementIsReportedEvenWithoutAControlledType()
+    {
+        Catalog extension = adoptedCatalog();
+        Catalog delivery = catalog(extension.getExtendedConfigurationObject());
+        CatalogAttribute field = borrowedAttribute();
+        extension.getAttributes().add(field);
+        delivery.getAttributes().add(attribute(field.getUuid()));
+
+        assertOnlyFinding(checkModels(extension, delivery), "Catalog.Products.Price", "attribute UUID",
+            "the delivery has a different attribute under this name (UUID mismatch)");
+    }
+
+    @Test
+    public void aMissingAdoptionLinkIsNotAgreement()
+    {
+        Catalog extension = adoptedCatalog();
+        extension.setExtendedConfigurationObject(null);
+
+        assertOnlyFinding(checkModels(extension, catalog(extension.getUuid())), "Catalog.Products",
+            "object UUID", "the UUID could not be read on the extension's side, so nothing was compared");
+    }
+
+    @Test
+    public void aMissingDeliveryAttributeUuidIsNotAgreement()
+    {
+        Catalog extension = adoptedCatalog();
+        Catalog delivery = catalog(extension.getExtendedConfigurationObject());
+        extension.getAttributes().add(borrowedAttribute());
+        delivery.getAttributes().add(attribute(null));
+
+        assertOnlyFinding(checkModels(extension, delivery), "Catalog.Products.Price", "attribute UUID",
+            "the UUID could not be read on the delivery's side, so nothing was compared");
+    }
+
+    @Test
+    public void missingUuidsOnBothSidesAreNotAgreement()
+    {
+        Catalog extension = adoptedCatalog();
+        Catalog delivery = catalog(extension.getExtendedConfigurationObject());
+        CatalogAttribute field = borrowedAttribute();
+        field.setExtendedConfigurationObject(null);
+        extension.getAttributes().add(field);
+        delivery.getAttributes().add(attribute(null));
+
+        assertOnlyFinding(checkModels(extension, delivery), "Catalog.Products.Price", "attribute UUID",
+            "the UUID could not be read on either side, so nothing was compared");
+    }
+
+    @Test
+    public void aNativeAttributeHasNoSourceUuidToCompare()
+    {
+        Catalog extension = adoptedCatalog();
+        Catalog delivery = catalog(extension.getExtendedConfigurationObject());
+        extension.getAttributes().add(attribute(UUID.randomUUID()));
+        delivery.getAttributes().add(attribute(UUID.randomUUID()));
+
+        ExtensionFitness.Verdict verdict = checkModels(extension, delivery);
+        assertEquals(1, verdict.adoptedObjects);
+        assertTrue(verdict.findings.isEmpty());
+    }
+
+    private static ExtensionFitness.Verdict checkModels(Catalog extension, Catalog delivery)
+    {
+        Configuration extConfig = MdClassFactory.eINSTANCE.createConfiguration();
+        Configuration deliveryConfig = MdClassFactory.eINSTANCE.createConfiguration();
+        extConfig.getCatalogs().add(extension);
+        deliveryConfig.getCatalogs().add(delivery);
+        ExtensionFitness.Verdict verdict = new ExtensionFitness.Verdict();
+        ExtensionFitness.walk(extConfig, deliveryConfig, verdict);
+        return verdict;
+    }
+
+    private static void assertOnlyFinding(ExtensionFitness.Verdict verdict, String object, String kind,
+        String what)
+    {
+        assertEquals(1, verdict.findings.size());
+        ExtensionFitness.Finding finding = verdict.findings.get(0);
+        assertEquals(object, finding.object);
+        assertEquals(kind, finding.kind);
+        assertEquals(what, finding.what);
+    }
+
+    private static Catalog adoptedCatalog()
+    {
+        Catalog catalog = catalog(UUID.randomUUID());
+        catalog.setObjectBelonging(ObjectBelonging.ADOPTED);
+        catalog.setExtendedConfigurationObject(UUID.randomUUID());
+        return catalog;
+    }
+
+    private static Catalog catalog(UUID uuid)
+    {
+        Catalog catalog = MdClassFactory.eINSTANCE.createCatalog();
+        catalog.setName("Products");
+        catalog.setUuid(uuid);
+        return catalog;
+    }
+
+    private static CatalogAttribute borrowedAttribute()
+    {
+        CatalogAttribute attribute = attribute(UUID.randomUUID());
+        attribute.setObjectBelonging(ObjectBelonging.ADOPTED);
+        attribute.setExtendedConfigurationObject(UUID.randomUUID());
+        attribute.setType(null);
+        BasicFeatureExtension block = MdClassExtensionFactory.eINSTANCE.createBasicFeatureExtension();
+        block.setTypeExtension(MdClassExtensionFactory.eINSTANCE.createTypeDescriptionExtension());
+        attribute.setExtension(block);
+        return attribute;
+    }
+
+    private static CatalogAttribute attribute(UUID uuid)
+    {
+        CatalogAttribute attribute = MdClassFactory.eINSTANCE.createCatalogAttribute();
+        attribute.setName("Price");
+        attribute.setUuid(uuid);
+        TypeDescription type = McoreFactory.eINSTANCE.createTypeDescription();
+        Type string = McoreFactory.eINSTANCE.createType();
+        string.setName("String");
+        type.getTypes().add(string);
+        attribute.setType(type);
+        return attribute;
     }
 
     /** Stands in for the extension composition block: it answers getTypes with its entries. */

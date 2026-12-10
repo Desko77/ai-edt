@@ -332,10 +332,10 @@ public class ExtensionWorkshopTool implements IMcpTool
     /**
      * Says what a new release breaks in an extension.
      * <p>
-     * Every object the extension borrowed is looked up in the delivery: gone, or still there with a
-     * field missing or a field whose type moved. The interceptors are a separate question and
-     * {@code list_interceptors} with a base project answers it, down to whether each handler still
-     * matches its target's signature.
+     * Every object the extension borrowed is looked up in the delivery by name. The check reports
+     * missing or replaced objects and attributes, and changes to borrowed attribute types.
+     * Use {@code list_interceptors} with the same base project to check whether each interceptor's
+     * handler still matches its target's signature.
      * </p>
      *
      * @param params the call.
@@ -1504,9 +1504,9 @@ public class ExtensionWorkshopTool implements IMcpTool
                 + "children under missingFromExtension are not adopted and are inherited from the " //$NON-NLS-1$
                 + "base unchanged\n"); //$NON-NLS-1$
             sb.append("- list_interceptors - method interceptors declared by extensions\n\n"); //$NON-NLS-1$
-            sb.append("- check_release_fitness - what a new delivery breaks in an extension: an " //$NON-NLS-1$
-                + "adopted object gone, a borrowed field gone, a field whose type moved. Needs " //$NON-NLS-1$
-                + "baseProjectName. Finding nothing does NOT mean the extension applies.\n"); //$NON-NLS-1$
+            sb.append("- check_release_fitness - what a new delivery breaks in an extension: " //$NON-NLS-1$
+                + "missing or replaced adopted objects and borrowed attributes, or changed attribute " //$NON-NLS-1$
+                + "types. Needs baseProjectName. Finding nothing does NOT mean the extension applies.\n"); //$NON-NLS-1$
             sb.append("- check_platform_verdict - the platform itself loads the extension against " //$NON-NLS-1$
                 + "a delivery .cf, in a staging infobase created for the run and removed after " //$NON-NLS-1$
                 + "it. Takes configurationFile and extensionFile. The working infobase is not " //$NON-NLS-1$

@@ -10,12 +10,14 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 
 import org.eclipse.core.resources.IProject;
 import org.eclipse.emf.ecore.EObject;
 
 import com._1c.g5.v8.dt.metadata.mdclass.Configuration;
 import com._1c.g5.v8.dt.metadata.mdclass.MdObject;
+import com._1c.g5.v8.dt.metadata.mdclass.ObjectBelonging;
 
 import ru.aiedt.mcp.server.Activator;
 
@@ -140,7 +142,7 @@ public final class ExtensionFitness
      * @param baseConfig the delivery's configuration.
      * @param verdict the answer being built.
      */
-    private static void walk(Configuration extConfig, Configuration baseConfig, Verdict verdict)
+    static void walk(Configuration extConfig, Configuration baseConfig, Verdict verdict)
     {
         for (String type : MetadataTypeCatalog.getAllEnglishSingularNames())
         {
@@ -214,7 +216,59 @@ public final class ExtensionFitness
                     + "it exists")); //$NON-NLS-1$
             return;
         }
+        compareSourceUuid(fqn, "object", adopted, inBase, verdict); //$NON-NLS-1$
         compareFields(fqn, adopted, inBase, verdict);
+    }
+
+    /**
+     * Checks whether a same-named delivery object is the one the extension adopted.
+     * The extension copy has its own UUID; the separate adoption link names the base UUID.
+     */
+    private static void compareSourceUuid(String fqn, String subject, EObject extension,
+        EObject delivery, Verdict verdict)
+    {
+        UUID sourceUuid = null;
+        if (extension instanceof MdObject mdExtension)
+        {
+            try
+            {
+                sourceUuid = mdExtension.getExtendedConfigurationObject();
+                if (sourceUuid == null && mdExtension.getObjectBelonging() == ObjectBelonging.NATIVE)
+                {
+                    // An extension-owned attribute with no adoption link has no source to check.
+                    return;
+                }
+            }
+            catch (RuntimeException | LinkageError unreadable)
+            {
+                // Report an unreadable UUID below instead of treating it as agreement.
+            }
+        }
+        UUID deliveryUuid = null;
+        if (delivery instanceof MdObject mdDelivery)
+        {
+            try
+            {
+                deliveryUuid = mdDelivery.getUuid();
+            }
+            catch (RuntimeException | LinkageError unreadable)
+            {
+                // Report an unreadable UUID below instead of treating it as agreement.
+            }
+        }
+        String kind = subject + " UUID"; //$NON-NLS-1$
+        if (sourceUuid == null || deliveryUuid == null)
+        {
+            add(verdict, new Finding(fqn, kind, "the UUID could not be read on " //$NON-NLS-1$
+                + (sourceUuid == null && deliveryUuid == null ? "either side" //$NON-NLS-1$
+                    : sourceUuid == null ? "the extension's side" : "the delivery's side") //$NON-NLS-1$ //$NON-NLS-2$
+                + ", so nothing was compared")); //$NON-NLS-1$
+        }
+        else if (!sourceUuid.equals(deliveryUuid))
+        {
+            add(verdict, new Finding(fqn, kind, "the delivery has a different " + subject //$NON-NLS-1$
+                + " under this name (UUID mismatch)")); //$NON-NLS-1$
+        }
     }
 
     /**
@@ -238,6 +292,8 @@ public final class ExtensionFitness
                     "the delivery no longer has this attribute")); //$NON-NLS-1$
                 continue;
             }
+            compareSourceUuid(fqn + "." + field.getKey(), "attribute", field.getValue(), other, //$NON-NLS-1$ //$NON-NLS-2$
+                verdict);
             String was = MdChildren.borrowedTypeOf(field.getValue());
             String now = MdChildren.typeOf(other);
             if (MdChildren.NO_OPINION.equals(was))
