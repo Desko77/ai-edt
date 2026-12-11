@@ -64,10 +64,12 @@ import ru.aiedt.mcp.server.support.modules.ModuleSources;
  * <p>
  * Two guards keep an agent from shooting itself in the foot. {@code expectedText} makes
  * {@code replaceLines} refuse the edit when the file shifted under it, instead of silently
- * overwriting the wrong lines; and a {@code >50% shrink} check (bypassed with
+ * overwriting the wrong lines; {@code expectedContentHash} makes every mode refuse when the module
+ * no longer hashes to the value an earlier answer returned, so an edit written from a stale view
+ * never lands on someone else's text; and a {@code >50% shrink} check (bypassed with
  * {@code confirmFullReplace}) catches a search-replace that matched the wrong region, or a
- * {@code replace} handed a tiny stub for a 400-line module. Both are non-destructive: the file on
- * disk is untouched when they fire.
+ * {@code replace} handed a tiny stub for a 400-line module. All of them are non-destructive: the
+ * file on disk is untouched when they fire.
  * </p>
  */
 public class ModuleSourceWriter implements IMcpTool
@@ -138,7 +140,9 @@ public class ModuleSourceWriter implements IMcpTool
         return "Writes BSL source into a 1C metadata object module. " //$NON-NLS-1$
             + "Eight modes (mode names them) pick a whole-module replacement or a point edit. " //$NON-NLS-1$
             + "Checks BSL syntax for balanced procedure/function/if pairs; a mismatch blocks the write. " //$NON-NLS-1$
-            + "skipSyntaxCheck=true overrides it; dryRun=true previews without writing anything."; //$NON-NLS-1$
+            + "skipSyntaxCheck=true overrides it; dryRun=true previews without writing anything. " //$NON-NLS-1$
+            + "Every write answers contentHash; expectedContentHash refuses an edit made from a " //$NON-NLS-1$
+            + "stale module."; //$NON-NLS-1$
     }
 
     @Override
@@ -196,6 +200,11 @@ public class ModuleSourceWriter implements IMcpTool
                 "Safety net for replaceLines: what you believe is on lines lineFrom..lineTo. " //$NON-NLS-1$
                     + "If it does not match (module changed, lines stale), the edit is REJECTED " //$NON-NLS-1$
                     + "with an expected-vs-actual diff, not a silent overwrite of wrong lines.") //$NON-NLS-1$
+            .stringProperty("expectedContentHash", //$NON-NLS-1$
+                "Safety net for every mode: the `contentHash` an earlier answer returned (SHA-256 of " //$NON-NLS-1$
+                    + "the module text, the same token remove_method previews). If the module no longer " //$NON-NLS-1$
+                    + "hashes to it, the edit is REJECTED before anything is written, so an edit made " //$NON-NLS-1$
+                    + "from a stale view never lands on someone else's text.") //$NON-NLS-1$
             .stringProperty("methodName", //$NON-NLS-1$
                 "The method's name for replaceMethod mode, looked up as a Procedure/Function by that " //$NON-NLS-1$
                     + "name. The span takes preceding &-directives and the old // header comment " //$NON-NLS-1$
@@ -261,6 +270,7 @@ public class ModuleSourceWriter implements IMcpTool
         int lineFrom = JsonUtils.extractIntArgument(params, "lineFrom", -1); //$NON-NLS-1$
         int lineTo = JsonUtils.extractIntArgument(params, "lineTo", -1); //$NON-NLS-1$
         String expectedText = JsonUtils.extractStringArgument(params, "expectedText"); //$NON-NLS-1$
+        String expectedContentHash = JsonUtils.extractStringArgument(params, "expectedContentHash"); //$NON-NLS-1$
         String methodName = JsonUtils.extractStringArgument(params, "methodName"); //$NON-NLS-1$
         String methodsJson = JsonUtils.extractStringArgument(params, "methods"); //$NON-NLS-1$
         int line = JsonUtils.extractIntArgument(params, "line", -1); //$NON-NLS-1$
@@ -446,6 +456,25 @@ public class ModuleSourceWriter implements IMcpTool
                 hasBom = true;
             }
             int totalOriginal = originalLines.size();
+
+            // --- step 8a: the caller's snapshot guard ---
+            // A hash taken from a previous answer is proof of what the caller read. The module is
+            // compared before the new text is computed, so a stale hash refuses the call while
+            // nothing has been written and no line has been renumbered - the same promise the
+            // expectedText guard makes for one range, made for the whole module.
+            if (expectedContentHash != null && !expectedContentHash.trim().isEmpty())
+            {
+                String expected = expectedContentHash.trim();
+                String actual = contentHashOf(originalLines);
+                if (!actual.equalsIgnoreCase(expected))
+                {
+                    return "Error: expectedContentHash does not match the module as it stands, so " //$NON-NLS-1$
+                        + "the edit was REJECTED and nothing was written. Expected " + expected //$NON-NLS-1$
+                        + ", the module hashes to " + actual + ". The module changed since that " //$NON-NLS-1$
+                        + "hash was taken; read it again, or drop expectedContentHash to write over " //$NON-NLS-1$
+                        + "the current text."; //$NON-NLS-1$
+                }
+            }
 
             // --- step 9: compute new content based on mode ---
             List<String> newLines;
@@ -695,6 +724,10 @@ public class ModuleSourceWriter implements IMcpTool
                     .put("removedLines", change.removed) //$NON-NLS-1$
                     .put("addedLines", change.added) //$NON-NLS-1$
                     .put("diffCapped", change.truncated); //$NON-NLS-1$
+                // The hash the written file would have. A preview writes nothing, so it cannot
+                // carry the contentHash of a write; this is the value to hand the real call as its
+                // expectedContentHash when the caller wants the write to apply only to this text.
+                dryFm.put("wouldBeContentHash", contentHashOf(newLines)); //$NON-NLS-1$
                 if (protectionWarning != null)
                     dryFm.put("protection", protectionWarning); //$NON-NLS-1$
                 if (characterFix.changed())
@@ -810,7 +843,10 @@ public class ModuleSourceWriter implements IMcpTool
                 .put("mode", mode) //$NON-NLS-1$
                 .put("status", "success") //$NON-NLS-1$ //$NON-NLS-2$
                 .put("linesAfter", newLines.size()) //$NON-NLS-1$
-                .put("syntaxCheck", skipSyntaxCheck ? "skipped" : "passed"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                .put("syntaxCheck", skipSyntaxCheck ? "skipped" : "passed") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                // What the module now hashes to. The next edit can name it as its
+                // expectedContentHash instead of reading the module back to prove its state.
+                .put("contentHash", contentHashOf(newLines)); //$NON-NLS-1$
 
             if (fileExists || provided != null)
                 fm.put("linesBefore", totalOriginal); //$NON-NLS-1$
@@ -882,6 +918,28 @@ public class ModuleSourceWriter implements IMcpTool
         {
             return "Failed while writing the file: " + TextSuggest.safeMessage(e); //$NON-NLS-1$
         }
+    }
+
+    // -- = --
+    // The content hash
+    // -- = --
+
+    /**
+     * The hash of a module's text, the value every answer reports and a protected edit names.
+     * <p>
+     * It is the project's one hash of module content: SHA-256 over the lines joined by {@code \n},
+     * in UTF-8, as 64 lowercase hexadecimal characters - the same value {@code remove_method}
+     * previews as its concurrency token, so a caller who has one of them never needs to read the
+     * module to learn the other. Line separators and the byte-order mark are not part of the text,
+     * so the same module hashes the same on every read.
+     * </p>
+     *
+     * @param lines the module lines, without their separators
+     * @return the hash, never <code>null</code>
+     */
+    static String contentHashOf(List<String> lines)
+    {
+        return MethodRemovalPlans.snapshotToken(lines);
     }
 
     // -- = --

@@ -209,7 +209,11 @@ EDT runtime supports.
    (`### Hunk 1 (old 4-9, new 4-10)`), the lines leaving as `- 5: ...` and arriving as `+ 5: ...`
    with their numbers and a few lines of context, so a replacement that keeps the line count is
    still visible. Past 40 changed lines the diff is cut and the answer states the cap and the real
-   total (`diffCapped: true`); nothing is written either way. To delete a whole method, call
+   total (`diffCapped: true`); nothing is written either way. Every write answers `contentHash`:
+   SHA-256 of the module text, the same value `remove_method` previews as its token. Hand it back
+   as `expectedContentHash` on the next edit instead of reading the module again; a module that no
+   longer hashes to it refuses the edit before anything is written, naming both hashes. A dry run
+   writes nothing, so it answers `wouldBeContentHash` instead. To delete a whole method, call
    `remove_method` in preview first, then apply with the
    returned `token`: the preview shows the exact span (the method with its attached description
    and `&` directives), and any edit between preview and apply is a refusal, so nothing is
