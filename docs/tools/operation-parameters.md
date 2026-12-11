@@ -298,6 +298,7 @@
 | `EditMetadataTool` | `sync_export` | `dryRun:boolean`, `projectName:string` | handler SpecializedOps.opSyncExport, read in place |
 | `ExtensionWorkshopTool` | `borrow_child` | `baseProjectName:string`, `childKind:string`, `childName:string`, `formName:string`, `itemName:string`, `name:string`, `objectFqn:string`, `projectName:string` | read in place |
 | `ExtensionWorkshopTool` | `borrow_form_item` | `baseProjectName:string`, `childKind:string`, `childName:string`, `formName:string`, `itemName:string`, `name:string`, `objectFqn:string`, `projectName:string` | read in place |
+| `ExtensionWorkshopTool` | `borrow_form_resources` | `baseProjectName:string`, `objectFqn:string`, `projectName:string` | read in place |
 | `ExtensionWorkshopTool` | `borrow_module` | `baseProjectName:string`, `childKind:string`, `childName:string`, `formName:string`, `itemName:string`, `moduleType:string`, `name:string`, `objectFqn:string`, `projectName:string` | read in place |
 | `ExtensionWorkshopTool` | `borrow_object` | `baseProjectName:string`, `childKind:string`, `childName:string`, `formName:string`, `includeChildren:boolean`, `itemName:string`, `name:string`, `objectFqn:string`, `projectName:string` | read in place |
 | `ExtensionWorkshopTool` | `borrow_objects` | `baseProjectName:string`, `objectFqns:string[]`, `projectName:string`, `runKey:string` | read in place |

@@ -446,20 +446,39 @@ public final class ChildBorrow
     public static String finish(String operation, String objectFqn, BmExtensionHelper.BorrowResult root,
         IProject extension, String baseProjectName, Attempt attempt)
     {
+        return answer(operation, objectFqn, root, outcome(extension, baseProjectName, objectFqn, attempt));
+    }
+
+    /**
+     * The child walk itself, for a caller that answers in a document of its own.
+     * <p>
+     * A form borrow answers beside the resources the form needs as well as the children it has, and
+     * it needs one walk rather than a second implementation of this one.
+     * </p>
+     *
+     * @param extension the extension the root was borrowed into
+     * @param baseProjectName the base configuration, or empty to derive it
+     * @param objectFqn the root address
+     * @param attempt the borrow used for each child
+     * @return what the walk found, never <code>null</code>
+     */
+    public static Outcome outcome(IProject extension, String baseProjectName, String objectFqn,
+        Attempt attempt)
+    {
         EObject source = BmExtensionHelper.sourceObject(extension, baseProjectName, objectFqn);
         if (source == null)
         {
             Outcome unread = new Outcome();
             unread.pulledByTypeUnverified = "the base object could not be read, so its children " //$NON-NLS-1$
                 + "were not walked and objects pulled in by type were not listed"; //$NON-NLS-1$
-            return answer(operation, objectFqn, root, unread);
+            return unread;
         }
         List<Address> planned = plan(objectFqn, source, true, fromTheModel());
         Set<String> before = topObjectNames(extension);
         Outcome outcome = run(planned, attempt);
         Set<String> after = before == null ? null : topObjectNames(extension);
         notePulledByType(outcome, objectFqn, planned, before, after);
-        return answer(operation, objectFqn, root, outcome);
+        return outcome;
     }
 
     /**
