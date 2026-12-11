@@ -149,6 +149,12 @@ public enum ErrorTags
      * the GUI designer is the fallback. */
     DCS_FACTORY_METHOD_NOT_FOUND("dcsFactoryMethodNotFound"), //$NON-NLS-1$
 
+    /** A settings write of dcs_workshop (or of the edit_metadata operations that delegate to
+     * it) on a composition schema that holds two or more settings variants, while the call names
+     * no {@code variantName}. Nothing is written; the data lists the variant names and names the
+     * operation that creates a variant. */
+    SETTINGS_VARIANT_REQUIRED("settingsVariantRequired"), //$NON-NLS-1$
+
     // -------------------------------------------------------------------
     // Folded set (2026-07 G2 pass) - *ApiNotFound family (bare literal
     // keys only; a dynamically concatenated "xApiNotFound: <detail>"

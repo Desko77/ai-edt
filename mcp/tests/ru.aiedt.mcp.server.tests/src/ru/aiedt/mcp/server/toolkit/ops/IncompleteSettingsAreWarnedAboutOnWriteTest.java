@@ -321,16 +321,19 @@ public class IncompleteSettingsAreWarnedAboutOnWriteTest
             2, filterItems().size());
     }
 
-    /** A variant written by name is the one read, and the one the finding is named after. */
+    /**
+     * A variant written by name is the one read, and the one the finding is named after. The filter
+     * is written into the named variant by the same operation every settings write goes through.
+     *
+     * @throws Exception if a call refuses
+     */
     @Test
     public void aFindingInANamedVariantIsReportedUnderThatName() throws Exception
     {
         warnings("add_settings_variant", "name", "Сводный"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
         warnings("add_parameter", "name", "Период", "type", "Date"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$ //$NON-NLS-7$
-        // No operation writes into a named variant's filter: the default settings are what a filter
-        // call reaches. The item is put in by the model, and the call that triggers the reading
-        // writes the same variant through its data parameter.
-        filterItemsOf(settingsOf("Сводный")).add(anEmptyFilterItem("Организация")); //$NON-NLS-1$ //$NON-NLS-2$
+        warnings("add_filter", "field", "Организация", "comparisonType", "Equal", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
+            "variantName", "Сводный"); //$NON-NLS-1$ //$NON-NLS-2$
 
         List<Map<String, Object>> found = warnings("set_settings_parameter", "name", "Период", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             "value", "2026-01-01", "variantName", "Сводный"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
@@ -362,24 +365,6 @@ public class IncompleteSettingsAreWarnedAboutOnWriteTest
             variants.get(0).eClass().getEStructuralFeature("settings")); //$NON-NLS-1$
         assertNotNull("a variant carries settings", settings); //$NON-NLS-1$
         return (EObject)settings;
-    }
-
-    /** The settings of the variant with that name. */
-    private EObject settingsOf(String variantName)
-    {
-        EList<EObject> variants = BmDcsHelper.getEObjectList(schema, "getSettingsVariants"); //$NON-NLS-1$
-        assertNotNull("the schema should carry variants by now", variants); //$NON-NLS-1$
-        for (EObject variant : variants)
-        {
-            Object name = variant.eGet(variant.eClass().getEStructuralFeature("name")); //$NON-NLS-1$
-            if (variantName.equals(String.valueOf(name)))
-            {
-                Object settings = variant.eGet(variant.eClass().getEStructuralFeature("settings")); //$NON-NLS-1$
-                assertNotNull("the named variant carries settings", settings); //$NON-NLS-1$
-                return (EObject)settings;
-            }
-        }
-        throw new AssertionError("no variant named '" + variantName + "' was found"); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     private EList<EObject> filterItems()
@@ -426,20 +411,6 @@ public class IncompleteSettingsAreWarnedAboutOnWriteTest
             settings.eSet(feature, filter);
         }
         return filter;
-    }
-
-    /** A filter item comparing a field for equality against nothing. */
-    private static EObject anEmptyFilterItem(String field)
-    {
-        Object created = BmDcsHelper.createElement("createDataCompositionFilterItem"); //$NON-NLS-1$
-        assertNotNull("the model builds a filter item", created); //$NON-NLS-1$
-        EObject item = (EObject)created;
-        Object asField = BmDcsHelper.createDataCompositionField(field);
-        assertNotNull("the model builds a field", asField); //$NON-NLS-1$
-        EStructuralFeature left = item.eClass().getEStructuralFeature("left"); //$NON-NLS-1$
-        assertNotNull("a filter item carries a left-hand side", left); //$NON-NLS-1$
-        item.eSet(left, asField);
-        return item;
     }
 
     private static EList<EObject> rightOf(EObject item)
