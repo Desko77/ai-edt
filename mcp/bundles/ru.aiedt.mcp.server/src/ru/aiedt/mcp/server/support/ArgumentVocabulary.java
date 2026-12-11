@@ -122,8 +122,7 @@ public final class ArgumentVocabulary
      * </p>
      */
     private static final Set<String> UNANNOUNCED_ARGUMENTS = Collections.unmodifiableSet(
-        new HashSet<>(Arrays.asList("skipValidation", // read by update_database //$NON-NLS-1$
-            "applicationId"))); // read by the step tool //$NON-NLS-1$
+        new HashSet<>(Arrays.asList("applicationId"))); // read by the step tool //$NON-NLS-1$
 
     /** The operation argument a facade dispatches on. */
     private static final String ARG_OPERATION = "operation"; //$NON-NLS-1$

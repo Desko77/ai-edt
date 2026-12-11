@@ -266,6 +266,13 @@ public class TheToolListHasAWeightBudgetTest
      * Lowered from 193361 to 190393 by the tools/list prose pass on write_module_source and
      * compare_three_way. Measured 31.10: 190393.
      * </p>
+     * <p>
+     * And from 193144 to 193661 for bypassedCheckIds and skipValidation on infobase_admin: an
+     * update lets a caller bypass the pre-export check id it knows is not its task, and the two
+     * arguments and their sentences add the 517 bytes the schema text carries. The entry was
+     * weighed from that text; the whole document was not weighed again, so this is the entry's
+     * growth and not a measurement of the document.
+     * </p>
      */
     // Measured: the current Canonical catalogue occupies 188734 compact UTF-8 bytes.
     // Raised to 190177 on 24.11 for validate_module_queries (+1443).
@@ -276,7 +283,9 @@ public class TheToolListHasAWeightBudgetTest
     // document was not, so this is the entry's growth and not a measurement of the document.
     // Raised to 193144 for the copy mode and the snapshot guard on write_module_source: the entry
     // grew by the measured 782 bytes, and nothing else in the list changed.
-    private static final int DOCUMENT_BUDGET = 193144;
+    // Raised to 193661 for bypassedCheckIds and skipValidation on infobase_admin: the two
+    // arguments, their types and their sentences add 517 bytes to that entry, as written.
+    private static final int DOCUMENT_BUDGET = 193661;
 
     private LiveServer server;
 

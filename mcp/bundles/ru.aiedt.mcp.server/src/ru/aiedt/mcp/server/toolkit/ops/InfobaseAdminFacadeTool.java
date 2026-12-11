@@ -274,6 +274,14 @@ public class InfobaseAdminFacadeTool implements IMcpTool
             + "for this call: the update then runs with the table gone. It is never implied by " //$NON-NLS-1$
             + "anything else, and it accepts only what was named in dataLossTables - a deletion the " //$NON-NLS-1$
             + "comparison could not see is not covered by it."); //$NON-NLS-1$
+        rules.put("bypassedCheckIds", "update_database only. The ids of pre-export findings your " //$NON-NLS-1$
+            + "task did not cause: they alone are let through, every other finding still stops " //$NON-NLS-1$
+            + "the update, and the answer lists what was bypassed in bypassedFindings so you can " //$NON-NLS-1$
+            + "report it to the owner. An id the scan does not know is refused before the scan. " //$NON-NLS-1$
+            + "A finding you did not cause is not yours to fix."); //$NON-NLS-1$
+        rules.put("skipValidation", "update_database only. Last resort: skips the whole pre-update " //$NON-NLS-1$
+            + "scan. bypassedCheckIds is narrower - it names the checks to let through, keeps " //$NON-NLS-1$
+            + "the rest of the guard, and reports what it let through."); //$NON-NLS-1$
         rules.put("syncOperation", "Kept separate from this facade's routing operation on purpose - " //$NON-NLS-1$
             + "sync_control has its own operation concept."); //$NON-NLS-1$
         rules.put("name", "sync_control release_support_snapshot: a protected snapshot is the only " //$NON-NLS-1$
@@ -379,6 +387,14 @@ public class InfobaseAdminFacadeTool implements IMcpTool
             .booleanProperty("autoRestructure", "update_database: apply restructuring automatically (default true).")
             .booleanProperty("protectData", "update_database: compare baseline and model before starting; a data-loss difference stops the call with confirmationRequired and dataLossTables (default true).")
             .booleanProperty("acceptDataLoss", "update_database: carry through the deletion protectData found (default false: refused).") //$NON-NLS-1$
+            .stringArrayProperty("bypassedCheckIds", //$NON-NLS-1$
+                "update_database: validate_for_export check ids this call knowingly lets through. " //$NON-NLS-1$
+                    + "Only the named ids are bypassed; an unknown id is refused before the scan. " //$NON-NLS-1$
+                    + "A finding your task did not cause is not yours to fix: name its check id " //$NON-NLS-1$
+                    + "and report it; the answer lists them.") //$NON-NLS-1$
+            .booleanProperty("skipValidation", //$NON-NLS-1$
+                "update_database: skip the pre-update scan (last resort; bypassedCheckIds lets " //$NON-NLS-1$
+                    + "only named ids through and reports them).") //$NON-NLS-1$
             .booleanProperty("autoFreeClients", "update_database: stop this project's matching clients first (default false).") //$NON-NLS-1$
             .stringProperty("timeoutSeconds", "update_database: wait before Pending (5-120, default 30). Snapshots: the same wait (alias waitSeconds). rebuild_dump_info: per Designer run (60-570, default 570; a longer ask is cut and the answer says so). retrieve_database_changes: 30-3600, default 300, also the BuildTaskHelper.waitForBuildAndDerivedData budget; the build-job wait is unbounded, and the call's own wait is capped to one request, then answers Pending with a runKey.") //$NON-NLS-1$
             .stringProperty("runKey", "update_database / snapshots: resume a Pending run; other params are ignored with runKey. retrieve_database_changes: resumes that pull.") //$NON-NLS-1$
@@ -619,7 +635,11 @@ public class InfobaseAdminFacadeTool implements IMcpTool
             sb.append("- **create_launch_config** - associate an existing infobase to a " //$NON-NLS-1$
                 + "project. MUTATING.\n"); //$NON-NLS-1$
             sb.append("- **update_database** - push the current configuration into an " //$NON-NLS-1$
-                + "application's infobase. MUTATING; may reply Pending with a runKey. A " //$NON-NLS-1$
+                + "application's infobase. MUTATING; may reply Pending with a runKey. The " //$NON-NLS-1$
+                + "project is scanned first by AI-EDT's own static pre-export scan, and a finding " //$NON-NLS-1$
+                + "stops the call; a finding your task did not cause is bypassed by its check id " //$NON-NLS-1$
+                + "with bypassedCheckIds, and the answer lists what was bypassed. " //$NON-NLS-1$
+                + "skipValidation=true skips the whole scan and is the last resort. A " //$NON-NLS-1$
                 + "deletion is looked for before it starts (protectData, default on): the " //$NON-NLS-1$
                 + "baseline of the base is matched against the model and an entity the base " //$NON-NLS-1$
                 + "holds and the model does not stops the call, which names the addresses " //$NON-NLS-1$

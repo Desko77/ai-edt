@@ -304,8 +304,10 @@ public class TheProseOfParameterDescriptionsIsWeighedTest
         // And for verifyInfobaseContent: an incremental update can be asked to read the infobase's
         // own ConfigDumpInfo and refuse when it does not match the stored copy. Measured 29.09:
         // 8364. Raised to 8538 for the excludeEvents sentence on the facade schema. Measured 14.10:
-        // 8538.
-        PROSE.put("infobase_admin", Integer.valueOf(8538));
+        // 8538. Raised to 8923 for bypassedCheckIds and skipValidation: the first names the check
+        // ids a call lets through, the second says it skips the whole scan and stays the last
+        // resort; the two sentences add 385 bytes as written.
+        PROSE.put("infobase_admin", Integer.valueOf(8923));
         // Raised from 3064 for the objects argument of export_infobase_objects - the three
         // address shapes a caller cannot guess - and the sentences outputPath, timeoutSeconds and
         // runKey gained naming that operation (measured 24.09: 3810). And by 924 for
@@ -745,11 +747,16 @@ public class TheProseOfParameterDescriptionsIsWeighedTest
      * And from 106746 to 106746 measured 24.11: remove_method joined BSL_CODE (+762) and the
      * deleteLines sentences on write_module_source; the headroom note records the measured total.
      * </p>
+     * <p>
+     * And from 107856 to 108241 for bypassedCheckIds and skipValidation on infobase_admin: their
+     * two sentences add 385 bytes of parameter prose, as written.
+     * </p>
      */
     // Measured: the current parameter descriptions occupy 105939 UTF-8 bytes.
     // Raised to 107260 on 24.11 for remove_method (+762) and the deleteLines prose.
     // Raised to 107856 for the copy mode and the snapshot guard on write_module_source: its
     // parameter prose grew by 596 bytes (+4884 over the recorded 4288), and nothing else in the
     // list changed.
-    private static final int DOCUMENT_PROSE = 107856;
+    // Raised to 108241 for bypassedCheckIds and skipValidation on infobase_admin (+385).
+    private static final int DOCUMENT_PROSE = 108241;
 }
