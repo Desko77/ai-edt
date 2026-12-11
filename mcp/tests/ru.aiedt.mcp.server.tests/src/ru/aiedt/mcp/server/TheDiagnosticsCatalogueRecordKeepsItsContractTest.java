@@ -86,7 +86,7 @@ public class TheDiagnosticsCatalogueRecordKeepsItsContractTest
     private static final String[][] MATRIX = {
         {"operation", "operation", //$NON-NLS-1$ //$NON-NLS-2$
             "get_project_errors / get_problem_summary / revalidate_objects / clean_project / " //$NON-NLS-1$
-                + "validate_for_export / get_check_description / save_baseline / " //$NON-NLS-1$
+                + "validate_for_export / get_check_description / model_availability / save_baseline / " //$NON-NLS-1$
                 + "clear_baseline / help (snake_case canonical"}, //$NON-NLS-1$
         {"operation", "operation", "camelCase like getProjectErrors is also accepted"}, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         {"operation", "operation", //$NON-NLS-1$ //$NON-NLS-2$
@@ -133,8 +133,8 @@ public class TheDiagnosticsCatalogueRecordKeepsItsContractTest
         {"objectFqns", "alias", "Empty/omitted = whole project."}, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         {"<root>", "catalogue-root", //$NON-NLS-1$ //$NON-NLS-2$
             "get_project_errors, get_problem_summary, revalidate_objects, clean_project, " //$NON-NLS-1$
-                + "validate_for_export, get_check_description, save_baseline, clear_baseline, " //$NON-NLS-1$
-                + "help."}, //$NON-NLS-1$
+                + "validate_for_export, get_check_description, model_availability, save_baseline, " //$NON-NLS-1$
+                + "clear_baseline, help."}, //$NON-NLS-1$
         {"<root>", "catalogue-root", "snake_case canonical"}, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         {"<root>", "catalogue-root", "camelCase like getProjectErrors"}, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         {"<root>", "catalogue-root", "call operation=help for the catalog"}, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
