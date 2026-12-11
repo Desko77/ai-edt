@@ -150,6 +150,17 @@ jobs:
       - name: Declared arguments census
         run: python3 scripts/check-declared-arguments-are-read.py
 
+      # And the other half of the same promise: a name a tool READS and never declares is a value
+      # the caller cannot discover, and a name nobody reads is now refused for a writing tool and
+      # named in a reading tool's answer. What keeps that from turning working calls away is the
+      # short list of names the server understands without any schema - service fields, aliases and
+      # arguments a tool reads without advertising - and it lives in one place, weighed here.
+      - name: Argument vocabulary census
+        run: |
+          python3 scripts/tests/test_check_argument_vocabulary.py
+          python3 scripts/check-declared-arguments-are-read.py
+          python3 scripts/check-argument-vocabulary.py
+
       # The embedded HTTP server cuts an exchange off at a fixed deadline. A tool that waits past
       # it is still working while the client is gone: no result, no key to poll. The deadline is
       # read from support/ResponseDeadline.java, every caller timeout is cut to it through

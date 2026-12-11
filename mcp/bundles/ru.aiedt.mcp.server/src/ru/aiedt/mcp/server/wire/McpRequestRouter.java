@@ -16,6 +16,7 @@ import java.util.regex.Pattern;
 
 import org.eclipse.jface.preference.IPreferenceStore;
 
+import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParseException;
@@ -36,6 +37,7 @@ import ru.aiedt.mcp.server.wire.jsonrpc.TaskResult;
 import ru.aiedt.mcp.server.wire.jsonrpc.ToolCallResult;
 import ru.aiedt.mcp.server.wire.jsonrpc.ToolsListResult;
 import ru.aiedt.mcp.server.toolkit.ops.CheckDocReader;
+import ru.aiedt.mcp.server.support.ArgumentVocabulary;
 import ru.aiedt.mcp.server.support.ErrorTags;
 import ru.aiedt.mcp.server.support.FailureShape;
 import ru.aiedt.mcp.server.support.GenericPending;
@@ -91,6 +93,13 @@ public class McpRequestRouter
     private static final String PARAM_PROTOCOL_VERSION = "protocolVersion"; //$NON-NLS-1$
 
     private static final String MEMBER_USER_SIGNAL = "userSignal"; //$NON-NLS-1$
+
+    /**
+     * The member a reading tool's answer carries when the call named arguments it does not accept.
+     * Beside the text block, because a client that reads only {@code structuredContent} has nothing
+     * else to learn it from.
+     */
+    private static final String MEMBER_IGNORED_ARGUMENTS = "ignoredArguments"; //$NON-NLS-1$
 
     private static final String MEMBER_TYPE = "type"; //$NON-NLS-1$
 
@@ -867,6 +876,24 @@ public class McpRequestRouter
         Map<String, String> arguments = ToolRoad.flattenArguments(request.getArguments());
         Activator.logInfo("MCP tool call: " + toolName); //$NON-NLS-1$
 
+        // Read the call's names against what this tool accepts BEFORE anything runs. A name the
+        // tool does not declare - its schema's, or, for a facade, the named operation's - is either
+        // refused here, when the tool can change something, or reported in the answer of a tool
+        // that only reads. The vocabulary behind that question lives in one place,
+        // support/ArgumentVocabulary; which of the two answers applies is the catalogue's own
+        // answer to "does this tool write", asked the same way tools/list asks it.
+        ArgumentVocabulary.Reading vocabulary = ArgumentVocabulary.read(toolName, tool, arguments);
+        if (!vocabulary.unknown().isEmpty() && ToolAnnotations.writes(tool, toolRegistry))
+        {
+            // The refusal is the call's answer, not the server failing: shaped by the same shaper
+            // as any other result of this tool, so it is isError with the sentence as its text,
+            // whatever shape the tool produces. Nothing ran, so there is no history record either.
+            return answer(requestId,
+                shapeResult(tool, arguments, ToolResult.error(vocabulary.refusal()).toJson(), null,
+                    isPlainTextMode()),
+                era);
+        }
+
         String result;
         try
         {
@@ -898,6 +925,8 @@ public class McpRequestRouter
             TaskDirectory.Task task = asTask(toolName, arguments, result);
             if (task != null)
             {
+                // The ignored-name notice is not repeated in a task answer: that caller reads a task
+                // record rather than a tool result, and the notice rides in what it polls for.
                 return answer(requestId, TaskResult.handle(task), era);
             }
         }
@@ -926,7 +955,9 @@ public class McpRequestRouter
                 + " bytes before this notice. Narrow the request (add filters, or an offset/limit) " //$NON-NLS-1$
                 + "or call a more specific tool.]"; //$NON-NLS-1$
             return answer(requestId,
-                ToolCallResult.text(withPlainSignal(result + notice, capSignal)), era);
+                withIgnoredArguments(
+                    ToolCallResult.text(withPlainSignal(result + notice, capSignal)), vocabulary),
+                era);
         }
         if (piiRedactEnabled() && tool.getResponseType() != IMcpTool.ResponseType.IMAGE)
         {
@@ -939,7 +970,47 @@ public class McpRequestRouter
         OperatorSignal signal = consumeUserSignal();
         boolean plainTextMode = isPlainTextMode();
 
-        return answer(requestId, shapeResult(tool, arguments, result, signal, plainTextMode), era);
+        return answer(requestId,
+            withIgnoredArguments(shapeResult(tool, arguments, result, signal, plainTextMode),
+                vocabulary),
+            era);
+    }
+
+    /**
+     * Puts what a reading tool did not accept in front of its answer.
+     * <p>
+     * The notice goes first, as its own content block, because every shape is otherwise unsafe to
+     * touch: a markdown answer may open with front matter, a JSON one is a tree, and an image is
+     * base64 - prefixing the text of any of them would corrupt it, while a client that renders
+     * content shows the blocks in order, so the first block is the first line. A structured answer
+     * also carries the names as a member beside the payload, because a client that reads only
+     * {@code structuredContent} would otherwise never learn what was dropped - the same reason the
+     * operator signal is folded in there.
+     * </p>
+     *
+     * @param shaped the tool's answer, already shaped
+     * @param reading what the call's names were worth against the tool
+     * @return the same answer, preceded by the notice when there is one
+     */
+    private static ToolCallResult withIgnoredArguments(ToolCallResult shaped,
+        ArgumentVocabulary.Reading reading)
+    {
+        if (shaped == null || reading == null || reading.unknown().isEmpty())
+        {
+            return shaped;
+        }
+        shaped.getContent().add(0, ToolCallResult.ContentItem.text(reading.notice()));
+        Object payload = shaped.getStructuredContent();
+        if (payload instanceof JsonObject)
+        {
+            JsonArray names = new JsonArray();
+            for (String name : reading.unknown())
+            {
+                names.add(name);
+            }
+            ((JsonObject)payload).add(MEMBER_IGNORED_ARGUMENTS, names);
+        }
+        return shaped;
     }
 
     /** Whether 152-FZ PII masking is enabled in the preferences (default off). */
