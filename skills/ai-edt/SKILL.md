@@ -21,6 +21,15 @@ than all of them.
 - Treat MXL `outcome_unknown` and `committed_unconfirmed` as inspect-before-recovery, not as permission to replay. A refresh warning after a successful write does not justify repeating the mutation.
 - A write refused as busy (`uiBusy`) did not change anything, but a blind retry can wait behind the same holder again. Run `diagnostics operation=model_availability` first: it names the thread holding a write transaction, how long it has been held, and whether the wait queue or the counters are available at all. Stop the holder or wait on that reading instead of retrying on a hunch.
 - For Vanessa file/text scenarios, `testManager` now defaults to true and `testClient` remains opt-in. Use `vanessaExt`, not reserved JSON keys, to control the add-in. The observation deadline returns `Pending` without stopping the owned client: poll its `runKey`; only explicit cancel requests termination, and bundle shutdown closes the owned job (the owned client is terminated, owner-approved). `progressAvailable=false` is not a current-step feed. `cleanupRequired=true` with `retryable=true` is a containment release the same key retries; `retryable=false` is the legacy global hold/claim failure that needs investigation, not another launch. If `cleanupRequired=true` without `retryable`, inspect the existing `runKey` and retained resources; do not replay the mutation or start another run. Pending and unresolved-cleanup replies expose `containmentProof`; an ordinary terminal result does not necessarily include it. It is recorded proof, not a live probe: `notYetProven` while alive or when a close was not backed by an observed zero; `windowsJobObject`/`jobObjectActiveProcessesZero` only after an observed root exit and a zero job count; `unassignedSuspended`/`rootHandleExit` for a retained unassigned root. On the tested Windows setup, the Vanessa manager and its TestClient were observed in the same job, cancellation brought the job count to zero, and a separately launched TestClient survived normal completion and cancellation.
+- An argument the tool does not accept is reported, never dropped: a writing tool refuses before
+  executing and names the nearest declared argument; a reading tool still answers, leading with a
+  notice and carrying the names in `ignoredArguments` beside a structured payload - what you sent was
+  not applied. Service fields (`operation`, `action`, `dryRun`, `batch`, `runKey`, `projectName` and
+  the rest of the call's own vocabulary) and the legacy spellings of a wait stay accepted.
+- No call waits longer than 570 seconds: one HTTP request holds a 600-second deadline and 30 seconds
+  are kept for writing the answer, so a longer `timeoutSeconds` is cut to 570. Work that outlives the
+  wait answers `Pending` under its own key - poll that key; resending the call does not make it wait
+  longer.
 
 See `references/expected-behavior.md` and `references/facades.md` for the exact refusal and polling contracts.
 
@@ -100,7 +109,8 @@ See `references/expected-behavior.md` and `references/facades.md` for the exact 
   `CommonForm.X` or `Type.Owner.Form.X` address, optional `baseProjectName`). A journal is borrowed
   as itself; the documents it registers are a reference of the journal, not a part of it, so they
   are not borrowed. The answer carries `formResources` with `resources` (what a borrow would add),
-  `added`, `alreadyBorrowed`, `notAdopted` (the platform's refusal, or a palette colour on 8.3 where
+  `added`, `alreadyBorrowed`, `notAdopted` (the platform's refusal - a settings storage is one,
+  extension-available on neither platform flavour - or a palette colour on 8.3, where
   the model has the kind only from 8.5.1) and `unresolved` (a reference no address follows from -
   never dropped silently). `preview_borrow` on a form address shows the same fields before
   anything is written, counted the same way.
