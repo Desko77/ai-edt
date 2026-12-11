@@ -94,6 +94,22 @@ your own initiative.** Both make EDT believe the infobase already matches the pr
 difference exists, EDT will silently skip genuine changes. Only the user knows what has not
 changed.
 
+## A finding of the pre-update scan, and the one you did not cause
+
+`update_database` scans the project with AI-EDT's own static pre-export scan (`validate_for_export`)
+before it writes, and a finding stops the call. These are our findings, not a verdict of the
+platform: they pass `get_project_errors` and are refused when the infobase loads the configuration.
+
+A finding your task caused is yours to fix. A finding your task did not cause is not yours to fix
+and does not stop the work: pass its check id (`findings[].check`) in `bypassedCheckIds`. Only the
+named ids are let through; every other finding still stops the update; an id the scan does not know
+is refused before anything is scanned, so a misspelling cannot pass as a bypass; and the answer
+lists what was let through in `bypassedFindings` (`check`, `file`, `line`), with `bypassedCount` and
+`bypassedFindingsNote`. Report those findings to the owner in your final answer.
+
+`skipValidation=true` keeps its old meaning and stays the last resort: it skips the whole scan and
+reports nothing, including the findings you would have wanted to know about.
+
 ## An update that would delete data
 
 `update_database` compares the infobase's synchronization baseline with the model before it starts

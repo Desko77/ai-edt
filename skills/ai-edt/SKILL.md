@@ -231,8 +231,14 @@ EDT runtime supports.
    (`valid`, `invalid`, `notChecked`); a dynamically built query is reported `notChecked` with a
    reason, and an empty scan is not a pass.
 4. **Run `validate_for_export` before writing the configuration into an infobase** and before
-   building artifacts. This includes the implicit update that `yaxunit_tests` performs. Findings
-   block the operation: fix them first.
+   building artifacts. This includes the implicit update that `yaxunit_tests` performs. These are
+   AI-EDT's own findings, not the platform's verdict, and `update_database` runs the same scan
+   before it writes. A finding your task caused is yours to fix. A finding your task did not cause
+   is not yours to fix and does not stop the work: pass its check id (`findings[].check`) in
+   `update_database`'s `bypassedCheckIds`, which lets through only the ids you name, refuses an id
+   the scan does not know, still stops on every other finding, and lists what it bypassed in
+   `bypassedFindings` - report those findings to the owner in your final answer. `skipValidation`
+   skips the whole scan and is the last resort, not the way to handle one old finding.
 5. **After edits, revalidate before reading problems.** `diagnostics operation=revalidate_objects`
    on the objects you touched, then `diagnostics operation=get_project_errors` filtered to them.
    Reading problems without revalidating reports the previous state.
