@@ -205,6 +205,8 @@ class TestRunner:
             self._test("create_project_really_creates", self.test_create_project_really_creates)
             self._test("dry_run_deletion_keeps_the_unique_fixture",
                        self.test_dry_run_deletion_keeps_the_unique_fixture)
+            self._test("confirmed_dry_run_preserves_the_unique_fixture",
+                       self.test_confirmed_dry_run_preserves_the_unique_fixture)
             self._test("table_defaults_are_infobase_safe", self.test_table_defaults_are_infobase_safe)
             self._test("external_object_project_really_creates",
                        self.test_external_object_project_really_creates)
@@ -664,6 +666,14 @@ class TestRunner:
         A transport error, an MCP isError, an empty body, a missing result, and a
         tool payload that is not one JSON object are all refusals. None of them is
         rewritten into a success.
+
+        The payload is taken from where the tool put it. A JSON-response tool sends
+        it in structuredContent and leaves only a one-line summary in the text
+        block, while plain-text mode - and a tool that answers with text at all -
+        sends the same JSON as the text. Both are the server's own answer, so both
+        are read, the structured one first because it is the authoritative shape;
+        reading the summary where the payload lives would test the line, not the
+        answer.
         """
         if not isinstance(resp, dict):
             raise AssertionError(f"{msg}: response is not an object")
@@ -675,16 +685,18 @@ class TestRunner:
             raise AssertionError(f"{msg}: response has no result object")
         if result.get("isError") is True:
             raise AssertionError(f"{msg}: MCP tool result is an error")
-        content = result.get("content")
-        if not isinstance(content, list) or not content:
-            raise AssertionError(f"{msg}: tool result has no content")
-        text = content[0].get("text", "") if isinstance(content[0], dict) else ""
-        if not isinstance(text, str) or not text.strip():
-            raise AssertionError(f"{msg}: tool result text is empty")
-        try:
-            payload = json.loads(text)
-        except json.JSONDecodeError as exc:
-            raise AssertionError(f"{msg}: tool result is not JSON") from exc
+        payload = result.get("structuredContent")
+        if payload is None:
+            content = result.get("content")
+            if not isinstance(content, list) or not content:
+                raise AssertionError(f"{msg}: tool result has no content")
+            text = content[0].get("text", "") if isinstance(content[0], dict) else ""
+            if not isinstance(text, str) or not text.strip():
+                raise AssertionError(f"{msg}: tool result text is empty")
+            try:
+                payload = json.loads(text)
+            except json.JSONDecodeError as exc:
+                raise AssertionError(f"{msg}: tool result is not JSON") from exc
         if not isinstance(payload, dict):
             raise AssertionError(f"{msg}: tool result JSON is not one object")
         if payload.get("success") is not True:
@@ -807,11 +819,16 @@ class TestRunner:
             raise ValueError("metadata lookup count does not match its displayed rows")
         return total, objects
 
-    def _lookup_unique_fixture(self, name: str, kind: str) -> bool:
-        """Ask get_metadata_objects whether this exact object exists. Nothing else counts."""
+    def _lookup_unique_fixture(self, name: str, kind: str,
+                               metadata_type: str = "catalogs") -> bool:
+        """Ask get_metadata_objects whether this exact object exists. Nothing else counts.
+
+        ``metadata_type`` is the collection the object would be listed under, which
+        differs from the kind column only in spelling.
+        """
         resp = self._call(
             "get_metadata_objects",
-            {"projectName": self.config.scratch_project, "metadataType": "catalogs",
+            {"projectName": self.config.scratch_project, "metadataType": metadata_type,
              "nameFilter": name, "limit": 1000},
             timeout=180)
         self._assert_success(resp, f"metadata lookup for {kind}.{name}")
@@ -894,6 +911,80 @@ class TestRunner:
         if self._lookup_unique_fixture(name, kind):
             raise AssertionError(
                 "confirmed deletion left the unique fixture visible to an independent lookup")
+
+    # Carried over from the E2E regression in
+    # https://github.com/Desko77/ai-edt/pull/70 by smartybit. The defect it was
+    # written for is fixed and released; the scenario is kept because confirm and
+    # dryRun have to be told apart for both facade operation names, and only a
+    # separate lookup can say which one actually happened. The fixture is a
+    # CommandGroup, the kind the original test used, and no other write-phase check
+    # creates one - so neither the fixture nor its deletion can be confused with
+    # theirs.
+    CONFIRMED_DRY_RUN_FIXTURE = "PreviewCommandGroup"
+    CONFIRMED_DRY_RUN_KIND = "CommandGroup"
+    CONFIRMED_DRY_RUN_COLLECTION = "commandGroups"
+
+    def _require_dry_run_fixture(self, present: bool, message: str) -> None:
+        """Read the model once and require the exact fixture state the message claims."""
+        if self._lookup_unique_fixture(
+                self.CONFIRMED_DRY_RUN_FIXTURE, self.CONFIRMED_DRY_RUN_KIND,
+                self.CONFIRMED_DRY_RUN_COLLECTION) != present:
+            raise AssertionError(message)
+
+    def test_confirmed_dry_run_preserves_the_unique_fixture(self):
+        """Explicit dryRun wins over confirm, and only a confirmed call deletes.
+
+        Both facade operation names are asked to preview with confirm+dryRun, and
+        remove_object is also asked to preview without flags. After each answer a
+        separate get_metadata_objects call decides whether the fixture is still
+        there - its own reply is never read as evidence about the model. The last
+        call omits dryRun, so it applies the deletion, and the lookup has to agree.
+
+        No fixture cleanup of its own: if this fails midway the object stays inside
+        the scratch project, and test_scratch_projects_removed deletes that project
+        at the end of the phase.
+        """
+        name = self.CONFIRMED_DRY_RUN_FIXTURE
+        kind = self.CONFIRMED_DRY_RUN_KIND
+        object_fqn = f"{kind}.{name}"
+        project = self.config.scratch_project
+        self._require_scratch_created_by_this_run()
+        if self._lookup_unique_fixture(name, kind, self.CONFIRMED_DRY_RUN_COLLECTION):
+            raise AssertionError(
+                f"fixture '{object_fqn}' already exists; refusing every deletion")
+
+        created = self._positive_json_object(
+            self._call("edit_metadata",
+                       {"projectName": project, "operation": "create_object",
+                        "objectType": kind, "name": name}, timeout=180),
+            "create the confirmed dry-run fixture")
+        self._require_created_object(created, kind, name)
+        self._require_dry_run_fixture(
+            True, "the created fixture is not visible to an independent metadata lookup")
+
+        for operation, flags in (("remove_object", {}),
+                                 ("remove_object", {"confirm": True, "dryRun": True}),
+                                 ("delete_metadata_object", {"confirm": True, "dryRun": True})):
+            self._assert_deletion_preview(
+                f"{operation} named {object_fqn} with {flags or 'no flags'}",
+                {"projectName": project, "operation": operation, "objectFqn": object_fqn,
+                 **flags})
+            # Its own call, after the preview answered: the reply cannot stand in for
+            # the model, and a lookup issued before the call would prove nothing.
+            self._require_dry_run_fixture(
+                True, f"{operation} with {flags or 'no flags'} deleted the fixture")
+
+        deleted = self._positive_json_object(
+            self._call("edit_metadata",
+                       {"projectName": project, "operation": "remove_object",
+                        "objectFqn": object_fqn, "confirm": True}, timeout=180),
+            "confirmed deletion of the dry-run fixture")
+        assert deleted.get("action") == "executed", \
+            f"confirmed deletion did not report execution: {deleted}"
+        assert deleted.get("objectFqn") == object_fqn, \
+            f"confirmed deletion did not name {object_fqn}: {deleted}"
+        self._require_dry_run_fixture(
+            False, "confirmed deletion left the fixture visible to an independent lookup")
 
     def test_table_defaults_are_infobase_safe(self):
         """A generated table must not carry values the infobase rejects.
