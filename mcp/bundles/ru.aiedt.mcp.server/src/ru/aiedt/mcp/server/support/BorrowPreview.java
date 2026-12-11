@@ -285,11 +285,15 @@ public final class BorrowPreview
     }
 
     /**
-     * The answer the operation returns, with the fields the caller adds beside it.
+     * The answer the operation returns, with the resource block a form address adds.
      * <p>
      * A form names resources that live outside it, and a preview of a form has to show them in the
-     * same words the borrow will use. Those fields are built by the class that owns them and handed
-     * in here, so the plan of a form is written once rather than twice in two spellings.
+     * same words the borrow will use. Those fields are built by the class that owns them -
+     * {@link FormResourceBorrow#summary} - and handed in here as one block, so the preview and the
+     * write describe the same thing in the same place rather than in two spellings. The block is
+     * nested under {@code formResources} and nothing from it is spread into the answer's root: a
+     * client that reads {@code formResources} after a borrow reads it after a preview too, and
+     * {@code resources} in the root means the borrow plan's own list and nothing else.
      * </p>
      *
      * @param objectFqn the root address
@@ -297,11 +301,12 @@ public final class BorrowPreview
      * @param plan the plan, never <code>null</code>
      * @param source where the model was read
      * @param adoptServiceApi the discovered adopt API class, or <code>null</code>
-     * @param extra fields the caller adds to the document, or <code>null</code>
+     * @param formResources the block {@link FormResourceBorrow#summary} builds, or
+     *            <code>null</code> for an address that names no form
      * @return the JSON answer
      */
     public static String answer(String objectFqn, boolean includeChildren, Plan plan,
-        Source source, String adoptServiceApi, Map<String, Object> extra)
+        Source source, String adoptServiceApi, Map<String, Object> formResources)
     {
         boolean available = source != null && source.adoptServiceAvailable();
         Map<String, Object> service = new LinkedHashMap<>();
@@ -336,12 +341,9 @@ public final class BorrowPreview
             .put("plan", planJson) //$NON-NLS-1$
             .put("blockers", blockers(plan, available)) //$NON-NLS-1$
             .put("limits", limits()); //$NON-NLS-1$
-        if (extra != null)
+        if (formResources != null)
         {
-            for (Map.Entry<String, Object> entry : extra.entrySet())
-            {
-                result.put(entry.getKey(), entry.getValue());
-            }
+            result.put("formResources", formResources); //$NON-NLS-1$
         }
         return result.toJson();
     }

@@ -8,6 +8,7 @@ package ru.aiedt.mcp.server.support;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 
@@ -298,5 +299,92 @@ public class BorrowPreviewTest
         assertEquals(List.of(ROOT), source.objectReads);
         assertEquals(Arrays.asList(ROOT, FRESH), source.attachmentReads);
         assertTrue(answer.get("nothingWasWritten").getAsBoolean()); //$NON-NLS-1$
+    }
+
+    /**
+     * A preview of a form carries the resource facts in the one block the borrow answers with, and
+     * none of them reaches the answer's root.
+     * <p>
+     * Measured on the stand: {@code preview_borrow} spread {@code resources}, {@code counted},
+     * {@code flavour} and {@code platform} into the root while the help, the README and the skill
+     * promised {@code formResources}. A client that reads {@code formResources} after a borrow read
+     * nothing after a preview, and {@code resources} in the root meant one thing in one answer and
+     * another in the other.
+     * </p>
+     */
+    @Test
+    public void theFormResourcesOfAPreviewSitInTheirOwnBlock()
+    {
+        Node root = new Node("Goods"); //$NON-NLS-1$
+        FakeSource source = source(root, BorrowPreview.Lookup.present(root),
+            BmExtensionHelper.Attachment.ABSENT);
+        BorrowPreview.Plan plan = BorrowPreview.plan(ROOT, false, source);
+        FormResourceBorrow.Plan resourcePlan = new FormResourceBorrow.Plan();
+        resourcePlan.flavour = "8.3"; //$NON-NLS-1$
+        resourcePlan.platform = "8.3.27"; //$NON-NLS-1$
+        resourcePlan.candidates.put("CommonPicture", //$NON-NLS-1$
+            new ArrayList<>(List.of("CommonPicture.Info"))); //$NON-NLS-1$
+        resourcePlan.alreadyAttached.put("StyleItem", //$NON-NLS-1$
+            new ArrayList<>(List.of("StyleItem.Text"))); //$NON-NLS-1$
+
+        JsonObject answer = json(BorrowPreview.answer(ROOT, false, plan, source, null,
+            FormResourceBorrow.summary(resourcePlan, null)));
+
+        JsonObject block = answer.getAsJsonObject("formResources"); //$NON-NLS-1$
+        assertNotNull("a form address has to carry the resource block under its own name", //$NON-NLS-1$
+            block);
+        assertEquals(Set.of("CommonPicture.Info"), //$NON-NLS-1$
+            flatten(block.getAsJsonObject("resources"))); //$NON-NLS-1$
+        assertEquals(Set.of("StyleItem.Text"), //$NON-NLS-1$
+            flatten(block.getAsJsonObject("alreadyBorrowed"))); //$NON-NLS-1$
+        for (String leaked : List.of("resources", "counted", "flavour", "platform", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            "alreadyBorrowed")) //$NON-NLS-1$
+        {
+            assertFalse("'" + leaked + "' belongs under formResources, not in the root", //$NON-NLS-1$ //$NON-NLS-2$
+                answer.has(leaked));
+        }
+        assertTrue(answer.get("nothingWasWritten").getAsBoolean()); //$NON-NLS-1$
+    }
+
+    /**
+     * The preview's block and the executed borrow's block are one shape - the same keys, and the
+     * same keys inside {@code counted} - so a client that reads one reads the other.
+     */
+    @Test
+    public void thePreviewResourceBlockHasTheSameShapeAsTheExecutedBorrow()
+    {
+        FormResourceBorrow.Plan resourcePlan = new FormResourceBorrow.Plan();
+        resourcePlan.flavour = "8.3"; //$NON-NLS-1$
+        resourcePlan.platform = "8.3.27"; //$NON-NLS-1$
+        resourcePlan.candidates.put("CommonPicture", //$NON-NLS-1$
+            new ArrayList<>(List.of("CommonPicture.Info"))); //$NON-NLS-1$
+        resourcePlan.alreadyAttached.put("StyleItem", //$NON-NLS-1$
+            new ArrayList<>(List.of("StyleItem.Text"))); //$NON-NLS-1$
+
+        Map<String, Object> preview = FormResourceBorrow.summary(resourcePlan, null);
+        Map<String, Object> executed = FormResourceBorrow.summary(resourcePlan,
+            new FormResourceBorrow.Outcome());
+
+        assertEquals(executed.keySet(), preview.keySet());
+        assertEquals(executed.get("counted"), preview.get("counted"));
+        // Nothing was placed before the write, and the block says so with an empty list and a
+        // zero rather than by leaving the key out.
+        assertTrue(((Map<?, ?>)preview.get("added")).isEmpty()); //$NON-NLS-1$
+        assertEquals(0, ((Map<?, ?>)preview.get("counted")).get("added")); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    /** An address that names no form answers no resource block at all. */
+    @Test
+    public void anAddressThatNamesNoFormCarriesNoFormResourceBlock()
+    {
+        Node root = new Node("Goods"); //$NON-NLS-1$
+        FakeSource source = source(root, BorrowPreview.Lookup.present(root),
+            BmExtensionHelper.Attachment.ABSENT);
+        BorrowPreview.Plan plan = BorrowPreview.plan(ROOT, false, source);
+
+        JsonObject answer = json(BorrowPreview.answer(ROOT, false, plan, source, null));
+
+        assertFalse("a preview of a catalog must not pretend to carry form resources", //$NON-NLS-1$
+            answer.has("formResources")); //$NON-NLS-1$
     }
 }
