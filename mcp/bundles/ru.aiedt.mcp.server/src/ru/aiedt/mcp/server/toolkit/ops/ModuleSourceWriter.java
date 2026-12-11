@@ -97,6 +97,32 @@ public class ModuleSourceWriter implements IMcpTool
     /** Hard cap on {@code source} length. */
     private static final int MAX_SOURCE_LENGTH = 500_000;
 
+    /**
+     * How many unchanged lines a dry-run diff shows on each side of a change.
+     */
+    static final int DIFF_CONTEXT_LINES = 3;
+
+    /**
+     * How many changed lines a dry-run diff shows before it is cut.
+     * <p>
+     * A whole-module replacement can change thousands of lines; the preview stays readable by
+     * stopping at this many changed lines and saying how many were left out. The number is part of
+     * the tool's documented answer, so a caller who sees the cap notice knows the diff is partial
+     * rather than short.
+     * </p>
+     */
+    static final int MAX_DIFF_CHANGED_LINES = 40;
+
+    /**
+     * The largest number of line pairs the preview's longest-common-subsequence pass may weigh.
+     * <p>
+     * Above this the changed middles are shown as one removed block and one added block instead:
+     * they describe the same change, only less minimally, and the preview never spends the heap of a
+     * live EDT on a module of tens of thousands of lines.
+     * </p>
+     */
+    private static final long DIFF_CELL_BUDGET = 1_000_000L;
+
     /** The UTF-8 BOM, prepended on write when the file is BOM-bearing (or new). */
     private static final byte[] UTF8_BOM = { (byte)0xEF, (byte)0xBB, (byte)0xBF };
 
@@ -184,8 +210,9 @@ public class ModuleSourceWriter implements IMcpTool
                     + "line N (old line N moves to N+sourceLines); insertAfter puts it " //$NON-NLS-1$
                     + "right after line N (old line N+1 moves further down).") //$NON-NLS-1$
             .booleanProperty("dryRun", //$NON-NLS-1$
-                "Previews without touching the file; reports diff stats " //$NON-NLS-1$
-                    + "(linesBefore, linesAfter, removedLines, addedLines).") //$NON-NLS-1$
+                "Previews without touching the file: answers the exact diff of the lines the call " //$NON-NLS-1$
+                    + "would remove and add, with their line numbers (capped, and the cap is stated), " //$NON-NLS-1$
+                    + "plus linesBefore, linesAfter, removedLines and addedLines.") //$NON-NLS-1$
             .booleanProperty("normalizeInvalidCharacters", //$NON-NLS-1$
                 "Replaces dashes, no-break spaces and soft hyphens outside string literals with plain " //$NON-NLS-1$
                     + "characters; reports where. Default: true.") //$NON-NLS-1$
@@ -651,9 +678,10 @@ public class ModuleSourceWriter implements IMcpTool
                 : provided.check(originalLines, newLines, params);
             String handlerWarning = check.warning;
 
-            // --- step 11: dryRun preview ---
+            // --- step 11: dryRun preview, with the exact change it would make ---
             if (dryRun)
             {
+                ChangeSummary change = summarizeChange(originalLines, newLines);
                 YamlFrontMatter dryFm = YamlFrontMatter.create()
                     .put("tool", NAME) //$NON-NLS-1$
                     .put("projectName", projectName) //$NON-NLS-1$
@@ -663,7 +691,10 @@ public class ModuleSourceWriter implements IMcpTool
                     .put("dryRun", true) //$NON-NLS-1$
                     .put("linesBefore", totalOriginal) //$NON-NLS-1$
                     .put("linesAfter", newLines.size()) //$NON-NLS-1$
-                    .put("lineDelta", newLines.size() - totalOriginal); //$NON-NLS-1$
+                    .put("lineDelta", newLines.size() - totalOriginal) //$NON-NLS-1$
+                    .put("removedLines", change.removed) //$NON-NLS-1$
+                    .put("addedLines", change.added) //$NON-NLS-1$
+                    .put("diffCapped", change.truncated); //$NON-NLS-1$
                 if (protectionWarning != null)
                     dryFm.put("protection", protectionWarning); //$NON-NLS-1$
                 if (characterFix.changed())
@@ -683,7 +714,29 @@ public class ModuleSourceWriter implements IMcpTool
                 if (characterFix.changed())
                     preview.append(describeCharacterFix(characterFix)).append("\n\n"); //$NON-NLS-1$
                 preview.append("Lines: ").append(totalOriginal).append(" -> ") //$NON-NLS-1$ //$NON-NLS-2$
-                    .append(newLines.size()).append("\n\n"); //$NON-NLS-1$
+                    .append(newLines.size()).append(" ("); //$NON-NLS-1$
+                if (change.removed == 0 && change.added == 0)
+                    preview.append("no line changed"); //$NON-NLS-1$
+                else
+                    preview.append(change.added).append(" added, ").append(change.removed) //$NON-NLS-1$
+                        .append(" removed"); //$NON-NLS-1$
+                preview.append(")\n\n"); //$NON-NLS-1$
+                if (change.removed == 0 && change.added == 0 && !fileExists && provided == null)
+                {
+                    preview.append("Nothing to show: the module is new and would stay empty.\n\n"); //$NON-NLS-1$
+                }
+                else if (change.removed == 0 && change.added == 0)
+                {
+                    preview.append("No line would change: the file would hold exactly the text it " //$NON-NLS-1$
+                        + "holds now, so nothing would be written.\n\n"); //$NON-NLS-1$
+                }
+                else
+                {
+                    if (!fileExists && provided == null)
+                        preview.append("The module file does not exist; it would be created with the ") //$NON-NLS-1$
+                            .append("lines marked + below.\n\n"); //$NON-NLS-1$
+                    preview.append(change.markdown);
+                }
                 return dryFm.wrapContent(preview.toString());
             }
 
@@ -829,6 +882,276 @@ public class ModuleSourceWriter implements IMcpTool
         {
             return "Failed while writing the file: " + TextSuggest.safeMessage(e); //$NON-NLS-1$
         }
+    }
+
+    // -- = --
+    // The dry-run diff
+    // -- = --
+
+    /**
+     * What a preview shows about the change: how much it removes and adds, and the compact diff
+     * of those lines with their numbers.
+     */
+    static final class ChangeSummary
+    {
+        /** Lines the change takes out. */
+        final int removed;
+        /** Lines the change puts in. */
+        final int added;
+        /** Whether the shown diff was cut at {@link #MAX_DIFF_CHANGED_LINES}. */
+        final boolean truncated;
+        /** The Markdown diff; empty when the text does not change. */
+        final String markdown;
+
+        private ChangeSummary(int removed, int added, boolean truncated, String markdown)
+        {
+            this.removed = removed;
+            this.added = added;
+            this.truncated = truncated;
+            this.markdown = markdown;
+        }
+    }
+
+    /**
+     * Describes the change between the module as it stands and the text the call would write.
+     * <p>
+     * The preview used to answer only with line counts, so a replacement that kept the number of
+     * lines - the commonest edit there is - read as a no-op. This answers with the lines
+     * themselves: every hunk carries its old and new range, and each shown line carries the number
+     * it stands on, so the caller sees what would leave and what would arrive without reading the
+     * module again. {@link #MAX_DIFF_CHANGED_LINES} changed lines are shown; past that the diff is
+     * cut and the answer says how many lines it left out.
+     * </p>
+     *
+     * @param before the module as it stands, one line per entry
+     * @param after the lines the call would write
+     * @return the summary, never <code>null</code>
+     */
+    static ChangeSummary summarizeChange(List<String> before, List<String> after)
+    {
+        List<DiffModuleTool.DiffLine> diff = lineDiff(before, after);
+        int removed = 0;
+        int added = 0;
+        for (DiffModuleTool.DiffLine line : diff)
+        {
+            if (line.type == DiffModuleTool.DiffLine.Type.REMOVED)
+            {
+                removed++;
+            }
+            else if (line.type == DiffModuleTool.DiffLine.Type.ADDED)
+            {
+                added++;
+            }
+        }
+        int total = removed + added;
+        if (total == 0)
+        {
+            return new ChangeSummary(0, 0, false, ""); //$NON-NLS-1$
+        }
+
+        List<List<DiffModuleTool.DiffLine>> hunks = DiffModuleTool.groupHunks(diff, DIFF_CONTEXT_LINES);
+        StringBuilder markdown = new StringBuilder();
+        int shown = 0;
+        boolean cut = false;
+        for (int h = 0; h < hunks.size() && !cut; h++)
+        {
+            List<DiffModuleTool.DiffLine> hunk = hunks.get(h);
+            StringBuilder block = new StringBuilder();
+            int shownInHunk = 0;
+            for (DiffModuleTool.DiffLine line : hunk)
+            {
+                if (line.type != DiffModuleTool.DiffLine.Type.EQUAL)
+                {
+                    if (shown >= MAX_DIFF_CHANGED_LINES)
+                    {
+                        cut = true;
+                        break;
+                    }
+                    shown++;
+                    shownInHunk++;
+                }
+                appendDiffLine(block, line);
+            }
+            if (shownInHunk == 0)
+            {
+                break;
+            }
+            markdown.append("### Hunk ").append(h + 1) //$NON-NLS-1$
+                .append(" (").append(hunkRange(diff, hunk, true)) //$NON-NLS-1$
+                .append(", ").append(hunkRange(diff, hunk, false)).append(")\n\n```diff\n"); //$NON-NLS-1$ //$NON-NLS-2$
+            markdown.append(block).append("```\n\n"); //$NON-NLS-1$
+        }
+        if (cut)
+        {
+            markdown.append("_Diff capped at ").append(MAX_DIFF_CHANGED_LINES) //$NON-NLS-1$
+                .append(" changed lines: ").append(total).append(" changed in total (") //$NON-NLS-1$ //$NON-NLS-2$
+                .append(removed).append(" removed, ").append(added).append(" added)._"); //$NON-NLS-1$ //$NON-NLS-2$
+            markdown.append('\n');
+        }
+        return new ChangeSummary(removed, added, cut, markdown.toString());
+    }
+
+    /**
+     * The line diff of two module texts, bounded so a preview never weighs a whole large module.
+     * <p>
+     * The common head and tail are trimmed before the longest-common-subsequence pass, which keeps
+     * the pass on the changed region; a region wider than {@link #DIFF_CELL_BUDGET} is shown as one
+     * removed block and one added block instead of a minimal diff. The lines just outside the
+     * changed region are kept as context, so the first and last hunk read like the ones in the
+     * middle. The result uses the diff lines of the module diff tool, so the preview speaks the same
+     * language as {@code diff_module}.
+     * </p>
+     *
+     * @param before the module as it stands
+     * @param after the lines the call would write
+     * @return the diff lines, in order
+     */
+    static List<DiffModuleTool.DiffLine> lineDiff(List<String> before, List<String> after)
+    {
+        int prefix = 0;
+        int shared = Math.min(before.size(), after.size());
+        while (prefix < shared && before.get(prefix).equals(after.get(prefix)))
+        {
+            prefix++;
+        }
+        int suffix = 0;
+        while (suffix < shared - prefix && before.get(before.size() - 1 - suffix)
+            .equals(after.get(after.size() - 1 - suffix)))
+        {
+            suffix++;
+        }
+        int oldMiddle = before.size() - prefix - suffix;
+        int newMiddle = after.size() - prefix - suffix;
+
+        List<DiffModuleTool.DiffLine> result = new ArrayList<>();
+        for (int i = Math.max(0, prefix - DIFF_CONTEXT_LINES); i < prefix; i++)
+        {
+            result.add(new DiffModuleTool.DiffLine(DiffModuleTool.DiffLine.Type.EQUAL,
+                before.get(i), i + 1, i + 1));
+        }
+        if ((long)oldMiddle * newMiddle <= DIFF_CELL_BUDGET)
+        {
+            List<DiffModuleTool.DiffLine> middle = DiffModuleTool.computeDiff(
+                before.subList(prefix, prefix + oldMiddle).toArray(new String[0]),
+                after.subList(prefix, prefix + newMiddle).toArray(new String[0]));
+            for (DiffModuleTool.DiffLine line : middle)
+            {
+                result.add(shift(line, prefix));
+            }
+        }
+        else
+        {
+            for (int i = 0; i < oldMiddle; i++)
+            {
+                result.add(new DiffModuleTool.DiffLine(DiffModuleTool.DiffLine.Type.REMOVED,
+                    before.get(prefix + i), prefix + i + 1, -1));
+            }
+            for (int i = 0; i < newMiddle; i++)
+            {
+                result.add(new DiffModuleTool.DiffLine(DiffModuleTool.DiffLine.Type.ADDED,
+                    after.get(prefix + i), -1, prefix + i + 1));
+            }
+        }
+        for (int i = 0; i < Math.min(suffix, DIFF_CONTEXT_LINES); i++)
+        {
+            result.add(new DiffModuleTool.DiffLine(DiffModuleTool.DiffLine.Type.EQUAL,
+                before.get(before.size() - suffix + i), before.size() - suffix + i + 1,
+                after.size() - suffix + i + 1));
+        }
+        return result;
+    }
+
+    /**
+     * Moves a diff line of the changed region to where it stands in the whole module.
+     *
+     * @param line the line, numbered from the start of the changed region
+     * @param prefix how many lines stand before that region
+     * @return the same line, numbered in the whole module
+     */
+    private static DiffModuleTool.DiffLine shift(DiffModuleTool.DiffLine line, int prefix)
+    {
+        return new DiffModuleTool.DiffLine(line.type, line.text,
+            line.oldLineNum > 0 ? line.oldLineNum + prefix : -1,
+            line.newLineNum > 0 ? line.newLineNum + prefix : -1);
+    }
+
+    /**
+     * One line of the preview diff, with the number it stands on.
+     *
+     * @param block receives the line and its newline
+     * @param line the diff line
+     */
+    private static void appendDiffLine(StringBuilder block, DiffModuleTool.DiffLine line)
+    {
+        switch (line.type)
+        {
+            case EQUAL:
+                block.append("  "); //$NON-NLS-1$
+                break;
+            case REMOVED:
+                block.append("- "); //$NON-NLS-1$
+                break;
+            case ADDED:
+                block.append("+ "); //$NON-NLS-1$
+                break;
+            default:
+                block.append("  "); //$NON-NLS-1$
+                break;
+        }
+        block.append(line.oldLineNum > 0 ? line.oldLineNum : line.newLineNum).append(": ") //$NON-NLS-1$
+            .append(line.text).append('\n');
+    }
+
+    /**
+     * The old or new range a hunk covers, as the preview's heading prints it.
+     *
+     * @param whole the whole diff, for the anchor of a hunk side that has no line of its own
+     * @param hunk the hunk
+     * @param oldSide whether the old range is wanted
+     * @return {@code 12-18}, or {@code (no lines; after here) 12} for a side that holds no line
+     */
+    private static String hunkRange(List<DiffModuleTool.DiffLine> whole,
+        List<DiffModuleTool.DiffLine> hunk, boolean oldSide)
+    {
+        int start = Integer.MAX_VALUE;
+        int end = 0;
+        for (DiffModuleTool.DiffLine line : hunk)
+        {
+            int number = oldSide ? line.oldLineNum : line.newLineNum;
+            if (number > 0)
+            {
+                start = Math.min(start, number);
+                end = Math.max(end, number);
+            }
+        }
+        if (start != Integer.MAX_VALUE)
+        {
+            return (oldSide ? "old " : "new ") + start + "-" + end; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        }
+        // A side that holds no line of the hunk: name the line it would sit after, so an insertion
+        // and a deletion still read with a position rather than a blank.
+        int anchor = 1;
+        if (!hunk.isEmpty())
+        {
+            for (int i = 0; i < whole.size(); i++)
+            {
+                if (whole.get(i) != hunk.get(0))
+                {
+                    continue;
+                }
+                for (int k = i - 1; k >= 0; k--)
+                {
+                    int number = oldSide ? whole.get(k).oldLineNum : whole.get(k).newLineNum;
+                    if (number > 0)
+                    {
+                        anchor = number + 1;
+                        break;
+                    }
+                }
+                break;
+            }
+        }
+        return (oldSide ? "old at " : "new at ") + anchor; //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     /**
