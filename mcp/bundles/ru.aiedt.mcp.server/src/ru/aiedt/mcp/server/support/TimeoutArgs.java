@@ -19,7 +19,15 @@ import ru.aiedt.mcp.server.wire.JsonUtils;
  * wins, then {@code timeoutMs} (milliseconds, rounded to the nearest second), then
  * {@code timeout} (seconds). A name that is present but unparseable is skipped and the
  * next name is tried; when none yields a value the caller's default is used. The result
- * is clamped to the caller's bounds.
+ * is clamped to the caller's bounds and then to what one HTTP request can carry.
+ * <p>
+ * The second clamp is the shared rule of {@link ResponseDeadline}: a tool that reads its
+ * timeout here cannot promise a wait the server would cut the answer off before. The caller's
+ * own maximum may be smaller and is applied first, so the tighter of the two wins. A tool whose
+ * timeout is the budget of a background job rather than the wait of the call - the analyzer of
+ * {@code code_review}, the question of {@code naparnik} - does not read it through here, and
+ * {@code scripts/check-tool-wait-deadline.py} names each such reader with its reason.
+ * </p>
  */
 public final class TimeoutArgs
 {
@@ -36,8 +44,10 @@ public final class TimeoutArgs
      * @param params the tool arguments
      * @param defaultSeconds the value when no timeout argument is given
      * @param minSeconds the lower bound; a smaller value is raised to it
-     * @param maxSeconds the upper bound, or {@code 0} (or negative) for no upper bound
-     * @return the timeout in seconds, within {@code [minSeconds, maxSeconds]}
+     * @param maxSeconds the upper bound, or {@code 0} (or negative) for no caller bound; the
+     *            shared one-request ceiling applies whatever this is
+     * @return the timeout in seconds, within {@code [minSeconds, maxSeconds]} and at most
+     *         {@link ResponseDeadline#MAX_WAIT_SECONDS}
      */
     public static int readSeconds(Map<String, String> params, int defaultSeconds, int minSeconds,
         int maxSeconds)
@@ -52,14 +62,16 @@ public final class TimeoutArgs
         {
             seconds = maxSeconds;
         }
-        return seconds;
+        return ResponseDeadline.capWaitSeconds(seconds);
     }
 
     /**
      * What the caller asked for, before any bound is applied.
      * <p>
      * A tool that caps the wait needs this to tell the caller the wait was shortened; the capped
-     * value alone cannot say whether anything was asked for at all.
+     * value alone cannot say whether anything was asked for at all. The value is the raw request,
+     * so it may be larger than {@link ResponseDeadline#MAX_WAIT_SECONDS}: a tool that reports what
+     * it was asked for must be able to read it.
      * </p>
      *
      * @param params the tool arguments.

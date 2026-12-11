@@ -208,6 +208,7 @@ import ru.aiedt.mcp.server.toolkit.ops.WorkspaceMarksFacadeTool;
 import ru.aiedt.mcp.server.toolkit.ops.DocsLookupFacadeTool;
 import ru.aiedt.mcp.server.support.HeapHeadroom;
 import ru.aiedt.mcp.server.support.InstanceRegistry;
+import ru.aiedt.mcp.server.support.ResponseDeadline;
 import ru.aiedt.mcp.server.support.ToolCallScope;
 import ru.aiedt.mcp.server.support.ToolRoad;
 import ru.aiedt.mcp.server.support.WorkspacePhase;
@@ -1680,13 +1681,20 @@ public class McpHttpEndpoint
      * time the JDK's server configuration is loaded - so they are set here, immediately before the
      * first server is created, and setting them any later would do nothing at all.
      * </p>
+     * <p>
+     * The deadline comes from {@link ResponseDeadline}, which is also where every caller-supplied
+     * wait is capped and where the wait-deadline gate reads it. A literal here would be a second
+     * copy of the only number both halves have to agree on.
+     * </p>
      */
     private static void configureJdkHttpTimeouts()
     {
         System.setProperty("sun.net.httpserver.idleInterval", "300"); //$NON-NLS-1$ //$NON-NLS-2$
         System.setProperty("sun.net.httpserver.maxIdleConnections", "32"); //$NON-NLS-1$ //$NON-NLS-2$
-        System.setProperty("sun.net.httpserver.maxReqTime", "600"); //$NON-NLS-1$ //$NON-NLS-2$
-        System.setProperty("sun.net.httpserver.maxRspTime", "600"); //$NON-NLS-1$ //$NON-NLS-2$
+        System.setProperty(ResponseDeadline.MAX_REQUEST_TIME_PROPERTY,
+            String.valueOf(ResponseDeadline.SERVER_DEADLINE_SECONDS));
+        System.setProperty(ResponseDeadline.MAX_RESPONSE_TIME_PROPERTY,
+            String.valueOf(ResponseDeadline.SERVER_DEADLINE_SECONDS));
     }
 
     /**

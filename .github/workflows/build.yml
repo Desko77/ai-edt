@@ -150,6 +150,15 @@ jobs:
       - name: Declared arguments census
         run: python3 scripts/check-declared-arguments-are-read.py
 
+      # The embedded HTTP server cuts an exchange off at a fixed deadline. A tool that waits past
+      # it is still working while the client is gone: no result, no key to poll. The deadline is
+      # read from support/ResponseDeadline.java, every caller timeout is cut to it through
+      # TimeoutArgs, and a constant above it must be a registered background budget.
+      - name: Tool wait deadline census
+        run: |
+          python3 scripts/tests/test_check_tool_wait_deadline.py
+          python3 scripts/check-tool-wait-deadline.py
+
       # A javadoc block with no declaration under it documents whatever follows, or nothing. They
       # arrive when a method moves or is replaced and its old block stays behind, and nothing in the
       # build says a word, because a comment always compiles. The count may fall and never rise.

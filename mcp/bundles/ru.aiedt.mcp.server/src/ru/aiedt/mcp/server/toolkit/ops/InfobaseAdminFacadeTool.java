@@ -293,9 +293,10 @@ public class InfobaseAdminFacadeTool implements IMcpTool
         rules.put("autoFreeClients", "The stopped sessions cannot keep the infobase locked."); //$NON-NLS-1$
         rules.put("timeoutSeconds", "The same budget bounds " //$NON-NLS-1$
             + "BuildTaskHelper.waitForBuildAndDerivedData; the build-job wait is unbounded " //$NON-NLS-1$
-            + "and running out ends quietly. The platform pull is not cancelled."); //$NON-NLS-1$
+            + "and running out ends quietly. The platform pull is not cancelled. The wait of " //$NON-NLS-1$
+            + "one call is capped to what one HTTP request can carry."); //$NON-NLS-1$
         rules.put("runKey", "sync_control syncOperation=retrieve_database_changes: how long " //$NON-NLS-1$
-            + "this call waits is timeoutSeconds."); //$NON-NLS-1$
+            + "this call waits is timeoutSeconds, capped to one request."); //$NON-NLS-1$
         rules.put("statusOnly", "projectName filters by project; a snapshot run is polled " //$NON-NLS-1$
             + "with its own runKey."); //$NON-NLS-1$
         rules.put("refreshWorkspace", "The answer carries " //$NON-NLS-1$
@@ -379,7 +380,7 @@ public class InfobaseAdminFacadeTool implements IMcpTool
             .booleanProperty("protectData", "update_database: compare baseline and model before starting; a data-loss difference stops the call with confirmationRequired and dataLossTables (default true).")
             .booleanProperty("acceptDataLoss", "update_database: carry through the deletion protectData found (default false: refused).") //$NON-NLS-1$
             .booleanProperty("autoFreeClients", "update_database: stop this project's matching clients first (default false).") //$NON-NLS-1$
-            .stringProperty("timeoutSeconds", "update_database: wait before Pending (5-120, default 30). Snapshots: the same wait (alias waitSeconds). rebuild_dump_info: per Designer run (60-3600, default 600). retrieve_database_changes: 30-3600, default 300; also the BuildTaskHelper.waitForBuildAndDerivedData budget; the build-job wait is unbounded.") //$NON-NLS-1$
+            .stringProperty("timeoutSeconds", "update_database: wait before Pending (5-120, default 30). Snapshots: the same wait (alias waitSeconds). rebuild_dump_info: per Designer run (60-570, default 570; a longer ask is cut and the answer says so). retrieve_database_changes: 30-3600, default 300, also the BuildTaskHelper.waitForBuildAndDerivedData budget; the build-job wait is unbounded, and the call's own wait is capped to one request, then answers Pending with a runKey.") //$NON-NLS-1$
             .stringProperty("runKey", "update_database / snapshots: resume a Pending run; other params are ignored with runKey. retrieve_database_changes: resumes that pull.") //$NON-NLS-1$
             .booleanProperty("cancel", "update_database / snapshots / sync_control retrieve_database_changes with runKey: detach and stop tracking (best-effort). A load already begun is not undone and the platform call keeps running.") //$NON-NLS-1$
             .booleanProperty("statusOnly", "update_database: list tracked updates and start nothing; any other run-shaping parameter beside runKey or cancel is refused. Snapshot runs are polled by their own runKey.") //$NON-NLS-1$

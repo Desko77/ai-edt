@@ -30,6 +30,7 @@ import ru.aiedt.mcp.server.wire.SchemaComposer;
 import ru.aiedt.mcp.server.wire.JsonUtils;
 import ru.aiedt.mcp.server.toolkit.IMcpTool;
 import ru.aiedt.mcp.server.support.ProjectResolver;
+import ru.aiedt.mcp.server.support.TimeoutArgs;
 import ru.aiedt.mcp.server.support.modules.IModuleSource;
 import ru.aiedt.mcp.server.support.modules.ModuleSources;
 import ru.aiedt.mcp.server.support.ToolCallScope;
@@ -179,8 +180,8 @@ public class CodeTextSearcher
         String metadataType = JsonUtils.extractStringArgument(params, "metadataType"); //$NON-NLS-1$
         String outputMode = JsonUtils.extractStringArgument(params, "outputMode"); //$NON-NLS-1$
 
-        int timeoutSeconds = JsonUtils.extractIntArgument(params, "timeoutSeconds", 25); //$NON-NLS-1$
-        timeoutSeconds = Math.max(TIMEOUT_MIN_SECONDS, Math.min(TIMEOUT_MAX_SECONDS, timeoutSeconds));
+        int timeoutSeconds = TimeoutArgs.readSeconds(params, 25, TIMEOUT_MIN_SECONDS,
+            TIMEOUT_MAX_SECONDS);
 
         if (outputMode == null || outputMode.isEmpty())
         {

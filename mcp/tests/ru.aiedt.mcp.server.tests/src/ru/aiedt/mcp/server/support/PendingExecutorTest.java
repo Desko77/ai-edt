@@ -582,6 +582,34 @@ public class PendingExecutorTest
     }
 
     /**
+     * The Pending answer says how long one call waits and names the key. A caller that named a
+     * longer budget has to be able to tell a cut wait from a tool that ignored its argument, and
+     * the key is what collects what the wait left running.
+     */
+    @Test
+    public void thePendingAnswerNamesTheOneCallWaitAndTheKey()
+    {
+        String rk = key("hint"); //$NON-NLS-1$
+        PendingWorkRegistry.PendingEntry entry = REG.getOrStart(rk, () -> "{\"done\":true}"); //$NON-NLS-1$
+        try
+        {
+            JsonObject body = JsonParser.parseString(
+                PendingExecutor.buildPendingJson("test_op", rk, entry, 45_000L, null)) //$NON-NLS-1$
+                .getAsJsonObject();
+            String hint = body.get("hint").getAsString(); //$NON-NLS-1$
+            assertTrue("the hint names the wait ceiling: " + hint, //$NON-NLS-1$
+                hint.contains("One call waits at most 45 seconds")); //$NON-NLS-1$
+            assertTrue("the hint names the key to poll: " + hint, hint.contains(rk)); //$NON-NLS-1$
+            assertTrue("and says the work goes on: " + hint, //$NON-NLS-1$
+                hint.contains("continues in the background")); //$NON-NLS-1$
+        }
+        finally
+        {
+            REG.remove(rk);
+        }
+    }
+
+    /**
      * Runs a long body, frees its key while a second caller waits on its result, and then lets it
      * finish - the second caller collecting by {@code resume} or by a repeat {@code start}.
      *
