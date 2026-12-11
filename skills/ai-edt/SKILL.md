@@ -235,6 +235,7 @@ EDT runtime supports.
 ## On-demand tools (DSH)
 
 In DeepSeek Harness (DSH) the tools of an AI-EDT server do not enter the context all at once: the model sees only their names and short descriptions. Before the first call of a server's tool, load it with `<server>__load_tools` and the names you need, then call it as usual. Take the server name from the tool catalog of the current session. The answer `unknown tool "..."` means the tool was not loaded, not that it is missing: call `load_tools` and repeat the same call. Claude Code and Cursor do not need this step.
+
 ## Spending context wisely
 
 - `ai_context` with a target FQN replaces a metadata call plus a module list plus a structure call.
