@@ -26,6 +26,7 @@ import ru.aiedt.mcp.server.settings.PrefKeys;
 import ru.aiedt.mcp.server.settings.ToolProfile;
 import ru.aiedt.mcp.server.toolkit.IMcpTool;
 import ru.aiedt.mcp.server.toolkit.McpToolCatalog;
+import ru.aiedt.mcp.server.toolkit.ops.DiagnosticsFacadeTool;
 import ru.aiedt.mcp.server.toolkit.ops.EditMetadataTool;
 import ru.aiedt.mcp.server.toolkit.ops.GitCommitTool;
 import ru.aiedt.mcp.server.toolkit.ops.GitTool;
@@ -125,6 +126,30 @@ public class TheCatalogueSaysWhatAToolMayChangeTest
 
         IMcpTool readerUnderAnOldName = new CapabilityProbe("write_module_source", "module_source_pen"); //$NON-NLS-1$ //$NON-NLS-2$
         assertEquals(Boolean.TRUE, ToolAnnotations.of(readerUnderAnOldName, registry).get("readOnlyHint")); //$NON-NLS-1$
+    }
+
+    /**
+     * The diagnostics facade, where the live-model reading lives, is published as a read.
+     * <p>
+     * The reading opens no transaction and gates no write door, so a client that skips a
+     * confirmation for a read is right to skip it here - and a write-blocking preset must not
+     * switch it off, because asking whether the model is held is exactly what a caller does before
+     * it writes.
+     * </p>
+     */
+    @Test
+    public void theModelAvailabilityReadingIsPublishedAsARead()
+    {
+        McpToolCatalog registry = McpToolCatalog.getInstance();
+        DiagnosticsFacadeTool diagnostics = new DiagnosticsFacadeTool();
+
+        assertEquals(Boolean.TRUE,
+            ToolAnnotations.of(diagnostics, registry).get("readOnlyHint")); //$NON-NLS-1$
+        assertFalse(ToolAnnotations.writes(diagnostics, registry));
+        assertTrue("a gated write door on the facade would make it a writer", //$NON-NLS-1$
+            diagnostics.getGatedWriteNames().isEmpty());
+        assertFalse("the read-only preset has to leave the facade callable", //$NON-NLS-1$
+            ToolProfile.READ_ONLY.getDisabledTools().contains(DiagnosticsFacadeTool.NAME));
     }
 
     /**

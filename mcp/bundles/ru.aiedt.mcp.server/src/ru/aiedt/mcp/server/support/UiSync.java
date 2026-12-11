@@ -214,11 +214,41 @@ public final class UiSync
         private static final long serialVersionUID = 1L;
 
         /**
-         * @param message what happened
+         * The one sentence a busy refusal adds: where the caller can find out whether the model is
+         * still held, by whom, and for how long.
+         * <p>
+         * A busy write tells the caller that the work did not happen, not what to do next - and the
+         * two answers it can take, wait or stop the holder, are told apart by one reading of the live
+         * transaction state. The refusal carries the address of that reading rather than a retry
+         * advice, because a retry is exactly what a caller must not do blindly.
+         * </p>
+         */
+        public static final String MODEL_AVAILABILITY_HINT =
+            "Run diagnostics operation=model_availability to see whether a write transaction is " //$NON-NLS-1$
+                + "still held, by which thread, and for how long."; //$NON-NLS-1$
+
+        /**
+         * @param message what happened; the reading hint is appended to it
          */
         public UiBusyException(String message)
         {
-            super(message);
+            super(hint(message));
+        }
+
+        /**
+         * The refusal as the caller sees it: the condition, then the address of the reading that
+         * tells a holder apart from a wedged worker.
+         *
+         * @param message what happened
+         * @return the message with the hint, or the message alone when there is none
+         */
+        private static String hint(String message)
+        {
+            if (message == null || message.isEmpty())
+            {
+                return MODEL_AVAILABILITY_HINT;
+            }
+            return message + " " + MODEL_AVAILABILITY_HINT; //$NON-NLS-1$
         }
 
         /**
