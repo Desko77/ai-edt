@@ -600,11 +600,43 @@ class TestRunner:
         self._assert_success(resp)
 
     def test_get_form_screenshot(self):
+        """A form picture, or the documented refusal that names the buffer option.
+
+        The tool no longer switches EDT's render mode to take one screenshot: the
+        mode is fixed when EDT starts, and flipping it under a running IDE
+        relayouts every open form for the rest of the session. So the outcome
+        depends on how the stand was started - with
+        `-DnativeFormBufferedLayoutRender=true` it hands back a PNG whose resource
+        name says the picture came from the offscreen buffer; without it, EDT's
+        native visualizer keeps no image to give, and the honest answer is the
+        refusal that names that VM option. Either is a pass; a picture that does
+        not say where it came from, or a refusal that does not name the option,
+        is not.
+        """
         resp = self._call("get_form_screenshot", {
             "projectName": self.config.project,
             "formPath": "CommonForm.ProbeForm"
         }, timeout=180)
         self._assert_success(resp)
+
+        content = resp.get("result", {}).get("content", [])
+        if content and content[0].get("type") == "resource":
+            uri = content[0].get("resource", {}).get("uri", "")
+            assert re.search(r"-(bufferedNative|canvas)\.png$", uri), (
+                "the picture resource name has to say which render mode it came from, got "
+                f"{uri!r}")
+            return resp
+
+        payload = self._payload(resp)
+        squeezed = self._squeeze(payload)
+        assert "-DnativeFormBufferedLayoutRender=true" in payload, (
+            "the refusal has to name the VM option that gives EDT an offscreen buffer, got "
+            f"{payload[:400]}")
+        assert "1cedt.ini" in payload, (
+            f"the refusal has to name the launcher ini the option goes in, got {payload[:400]}")
+        assert '"success":true' not in squeezed, (
+            "a refusal must not claim success, got " + payload[:400])
+        return resp
 
 
 # ──────────────────────────────────────────────────────────────────────────────
