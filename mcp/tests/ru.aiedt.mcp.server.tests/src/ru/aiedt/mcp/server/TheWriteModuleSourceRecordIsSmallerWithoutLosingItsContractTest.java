@@ -35,12 +35,14 @@ import com.google.gson.JsonParser;
 /**
  * The published {@code write_module_source} record keeps its contract while its prose shrinks.
  * <p>
- * The fixture is the tools/list entry measured before this prose change. The live entry is read
- * from {@code tools/list} on {@link LiveServer}; its name and annotations are the ones the server
- * publishes, not a copy of the fixture with a new description pasted in. Both sides are compared
- * through {@link JsonElement#toString()}, the compact serialization the catalogue byte counts use.
- * The check requires the record and its parameter prose to get smaller. It does not pin the
- * resulting size.
+ * The fixture is the tools/list entry as it was measured before the prose cut, carried forward
+ * through the arguments the tool gained since: the copy mode's three names and the snapshot guard.
+ * Those four declarations sit in the fixture with the prose the live schema carries, and the live
+ * record still has to weigh less than the whole. It is read from {@code tools/list} on
+ * {@link LiveServer}; its name and annotations are the ones the server publishes, not a copy of the
+ * fixture with a new description pasted in. Both sides are compared through
+ * {@link JsonElement#toString()}, the compact serialization the catalogue byte counts use. The check
+ * requires the record and its parameter prose to get smaller. It does not pin the resulting size.
  * </p>
  */
 public class TheWriteModuleSourceRecordIsSmallerWithoutLosingItsContractTest
@@ -53,15 +55,15 @@ public class TheWriteModuleSourceRecordIsSmallerWithoutLosingItsContractTest
 
     /** SHA-256 of the measured tools/list entry, hex. */
     private static final String FIXTURE_SHA256 =
-        "5919b422cc0a022001cb834595f3f93ccc7f85890731dd40058196487965f4ab"; //$NON-NLS-1$
+        "0df6254f08b5f060317f9a7cd91ba6b937a94536ce1d0cce63179a155d860237"; //$NON-NLS-1$
 
     /** UTF-8 bytes of that entry. */
-    private static final int RECORDED_BYTES = 5851;
+    private static final int RECORDED_BYTES = 6988;
 
     /** UTF-8 bytes of the parameter descriptions inside it, excluding the tool description. */
-    private static final int RECORDED_PROSE = 4288;
+    private static final int RECORDED_PROSE = 5231;
 
-    private static final int RECORDED_PROPERTIES = 20;
+    private static final int RECORDED_PROPERTIES = 24;
 
     /**
      * Quoted mode names in publication order. The closing quote belongs to the name, so

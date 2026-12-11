@@ -274,7 +274,9 @@ public class TheToolListHasAWeightBudgetTest
     // Raised to 192362 on 08.12 for naparnik: its description names 1.1.0 among the supported
     // versions, which grows the entry by 7 bytes. The entry was weighed off the server; the whole
     // document was not, so this is the entry's growth and not a measurement of the document.
-    private static final int DOCUMENT_BUDGET = 192362;
+    // Raised to 193144 for the copy mode and the snapshot guard on write_module_source: the entry
+    // grew by the measured 782 bytes, and nothing else in the list changed.
+    private static final int DOCUMENT_BUDGET = 193144;
 
     private LiveServer server;
 
@@ -446,7 +448,11 @@ public class TheToolListHasAWeightBudgetTest
         // 14.10: 12789.
         BUDGETS.put("infobase_admin", Integer.valueOf(12789)); //$NON-NLS-1$
         // Cut from 6887 by the same pass. Measured 31.10: 5851.
-        BUDGETS.put("write_module_source", Integer.valueOf(5851)); //$NON-NLS-1$
+        // Raised from 5851 to 6633 for the copy mode and the snapshot guard: sourceProjectName,
+        // sourceModulePath and methodNames declare what a copy names, and expectedContentHash makes
+        // the next edit refuse a module that changed. A client that cannot see them cannot use
+        // either capability (measured 11.12: 6633).
+        BUDGETS.put("write_module_source", Integer.valueOf(6633)); //$NON-NLS-1$
         // Raised by 1803 for export_database_configuration and export_database_extension: the
         // guarded .cf/.cfe dumps declare overwrite and allowOutOfSync in the schema, and the
         // description says an old file can never pass as the result (measured 28.09: 7748).

@@ -16,6 +16,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -53,9 +54,10 @@ import ru.aiedt.mcp.server.support.modules.ModuleSources;
 /**
  * Writes BSL source into an EDT module file.
  * <p>
- * Eight write modes cover the common edits an agent makes: wholesale replacement, append,
- * search-and-replace of a fragment, line-range replacement, single-method replacement, atomic
- * multi-method replacement, and insert before/after a given line. A structural balance check
+ * Ten write modes cover the common edits an agent makes: wholesale replacement, append,
+ * search-and-replace of a fragment, line-range replacement, line-range deletion, single-method
+ * replacement, atomic multi-method replacement, insert before/after a given line, and a copy of
+ * named methods out of a source module in this project or another one. A structural balance check
  * ({@link BslSyntaxValidator}) runs before anything reaches disk, so a module with a missing
  * {@code EndIf} or a stray {@code EndProcedure} is blocked at the door. An optional EDT validation
  * pass folds the freshly-published markers into the response, so a single call answers both "did it
@@ -64,10 +66,12 @@ import ru.aiedt.mcp.server.support.modules.ModuleSources;
  * <p>
  * Two guards keep an agent from shooting itself in the foot. {@code expectedText} makes
  * {@code replaceLines} refuse the edit when the file shifted under it, instead of silently
- * overwriting the wrong lines; and a {@code >50% shrink} check (bypassed with
+ * overwriting the wrong lines; {@code expectedContentHash} makes every mode refuse when the module
+ * no longer hashes to the value an earlier answer returned, so an edit written from a stale view
+ * never lands on someone else's text; and a {@code >50% shrink} check (bypassed with
  * {@code confirmFullReplace}) catches a search-replace that matched the wrong region, or a
- * {@code replace} handed a tiny stub for a 400-line module. Both are non-destructive: the file on
- * disk is untouched when they fire.
+ * {@code replace} handed a tiny stub for a 400-line module. All of them are non-destructive: the
+ * file on disk is untouched when they fire.
  * </p>
  */
 public class ModuleSourceWriter implements IMcpTool
@@ -93,9 +97,40 @@ public class ModuleSourceWriter implements IMcpTool
     public static final String MODE_INSERT_BEFORE = "insertBefore"; //$NON-NLS-1$
     /** Insert {@code source} after line N. */
     public static final String MODE_INSERT_AFTER = "insertAfter"; //$NON-NLS-1$
+    /** Copy named methods from a source module, in this project or another one. */
+    public static final String MODE_COPY_METHODS = "copyMethods"; //$NON-NLS-1$
+
+    /** The most method names one copy may carry. */
+    static final int MAX_COPY_METHODS = 20;
 
     /** Hard cap on {@code source} length. */
     private static final int MAX_SOURCE_LENGTH = 500_000;
+
+    /**
+     * How many unchanged lines a dry-run diff shows on each side of a change.
+     */
+    static final int DIFF_CONTEXT_LINES = 3;
+
+    /**
+     * How many changed lines a dry-run diff shows before it is cut.
+     * <p>
+     * A whole-module replacement can change thousands of lines; the preview stays readable by
+     * stopping at this many changed lines and saying how many were left out. The number is part of
+     * the tool's documented answer, so a caller who sees the cap notice knows the diff is partial
+     * rather than short.
+     * </p>
+     */
+    static final int MAX_DIFF_CHANGED_LINES = 40;
+
+    /**
+     * The largest number of line pairs the preview's longest-common-subsequence pass may weigh.
+     * <p>
+     * Above this the changed middles are shown as one removed block and one added block instead:
+     * they describe the same change, only less minimally, and the preview never spends the heap of a
+     * live EDT on a module of tens of thousands of lines.
+     * </p>
+     */
+    private static final long DIFF_CELL_BUDGET = 1_000_000L;
 
     /** The UTF-8 BOM, prepended on write when the file is BOM-bearing (or new). */
     private static final byte[] UTF8_BOM = { (byte)0xEF, (byte)0xBB, (byte)0xBF };
@@ -110,9 +145,11 @@ public class ModuleSourceWriter implements IMcpTool
     public String getDescription()
     {
         return "Writes BSL source into a 1C metadata object module. " //$NON-NLS-1$
-            + "Eight modes (mode names them) pick a whole-module replacement or a point edit. " //$NON-NLS-1$
+            + "Ten modes (mode names them) pick a whole-module replacement or a point edit. " //$NON-NLS-1$
             + "Checks BSL syntax for balanced procedure/function/if pairs; a mismatch blocks the write. " //$NON-NLS-1$
-            + "skipSyntaxCheck=true overrides it; dryRun=true previews without writing anything."; //$NON-NLS-1$
+            + "skipSyntaxCheck=true overrides it; dryRun=true previews without writing anything. " //$NON-NLS-1$
+            + "Every write answers contentHash; expectedContentHash refuses an edit made from a " //$NON-NLS-1$
+            + "stale module."; //$NON-NLS-1$
     }
 
     @Override
@@ -139,7 +176,8 @@ public class ModuleSourceWriter implements IMcpTool
                     + "FormModule, CommandModule, RecordSetModule.") //$NON-NLS-1$
             .stringProperty("source", //$NON-NLS-1$
                 "BSL text; aliases accepted: content, sourceCode, code, text. " //$NON-NLS-1$
-                    + "Needed for every mode EXCEPT replaceMethods and deleteLines; methods carry " //$NON-NLS-1$
+                    + "Needed for every mode EXCEPT replaceMethods, deleteLines and copyMethods; methods " //$NON-NLS-1$
+                    + "carry " //$NON-NLS-1$
                     + "source inside the methods[] array. For replace: the module's entire new " //$NON-NLS-1$
                     + "content. For searchReplace: what to put in place of oldSource. For append: " //$NON-NLS-1$
                     + "the text being added. For replaceMethod/replaceMethods: the full method. " //$NON-NLS-1$
@@ -157,7 +195,8 @@ public class ModuleSourceWriter implements IMcpTool
                     + "'replaceMethod' (one named method), " //$NON-NLS-1$
                     + "'replaceMethods' (atomic multi-method; every target must be found, " //$NON-NLS-1$
                     + "or nothing gets written), 'insertBefore' (ahead of line N), " //$NON-NLS-1$
-                    + "'insertAfter' (right after line N).") //$NON-NLS-1$
+                    + "'insertAfter' (right after line N), 'copyMethods' (copy named methods from " //$NON-NLS-1$
+                    + "sourceModulePath, then append them; no source).") //$NON-NLS-1$
             .stringProperty("formName", //$NON-NLS-1$
                 "Form name; required when moduleType=FormModule.") //$NON-NLS-1$
             .stringProperty("commandName", //$NON-NLS-1$
@@ -170,6 +209,11 @@ public class ModuleSourceWriter implements IMcpTool
                 "Safety net for replaceLines: what you believe is on lines lineFrom..lineTo. " //$NON-NLS-1$
                     + "If it does not match (module changed, lines stale), the edit is REJECTED " //$NON-NLS-1$
                     + "with an expected-vs-actual diff, not a silent overwrite of wrong lines.") //$NON-NLS-1$
+            .stringProperty("expectedContentHash", //$NON-NLS-1$
+                "Safety net for every mode: the `contentHash` an earlier answer returned (SHA-256 of " //$NON-NLS-1$
+                    + "the module text, the same token remove_method previews). If the module no longer " //$NON-NLS-1$
+                    + "hashes to it, the edit is REJECTED before anything is written, so an edit made " //$NON-NLS-1$
+                    + "from a stale view never lands on someone else's text.") //$NON-NLS-1$
             .stringProperty("methodName", //$NON-NLS-1$
                 "The method's name for replaceMethod mode, looked up as a Procedure/Function by that " //$NON-NLS-1$
                     + "name. The span takes preceding &-directives and the old // header comment " //$NON-NLS-1$
@@ -179,13 +223,28 @@ public class ModuleSourceWriter implements IMcpTool
                     + "Every referenced method has to already exist, or the call writes nothing " //$NON-NLS-1$
                     + "(all-or-nothing). 'name' works as an alias for methodName; " //$NON-NLS-1$
                     + "content/sourceCode/code/text are all accepted as aliases for source.") //$NON-NLS-1$
+            .stringProperty("sourceProjectName", //$NON-NLS-1$
+                "copyMethods only: the project the source module belongs to. Defaults to " //$NON-NLS-1$
+                    + "projectName; another open project may be named. The text is read through EDT " //$NON-NLS-1$
+                    + "and never leaves it to reach the caller.") //$NON-NLS-1$
+            .stringProperty("sourceModulePath", //$NON-NLS-1$
+                "copyMethods only: the source module's path under src/, e.g. " //$NON-NLS-1$
+                    + "CommonModules/MyModule/Module.bsl. Read-only: nothing is written to it, and " //$NON-NLS-1$
+                    + "the copy lands at the end of the target module.") //$NON-NLS-1$
+            .stringProperty("methodNames", //$NON-NLS-1$
+                "copyMethods only: a JSON array of 1 to 20 method names, e.g. [\"Build\",\"Apply\"]. " //$NON-NLS-1$
+                    + "A name the source module does not hold is listed in the answer and not copied; " //$NON-NLS-1$
+                    + "a name already declared in the target refuses the whole call before anything is " //$NON-NLS-1$
+                    + "written, and the conflict is named.") //$NON-NLS-1$
             .integerProperty("line", //$NON-NLS-1$
                 "1-based line for insertBefore/insertAfter. insertBefore puts source right before " //$NON-NLS-1$
                     + "line N (old line N moves to N+sourceLines); insertAfter puts it " //$NON-NLS-1$
                     + "right after line N (old line N+1 moves further down).") //$NON-NLS-1$
             .booleanProperty("dryRun", //$NON-NLS-1$
                 "Previews without touching the file; reports diff stats " //$NON-NLS-1$
-                    + "(linesBefore, linesAfter, removedLines, addedLines).") //$NON-NLS-1$
+                    + "(linesBefore, linesAfter, removedLines, addedLines) and the exact diff of the " //$NON-NLS-1$
+                    + "lines the call would remove and add, with their line numbers (capped, and the " //$NON-NLS-1$
+                    + "cap is stated).") //$NON-NLS-1$
             .booleanProperty("normalizeInvalidCharacters", //$NON-NLS-1$
                 "Replaces dashes, no-break spaces and soft hyphens outside string literals with plain " //$NON-NLS-1$
                     + "characters; reports where. Default: true.") //$NON-NLS-1$
@@ -203,7 +262,8 @@ public class ModuleSourceWriter implements IMcpTool
                     + "a non-blocking 'protection' warning. searchReplace, replaceLines, " //$NON-NLS-1$
                     + "deleteLines, replaceMethod, " //$NON-NLS-1$
                     + "replaceMethods and replace (a replace that strips more than half needs confirmation) " //$NON-NLS-1$
-                    + "can remove lines; append, insertBefore and insertAfter only add lines and are " //$NON-NLS-1$
+                    + "can remove lines; append, insertBefore, insertAfter and copyMethods only add " //$NON-NLS-1$
+                    + "lines and are " //$NON-NLS-1$
                     + "never gated.") //$NON-NLS-1$
             .build();
     }
@@ -234,8 +294,12 @@ public class ModuleSourceWriter implements IMcpTool
         int lineFrom = JsonUtils.extractIntArgument(params, "lineFrom", -1); //$NON-NLS-1$
         int lineTo = JsonUtils.extractIntArgument(params, "lineTo", -1); //$NON-NLS-1$
         String expectedText = JsonUtils.extractStringArgument(params, "expectedText"); //$NON-NLS-1$
+        String expectedContentHash = JsonUtils.extractStringArgument(params, "expectedContentHash"); //$NON-NLS-1$
         String methodName = JsonUtils.extractStringArgument(params, "methodName"); //$NON-NLS-1$
         String methodsJson = JsonUtils.extractStringArgument(params, "methods"); //$NON-NLS-1$
+        String sourceProjectName = JsonUtils.extractStringArgument(params, "sourceProjectName"); //$NON-NLS-1$
+        String sourceModulePath = JsonUtils.extractStringArgument(params, "sourceModulePath"); //$NON-NLS-1$
+        String methodNamesJson = JsonUtils.extractStringArgument(params, "methodNames"); //$NON-NLS-1$
         int line = JsonUtils.extractIntArgument(params, "line", -1); //$NON-NLS-1$
         boolean dryRun = JsonUtils.extractBooleanArgument(params, "dryRun", false); //$NON-NLS-1$
         boolean skipSyntaxCheck = JsonUtils.extractBooleanArgument(params, "skipSyntaxCheck", false); //$NON-NLS-1$
@@ -247,7 +311,8 @@ public class ModuleSourceWriter implements IMcpTool
         // --- step 2: validate required parameters ---
         if (projectName == null || projectName.isEmpty())
             return "Error: projectName must be supplied"; //$NON-NLS-1$
-        if (source == null && !MODE_REPLACE_METHODS.equals(mode) && !MODE_DELETE_LINES.equals(mode))
+        if (source == null && !MODE_REPLACE_METHODS.equals(mode) && !MODE_DELETE_LINES.equals(mode)
+            && !MODE_COPY_METHODS.equals(mode))
             return "Error: source must be supplied - put the module text in the 'source' field " //$NON-NLS-1$
                 + "(aliases also accepted: content, sourceCode, code, text). Keys received: [" //$NON-NLS-1$
                 + String.join(", ", params.keySet()) + "]."; //$NON-NLS-1$ //$NON-NLS-2$
@@ -263,7 +328,7 @@ public class ModuleSourceWriter implements IMcpTool
             return "Error: " + TextSuggest.invalidValue("mode", mode, //$NON-NLS-1$ //$NON-NLS-2$
                 Arrays.asList(MODE_SEARCH_REPLACE, MODE_REPLACE, MODE_APPEND, MODE_REPLACE_LINES,
                     MODE_DELETE_LINES, MODE_REPLACE_METHOD, MODE_REPLACE_METHODS,
-                    MODE_INSERT_BEFORE, MODE_INSERT_AFTER));
+                    MODE_INSERT_BEFORE, MODE_INSERT_AFTER, MODE_COPY_METHODS));
         }
         if (MODE_SEARCH_REPLACE.equals(mode) && (oldSource == null || oldSource.isEmpty()))
             return "Error: oldSource must be supplied for searchReplace mode"; //$NON-NLS-1$
@@ -420,8 +485,29 @@ public class ModuleSourceWriter implements IMcpTool
             }
             int totalOriginal = originalLines.size();
 
+            // --- step 8a: the caller's snapshot guard ---
+            // A hash taken from a previous answer is proof of what the caller read. The module is
+            // compared before the new text is computed, so a stale hash refuses the call while
+            // nothing has been written and no line has been renumbered - the same promise the
+            // expectedText guard makes for one range, made for the whole module.
+            if (expectedContentHash != null && !expectedContentHash.trim().isEmpty())
+            {
+                String expected = expectedContentHash.trim();
+                String actual = contentHashOf(originalLines);
+                if (!actual.equalsIgnoreCase(expected))
+                {
+                    return "Error: expectedContentHash does not match the module as it stands, so " //$NON-NLS-1$
+                        + "the edit was REJECTED and nothing was written. Expected " + expected //$NON-NLS-1$
+                        + ", the module hashes to " + actual + ". The module changed since that " //$NON-NLS-1$
+                        + "hash was taken; read it again, or drop expectedContentHash to write over " //$NON-NLS-1$
+                        + "the current text."; //$NON-NLS-1$
+                }
+            }
+
             // --- step 9: compute new content based on mode ---
             List<String> newLines;
+            List<String> copiedMethods = new ArrayList<>();
+            List<String> missingMethods = new ArrayList<>();
             switch (mode)
             {
                 case MODE_REPLACE:
@@ -617,6 +703,18 @@ public class ModuleSourceWriter implements IMcpTool
                     newLines = result.newLines;
                     break;
                 }
+                case MODE_COPY_METHODS:
+                {
+                    CopyResult result = applyCopyMethods(project, originalLines, sourceProjectName,
+                        modulePath, sourceModulePath, methodNamesJson, normalizeInvalidCharacters,
+                        characterFix);
+                    if (result.error != null)
+                        return result.error;
+                    newLines = result.newLines;
+                    copiedMethods = result.copied;
+                    missingMethods = result.missing;
+                    break;
+                }
                 default:
                     return "Error: unsupported mode: " + mode; //$NON-NLS-1$
             }
@@ -651,9 +749,10 @@ public class ModuleSourceWriter implements IMcpTool
                 : provided.check(originalLines, newLines, params);
             String handlerWarning = check.warning;
 
-            // --- step 11: dryRun preview ---
+            // --- step 11: dryRun preview, with the exact change it would make ---
             if (dryRun)
             {
+                ChangeSummary change = summarizeChange(originalLines, newLines);
                 YamlFrontMatter dryFm = YamlFrontMatter.create()
                     .put("tool", NAME) //$NON-NLS-1$
                     .put("projectName", projectName) //$NON-NLS-1$
@@ -663,7 +762,16 @@ public class ModuleSourceWriter implements IMcpTool
                     .put("dryRun", true) //$NON-NLS-1$
                     .put("linesBefore", totalOriginal) //$NON-NLS-1$
                     .put("linesAfter", newLines.size()) //$NON-NLS-1$
-                    .put("lineDelta", newLines.size() - totalOriginal); //$NON-NLS-1$
+                    .put("lineDelta", newLines.size() - totalOriginal) //$NON-NLS-1$
+                    .put("removedLines", change.removed) //$NON-NLS-1$
+                    .put("addedLines", change.added) //$NON-NLS-1$
+                    .put("diffCapped", change.truncated); //$NON-NLS-1$
+                // The hash the written file would have. A preview writes nothing, so it cannot
+                // carry the contentHash of a write; this is the value to hand the real call as its
+                // expectedContentHash when the caller wants the write to apply only to this text.
+                dryFm.put("wouldBeContentHash", contentHashOf(newLines)); //$NON-NLS-1$
+                if (MODE_COPY_METHODS.equals(mode))
+                    putCopyNames(dryFm, copiedMethods, missingMethods);
                 if (protectionWarning != null)
                     dryFm.put("protection", protectionWarning); //$NON-NLS-1$
                 if (characterFix.changed())
@@ -683,7 +791,31 @@ public class ModuleSourceWriter implements IMcpTool
                 if (characterFix.changed())
                     preview.append(describeCharacterFix(characterFix)).append("\n\n"); //$NON-NLS-1$
                 preview.append("Lines: ").append(totalOriginal).append(" -> ") //$NON-NLS-1$ //$NON-NLS-2$
-                    .append(newLines.size()).append("\n\n"); //$NON-NLS-1$
+                    .append(newLines.size()).append(" ("); //$NON-NLS-1$
+                if (change.removed == 0 && change.added == 0)
+                    preview.append("no line changed"); //$NON-NLS-1$
+                else
+                    preview.append(change.added).append(" added, ").append(change.removed) //$NON-NLS-1$
+                        .append(" removed"); //$NON-NLS-1$
+                preview.append(")\n\n"); //$NON-NLS-1$
+                if (change.removed == 0 && change.added == 0 && !fileExists && provided == null)
+                {
+                    preview.append("Nothing to show: the module is new and would stay empty.\n\n"); //$NON-NLS-1$
+                }
+                else if (change.removed == 0 && change.added == 0)
+                {
+                    preview.append("No line would change: the file would hold exactly the text it " //$NON-NLS-1$
+                        + "holds now, so nothing would be written.\n\n"); //$NON-NLS-1$
+                }
+                else
+                {
+                    if (!fileExists && provided == null)
+                        preview.append("The module file does not exist; it would be created with the ") //$NON-NLS-1$
+                            .append("lines marked + below.\n\n"); //$NON-NLS-1$
+                    preview.append(change.markdown);
+                }
+                if (MODE_COPY_METHODS.equals(mode))
+                    appendCopyNotes(preview, copiedMethods, missingMethods, true);
                 return dryFm.wrapContent(preview.toString());
             }
 
@@ -757,7 +889,10 @@ public class ModuleSourceWriter implements IMcpTool
                 .put("mode", mode) //$NON-NLS-1$
                 .put("status", "success") //$NON-NLS-1$ //$NON-NLS-2$
                 .put("linesAfter", newLines.size()) //$NON-NLS-1$
-                .put("syntaxCheck", skipSyntaxCheck ? "skipped" : "passed"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                .put("syntaxCheck", skipSyntaxCheck ? "skipped" : "passed") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                // What the module now hashes to. The next edit can name it as its
+                // expectedContentHash instead of reading the module back to prove its state.
+                .put("contentHash", contentHashOf(newLines)); //$NON-NLS-1$
 
             if (fileExists || provided != null)
                 fm.put("linesBefore", totalOriginal); //$NON-NLS-1$
@@ -766,6 +901,9 @@ public class ModuleSourceWriter implements IMcpTool
 
             if (unchanged)
                 fm.put("unchanged", true); //$NON-NLS-1$
+
+            if (MODE_COPY_METHODS.equals(mode))
+                putCopyNames(fm, copiedMethods, missingMethods);
 
             if (protectionWarning != null)
                 fm.put("protection", protectionWarning); //$NON-NLS-1$
@@ -811,6 +949,9 @@ public class ModuleSourceWriter implements IMcpTool
             if (characterFix.changed())
                 body.append("\n\n").append(describeCharacterFix(characterFix)); //$NON-NLS-1$
 
+            if (MODE_COPY_METHODS.equals(mode))
+                appendCopyNotes(body, copiedMethods, missingMethods, false);
+
             if (!duplicateMethods.isEmpty())
             {
                 body.append("\n\n**Warning: found duplicate method name(s): ") //$NON-NLS-1$
@@ -831,8 +972,300 @@ public class ModuleSourceWriter implements IMcpTool
         }
     }
 
+    // -- = --
+    // The content hash
+    // -- = --
+
     /**
-     * Is the supplied token one of the eight known modes?
+     * The hash of a module's text, the value every answer reports and a protected edit names.
+     * <p>
+     * It is the project's one hash of module content: SHA-256 over the lines joined by {@code \n},
+     * in UTF-8, as 64 lowercase hexadecimal characters - the same value {@code remove_method}
+     * previews as its concurrency token, so a caller who has one of them never needs to read the
+     * module to learn the other. Line separators and the byte-order mark are not part of the text,
+     * so the same module hashes the same on every read.
+     * </p>
+     *
+     * @param lines the module lines, without their separators
+     * @return the hash, never <code>null</code>
+     */
+    static String contentHashOf(List<String> lines)
+    {
+        return MethodRemovalPlans.snapshotToken(lines);
+    }
+
+    // -- = --
+    // The dry-run diff
+    // -- = --
+
+    /**
+     * What a preview shows about the change: how much it removes and adds, and the compact diff
+     * of those lines with their numbers.
+     */
+    static final class ChangeSummary
+    {
+        /** Lines the change takes out. */
+        final int removed;
+        /** Lines the change puts in. */
+        final int added;
+        /** Whether the shown diff was cut at {@link #MAX_DIFF_CHANGED_LINES}. */
+        final boolean truncated;
+        /** The Markdown diff; empty when the text does not change. */
+        final String markdown;
+
+        private ChangeSummary(int removed, int added, boolean truncated, String markdown)
+        {
+            this.removed = removed;
+            this.added = added;
+            this.truncated = truncated;
+            this.markdown = markdown;
+        }
+    }
+
+    /**
+     * Describes the change between the module as it stands and the text the call would write.
+     * <p>
+     * The preview used to answer only with line counts, so a replacement that kept the number of
+     * lines - the commonest edit there is - read as a no-op. This answers with the lines
+     * themselves: every hunk carries its old and new range, and each shown line carries the number
+     * it stands on, so the caller sees what would leave and what would arrive without reading the
+     * module again. {@link #MAX_DIFF_CHANGED_LINES} changed lines are shown; past that the diff is
+     * cut and the answer says how many lines it left out.
+     * </p>
+     *
+     * @param before the module as it stands, one line per entry
+     * @param after the lines the call would write
+     * @return the summary, never <code>null</code>
+     */
+    static ChangeSummary summarizeChange(List<String> before, List<String> after)
+    {
+        List<DiffModuleTool.DiffLine> diff = lineDiff(before, after);
+        int removed = 0;
+        int added = 0;
+        for (DiffModuleTool.DiffLine line : diff)
+        {
+            if (line.type == DiffModuleTool.DiffLine.Type.REMOVED)
+            {
+                removed++;
+            }
+            else if (line.type == DiffModuleTool.DiffLine.Type.ADDED)
+            {
+                added++;
+            }
+        }
+        int total = removed + added;
+        if (total == 0)
+        {
+            return new ChangeSummary(0, 0, false, ""); //$NON-NLS-1$
+        }
+
+        List<List<DiffModuleTool.DiffLine>> hunks = DiffModuleTool.groupHunks(diff, DIFF_CONTEXT_LINES);
+        StringBuilder markdown = new StringBuilder();
+        int shown = 0;
+        boolean cut = false;
+        for (int h = 0; h < hunks.size() && !cut; h++)
+        {
+            List<DiffModuleTool.DiffLine> hunk = hunks.get(h);
+            StringBuilder block = new StringBuilder();
+            int shownInHunk = 0;
+            for (DiffModuleTool.DiffLine line : hunk)
+            {
+                if (line.type != DiffModuleTool.DiffLine.Type.EQUAL)
+                {
+                    if (shown >= MAX_DIFF_CHANGED_LINES)
+                    {
+                        cut = true;
+                        break;
+                    }
+                    shown++;
+                    shownInHunk++;
+                }
+                appendDiffLine(block, line);
+            }
+            if (shownInHunk == 0)
+            {
+                break;
+            }
+            markdown.append("### Hunk ").append(h + 1) //$NON-NLS-1$
+                .append(" (").append(hunkRange(diff, hunk, true)) //$NON-NLS-1$
+                .append(", ").append(hunkRange(diff, hunk, false)).append(")\n\n```diff\n"); //$NON-NLS-1$ //$NON-NLS-2$
+            markdown.append(block).append("```\n\n"); //$NON-NLS-1$
+        }
+        if (cut)
+        {
+            markdown.append("_Diff capped at ").append(MAX_DIFF_CHANGED_LINES) //$NON-NLS-1$
+                .append(" changed lines: ").append(total).append(" changed in total (") //$NON-NLS-1$ //$NON-NLS-2$
+                .append(removed).append(" removed, ").append(added).append(" added)._"); //$NON-NLS-1$ //$NON-NLS-2$
+            markdown.append('\n');
+        }
+        return new ChangeSummary(removed, added, cut, markdown.toString());
+    }
+
+    /**
+     * The line diff of two module texts, bounded so a preview never weighs a whole large module.
+     * <p>
+     * The common head and tail are trimmed before the longest-common-subsequence pass, which keeps
+     * the pass on the changed region; a region wider than {@link #DIFF_CELL_BUDGET} is shown as one
+     * removed block and one added block instead of a minimal diff. The lines just outside the
+     * changed region are kept as context, so the first and last hunk read like the ones in the
+     * middle. The result uses the diff lines of the module diff tool, so the preview speaks the same
+     * language as {@code diff_module}.
+     * </p>
+     *
+     * @param before the module as it stands
+     * @param after the lines the call would write
+     * @return the diff lines, in order
+     */
+    static List<DiffModuleTool.DiffLine> lineDiff(List<String> before, List<String> after)
+    {
+        int prefix = 0;
+        int shared = Math.min(before.size(), after.size());
+        while (prefix < shared && before.get(prefix).equals(after.get(prefix)))
+        {
+            prefix++;
+        }
+        int suffix = 0;
+        while (suffix < shared - prefix && before.get(before.size() - 1 - suffix)
+            .equals(after.get(after.size() - 1 - suffix)))
+        {
+            suffix++;
+        }
+        int oldMiddle = before.size() - prefix - suffix;
+        int newMiddle = after.size() - prefix - suffix;
+
+        List<DiffModuleTool.DiffLine> result = new ArrayList<>();
+        for (int i = Math.max(0, prefix - DIFF_CONTEXT_LINES); i < prefix; i++)
+        {
+            result.add(new DiffModuleTool.DiffLine(DiffModuleTool.DiffLine.Type.EQUAL,
+                before.get(i), i + 1, i + 1));
+        }
+        if ((long)oldMiddle * newMiddle <= DIFF_CELL_BUDGET)
+        {
+            List<DiffModuleTool.DiffLine> middle = DiffModuleTool.computeDiff(
+                before.subList(prefix, prefix + oldMiddle).toArray(new String[0]),
+                after.subList(prefix, prefix + newMiddle).toArray(new String[0]));
+            for (DiffModuleTool.DiffLine line : middle)
+            {
+                result.add(shift(line, prefix));
+            }
+        }
+        else
+        {
+            for (int i = 0; i < oldMiddle; i++)
+            {
+                result.add(new DiffModuleTool.DiffLine(DiffModuleTool.DiffLine.Type.REMOVED,
+                    before.get(prefix + i), prefix + i + 1, -1));
+            }
+            for (int i = 0; i < newMiddle; i++)
+            {
+                result.add(new DiffModuleTool.DiffLine(DiffModuleTool.DiffLine.Type.ADDED,
+                    after.get(prefix + i), -1, prefix + i + 1));
+            }
+        }
+        for (int i = 0; i < Math.min(suffix, DIFF_CONTEXT_LINES); i++)
+        {
+            result.add(new DiffModuleTool.DiffLine(DiffModuleTool.DiffLine.Type.EQUAL,
+                before.get(before.size() - suffix + i), before.size() - suffix + i + 1,
+                after.size() - suffix + i + 1));
+        }
+        return result;
+    }
+
+    /**
+     * Moves a diff line of the changed region to where it stands in the whole module.
+     *
+     * @param line the line, numbered from the start of the changed region
+     * @param prefix how many lines stand before that region
+     * @return the same line, numbered in the whole module
+     */
+    private static DiffModuleTool.DiffLine shift(DiffModuleTool.DiffLine line, int prefix)
+    {
+        return new DiffModuleTool.DiffLine(line.type, line.text,
+            line.oldLineNum > 0 ? line.oldLineNum + prefix : -1,
+            line.newLineNum > 0 ? line.newLineNum + prefix : -1);
+    }
+
+    /**
+     * One line of the preview diff, with the number it stands on.
+     *
+     * @param block receives the line and its newline
+     * @param line the diff line
+     */
+    private static void appendDiffLine(StringBuilder block, DiffModuleTool.DiffLine line)
+    {
+        switch (line.type)
+        {
+            case EQUAL:
+                block.append("  "); //$NON-NLS-1$
+                break;
+            case REMOVED:
+                block.append("- "); //$NON-NLS-1$
+                break;
+            case ADDED:
+                block.append("+ "); //$NON-NLS-1$
+                break;
+            default:
+                block.append("  "); //$NON-NLS-1$
+                break;
+        }
+        block.append(line.oldLineNum > 0 ? line.oldLineNum : line.newLineNum).append(": ") //$NON-NLS-1$
+            .append(line.text).append('\n');
+    }
+
+    /**
+     * The old or new range a hunk covers, as the preview's heading prints it.
+     *
+     * @param whole the whole diff, for the anchor of a hunk side that has no line of its own
+     * @param hunk the hunk
+     * @param oldSide whether the old range is wanted
+     * @return {@code 12-18}, or {@code (no lines; after here) 12} for a side that holds no line
+     */
+    private static String hunkRange(List<DiffModuleTool.DiffLine> whole,
+        List<DiffModuleTool.DiffLine> hunk, boolean oldSide)
+    {
+        int start = Integer.MAX_VALUE;
+        int end = 0;
+        for (DiffModuleTool.DiffLine line : hunk)
+        {
+            int number = oldSide ? line.oldLineNum : line.newLineNum;
+            if (number > 0)
+            {
+                start = Math.min(start, number);
+                end = Math.max(end, number);
+            }
+        }
+        if (start != Integer.MAX_VALUE)
+        {
+            return (oldSide ? "old " : "new ") + start + "-" + end; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        }
+        // A side that holds no line of the hunk: name the line it would sit after, so an insertion
+        // and a deletion still read with a position rather than a blank.
+        int anchor = 1;
+        if (!hunk.isEmpty())
+        {
+            for (int i = 0; i < whole.size(); i++)
+            {
+                if (whole.get(i) != hunk.get(0))
+                {
+                    continue;
+                }
+                for (int k = i - 1; k >= 0; k--)
+                {
+                    int number = oldSide ? whole.get(k).oldLineNum : whole.get(k).newLineNum;
+                    if (number > 0)
+                    {
+                        anchor = number + 1;
+                        break;
+                    }
+                }
+                break;
+            }
+        }
+        return (oldSide ? "old at " : "new at ") + anchor; //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    /**
+     * Is the supplied token one of the known modes?
      *
      * @param token candidate
      * @return true when recognised
@@ -843,7 +1276,8 @@ public class ModuleSourceWriter implements IMcpTool
             || MODE_SEARCH_REPLACE.equals(token) || MODE_REPLACE_LINES.equals(token)
             || MODE_DELETE_LINES.equals(token)
             || MODE_REPLACE_METHOD.equals(token) || MODE_REPLACE_METHODS.equals(token)
-            || MODE_INSERT_BEFORE.equals(token) || MODE_INSERT_AFTER.equals(token);
+            || MODE_INSERT_BEFORE.equals(token) || MODE_INSERT_AFTER.equals(token)
+            || MODE_COPY_METHODS.equals(token);
     }
 
     /**
@@ -1347,6 +1781,376 @@ public class ModuleSourceWriter implements IMcpTool
                 return obj.get(k).getAsString();
         }
         return null;
+    }
+
+    // -- = --
+    // Copying methods from another module
+    // -- = --
+
+    /**
+     * Reads the names a copy request asks for, refusing a list the wire contract does not cover.
+     * <p>
+     * The list is checked before any module is resolved, so a malformed call touches no project and
+     * reads no text. Duplicates are refused rather than collapsed: two copies of one method would
+     * either be a mistake or a module a runtime rejects for declaring a name twice.
+     * </p>
+     *
+     * @param raw the JSON array as the caller sent it; may be <code>null</code>
+     * @param names receives the names, in request order
+     * @return the refusal, or <code>null</code> when the list is valid
+     */
+    private static String readCopyNames(String raw, List<String> names)
+    {
+        if (raw == null || raw.trim().isEmpty())
+        {
+            return "Error: copyMethods needs a 'methodNames' JSON array of 1 to " //$NON-NLS-1$
+                + MAX_COPY_METHODS + " names, e.g. [\"Build\",\"Apply\"]"; //$NON-NLS-1$
+        }
+        JsonArray array;
+        try
+        {
+            JsonElement parsed = JsonParser.parseString(raw.trim());
+            if (!parsed.isJsonArray())
+            {
+                return "Error: 'methodNames' has to be a JSON array of method names, " //$NON-NLS-1$
+                    + "e.g. [\"Build\",\"Apply\"]"; //$NON-NLS-1$
+            }
+            array = parsed.getAsJsonArray();
+        }
+        catch (Exception e)
+        {
+            return "Error: 'methodNames' failed to parse as JSON: " + e.getMessage(); //$NON-NLS-1$
+        }
+        if (array.size() == 0)
+        {
+            return "Error: 'methodNames' array has no entries"; //$NON-NLS-1$
+        }
+        if (array.size() > MAX_COPY_METHODS)
+        {
+            return "Error: 'methodNames' holds " + array.size() + " names; one call copies at most " //$NON-NLS-1$ //$NON-NLS-2$
+                + MAX_COPY_METHODS + ". Split the copy across more than one call."; //$NON-NLS-1$
+        }
+        Set<String> seen = new LinkedHashSet<>();
+        for (int i = 0; i < array.size(); i++)
+        {
+            JsonElement element = array.get(i);
+            if (!element.isJsonPrimitive() || !element.getAsJsonPrimitive().isString())
+            {
+                return "Error: methodNames[" + i + "] is not a string - every entry names one method"; //$NON-NLS-1$ //$NON-NLS-2$
+            }
+            String name = element.getAsString().trim();
+            if (name.isEmpty())
+            {
+                return "Error: methodNames[" + i + "] is empty"; //$NON-NLS-1$ //$NON-NLS-2$
+            }
+            if (!seen.add(name.toLowerCase(Locale.ROOT)))
+            {
+                return "Error: 'methodNames' names '" + name //$NON-NLS-1$
+                    + "' twice (names match ignoring case)"; //$NON-NLS-1$
+            }
+            names.add(name);
+        }
+        return null;
+    }
+
+    /**
+     * Copies named methods from a source module into the target module's text.
+     * <p>
+     * The source is read inside EDT and its text never leaves it: the caller names methods, not
+     * lines. Every way this can end is decided before a line is added - a name the source does not
+     * hold is reported and skipped, a name the source declares twice is refused as ambiguous
+     * because the copy cannot guess which one was meant, an unterminated method is refused because
+     * its span cannot be cut, and a name the target already declares refuses the whole call, since
+     * a module with two methods of one name is rejected by the runtime. A copy that finds nothing at
+     * all is a refusal, not a success with an empty list.
+     * </p>
+     * <p>
+     * Each copied method carries its own attached {@code //} description and {@code &} directives;
+     * the block is appended the way {@code append} mode appends a whole method, so it arrives
+     * separated from the code above it. The result then walks the rest of the writer's road: the
+     * preview, the syntax check, the shrink guard, the provider and the hash.
+     * </p>
+     *
+     * @param project the project the target module belongs to
+     * @param originalLines the target module as it stands
+     * @param sourceProjectName the project the source module belongs to; blank means the target's
+     * @param targetModulePath the target path, for the conflict message
+     * @param sourceModulePath the source path under {@code src/}
+     * @param methodNamesJson the JSON array of names
+     * @param normalizeInvalidCharacters whether the copied text passes through the character pass
+     * @param characterFix collects what that pass changed
+     * @return the result: the new lines with the names copied and missing, or a refusal
+     */
+    private static CopyResult applyCopyMethods(IProject project, List<String> originalLines,
+        String sourceProjectName, String targetModulePath, String sourceModulePath,
+        String methodNamesJson, boolean normalizeInvalidCharacters,
+        InvalidCharacters.Report characterFix)
+    {
+        List<String> names = new ArrayList<>();
+        String nameProblem = readCopyNames(methodNamesJson, names);
+        if (nameProblem != null)
+        {
+            return CopyResult.error(nameProblem);
+        }
+        if (sourceModulePath == null || sourceModulePath.trim().isEmpty())
+        {
+            return CopyResult.error("Error: sourceModulePath must be supplied for copyMethods mode - " //$NON-NLS-1$
+                + "the module the methods are copied from."); //$NON-NLS-1$
+        }
+        String sourcePath = sourceModulePath.trim();
+        while (sourcePath.regionMatches(true, 0, "src/", 0, 4) //$NON-NLS-1$
+            || sourcePath.regionMatches(true, 0, "src\\", 0, 4)) //$NON-NLS-1$
+        {
+            sourcePath = sourcePath.substring(4);
+        }
+        if (sourcePath.indexOf('\\') >= 0)
+        {
+            return CopyResult.error("Error: sourceModulePath has to use forward slashes. The same " //$NON-NLS-1$
+                + "path is '" + sourcePath.replace('\\', '/') + "'."); //$NON-NLS-1$ //$NON-NLS-2$
+        }
+        if (sourcePath.contains("..")) //$NON-NLS-1$
+        {
+            return CopyResult.error("Error: sourceModulePath is not allowed to contain '..'"); //$NON-NLS-1$
+        }
+        if (!sourcePath.endsWith(".bsl")) //$NON-NLS-1$
+        {
+            return CopyResult.error("Error: sourceModulePath is a path to a .bsl file inside the " //$NON-NLS-1$
+                + "source project, such as CommonModules/<name>/Module.bsl. Got '" + sourcePath + "'."); //$NON-NLS-1$ //$NON-NLS-2$
+        }
+
+        IProject sourceProject = project;
+        String sourceOwner = sourceProjectName == null ? null : sourceProjectName.trim();
+        if (sourceOwner != null && !sourceOwner.isEmpty())
+        {
+            sourceProject = ProjectResolver.resolve(sourceOwner);
+            if (sourceProject == null)
+            {
+                return CopyResult.error("Error: " + ProjectResolver.describeNotFound(sourceOwner)); //$NON-NLS-1$
+            }
+        }
+        IFile sourceFile = sourceProject.getFile(new Path("src").append(sourcePath)); //$NON-NLS-1$
+        ModuleTextSelection selection =
+            ModuleTextSelection.select(sourceProject, sourcePath, sourceFile);
+        if (selection.isAbsent())
+        {
+            return CopyResult.error("Error: no such module: src/" + sourcePath + " in project " //$NON-NLS-1$ //$NON-NLS-2$
+                + sourceProject.getName() + ". Expected a path like " //$NON-NLS-1$
+                + "'CommonModules/ModuleName/Module.bsl'. Nothing was written."); //$NON-NLS-1$
+        }
+        List<String> sourceLines;
+        try
+        {
+            sourceLines = selection.lines();
+        }
+        catch (Exception e)
+        {
+            return CopyResult.error("Error: could not read the source module src/" + sourcePath //$NON-NLS-1$
+                + ": " + TextSuggest.safeMessage(e) + ". Nothing was written."); //$NON-NLS-1$ //$NON-NLS-2$
+        }
+
+        Map<String, List<Integer>> sourceDeclarations = declarationsOf(sourceLines);
+        Map<String, String> targetDeclarations = new LinkedHashMap<>();
+        for (Map.Entry<String, List<Integer>> entry : declarationsOf(originalLines).entrySet())
+        {
+            targetDeclarations.put(entry.getKey(),
+                declaredName(originalLines.get(entry.getValue().get(0))));
+        }
+
+        List<int[]> spans = new ArrayList<>();
+        List<String> found = new ArrayList<>();
+        List<String> missing = new ArrayList<>();
+        List<String> ambiguous = new ArrayList<>();
+        List<String> unterminated = new ArrayList<>();
+        List<String> conflicts = new ArrayList<>();
+        for (String name : names)
+        {
+            String key = name.toLowerCase(Locale.ROOT);
+            List<Integer> declarations = sourceDeclarations.get(key);
+            if (declarations == null)
+            {
+                missing.add(name);
+                continue;
+            }
+            if (declarations.size() > 1)
+            {
+                ambiguous.add(name);
+                continue;
+            }
+            String declared = declaredName(sourceLines.get(declarations.get(0)));
+            String targetName = targetDeclarations.get(key);
+            if (targetName != null)
+            {
+                conflicts.add(targetName);
+                continue;
+            }
+            int[] span = findMethodSpan(sourceLines, declared);
+            if (span == null)
+            {
+                unterminated.add(declared);
+                continue;
+            }
+            spans.add(span);
+            found.add(declared);
+        }
+        if (!ambiguous.isEmpty())
+        {
+            return CopyResult.error("Error: the source module src/" + sourcePath //$NON-NLS-1$
+                + " declares " + String.join(", ", ambiguous) //$NON-NLS-1$
+                + " more than once, so the copy cannot tell which method was meant. Nothing was " //$NON-NLS-1$
+                + "written."); //$NON-NLS-1$
+        }
+        if (!unterminated.isEmpty())
+        {
+            return CopyResult.error("Error: the source module src/" + sourcePath //$NON-NLS-1$
+                + " has no EndProcedure/EndFunction that closes " //$NON-NLS-1$
+                + String.join(", ", unterminated) //$NON-NLS-1$
+                + ", so its span cannot be cut. Nothing was written."); //$NON-NLS-1$
+        }
+        if (!conflicts.isEmpty())
+        {
+            return CopyResult.error("Error: src/" + targetModulePath //$NON-NLS-1$
+                + " already declares " + String.join(", ", conflicts) //$NON-NLS-1$
+                + " - a module with two methods of one name is rejected by the runtime, and the copy " //$NON-NLS-1$
+                + "does not overwrite the method the target already has. Rename the target's method, " //$NON-NLS-1$
+                + "or copy a different one. Nothing was written."); //$NON-NLS-1$
+        }
+        if (found.isEmpty())
+        {
+            return CopyResult.error("Error: none of the requested methods exist in src/" + sourcePath //$NON-NLS-1$
+                + " (" + String.join(", ", missing) + "). Nothing was copied and nothing was written."); //$NON-NLS-1$ //$NON-NLS-2$
+        }
+
+        List<String> block = new ArrayList<>();
+        for (int[] span : spans)
+        {
+            int start = includeLeadingCommentBlock(sourceLines, span[0]);
+            if (!block.isEmpty())
+            {
+                block.add(""); //$NON-NLS-1$
+            }
+            block.addAll(sourceLines.subList(start, span[1] + 1));
+        }
+        String copiedText = String.join("\n", block); //$NON-NLS-1$
+        if (copiedText.length() > MAX_SOURCE_LENGTH)
+        {
+            return CopyResult.error("Error: the copied methods are longer than the maximum one " //$NON-NLS-1$
+                + "write allows (" + MAX_SOURCE_LENGTH + " characters). Copy fewer methods per call. " //$NON-NLS-1$ //$NON-NLS-2$
+                + "Nothing was written."); //$NON-NLS-1$
+        }
+        String normalized = normalizeWhereWritten(copiedText,
+            moduleTextBefore(originalLines, originalLines.size()), normalizeInvalidCharacters,
+            characterFix, "copy"); //$NON-NLS-1$
+        List<String> newLines = new ArrayList<>(originalLines);
+        newLines.addAll(separatedInsert(normalized,
+            originalLines.isEmpty() ? null : originalLines.get(originalLines.size() - 1), null));
+        return CopyResult.ok(newLines, found, missing);
+    }
+
+    /**
+     * The method names a module declares, keyed by the lower-cased name, with every declaration
+     * line in source order. A name declared twice answers two entries, which is what makes an
+     * ambiguous copy a refusal rather than a guess.
+     *
+     * @param lines the module lines
+     * @return the declarations; empty when the module declares nothing
+     */
+    private static Map<String, List<Integer>> declarationsOf(List<String> lines)
+    {
+        Map<String, List<Integer>> declarations = new LinkedHashMap<>();
+        for (int i = 0; i < lines.size(); i++)
+        {
+            String name = declaredName(lines.get(i));
+            if (name == null)
+            {
+                continue;
+            }
+            declarations.computeIfAbsent(name.toLowerCase(Locale.ROOT), key -> new ArrayList<>())
+                .add(Integer.valueOf(i));
+        }
+        return declarations;
+    }
+
+    /**
+     * The method a line declares, in the spelling the module uses.
+     *
+     * @param line one module line
+     * @return the name, or <code>null</code> when the line declares no method
+     */
+    private static String declaredName(String line)
+    {
+        Matcher matcher = BslModuleAccess.METHOD_START_PATTERN.matcher(line);
+        if (!matcher.find())
+        {
+            return null;
+        }
+        String name = matcher.group(1);
+        return name == null || name.isEmpty() ? null : name;
+    }
+
+    /**
+     * Names what a copy copied and what it could not find, in the response's front matter.
+     *
+     * @param fm the front matter being built
+     * @param copied the names copied, in request order
+     * @param missing the names the source does not hold
+     */
+    private static void putCopyNames(YamlFrontMatter fm, List<String> copied, List<String> missing)
+    {
+        fm.put("copiedMethods", String.join(", ", copied)); //$NON-NLS-1$ //$NON-NLS-2$
+        if (!missing.isEmpty())
+        {
+            fm.put("missingMethods", String.join(", ", missing)); //$NON-NLS-1$ //$NON-NLS-2$
+        }
+    }
+
+    /**
+     * Names what a copy took and what it could not find, in the answer's body.
+     *
+     * @param body the body being built
+     * @param copied the names copied, in request order
+     * @param missing the names the source does not hold
+     * @param preview whether the answer is a preview, which has copied nothing yet
+     */
+    private static void appendCopyNotes(StringBuilder body, List<String> copied,
+        List<String> missing, boolean preview)
+    {
+        body.append(preview ? "\n\n**Methods this copy would take (" : "\n\n**Copied methods (") //$NON-NLS-1$ //$NON-NLS-2$
+            .append(copied.size()).append("): ").append(String.join(", ", copied)).append("**"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        if (!missing.isEmpty())
+        {
+            body.append("\n\n**Not found in the source module, so not copied: ") //$NON-NLS-1$
+                .append(String.join(", ", missing)).append("**"); //$NON-NLS-1$ //$NON-NLS-2$
+        }
+    }
+
+    /**
+     * Outcome of {@link #applyCopyMethods}: the new target text with what was copied, or a refusal.
+     */
+    private static final class CopyResult
+    {
+        final List<String> newLines;
+        final List<String> copied;
+        final List<String> missing;
+        final String error;
+
+        private CopyResult(List<String> newLines, List<String> copied, List<String> missing,
+            String error)
+        {
+            this.newLines = newLines;
+            this.copied = copied;
+            this.missing = missing;
+            this.error = error;
+        }
+
+        static CopyResult error(String message)
+        {
+            return new CopyResult(null, new ArrayList<>(), new ArrayList<>(), message);
+        }
+
+        static CopyResult ok(List<String> lines, List<String> copied, List<String> missing)
+        {
+            return new CopyResult(lines, copied, missing, null);
+        }
     }
 
     /**

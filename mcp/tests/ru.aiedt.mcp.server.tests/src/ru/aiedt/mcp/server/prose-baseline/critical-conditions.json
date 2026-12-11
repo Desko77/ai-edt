@@ -292,7 +292,7 @@
       "id": "W29",
       "property": null,
       "requires": [
-        "Eight modes",
+        "Ten modes",
         "BSL syntax",
         "balanced",
         "blocks the write",
