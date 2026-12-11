@@ -979,11 +979,23 @@ data parameters that point at what is being removed, without changing them;
 `reportAffectedSettings` defaults to true, and `false` leaves `affectedSettings` and `affectedCount`
 out of the answer. `add_settings_table` and `add_settings_chart`
 write the resources the schema declares into the selected structure fields and name them in the
-answer; a schema that declares none answers that nothing was selected. `remove_conditional_appearance`
-reads `target` the way `add_conditional_appearance` does - `schema` and `settings` for the default
-settings variant, anything else a variant by name, an unknown variant refused by name - and a removal
-that finds no appearance does not create the container. With `formFqn` and `attributeName`, the
-settings of a dynamic list go into `Attributes/<name>/ExtInfo/ListSettings.dcss`, and a file that
+answer; a schema that declares none answers that nothing was selected.
+
+Settings writes change only the variant named by `variantName`. This includes the DCS settings
+writes delegated by `edit_metadata`, such as `add_settings_filter` and `add_settings_group`.
+`remove_conditional_appearance` also accepts an existing variant name in `target`. If `target` is
+omitted or is `schema` or `settings`, it follows the usual `variantName` rule. If both arguments
+name a variant, they must agree. Removal does not create a conditional appearance container.
+
+You can omit the choice if the schema has one variant. A write to an empty schema can create its
+first variant. If the schema has several variants and none is selected, nothing is written. The
+`error` text lists the choices and tells you how to create a variant. `settingsVariantRequired`
+includes `variants` (the names to pass), `argument` (`variantName`) and `createWith`
+(`add_settings_variant`). To create another variant, use `add_settings_variant` with `name` and
+optional `presentation`, then retry the write with that `variantName`.
+
+With `formFqn` and `attributeName`, you are editing a dynamic list, which has no variants and does
+not accept `variantName`. Its settings go into `Attributes/<name>/ExtInfo/ListSettings.dcss`, and a file that
 will not write is reported as `persistWarning`. An answer to `dryRun=true` carries `"dryRun": true`,
 on success and on refusal alike.
 

@@ -607,7 +607,7 @@ public class EditMetadataTool implements IMcpTool
             .stringProperty("parentPath", //$NON-NLS-1$
                 "add_settings_group: the group to nest the new one inside, as " //$NON-NLS-1$
                     + "dot-separated group names.") //$NON-NLS-1$
-            .stringProperty("variantName", "set_settings_parameter: variant (default the first).") //$NON-NLS-1$
+            .stringProperty("variantName", "Settings variant to change; with several, name one.") //$NON-NLS-1$
             .stringProperty("userSettingID", "set_settings_parameter: user-setting identifier.") //$NON-NLS-1$
             .booleanProperty("reportAffectedSettings", "remove_data_set / remove_data_set_field / remove_schema_parameter / remove_calculated_field / remove_total_field: list settings still referencing the removed element (default true); false omits the list. Settings are left unchanged.") //$NON-NLS-1$
             // ---- Parameters of the operations handed to a standalone tool
@@ -2672,6 +2672,10 @@ public class EditMetadataTool implements IMcpTool
             + "- `expressionValidation` { issues, statistics } - DCS expression has parse errors.\n" //$NON-NLS-1$
             + "- `fontColorGuard` { appearance, hint } - JSON object/array passed where a string\n" //$NON-NLS-1$
             + "    was expected (use 'Arial,12,bold' / '#RRGGBB' instead).\n" //$NON-NLS-1$
+            + "- `settingsVariantRequired` { variants, argument, createWith } - a DCS settings write " //$NON-NLS-1$
+            + "    on a schema with two or more settings variants, and the call names no variantName.\n" //$NON-NLS-1$
+            + "    Nothing was written; `variants` lists the names to pass and `createWith` the " //$NON-NLS-1$
+            + "    operation that makes a new variant (add_settings_variant).\n" //$NON-NLS-1$
             + "- `autoBorrowed` [fqn, ...] - extension auto-borrowed objects (the owner, its tabular " //$NON-NLS-1$
             + "section, and any referenced metadata targets)\n" //$NON-NLS-1$
             + "    (success path).\n" //$NON-NLS-1$
@@ -3145,6 +3149,14 @@ public class EditMetadataTool implements IMcpTool
         sb.append("add_settings_group: the group to nest the new one inside, as " //$NON-NLS-1$
             + "dot-separated group names. Omitted means the root of the structure; an " //$NON-NLS-1$
             + "unnamed group is addressed by its position at its level, as [0].\n\n"); //$NON-NLS-1$
+        sb.append("### variantName\n\n"); //$NON-NLS-1$
+        sb.append("DCS settings writes through this facade use the same variant selection as " //$NON-NLS-1$
+            + "dcs_workshop. A write changes only the selected variant. For " //$NON-NLS-1$
+            + "remove_conditional_appearance, target can also name an existing variant. " //$NON-NLS-1$
+            + "You can omit the choice when the schema has one variant. A write to an empty " //$NON-NLS-1$
+            + "schema can create its first variant. With two or more variants, a write that " //$NON-NLS-1$
+            + "selects none changes nothing and lists the names under settingsVariantRequired. " //$NON-NLS-1$
+            + "Use add_settings_variant with name and optional presentation to create another.\n\n"); //$NON-NLS-1$
         sb.append("### parentName\n\n"); //$NON-NLS-1$
         sb.append("Parent container name for add_field / add_group / add_button / add_table " //$NON-NLS-1$
             + "/ add_decoration (default: form root). A button targeted at a table is " //$NON-NLS-1$

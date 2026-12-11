@@ -73,6 +73,12 @@ public class DcsWorkshopTool implements IMcpTool
     /** The other one. */
     private static final String DESTINATION_EXPRESSION = "destinationExpression"; //$NON-NLS-1$
 
+    /**
+     * The operation that makes a settings variant. Named wherever a caller has to be told how to
+     * get a variant that does not exist yet, so the text and the structured tag cannot disagree.
+     */
+    private static final String ADD_SETTINGS_VARIANT = "add_settings_variant"; //$NON-NLS-1$
+
     public static final String NAME = "dcs_workshop"; //$NON-NLS-1$
 
     /**
@@ -113,7 +119,7 @@ public class DcsWorkshopTool implements IMcpTool
      * The operations that act on composition settings rather than on a schema, and so apply to a
      * form's dynamic list as well as to a schema in a template.
      * <p>
-     * Every one of these reaches its target through {@code ensureDefaultSettings}, which is what
+     * Every one of these reaches its target through {@code settingsToWorkOn}, which is what
      * makes the second address work without a handler being copied. An operation absent from this
      * set is refused on a list by name; an operation added to the tool that belongs here must be
      * added here too, and {@code DynamicListTakesOnlySettingsOperationsTest} holds the set to the
@@ -185,8 +191,13 @@ public class DcsWorkshopTool implements IMcpTool
         rules.put("use", "set_settings_parameter: omitted leaves the flag. Setting value turns " //$NON-NLS-1$
             + "it on. A call that passes neither value, userSettingID nor use changes nothing " //$NON-NLS-1$
             + "and is refused."); //$NON-NLS-1$
-        rules.put("variantName", "Omitted means the default settings, which is the first variant. A " //$NON-NLS-1$
-            + "dynamic list has no variants and refuses this argument."); //$NON-NLS-1$
+        rules.put("variantName", "A settings write changes only the named variant. If the schema has " //$NON-NLS-1$
+            + "one variant, you can omit variantName. For an empty schema, the write can create its " //$NON-NLS-1$
+            + "first variant. If there are several variants and none is selected, nothing is written: " //$NON-NLS-1$
+            + "settingsVariantRequired lists the names. To create another variant, use " //$NON-NLS-1$
+            + ADD_SETTINGS_VARIANT + " with name and optional presentation. For " //$NON-NLS-1$
+            + "remove_conditional_appearance, target can also name an existing variant. " //$NON-NLS-1$
+            + "A dynamic list has no variants and refuses variantName."); //$NON-NLS-1$
         rules.put("field", "Also the SELECT-list field for add_query_field / remove_query_field. " //$NON-NLS-1$
             + "Also the field of a conditional appearance's filter (add_appearance), and the " //$NON-NLS-1$
             + "field-match branch of remove_settings_filter / remove_settings_order " //$NON-NLS-1$
@@ -265,7 +276,10 @@ public class DcsWorkshopTool implements IMcpTool
             .stringProperty("property", "set_*_property: property name.") //$NON-NLS-1$ //$NON-NLS-2$
             .stringProperty("value", "set_*: property or parameter value.") //$NON-NLS-1$ //$NON-NLS-2$
             .stringProperty("parentPath", "add_grouping: parent group path ('Объект.Статья').") //$NON-NLS-1$
-            .stringProperty("variantName", "set_settings_parameter: settings variant (default: the first).") //$NON-NLS-1$
+            .stringProperty("variantName", "Settings variant to change. Select one when the schema has several " //$NON-NLS-1$
+                + "(settingsVariantRequired); otherwise the only variant is used or created. " //$NON-NLS-1$
+                + "For remove_conditional_appearance, target can also name an existing variant. " //$NON-NLS-1$
+                + "Not accepted on dynamic lists.") //$NON-NLS-1$
             .stringProperty("userSettingID", "set_settings_parameter: user-setting identifier for BSL.") //$NON-NLS-1$
             .booleanProperty("use", "set_settings_parameter: true = Always, false = Auto.") //$NON-NLS-1$
             .booleanProperty("valueListAllowed", //$NON-NLS-1$
@@ -329,7 +343,8 @@ public class DcsWorkshopTool implements IMcpTool
             .stringProperty("nestedSchemaName", //$NON-NLS-1$
                 "Name of a nested schema to work inside.") //$NON-NLS-1$
             .stringProperty("target", //$NON-NLS-1$
-                "remove_conditional_appearance: schema (default) / settings / variant name.") //$NON-NLS-1$
+                "remove_conditional_appearance: schema (default) / settings / variant name; with " //$NON-NLS-1$
+                    + "several variants one has to be named, here or in variantName.") //$NON-NLS-1$
             .stringProperty("userSettingPresentation", //$NON-NLS-1$
                 "add_filter: filter item user presentation.") //$NON-NLS-1$
             .build();
@@ -1337,7 +1352,10 @@ public class DcsWorkshopTool implements IMcpTool
     // Settings completeness - a warning on write, never a refusal
     // -----------------------------------------------------------------------
 
-    /** The `variant` a warning carries when the call wrote the schema's own default settings. */
+    /**
+     * The {@code variant} a warning carries when the call wrote the settings of the schema's only
+     * variant, or those of a dynamic list.
+     */
     private static final String DEFAULT_SETTINGS_VARIANT = "default"; //$NON-NLS-1$
 
     /** The response field a call carries what the check found in. */
@@ -1353,7 +1371,8 @@ public class DcsWorkshopTool implements IMcpTool
      * The settings objects the current call has written into.
      * <p>
      * A handler is handed the schema and reaches the settings it changes through
-     * {@code ensureDefaultSettings} or through a variant it looks up by name; the operation the
+     * {@code settingsToWorkOn}, which hands it the settings of the variant the call names, of the
+     * schema's only variant, or of a dynamic list; the operation the
      * caller named never says which. So the write path records what it touched, and the check
      * reads the record, rather than the check carrying a list of operation names: such a list
      * falls behind the registry the moment an operation is added or a handler starts touching
@@ -1562,10 +1581,9 @@ public class DcsWorkshopTool implements IMcpTool
         for (int i = 0; i < scope.settings.size(); i++)
         {
             String name = scope.names.get(i);
-            // A settings object recorded without a name is the schema's own default settings, or
-            // the whole of a dynamic list's: neither is a variant, and the answer says so rather
-            // than guessing a variant name out of the call's arguments, which the operation need
-            // not have honoured.
+            // A settings object recorded without a name is the settings of the schema's only
+            // variant, or the whole of a dynamic list's: the call named no variant, and the answer
+            // says `default` rather than inventing a name the call did not pass.
             scope.warnings.addAll(
                 incompleteSettings(scope.settings.get(i), name != null ? name : DEFAULT_SETTINGS_VARIANT));
         }
@@ -4142,7 +4160,7 @@ public class DcsWorkshopTool implements IMcpTool
         String appearanceSpec = JsonUtils.extractStringArgument(params, "appearance"); //$NON-NLS-1$
         AppearanceItem built = newAppearanceItem(field, conditionType, conditionValue, appearanceSpec);
 
-        Object apSettings = ensureDefaultSettings(schema);
+        Object apSettings = settingsToWorkOn(schema, params);
         if (apSettings == null)
         {
             throw new RuntimeException("Could not create DefaultSettings on schema"); //$NON-NLS-1$
@@ -4436,7 +4454,7 @@ public class DcsWorkshopTool implements IMcpTool
         // An unknown value is refused rather than stored as the default.
         String groupingType = orDefault(
             JsonUtils.extractStringArgument(params, "groupingType"), "Items"); //$NON-NLS-1$ //$NON-NLS-2$
-        Object settings = ensureDefaultSettings(schema);
+        Object settings = settingsToWorkOn(schema, params);
         if (settings == null)
         {
             throw new RuntimeException("Could not create DefaultSettings on schema"); //$NON-NLS-1$
@@ -4645,7 +4663,7 @@ public class DcsWorkshopTool implements IMcpTool
             "userSettingPresentation"); //$NON-NLS-1$
         String viewMode = JsonUtils.extractStringArgument(params, "viewMode"); //$NON-NLS-1$
 
-        Object settings = ensureDefaultSettings(schema);
+        Object settings = settingsToWorkOn(schema, params);
         if (settings == null)
         {
             throw new RuntimeException("Could not create DefaultSettings on schema"); //$NON-NLS-1$
@@ -4715,7 +4733,7 @@ public class DcsWorkshopTool implements IMcpTool
         // DataCompositionUserFields container), NOT on the schema. The element is
         // a DataCompositionUserFieldExpression carrying dataPath + detailExpression
         // (there is no name/expression property on it).
-        Object settings = ensureDefaultSettings(schema);
+        Object settings = settingsToWorkOn(schema, params);
         if (settings == null)
         {
             throw new RuntimeException("Could not create DefaultSettings on schema"); //$NON-NLS-1$
@@ -4770,7 +4788,7 @@ public class DcsWorkshopTool implements IMcpTool
     private Object doAddSettingsStructureItem(Map<String, String> params, EObject schema, String kind)
     {
         String name = JsonUtils.extractStringArgument(params, "name"); //$NON-NLS-1$
-        Object settings = ensureDefaultSettings(schema);
+        Object settings = settingsToWorkOn(schema, params);
         if (settings == null)
         {
             throw new RuntimeException("Could not create DefaultSettings on schema"); //$NON-NLS-1$
@@ -4946,7 +4964,7 @@ public class DcsWorkshopTool implements IMcpTool
         String field = required(params, "field"); //$NON-NLS-1$
         String orderType = orDefault(JsonUtils.extractStringArgument(params, "orderType"), //$NON-NLS-1$
             orDefault(JsonUtils.extractStringArgument(params, "direction"), "Asc")); //$NON-NLS-1$ //$NON-NLS-2$
-        Object settings = ensureDefaultSettings(schema);
+        Object settings = settingsToWorkOn(schema, params);
         if (settings == null)
         {
             throw new RuntimeException("Could not create DefaultSettings on schema"); //$NON-NLS-1$
@@ -4993,7 +5011,7 @@ public class DcsWorkshopTool implements IMcpTool
     {
         String field = required(params, "field"); //$NON-NLS-1$
         String title = JsonUtils.extractStringArgument(params, "title"); //$NON-NLS-1$
-        Object settings = ensureDefaultSettings(schema);
+        Object settings = settingsToWorkOn(schema, params);
         if (settings == null)
         {
             throw new RuntimeException("Could not create DefaultSettings on schema"); //$NON-NLS-1$
@@ -5016,7 +5034,7 @@ public class DcsWorkshopTool implements IMcpTool
     private Object doRemoveSettingsSelectedField(Map<String, String> params, EObject schema)
     {
         String field = required(params, "field"); //$NON-NLS-1$
-        Object settings = ensureDefaultSettings(schema);
+        Object settings = settingsToWorkOn(schema, params);
         if (settings == null)
         {
             throw new RuntimeException("Could not create DefaultSettings on schema"); //$NON-NLS-1$
@@ -5172,11 +5190,26 @@ public class DcsWorkshopTool implements IMcpTool
     }
 
     /**
-     * The settings a call works on: those of a named variant, or the default ones.
+     * The settings a settings operation works on: those of the variant the call names, or of the
+     * only variant the schema has.
      * <p>
-     * Without {@code variantName} this is what every other settings operation uses - the first
-     * variant, created when the schema has none. A dynamic list's settings are their own top object
-     * with no variants above them, so naming one there is refused rather than ignored.
+     * One resolution for the whole settings half of the catalog. It used to be two: this method
+     * served {@code set_settings_parameter} alone, and every other settings operation reached its
+     * settings through a helper that always took the first variant - so a filter, a grouping or a
+     * selected field written with a {@code variantName} landed in the first variant whatever the
+     * name said, and the answer read as success.
+     * </p>
+     * <p>
+     * Every settings handler reaches its settings through here, which makes this the one place a
+     * write has to be recorded in: the operation the caller named says nothing about whether it
+     * wrote the schema's only variant or a named one.
+     * </p>
+     * <p>
+     * Only the variant a call names is changed. Without {@code variantName} the schema's only
+     * variant is taken, and created when the schema has none; a schema with two or more variants
+     * is refused, because which one the call meant is not there to read, and nothing is written.
+     * A dynamic list's settings are their own top object with no variants above them, so they are
+     * taken as they are and naming a variant there is refused rather than ignored.
      * </p>
      * <p>
      * A variant's settings rather than {@code Schema.getDefaultSettings()}: the schema editor draws
@@ -5186,20 +5219,45 @@ public class DcsWorkshopTool implements IMcpTool
      *
      * @param schema the schema, or a settings container in the case of a dynamic list.
      * @param params the call.
-     * @return the settings to work on, never <code>null</code>
+     * @return the settings to work on; <code>null</code> only when the model of this runtime
+     *         offers no settings for the schema's own variant, which every caller refuses
      */
     private Object settingsToWorkOn(EObject schema, Map<String, String> params)
     {
         String variantName = JsonUtils.extractStringArgument(params, "variantName"); //$NON-NLS-1$
-        if (variantName == null || variantName.isEmpty())
+        if (variantName != null && !variantName.isEmpty())
         {
-            Object settings = ensureDefaultSettings(schema);
-            if (settings == null)
-            {
-                throw new RuntimeException("Could not create DefaultSettings on schema"); //$NON-NLS-1$
-            }
-            return settings;
+            return settingsOfNamedVariant(schema, variantName);
         }
+        if (alreadyASettingsContainer(schema))
+        {
+            // Handed the settings themselves rather than a schema to dig them out of. That is how
+            // a dynamic list arrives: its settings are their own top object, reached from the form
+            // attribute, and there is no schema above them to ask for variants. Every handler
+            // funnels through here, so recognising this makes all of them work on a list without
+            // one of them being copied.
+            noteSettingsWritten(schema);
+            return schema;
+        }
+        return settingsOfTheOnlyVariant(
+            BmDcsHelper.getEObjectList(schema, "getSettingsVariants")); //$NON-NLS-1$
+    }
+
+    /**
+     * The settings of the variant a call names, and of no other.
+     * <p>
+     * A name the schema does not hold is refused with the names it does hold, unless the schema
+     * holds no variant at all - then the named one is created, the way a call that names none gets
+     * one made. A dynamic list has no variants above its settings, so a name there is refused
+     * rather than ignored.
+     * </p>
+     *
+     * @param schema the schema, or a settings container in the case of a dynamic list.
+     * @param variantName the name the call passed.
+     * @return the settings of that variant, never <code>null</code>
+     */
+    private Object settingsOfNamedVariant(EObject schema, String variantName)
+    {
         if (alreadyASettingsContainer(schema))
         {
             throw new RuntimeException("variantName names a settings variant, and a dynamic " //$NON-NLS-1$
@@ -5213,19 +5271,15 @@ public class DcsWorkshopTool implements IMcpTool
         EObject variant = BmDcsHelper.findByNameInList(schema, "getSettingsVariants", variantName); //$NON-NLS-1$
         if (variant == null && variants.isEmpty())
         {
-            // A schema with no variants at all gets one, the same way a call without variantName
-            // gets one - refusing here while the default path creates a variant named the very
-            // same thing would be two answers to one question.
-            Object made = BmDcsHelper.createElement("createSettingsVariant"); //$NON-NLS-1$
-            if (made == null)
+            // A schema with no variants at all gets the one that was named, the same way a call
+            // without variantName gets one - refusing here while the other path creates a variant
+            // would be two answers to one question.
+            variant = newSettingsVariant(variants, variantName);
+            if (variant == null)
             {
                 throw new RuntimeException("The schema has no settings variants and one could " //$NON-NLS-1$
                     + "not be created"); //$NON-NLS-1$
             }
-            BmDcsHelper.setProperty(made, "name", variantName); //$NON-NLS-1$
-            setPresentationProperty(made, "presentation", variantName); //$NON-NLS-1$
-            variants.add((EObject)made);
-            variant = (EObject)made;
         }
         if (variant == null)
         {
@@ -5251,12 +5305,123 @@ public class DcsWorkshopTool implements IMcpTool
                     + "' has no settings and they could not be created"); //$NON-NLS-1$
             }
         }
+        // Named in the answer: a finding in this variant is reported under the name the call used.
         noteSettingsWritten(settings, variantName);
         return settings;
     }
 
     /**
-     * Sets a data parameter of the default settings or of a named variant.
+     * The settings of the only variant the schema has, for a call that names none.
+     * <p>
+     * A schema with no variant gets one, as the EDT wizard makes it. A schema with two or more is
+     * refused: the call does not say which one it means, and taking the first would change settings
+     * the caller did not name while the answer read as success.
+     * </p>
+     *
+     * @param variants the schema's settings variants, or <code>null</code> when the model offers none
+     * @return the settings to work on, or <code>null</code> when the model of this runtime offers none
+     */
+    private Object settingsOfTheOnlyVariant(EList<EObject> variants)
+    {
+        if (variants == null)
+        {
+            return null;
+        }
+        if (variants.size() > 1)
+        {
+            throw variantMustBeNamed(variants);
+        }
+        EObject variant;
+        if (variants.isEmpty())
+        {
+            variant = newSettingsVariant(variants, "Основной"); //$NON-NLS-1$
+            if (variant == null)
+            {
+                return null;
+            }
+        }
+        else
+        {
+            variant = variants.get(0);
+        }
+        Object settings = invokeGetter(variant, "getSettings"); //$NON-NLS-1$
+        if (settings == null)
+        {
+            settings = BmDcsHelper.createElement("createDataCompositionSettings"); //$NON-NLS-1$
+            if (settings == null)
+            {
+                return null;
+            }
+            // A setter that is unavailable (an incompatible runtime) leaves the caller a clear
+            // refusal instead of an unattached object.
+            if (BmDcsHelper.setProperty(variant, "settings", settings) != null) //$NON-NLS-1$
+            {
+                return null;
+            }
+        }
+        // Recorded without a name: the call named no variant, and the answer keeps calling these
+        // settings `default`, as it always has, rather than inventing a variant name.
+        noteSettingsWritten(settings);
+        return settings;
+    }
+
+    /**
+     * Makes a settings variant of that name and appends it to the schema's variants.
+     *
+     * @param variants the schema's settings variants
+     * @param name the name to give it, which is also its presentation
+     * @return the variant, or <code>null</code> when the model of this runtime makes none
+     */
+    private EObject newSettingsVariant(EList<EObject> variants, String name)
+    {
+        Object variant = BmDcsHelper.createElement("createSettingsVariant"); //$NON-NLS-1$
+        if (variant == null)
+        {
+            return null;
+        }
+        BmDcsHelper.setProperty(variant, "name", name); //$NON-NLS-1$
+        setPresentationProperty(variant, "presentation", name); //$NON-NLS-1$
+        variants.add((EObject)variant);
+        return (EObject)variant;
+    }
+
+    /**
+     * Refuses a settings write that does not say which of several variants it means.
+     * <p>
+     * The refusal's text is the whole notice on its own - which variants there are, that nothing
+     * was written, what to pass and how to add a variant. The plain answer is what a caller reads
+     * first, and a notice split between a text and a hint reaches only the one path that joins the
+     * two. The tag carries the same names for a caller that branches on them.
+     * </p>
+     *
+     * @param variants the schema's settings variants, two or more
+     * @return the refusal to throw
+     */
+    private MetadataGuards.BlockedGuardException variantMustBeNamed(EList<EObject> variants)
+    {
+        List<String> names = new ArrayList<>();
+        for (EObject variant : variants)
+        {
+            Object name = invokeGetter(variant, "getName"); //$NON-NLS-1$
+            // A variant without a name cannot be addressed by one; saying so beats printing null.
+            names.add(name == null || name.toString().isEmpty() ? "(unnamed)" : name.toString()); //$NON-NLS-1$
+        }
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("variants", names); //$NON-NLS-1$
+        data.put("argument", "variantName"); //$NON-NLS-1$ //$NON-NLS-2$
+        data.put("createWith", ADD_SETTINGS_VARIANT); //$NON-NLS-1$
+        return new MetadataGuards.BlockedGuardException(MetadataGuards.Verdict.block(
+            "the schema has " + variants.size() + " settings variants (" //$NON-NLS-1$ //$NON-NLS-2$
+                + String.join(", ", names) + "), and no variant was selected, so nothing was " //$NON-NLS-1$ //$NON-NLS-2$
+                + "written. Retry with variantName set to one of these names. To create another " //$NON-NLS-1$
+                + "variant, first call dcs_workshop operation=" //$NON-NLS-1$
+                + ADD_SETTINGS_VARIANT + " with name and optional presentation.", //$NON-NLS-1$
+            null,
+            new MetadataGuards.ErrorTag(ErrorTags.SETTINGS_VARIANT_REQUIRED.wire(), data)));
+    }
+
+    /**
+     * Sets a data parameter of the settings variant the call names, or of the schema's only variant.
      * <p>
      * The container and the entry are created when they are not there. An absent container used to
      * be reported as {@code getDataParameters() not available}, which named the wrong thing: the
@@ -5291,6 +5456,10 @@ public class DcsWorkshopTool implements IMcpTool
                 + "': pass value, userSettingID or use"); //$NON-NLS-1$
         }
         Object settings = settingsToWorkOn(schema, params);
+        if (settings == null)
+        {
+            throw new RuntimeException("Could not create DefaultSettings on schema"); //$NON-NLS-1$
+        }
         Object dataParameters = invokeGetter(settings, "getDataParameters"); //$NON-NLS-1$
         if (dataParameters == null)
         {
@@ -5409,7 +5578,7 @@ public class DcsWorkshopTool implements IMcpTool
     private Object doRemoveSettingsItem(Map<String, String> params, EObject schema)
     {
         String itemPath = required(params, "itemPath"); //$NON-NLS-1$
-        Object settings = ensureDefaultSettings(schema);
+        Object settings = settingsToWorkOn(schema, params);
         if (settings == null)
         {
             throw new RuntimeException("Could not create DefaultSettings on schema"); //$NON-NLS-1$
@@ -5635,11 +5804,12 @@ public class DcsWorkshopTool implements IMcpTool
      * 1.41 / 4d: removes a ConditionalAppearance item by index from the settings that hold it.
      * <p>
      * The {@code target} argument defaults to {@code schema}, and both that and {@code settings}
-     * resolve to the settings of the default variant, which is where {@code add_conditional_appearance}
-     * writes its items: a schema has no conditional appearance of its own, the items live on the
-     * settings. Any other value of {@code target} is read as the name of a variant, whose settings
-     * carry an appearance too; a variant that is not there is refused by name, before anything is
-     * touched.
+     * go through the resolution every settings operation makes, which is where
+     * {@code add_conditional_appearance} writes its items: a schema has no conditional appearance of
+     * its own, the items live on the settings of a variant. So {@code variantName} names the variant
+     * here as it does everywhere else, and a schema with several variants refuses a call that names
+     * none. Any other value of {@code target} is read as the name of a variant, whose settings carry
+     * an appearance too; a variant that is not there is refused by name, before anything is touched.
      * </p>
      * <p>
      * The container is read rather than created. There is nothing to take out of a container that
@@ -5664,7 +5834,7 @@ public class DcsWorkshopTool implements IMcpTool
         {
             throw new RuntimeException("index must be an integer"); //$NON-NLS-1$
         }
-        Object settings = appearanceSettingsFor(schema, target);
+        Object settings = appearanceSettingsFor(schema, target, params);
         Object ca = invokeGetter(settings, "getConditionalAppearance"); //$NON-NLS-1$
         EList<EObject> items = ca == null ? null : BmDcsHelper.getEObjectList(ca, "getItems"); //$NON-NLS-1$
         if (items == null)
@@ -5684,25 +5854,35 @@ public class DcsWorkshopTool implements IMcpTool
      * The settings whose conditional appearance a call works on.
      * <p>
      * The same resolution the add path makes, so a removal addresses what an addition wrote:
-     * {@code schema} and {@code settings} both mean the settings of the default variant, and any
-     * other value names a variant. A dynamic list has no variants above it, so a variant name there
-     * is refused rather than ignored.
+     * {@code schema} and {@code settings} both mean the variant the call names with
+     * {@code variantName}, or the schema's only variant, and any other value of {@code target}
+     * names a variant itself. The two spellings of one choice have to agree: a {@code target} that
+     * names one variant beside a {@code variantName} that names another is refused, because
+     * picking one would report on settings the caller did not mean. A dynamic list has no variants
+     * above it, so a variant name there is refused rather than ignored.
      * </p>
      *
      * @param schema the schema, or a settings container in the case of a dynamic list.
      * @param target the value of {@code target}: a settings spelling, or a variant name.
+     * @param params the call, which may name a variant.
      * @return the settings to read the appearance from
      */
-    private Object appearanceSettingsFor(EObject schema, String target)
+    private Object appearanceSettingsFor(EObject schema, String target, Map<String, String> params)
     {
         if ("schema".equalsIgnoreCase(target) || "settings".equalsIgnoreCase(target)) //$NON-NLS-1$ //$NON-NLS-2$
         {
-            Object settings = ensureDefaultSettings(schema);
+            Object settings = settingsToWorkOn(schema, params);
             if (settings == null)
             {
                 throw new RuntimeException("Could not create DefaultSettings on schema"); //$NON-NLS-1$
             }
             return settings;
+        }
+        String variantName = JsonUtils.extractStringArgument(params, "variantName"); //$NON-NLS-1$
+        if (variantName != null && !variantName.isEmpty() && !variantName.equalsIgnoreCase(target)) //$NON-NLS-1$
+        {
+            throw new RuntimeException("target '" + target + "' and variantName '" + variantName //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                + "' name different settings variants - name the one to change."); //$NON-NLS-1$
         }
         if (alreadyASettingsContainer(schema))
         {
@@ -5793,7 +5973,8 @@ public class DcsWorkshopTool implements IMcpTool
     }
 
     /**
-     * Sets one output parameter of the default settings by name.
+     * Sets one output parameter of the settings variant the call names, or of the schema's only
+     * variant, by name.
      * <p>
      * The container is created when the settings do not carry one. A freshly built
      * {@code DataCompositionSettings} leaves {@code outputParameters} unset, and reading the getter
@@ -5852,7 +6033,7 @@ public class DcsWorkshopTool implements IMcpTool
             writeKey = pair[0].equalsIgnoreCase(name) ? pair[0] : pair[1];
             spellings = Arrays.asList(pair[0], pair[1]);
         }
-        Object settings = ensureDefaultSettings(schema);
+        Object settings = settingsToWorkOn(schema, params);
         if (settings == null)
         {
             throw new RuntimeException("Could not create DefaultSettings on schema"); //$NON-NLS-1$
@@ -6261,7 +6442,7 @@ public class DcsWorkshopTool implements IMcpTool
     {
         String groupType = orDefault(JsonUtils.extractStringArgument(params, "groupType"), //$NON-NLS-1$
             "AndGroup"); //$NON-NLS-1$
-        Object settings = ensureDefaultSettings(schema);
+        Object settings = settingsToWorkOn(schema, params);
         if (settings == null)
         {
             throw new RuntimeException("Could not create DefaultSettings on schema"); //$NON-NLS-1$
@@ -6669,7 +6850,7 @@ public class DcsWorkshopTool implements IMcpTool
      */
     private Object doClearSettingsSelectedFields(Map<String, String> params, EObject schema)
     {
-        Object settings = ensureDefaultSettings(schema);
+        Object settings = settingsToWorkOn(schema, params);
         if (settings == null)
         {
             throw new RuntimeException("Could not create DefaultSettings on schema"); //$NON-NLS-1$
@@ -6696,7 +6877,7 @@ public class DcsWorkshopTool implements IMcpTool
      */
     private Object doRemoveSettingsFilter(Map<String, String> params, EObject schema)
     {
-        Object settings = ensureDefaultSettings(schema);
+        Object settings = settingsToWorkOn(schema, params);
         if (settings == null)
         {
             throw new RuntimeException("Could not create DefaultSettings on schema"); //$NON-NLS-1$
@@ -6721,7 +6902,7 @@ public class DcsWorkshopTool implements IMcpTool
      */
     private Object doRemoveSettingsOrder(Map<String, String> params, EObject schema)
     {
-        Object settings = ensureDefaultSettings(schema);
+        Object settings = settingsToWorkOn(schema, params);
         if (settings == null)
         {
             throw new RuntimeException("Could not create DefaultSettings on schema"); //$NON-NLS-1$
@@ -6800,7 +6981,7 @@ public class DcsWorkshopTool implements IMcpTool
         {
             throw new RuntimeException("index is required (0-based item index)"); //$NON-NLS-1$
         }
-        Object settings = ensureDefaultSettings(schema);
+        Object settings = settingsToWorkOn(schema, params);
         if (settings == null)
         {
             throw new RuntimeException("Could not create DefaultSettings on schema"); //$NON-NLS-1$
@@ -6968,13 +7149,14 @@ public class DcsWorkshopTool implements IMcpTool
 
     /**
      * 1.43.x: removes a user field ({@code DataCompositionUserFieldExpression}) by
-     * its dataPath/name from the default variant's {@code getUserFields()}.
-     * Read-only access (does not create settings); missing -> {@code notFound}.
+     * its dataPath/name from the {@code getUserFields()} of the settings variant the call
+     * names, or of the schema's only variant.
+     * Read-only access (does not create the container); missing -> {@code notFound}.
      */
     private Object doRemoveUserField(Map<String, String> params, EObject schema)
     {
         String name = required(params, "name"); //$NON-NLS-1$
-        Object settings = ensureDefaultSettings(schema);
+        Object settings = settingsToWorkOn(schema, params);
         Object userFieldsContainer =
             settings != null ? invokeGetter(settings, "getUserFields") : null; //$NON-NLS-1$
         EList<EObject> items = userFieldsContainer != null
@@ -7004,7 +7186,7 @@ public class DcsWorkshopTool implements IMcpTool
     /**
      * 1.43.x: updates an existing user field's expression and/or title (the
      * symmetric update for add_user_field / remove_user_field). Read-only access
-     * to the default variant's user fields; missing -> {@code notFound}.
+     * to the same variant's user fields; missing -> {@code notFound}.
      */
     private Object doSetUserField(Map<String, String> params, EObject schema)
     {
@@ -7015,7 +7197,7 @@ public class DcsWorkshopTool implements IMcpTool
         {
             throw new RuntimeException("set_user_field: pass expression and/or title to update"); //$NON-NLS-1$
         }
-        Object settings = ensureDefaultSettings(schema);
+        Object settings = settingsToWorkOn(schema, params);
         Object userFieldsContainer =
             settings != null ? invokeGetter(settings, "getUserFields") : null; //$NON-NLS-1$
         EList<EObject> items = userFieldsContainer != null
@@ -8018,67 +8200,6 @@ public class DcsWorkshopTool implements IMcpTool
         return hasSettingsChildren && !hasVariants;
     }
 
-    /** The settings a handler is to work on, recorded as a settings object this call wrote into. */
-    private Object ensureDefaultSettings(EObject schema)
-    {
-        Object settings = defaultSettingsFor(schema);
-        // Every settings handler reaches its settings through here, which is what makes this the
-        // one place a write has to be recorded in. The operation the caller named says nothing
-        // about whether it wrote the schema's own settings or a variant's, so a list of operation
-        // names that claimed to know would be wrong the first time a handler changed.
-        noteSettingsWritten(settings);
-        return settings;
-    }
-
-    /** Resolves the settings to work on. Reached only through {@link #ensureDefaultSettings}. */
-    private Object defaultSettingsFor(EObject schema)
-    {
-        if (alreadyASettingsContainer(schema))
-        {
-            // Handed the settings themselves rather than a schema to dig them out of. That is how
-            // a dynamic list arrives: its settings are their own top object, reached from the form
-            // attribute, and there is no schema above them to ask for variants. Every handler
-            // funnels through here, so recognising this makes all of them work on a list without
-            // one of them being copied.
-            return schema;
-        }
-        EList<EObject> variants = BmDcsHelper.getEObjectList(schema, "getSettingsVariants"); //$NON-NLS-1$
-        if (variants == null)
-        {
-            return null;
-        }
-        Object variant = variants.isEmpty() ? null : variants.get(0);
-        if (variant == null)
-        {
-            variant = BmDcsHelper.createElement("createSettingsVariant"); //$NON-NLS-1$
-            if (variant == null)
-            {
-                return null;
-            }
-            BmDcsHelper.setProperty(variant, "name", "Основной"); //$NON-NLS-1$ //$NON-NLS-2$
-            setPresentationProperty(variant, "presentation", "Основной"); //$NON-NLS-1$ //$NON-NLS-2$
-            variants.add((EObject) variant);
-        }
-        Object settings = invokeGetter(variant, "getSettings"); //$NON-NLS-1$
-        if (settings != null)
-        {
-            return settings;
-        }
-        settings = BmDcsHelper.createElement("createDataCompositionSettings"); //$NON-NLS-1$
-        if (settings == null)
-        {
-            return null;
-        }
-        String err = BmDcsHelper.setProperty(variant, "settings", settings); //$NON-NLS-1$
-        if (err != null)
-        {
-            // Setter unavailable (incompatible runtime) - return null so the
-            // caller surfaces a clear error instead of an unattached object.
-            return null;
-        }
-        return settings;
-    }
-
     /**
      * Returns {@code parent.<getterName>()}, lazily creating the child via
      * {@code factoryMethod} and attaching it through {@code property} when null.
@@ -8227,6 +8348,15 @@ public class DcsWorkshopTool implements IMcpTool
                 + "remove_union_item (dataSetName of the Union, name, dataSetType, queryText) work " //$NON-NLS-1$
                 + "on the datasets a Union holds - which is what set_dataset_query on a Union " //$NON-NLS-1$
                 + "sends you to.\n\n"); //$NON-NLS-1$
+            sb.append("**Settings variants.** Settings writes change only the variant selected with " //$NON-NLS-1$
+                + "`variantName`. For `remove_conditional_appearance`, `target` can also name an " //$NON-NLS-1$
+                + "existing variant. If both arguments name a variant, they must agree. You can " //$NON-NLS-1$
+                + "omit the choice if the schema has only one variant. A write to an empty schema " //$NON-NLS-1$
+                + "can create its first variant. With two or more variants, a write that selects " //$NON-NLS-1$
+                + "none changes nothing and lists the names under `" //$NON-NLS-1$
+                + ErrorTags.SETTINGS_VARIANT_REQUIRED.wire() + "`. To create another variant, use `" //$NON-NLS-1$
+                + ADD_SETTINGS_VARIANT + "` with `name` and optional `presentation`. The same " //$NON-NLS-1$
+                + "rules apply to DCS settings writes through `edit_metadata`.\n\n"); //$NON-NLS-1$
             sb.append("**A form's dynamic list.** Pass formFqn + attributeName instead of " //$NON-NLS-1$
                 + "objectName + templateName and the operation applies to that list's settings: " //$NON-NLS-1$
                 + "formFqn=Catalog.X.Form.ListForm, attributeName=List. ") //$NON-NLS-1$
@@ -8287,7 +8417,8 @@ public class DcsWorkshopTool implements IMcpTool
             + "   dcs_workshop operation=add_parameter name=Period type=Date\n" //$NON-NLS-1$
             + "   dcs_workshop operation=add_calculated_field name=Total \\\n" //$NON-NLS-1$
             + "       expression=\"Summa(Tsena * Kolichestvo)\"\n\n" //$NON-NLS-1$
-            + "5. Build settings (default groupings / filters / appearance):\n" //$NON-NLS-1$
+            + "5. Build settings (groupings, filters, appearance). These calls use the only " //$NON-NLS-1$
+            + "variant in the new schema. If there are several variants, pass variantName.\n" //$NON-NLS-1$
             + "   dcs_workshop operation=add_grouping field=Tovar groupingType=Items\n" //$NON-NLS-1$
             + "   dcs_workshop operation=add_filter field=Period comparisonType=Between\n" //$NON-NLS-1$
             + "   dcs_workshop operation=add_appearance conditionType=Greater \\\n" //$NON-NLS-1$
@@ -8366,10 +8497,11 @@ public class DcsWorkshopTool implements IMcpTool
             + "  \"conditionValue\": \"100000\",\n" //$NON-NLS-1$
             + "  \"appearance\": \"BackColor=#FFFF00;Font=Arial,11,bold\"\n" //$NON-NLS-1$
             + "}\n\n" //$NON-NLS-1$
-            + "Default settings filter Between dates:\n" //$NON-NLS-1$
+            + "Filter Between dates in an existing variant named Summary:\n" //$NON-NLS-1$
             + "{\n" //$NON-NLS-1$
             + "  \"operation\": \"add_filter\",\n" //$NON-NLS-1$
             + "  \"objectName\": \"Report.Sales\",\n" //$NON-NLS-1$
+            + "  \"variantName\": \"Summary\",\n" //$NON-NLS-1$
             + "  \"field\": \"Period\",\n" //$NON-NLS-1$
             + "  \"comparisonType\": \"Between\",\n" //$NON-NLS-1$
             + "  \"value\": \"BeginOfYear|EndOfYear\"\n" //$NON-NLS-1$
@@ -8386,6 +8518,12 @@ public class DcsWorkshopTool implements IMcpTool
             + "- `expressionValidation` { issues, statistics } - DCS expression has errors.\n" //$NON-NLS-1$
             + "- `fontColorGuard` { appearance, hint } - appearance was passed as JSON\n" //$NON-NLS-1$
             + "    instead of 'Name=Value;...' string. Hint shows the expected format.\n" //$NON-NLS-1$
+            + "- `" + ErrorTags.SETTINGS_VARIANT_REQUIRED.wire() + "` { variants, argument, createWith } - a " //$NON-NLS-1$ //$NON-NLS-2$
+            + "settings write on a schema\n" //$NON-NLS-1$
+            + "    with two or more settings variants, and the call names no variantName. Nothing was\n" //$NON-NLS-1$
+            + "    written. `variants` lists the names to pass, `argument` is variantName, and\n" //$NON-NLS-1$
+            + "    `createWith` names the operation that makes a new variant (" //$NON-NLS-1$
+            + ADD_SETTINGS_VARIANT + ").\n" //$NON-NLS-1$
             + "- `multiStatementUnsupported` { selectCount, hasUnion } - query has\n" //$NON-NLS-1$
             + "    multiple SELECT / UNION; heuristic query editing refuses to splice.\n" //$NON-NLS-1$
             + "- `heuristicTextSplice` (success flag, true) - the query edit was a\n" //$NON-NLS-1$
