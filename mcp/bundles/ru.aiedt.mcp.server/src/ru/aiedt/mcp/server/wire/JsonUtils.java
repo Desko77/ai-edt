@@ -33,6 +33,15 @@ import com.google.gson.JsonParser;
  * through {@code double}, which is also why they still accept the {@code "10.0"} that builds before
  * the {@link GsonHolder} number policy produced.
  * </p>
+ * <p>
+ * <b>Absent is not invalid.</b> The numeric extractors answer the caller's default only when the
+ * argument was not supplied - or was supplied blank, which is how an optional field a client left
+ * alone arrives. A value that was supplied and cannot be used - not a number, not whole, outside the
+ * type's range - is refused with {@link ArgumentValueRefusedException} instead of being collapsed
+ * into the default. Collapsing told a caller its value had been applied when the default had; the
+ * typed exception lets one place, {@code McpRequestRouter}, turn the refusal into the call's error
+ * answer, while every tool keeps reading its arguments exactly as it did.
+ * </p>
  */
 public final class JsonUtils
 {
@@ -69,6 +78,23 @@ public final class JsonUtils
     private static final String LIST_SEPARATOR = ","; //$NON-NLS-1$
 
     private static final char UNDERSCORE = '_';
+
+    /** What is wrong with a supplied number, as the clause that follows "which". */
+    private static final String NOT_A_NUMBER = "is not a number"; //$NON-NLS-1$
+
+    /** A supplied number whose value is not whole, or is one of the non-finite spellings. */
+    private static final String NOT_WHOLE = "is not a whole number"; //$NON-NLS-1$
+
+    /** A whole supplied number the type cannot hold. */
+    private static final String OUT_OF_RANGE = "is outside the range this argument accepts"; //$NON-NLS-1$
+
+    /** What an int argument accepts, for the refusal message. */
+    private static final String INT_FORM =
+        "a whole number from -2147483648 to 2147483647, written as digits, such as 100 or 100.0"; //$NON-NLS-1$
+
+    /** What a long argument accepts, for the refusal message. */
+    private static final String LONG_FORM =
+        "a whole number from -9223372036854775808 to 9223372036854775807, written as digits, such as 100 or 100.0"; //$NON-NLS-1$
 
     private JsonUtils()
     {
@@ -410,37 +436,52 @@ public final class JsonUtils
 
     /**
      * Reads a long argument. Accepts the {@code "10.0"} spelling that numeric arguments arrive in.
+     * <p>
+     * A value the caller supplied but this type cannot hold is refused; only an absent or blank
+     * argument answers the default. See the class comment for why those two are not the same thing.
+     * </p>
      *
      * @param params the tool parameters; may be <code>null</code>
      * @param argumentName the argument name
-     * @param defaultValue the value to use when the argument is missing, non-numeric, fractional or
-     *            out of range
+     * @param defaultValue the value to use when the argument is missing or blank
      * @return the long value
+     * @throws ArgumentValueRefusedException when a value was supplied and it is not a whole number
+     *             this type can hold
      */
     public static long extractLongArgument(Map<String, String> params, String argumentName,
         long defaultValue)
     {
-        Double number = parseNumericArgument(params, argumentName);
+        String raw = extractStringArgument(params, argumentName);
+        Double number = parseNumericArgument(raw, argumentName, LONG_FORM);
         if (number == null)
         {
             return defaultValue;
         }
         double value = number.doubleValue();
-        if (!isIntegral(value) || value < Long.MIN_VALUE || value > Long.MAX_VALUE)
+        if (!isIntegral(value))
         {
-            return defaultValue;
+            throw new ArgumentValueRefusedException(argumentName, raw, NOT_WHOLE, LONG_FORM);
+        }
+        if (value < Long.MIN_VALUE || value > Long.MAX_VALUE)
+        {
+            throw new ArgumentValueRefusedException(argumentName, raw, OUT_OF_RANGE, LONG_FORM);
         }
         return (long)value;
     }
 
     /**
      * Reads an int argument. Accepts the {@code "10.0"} spelling that numeric arguments arrive in.
+     * <p>
+     * A value the caller supplied but this type cannot hold is refused; only an absent or blank
+     * argument answers the default. See the class comment for why those two are not the same thing.
+     * </p>
      *
      * @param params the tool parameters; may be <code>null</code>
      * @param argumentName the argument name
-     * @param defaultValue the value to use when the argument is missing, non-numeric, fractional or
-     *            out of range
+     * @param defaultValue the value to use when the argument is missing or blank
      * @return the int value
+     * @throws ArgumentValueRefusedException when a value was supplied and it is not a whole number
+     *             this type can hold
      */
     public static int extractIntArgument(Map<String, String> params, String argumentName,
         int defaultValue)
@@ -451,23 +492,34 @@ public final class JsonUtils
 
     /**
      * Reads an int argument while keeping "not supplied" distinguishable from a supplied zero.
+     * <p>
+     * A value the caller supplied but this type cannot hold is refused; only an absent or blank
+     * argument answers <code>null</code>. See the class comment for why those two are not the same
+     * thing.
+     * </p>
      *
      * @param params the tool parameters; may be <code>null</code>
      * @param argumentName the argument name
-     * @return the value, or <code>null</code> when it is missing, non-numeric, fractional or out of
-     *         int range
+     * @return the value, or <code>null</code> when it is missing or blank
+     * @throws ArgumentValueRefusedException when a value was supplied and it is not a whole number
+     *             this type can hold
      */
     public static Integer extractIntegerArgument(Map<String, String> params, String argumentName)
     {
-        Double number = parseNumericArgument(params, argumentName);
+        String raw = extractStringArgument(params, argumentName);
+        Double number = parseNumericArgument(raw, argumentName, INT_FORM);
         if (number == null)
         {
             return null;
         }
         double value = number.doubleValue();
-        if (!isIntegral(value) || value < Integer.MIN_VALUE || value > Integer.MAX_VALUE)
+        if (!isIntegral(value))
         {
-            return null;
+            throw new ArgumentValueRefusedException(argumentName, raw, NOT_WHOLE, INT_FORM);
+        }
+        if (value < Integer.MIN_VALUE || value > Integer.MAX_VALUE)
+        {
+            throw new ArgumentValueRefusedException(argumentName, raw, OUT_OF_RANGE, INT_FORM);
         }
         return Integer.valueOf((int)value);
     }
@@ -521,14 +573,22 @@ public final class JsonUtils
     /**
      * Reads an argument as a double, which is the common ground of every numeric spelling a tool can
      * receive.
+     * <p>
+     * Absent and blank are not values: the key missing says the caller asked for nothing, and an
+     * empty string is the form an optional field arrives in when a client sends the field it left
+     * alone. Both answer <code>null</code> here, so the caller's default applies. A value that is
+     * present and not a number is a different matter - the caller asked for something this argument
+     * cannot be - so it is refused instead of read as "not supplied".
+     * </p>
      *
-     * @param params the tool parameters; may be <code>null</code>
+     * @param raw the argument as supplied; may be <code>null</code>
      * @param argumentName the argument name
-     * @return the number, or <code>null</code> when the argument is missing, empty or not numeric
+     * @param allowedForm what the argument accepts, for the refusal message
+     * @return the number, or <code>null</code> when the argument is missing or blank
+     * @throws ArgumentValueRefusedException when the supplied text is not a number
      */
-    private static Double parseNumericArgument(Map<String, String> params, String argumentName)
+    private static Double parseNumericArgument(String raw, String argumentName, String allowedForm)
     {
-        String raw = extractStringArgument(params, argumentName);
         if (raw == null)
         {
             return null;
@@ -544,7 +604,7 @@ public final class JsonUtils
         }
         catch (NumberFormatException e)
         {
-            return null;
+            throw new ArgumentValueRefusedException(argumentName, raw, NOT_A_NUMBER, allowedForm);
         }
     }
 

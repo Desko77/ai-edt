@@ -17,9 +17,12 @@ import ru.aiedt.mcp.server.wire.JsonUtils;
  * <p>
  * Precedence when more than one is present: {@code timeoutSeconds} (the canonical name)
  * wins, then {@code timeoutMs} (milliseconds, rounded to the nearest second), then
- * {@code timeout} (seconds). A name that is present but unparseable is skipped and the
- * next name is tried; when none yields a value the caller's default is used. The result
- * is clamped to the caller's bounds and then to what one HTTP request can carry.
+ * {@code timeout} (seconds). A name that is absent - or blank, which is how a client sends
+ * a field it left alone - is skipped and the next name is tried; a name that carries a value
+ * the type cannot take is refused, naming the argument and the value, because falling through
+ * to a lower-precedence name would answer a different wait from the one the caller asked for.
+ * When no name yields a value the caller's default is used. The result is clamped to the
+ * caller's bounds and then to what one HTTP request can carry.
  * <p>
  * The second clamp is the shared rule of {@link ResponseDeadline}: a tool that reads its
  * timeout here cannot promise a wait the server would cut the answer off before. The caller's
@@ -48,6 +51,8 @@ public final class TimeoutArgs
      *            shared one-request ceiling applies whatever this is
      * @return the timeout in seconds, within {@code [minSeconds, maxSeconds]} and at most
      *         {@link ResponseDeadline#MAX_WAIT_SECONDS}
+     * @throws ru.aiedt.mcp.server.wire.ArgumentValueRefusedException when an accepted name carries
+     *             a value that is not a whole number
      */
     public static int readSeconds(Map<String, String> params, int defaultSeconds, int minSeconds,
         int maxSeconds)
@@ -76,6 +81,8 @@ public final class TimeoutArgs
      *
      * @param params the tool arguments.
      * @return the requested seconds under any accepted name, or <code>null</code> when none was given
+     * @throws ru.aiedt.mcp.server.wire.ArgumentValueRefusedException when an accepted name carries
+     *             a value that is not a whole number
      */
     public static Integer requestedSeconds(Map<String, String> params)
     {
@@ -84,7 +91,10 @@ public final class TimeoutArgs
 
     /**
      * The requested seconds from whichever accepted name is present, or {@code null}
-     * when none is given (or none parses as an integer).
+     * when none is given (or the ones given are blank).
+     *
+     * @throws ru.aiedt.mcp.server.wire.ArgumentValueRefusedException when an accepted name carries
+     *             a value that is not a whole number
      */
     private static Integer rawSeconds(Map<String, String> params)
     {

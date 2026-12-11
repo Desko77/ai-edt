@@ -2687,9 +2687,11 @@ public class MxlWorkshopTool implements IMcpTool
     {
         boolean smallScaleSupplied = params != null && params.containsKey("smallScalePercent"); //$NON-NLS-1$
         Integer smallScalePercent = JsonUtils.extractIntegerArgument(params, "smallScalePercent"); //$NON-NLS-1$
-        // Not a number, not a whole number, or outside 10..100: the same refusal for each. Taking
-        // the default silently instead would turn a caller's typo into a warning threshold nobody
-        // picked.
+        // A value that is not a number, or not whole, is refused by the shared extractor before
+        // this point and never reaches the operation. What this check answers for is the rest: a
+        // key the caller sent blank - read as no value, though the key was there - and a whole
+        // number outside 10..100. Taking the default silently instead would turn a caller's typo
+        // into a warning threshold nobody picked.
         boolean refused = smallScalePercent == null ? smallScaleSupplied
             : smallScalePercent.intValue() < 10 || smallScalePercent.intValue() > 100;
         if (refused)

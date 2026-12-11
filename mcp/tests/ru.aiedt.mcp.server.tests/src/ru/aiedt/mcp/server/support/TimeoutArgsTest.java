@@ -7,11 +7,15 @@
 package ru.aiedt.mcp.server.support;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.fail;
 
 import java.util.HashMap;
 import java.util.Map;
 
 import org.junit.Test;
+
+import ru.aiedt.mcp.server.wire.ArgumentValueRefusedException;
 
 /**
  * Verifies the unified timeout reader: the canonical {@code timeoutSeconds} and the legacy aliases
@@ -91,14 +95,62 @@ public class TimeoutArgsTest
             TimeoutArgs.readSeconds(args("timeoutSeconds", "999"), 30, 5, 120)); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
+    /**
+     * A timeout the caller supplied and this cannot read is refused, naming that argument.
+     * <p>
+     * It used to be skipped - the next accepted name was tried, or the caller's default was used -
+     * which answered a different wait from the one the caller asked for and said nothing about the
+     * substitution. Only an absent (or blank) name falls through now; a value that is present is the
+     * caller's word and is either honoured or refused.
+     * </p>
+     */
     @Test
-    public void unparseableFallsThroughToDefault()
+    public void aSuppliedUnparseableTimeoutIsRefused()
     {
-        assertEquals(60, TimeoutArgs.readSeconds(args("timeoutSeconds", "abc"), 60, 1, 0)); //$NON-NLS-1$ //$NON-NLS-2$
-        // An unparseable canonical falls through to a usable alias.
-        assertEquals(20, TimeoutArgs.readSeconds(args("timeoutSeconds", "abc", "timeout", "20"), 60, 1, 0)); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
-        // Unparseable at any position is skipped, not treated as zero.
-        assertEquals(15, TimeoutArgs.readSeconds(args("timeoutMs", "xx", "timeout", "15"), 60, 1, 0)); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        ArgumentValueRefusedException canonical = refused(
+            () -> TimeoutArgs.readSeconds(args("timeoutSeconds", "abc"), 60, 1, 0)); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(canonical.getMessage(), canonical.getMessage().contains("'timeoutSeconds'")); //$NON-NLS-1$
+        assertTrue(canonical.getMessage(), canonical.getMessage().contains("'abc'")); //$NON-NLS-1$
+
+        // The lower-precedence name is not a fallback for a value the caller did supply.
+        ArgumentValueRefusedException alongsideAlias = refused(
+            () -> TimeoutArgs.readSeconds(args("timeoutSeconds", "abc", "timeout", "20"), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+                60, 1, 0));
+        assertTrue(alongsideAlias.getMessage(),
+            alongsideAlias.getMessage().contains("'timeoutSeconds'")); //$NON-NLS-1$
+
+        ArgumentValueRefusedException millis = refused(
+            () -> TimeoutArgs.readSeconds(args("timeoutMs", "xx", "timeout", "15"), 60, 1, 0)); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        assertTrue(millis.getMessage(), millis.getMessage().contains("'timeoutMs'")); //$NON-NLS-1$
+        assertTrue(millis.getMessage(), millis.getMessage().contains("'xx'")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void aBlankTimeoutCountsAsNotSupplied()
+    {
+        // A client that sends an optional field it left alone sends it empty, not absent.
+        assertEquals(20, TimeoutArgs.readSeconds(args("timeoutSeconds", "", "timeout", "20"), 60, 1, 0)); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        assertEquals(60, TimeoutArgs.readSeconds(args("timeoutSeconds", ""), 60, 1, 0)); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    /**
+     * Runs one read and hands back the refusal it threw; a default answered instead fails the test.
+     *
+     * @param read the read that must refuse
+     * @return the refusal
+     */
+    private static ArgumentValueRefusedException refused(Runnable read)
+    {
+        try
+        {
+            read.run();
+        }
+        catch (ArgumentValueRefusedException refused)
+        {
+            return refused;
+        }
+        fail("the timeout read answered a value instead of refusing one"); //$NON-NLS-1$
+        return null;
     }
 
     @Test

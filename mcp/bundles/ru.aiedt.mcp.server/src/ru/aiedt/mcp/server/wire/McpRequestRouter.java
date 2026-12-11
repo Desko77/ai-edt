@@ -880,6 +880,16 @@ public class McpRequestRouter
             // error. Tools that already tag it locally never reach this.
             result = ToolResult.error(busy.getMessage()).put("tag", busy.tag()).toJson(); //$NON-NLS-1$
         }
+        catch (ArgumentValueRefusedException refused)
+        {
+            // The caller supplied a numeric argument with a value its type cannot take, and the
+            // shared extractor stopped the tool at its own argument reading - before it did
+            // anything. That refusal is the call's answer, not the server failing: a JSON error
+            // document, which shapeResult marks isError, carrying the argument, the value as
+            // supplied and the form the argument accepts. This is the one place the typed
+            // exception becomes an answer; no tool copies the conversion.
+            result = ToolResult.error(refused.getMessage()).toJson();
+        }
         if (era.declaresExtension(McpServerMeta.EXTENSION_TASKS))
         {
             // Only for a caller that said it understands one. Everybody else keeps the runKey
