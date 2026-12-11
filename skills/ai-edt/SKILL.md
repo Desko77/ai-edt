@@ -213,7 +213,7 @@ EDT runtime supports.
    SHA-256 of the module text, the same value `remove_method` previews as its token. Hand it back
    as `expectedContentHash` on the next edit instead of reading the module again; a module that no
    longer hashes to it refuses the edit before anything is written, naming both hashes. A dry run
-   writes nothing, so it answers `wouldBeContentHash` instead. To delete a whole method, call
+   writes nothing, so it answers `wouldBeContentHash` instead. To move methods from another module, use `mode=copyMethods` with `sourceModulePath`, `sourceProjectName` when the source is in another open project, and `methodNames` - a JSON array of up to 20 names. The text never passes through you: the copy reads the source inside EDT and appends the methods, description comments and `&` directives included. The answer lists `copiedMethods` and `missingMethods`; a name the target already declares refuses the whole call, and a copy that finds nothing is a refusal, not an empty success. To delete a whole method, call
    `remove_method` in preview first, then apply with the
    returned `token`: the preview shows the exact span (the method with its attached description
    and `&` directives), and any edit between preview and apply is a refusal, so nothing is

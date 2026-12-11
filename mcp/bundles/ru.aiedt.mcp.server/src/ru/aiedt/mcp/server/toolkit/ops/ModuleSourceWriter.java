@@ -16,6 +16,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -53,9 +54,10 @@ import ru.aiedt.mcp.server.support.modules.ModuleSources;
 /**
  * Writes BSL source into an EDT module file.
  * <p>
- * Eight write modes cover the common edits an agent makes: wholesale replacement, append,
- * search-and-replace of a fragment, line-range replacement, single-method replacement, atomic
- * multi-method replacement, and insert before/after a given line. A structural balance check
+ * Ten write modes cover the common edits an agent makes: wholesale replacement, append,
+ * search-and-replace of a fragment, line-range replacement, line-range deletion, single-method
+ * replacement, atomic multi-method replacement, insert before/after a given line, and a copy of
+ * named methods out of a source module in this project or another one. A structural balance check
  * ({@link BslSyntaxValidator}) runs before anything reaches disk, so a module with a missing
  * {@code EndIf} or a stray {@code EndProcedure} is blocked at the door. An optional EDT validation
  * pass folds the freshly-published markers into the response, so a single call answers both "did it
@@ -95,6 +97,11 @@ public class ModuleSourceWriter implements IMcpTool
     public static final String MODE_INSERT_BEFORE = "insertBefore"; //$NON-NLS-1$
     /** Insert {@code source} after line N. */
     public static final String MODE_INSERT_AFTER = "insertAfter"; //$NON-NLS-1$
+    /** Copy named methods from a source module, in this project or another one. */
+    public static final String MODE_COPY_METHODS = "copyMethods"; //$NON-NLS-1$
+
+    /** The most method names one copy may carry. */
+    static final int MAX_COPY_METHODS = 20;
 
     /** Hard cap on {@code source} length. */
     private static final int MAX_SOURCE_LENGTH = 500_000;
@@ -138,7 +145,7 @@ public class ModuleSourceWriter implements IMcpTool
     public String getDescription()
     {
         return "Writes BSL source into a 1C metadata object module. " //$NON-NLS-1$
-            + "Eight modes (mode names them) pick a whole-module replacement or a point edit. " //$NON-NLS-1$
+            + "Ten modes (mode names them) pick a whole-module replacement or a point edit. " //$NON-NLS-1$
             + "Checks BSL syntax for balanced procedure/function/if pairs; a mismatch blocks the write. " //$NON-NLS-1$
             + "skipSyntaxCheck=true overrides it; dryRun=true previews without writing anything. " //$NON-NLS-1$
             + "Every write answers contentHash; expectedContentHash refuses an edit made from a " //$NON-NLS-1$
@@ -169,7 +176,8 @@ public class ModuleSourceWriter implements IMcpTool
                     + "FormModule, CommandModule, RecordSetModule.") //$NON-NLS-1$
             .stringProperty("source", //$NON-NLS-1$
                 "BSL text; aliases accepted: content, sourceCode, code, text. " //$NON-NLS-1$
-                    + "Needed for every mode EXCEPT replaceMethods and deleteLines; methods carry " //$NON-NLS-1$
+                    + "Needed for every mode EXCEPT replaceMethods, deleteLines and copyMethods; methods " //$NON-NLS-1$
+                    + "carry " //$NON-NLS-1$
                     + "source inside the methods[] array. For replace: the module's entire new " //$NON-NLS-1$
                     + "content. For searchReplace: what to put in place of oldSource. For append: " //$NON-NLS-1$
                     + "the text being added. For replaceMethod/replaceMethods: the full method. " //$NON-NLS-1$
@@ -187,7 +195,8 @@ public class ModuleSourceWriter implements IMcpTool
                     + "'replaceMethod' (one named method), " //$NON-NLS-1$
                     + "'replaceMethods' (atomic multi-method; every target must be found, " //$NON-NLS-1$
                     + "or nothing gets written), 'insertBefore' (ahead of line N), " //$NON-NLS-1$
-                    + "'insertAfter' (right after line N).") //$NON-NLS-1$
+                    + "'insertAfter' (right after line N), 'copyMethods' (copy named methods from " //$NON-NLS-1$
+                    + "sourceModulePath, then append them; no source).") //$NON-NLS-1$
             .stringProperty("formName", //$NON-NLS-1$
                 "Form name; required when moduleType=FormModule.") //$NON-NLS-1$
             .stringProperty("commandName", //$NON-NLS-1$
@@ -214,14 +223,28 @@ public class ModuleSourceWriter implements IMcpTool
                     + "Every referenced method has to already exist, or the call writes nothing " //$NON-NLS-1$
                     + "(all-or-nothing). 'name' works as an alias for methodName; " //$NON-NLS-1$
                     + "content/sourceCode/code/text are all accepted as aliases for source.") //$NON-NLS-1$
+            .stringProperty("sourceProjectName", //$NON-NLS-1$
+                "copyMethods only: the project the source module belongs to. Defaults to " //$NON-NLS-1$
+                    + "projectName; another open project may be named. The text is read through EDT " //$NON-NLS-1$
+                    + "and never leaves it to reach the caller.") //$NON-NLS-1$
+            .stringProperty("sourceModulePath", //$NON-NLS-1$
+                "copyMethods only: the source module's path under src/, e.g. " //$NON-NLS-1$
+                    + "CommonModules/MyModule/Module.bsl. Read-only: nothing is written to it, and " //$NON-NLS-1$
+                    + "the copy lands at the end of the target module.") //$NON-NLS-1$
+            .stringProperty("methodNames", //$NON-NLS-1$
+                "copyMethods only: a JSON array of 1 to 20 method names, e.g. [\"Build\",\"Apply\"]. " //$NON-NLS-1$
+                    + "A name the source module does not hold is listed in the answer and not copied; " //$NON-NLS-1$
+                    + "a name already declared in the target refuses the whole call before anything is " //$NON-NLS-1$
+                    + "written, and the conflict is named.") //$NON-NLS-1$
             .integerProperty("line", //$NON-NLS-1$
                 "1-based line for insertBefore/insertAfter. insertBefore puts source right before " //$NON-NLS-1$
                     + "line N (old line N moves to N+sourceLines); insertAfter puts it " //$NON-NLS-1$
                     + "right after line N (old line N+1 moves further down).") //$NON-NLS-1$
             .booleanProperty("dryRun", //$NON-NLS-1$
-                "Previews without touching the file: answers the exact diff of the lines the call " //$NON-NLS-1$
-                    + "would remove and add, with their line numbers (capped, and the cap is stated), " //$NON-NLS-1$
-                    + "plus linesBefore, linesAfter, removedLines and addedLines.") //$NON-NLS-1$
+                "Previews without touching the file; reports diff stats " //$NON-NLS-1$
+                    + "(linesBefore, linesAfter, removedLines, addedLines) and the exact diff of the " //$NON-NLS-1$
+                    + "lines the call would remove and add, with their line numbers (capped, and the " //$NON-NLS-1$
+                    + "cap is stated).") //$NON-NLS-1$
             .booleanProperty("normalizeInvalidCharacters", //$NON-NLS-1$
                 "Replaces dashes, no-break spaces and soft hyphens outside string literals with plain " //$NON-NLS-1$
                     + "characters; reports where. Default: true.") //$NON-NLS-1$
@@ -239,7 +262,8 @@ public class ModuleSourceWriter implements IMcpTool
                     + "a non-blocking 'protection' warning. searchReplace, replaceLines, " //$NON-NLS-1$
                     + "deleteLines, replaceMethod, " //$NON-NLS-1$
                     + "replaceMethods and replace (a replace that strips more than half needs confirmation) " //$NON-NLS-1$
-                    + "can remove lines; append, insertBefore and insertAfter only add lines and are " //$NON-NLS-1$
+                    + "can remove lines; append, insertBefore, insertAfter and copyMethods only add " //$NON-NLS-1$
+                    + "lines and are " //$NON-NLS-1$
                     + "never gated.") //$NON-NLS-1$
             .build();
     }
@@ -273,6 +297,9 @@ public class ModuleSourceWriter implements IMcpTool
         String expectedContentHash = JsonUtils.extractStringArgument(params, "expectedContentHash"); //$NON-NLS-1$
         String methodName = JsonUtils.extractStringArgument(params, "methodName"); //$NON-NLS-1$
         String methodsJson = JsonUtils.extractStringArgument(params, "methods"); //$NON-NLS-1$
+        String sourceProjectName = JsonUtils.extractStringArgument(params, "sourceProjectName"); //$NON-NLS-1$
+        String sourceModulePath = JsonUtils.extractStringArgument(params, "sourceModulePath"); //$NON-NLS-1$
+        String methodNamesJson = JsonUtils.extractStringArgument(params, "methodNames"); //$NON-NLS-1$
         int line = JsonUtils.extractIntArgument(params, "line", -1); //$NON-NLS-1$
         boolean dryRun = JsonUtils.extractBooleanArgument(params, "dryRun", false); //$NON-NLS-1$
         boolean skipSyntaxCheck = JsonUtils.extractBooleanArgument(params, "skipSyntaxCheck", false); //$NON-NLS-1$
@@ -284,7 +311,8 @@ public class ModuleSourceWriter implements IMcpTool
         // --- step 2: validate required parameters ---
         if (projectName == null || projectName.isEmpty())
             return "Error: projectName must be supplied"; //$NON-NLS-1$
-        if (source == null && !MODE_REPLACE_METHODS.equals(mode) && !MODE_DELETE_LINES.equals(mode))
+        if (source == null && !MODE_REPLACE_METHODS.equals(mode) && !MODE_DELETE_LINES.equals(mode)
+            && !MODE_COPY_METHODS.equals(mode))
             return "Error: source must be supplied - put the module text in the 'source' field " //$NON-NLS-1$
                 + "(aliases also accepted: content, sourceCode, code, text). Keys received: [" //$NON-NLS-1$
                 + String.join(", ", params.keySet()) + "]."; //$NON-NLS-1$ //$NON-NLS-2$
@@ -300,7 +328,7 @@ public class ModuleSourceWriter implements IMcpTool
             return "Error: " + TextSuggest.invalidValue("mode", mode, //$NON-NLS-1$ //$NON-NLS-2$
                 Arrays.asList(MODE_SEARCH_REPLACE, MODE_REPLACE, MODE_APPEND, MODE_REPLACE_LINES,
                     MODE_DELETE_LINES, MODE_REPLACE_METHOD, MODE_REPLACE_METHODS,
-                    MODE_INSERT_BEFORE, MODE_INSERT_AFTER));
+                    MODE_INSERT_BEFORE, MODE_INSERT_AFTER, MODE_COPY_METHODS));
         }
         if (MODE_SEARCH_REPLACE.equals(mode) && (oldSource == null || oldSource.isEmpty()))
             return "Error: oldSource must be supplied for searchReplace mode"; //$NON-NLS-1$
@@ -478,6 +506,8 @@ public class ModuleSourceWriter implements IMcpTool
 
             // --- step 9: compute new content based on mode ---
             List<String> newLines;
+            List<String> copiedMethods = new ArrayList<>();
+            List<String> missingMethods = new ArrayList<>();
             switch (mode)
             {
                 case MODE_REPLACE:
@@ -673,6 +703,18 @@ public class ModuleSourceWriter implements IMcpTool
                     newLines = result.newLines;
                     break;
                 }
+                case MODE_COPY_METHODS:
+                {
+                    CopyResult result = applyCopyMethods(project, originalLines, sourceProjectName,
+                        modulePath, sourceModulePath, methodNamesJson, normalizeInvalidCharacters,
+                        characterFix);
+                    if (result.error != null)
+                        return result.error;
+                    newLines = result.newLines;
+                    copiedMethods = result.copied;
+                    missingMethods = result.missing;
+                    break;
+                }
                 default:
                     return "Error: unsupported mode: " + mode; //$NON-NLS-1$
             }
@@ -728,6 +770,8 @@ public class ModuleSourceWriter implements IMcpTool
                 // carry the contentHash of a write; this is the value to hand the real call as its
                 // expectedContentHash when the caller wants the write to apply only to this text.
                 dryFm.put("wouldBeContentHash", contentHashOf(newLines)); //$NON-NLS-1$
+                if (MODE_COPY_METHODS.equals(mode))
+                    putCopyNames(dryFm, copiedMethods, missingMethods);
                 if (protectionWarning != null)
                     dryFm.put("protection", protectionWarning); //$NON-NLS-1$
                 if (characterFix.changed())
@@ -770,6 +814,8 @@ public class ModuleSourceWriter implements IMcpTool
                             .append("lines marked + below.\n\n"); //$NON-NLS-1$
                     preview.append(change.markdown);
                 }
+                if (MODE_COPY_METHODS.equals(mode))
+                    appendCopyNotes(preview, copiedMethods, missingMethods, true);
                 return dryFm.wrapContent(preview.toString());
             }
 
@@ -856,6 +902,9 @@ public class ModuleSourceWriter implements IMcpTool
             if (unchanged)
                 fm.put("unchanged", true); //$NON-NLS-1$
 
+            if (MODE_COPY_METHODS.equals(mode))
+                putCopyNames(fm, copiedMethods, missingMethods);
+
             if (protectionWarning != null)
                 fm.put("protection", protectionWarning); //$NON-NLS-1$
 
@@ -899,6 +948,9 @@ public class ModuleSourceWriter implements IMcpTool
                 body.append("\n\n**").append(handlerWarning).append("**"); //$NON-NLS-1$ //$NON-NLS-2$
             if (characterFix.changed())
                 body.append("\n\n").append(describeCharacterFix(characterFix)); //$NON-NLS-1$
+
+            if (MODE_COPY_METHODS.equals(mode))
+                appendCopyNotes(body, copiedMethods, missingMethods, false);
 
             if (!duplicateMethods.isEmpty())
             {
@@ -1213,7 +1265,7 @@ public class ModuleSourceWriter implements IMcpTool
     }
 
     /**
-     * Is the supplied token one of the eight known modes?
+     * Is the supplied token one of the known modes?
      *
      * @param token candidate
      * @return true when recognised
@@ -1224,7 +1276,8 @@ public class ModuleSourceWriter implements IMcpTool
             || MODE_SEARCH_REPLACE.equals(token) || MODE_REPLACE_LINES.equals(token)
             || MODE_DELETE_LINES.equals(token)
             || MODE_REPLACE_METHOD.equals(token) || MODE_REPLACE_METHODS.equals(token)
-            || MODE_INSERT_BEFORE.equals(token) || MODE_INSERT_AFTER.equals(token);
+            || MODE_INSERT_BEFORE.equals(token) || MODE_INSERT_AFTER.equals(token)
+            || MODE_COPY_METHODS.equals(token);
     }
 
     /**
@@ -1728,6 +1781,376 @@ public class ModuleSourceWriter implements IMcpTool
                 return obj.get(k).getAsString();
         }
         return null;
+    }
+
+    // -- = --
+    // Copying methods from another module
+    // -- = --
+
+    /**
+     * Reads the names a copy request asks for, refusing a list the wire contract does not cover.
+     * <p>
+     * The list is checked before any module is resolved, so a malformed call touches no project and
+     * reads no text. Duplicates are refused rather than collapsed: two copies of one method would
+     * either be a mistake or a module a runtime rejects for declaring a name twice.
+     * </p>
+     *
+     * @param raw the JSON array as the caller sent it; may be <code>null</code>
+     * @param names receives the names, in request order
+     * @return the refusal, or <code>null</code> when the list is valid
+     */
+    private static String readCopyNames(String raw, List<String> names)
+    {
+        if (raw == null || raw.trim().isEmpty())
+        {
+            return "Error: copyMethods needs a 'methodNames' JSON array of 1 to " //$NON-NLS-1$
+                + MAX_COPY_METHODS + " names, e.g. [\"Build\",\"Apply\"]"; //$NON-NLS-1$
+        }
+        JsonArray array;
+        try
+        {
+            JsonElement parsed = JsonParser.parseString(raw.trim());
+            if (!parsed.isJsonArray())
+            {
+                return "Error: 'methodNames' has to be a JSON array of method names, " //$NON-NLS-1$
+                    + "e.g. [\"Build\",\"Apply\"]"; //$NON-NLS-1$
+            }
+            array = parsed.getAsJsonArray();
+        }
+        catch (Exception e)
+        {
+            return "Error: 'methodNames' failed to parse as JSON: " + e.getMessage(); //$NON-NLS-1$
+        }
+        if (array.size() == 0)
+        {
+            return "Error: 'methodNames' array has no entries"; //$NON-NLS-1$
+        }
+        if (array.size() > MAX_COPY_METHODS)
+        {
+            return "Error: 'methodNames' holds " + array.size() + " names; one call copies at most " //$NON-NLS-1$ //$NON-NLS-2$
+                + MAX_COPY_METHODS + ". Split the copy across more than one call."; //$NON-NLS-1$
+        }
+        Set<String> seen = new LinkedHashSet<>();
+        for (int i = 0; i < array.size(); i++)
+        {
+            JsonElement element = array.get(i);
+            if (!element.isJsonPrimitive() || !element.getAsJsonPrimitive().isString())
+            {
+                return "Error: methodNames[" + i + "] is not a string - every entry names one method"; //$NON-NLS-1$ //$NON-NLS-2$
+            }
+            String name = element.getAsString().trim();
+            if (name.isEmpty())
+            {
+                return "Error: methodNames[" + i + "] is empty"; //$NON-NLS-1$ //$NON-NLS-2$
+            }
+            if (!seen.add(name.toLowerCase(Locale.ROOT)))
+            {
+                return "Error: 'methodNames' names '" + name //$NON-NLS-1$
+                    + "' twice (names match ignoring case)"; //$NON-NLS-1$
+            }
+            names.add(name);
+        }
+        return null;
+    }
+
+    /**
+     * Copies named methods from a source module into the target module's text.
+     * <p>
+     * The source is read inside EDT and its text never leaves it: the caller names methods, not
+     * lines. Every way this can end is decided before a line is added - a name the source does not
+     * hold is reported and skipped, a name the source declares twice is refused as ambiguous
+     * because the copy cannot guess which one was meant, an unterminated method is refused because
+     * its span cannot be cut, and a name the target already declares refuses the whole call, since
+     * a module with two methods of one name is rejected by the runtime. A copy that finds nothing at
+     * all is a refusal, not a success with an empty list.
+     * </p>
+     * <p>
+     * Each copied method carries its own attached {@code //} description and {@code &} directives;
+     * the block is appended the way {@code append} mode appends a whole method, so it arrives
+     * separated from the code above it. The result then walks the rest of the writer's road: the
+     * preview, the syntax check, the shrink guard, the provider and the hash.
+     * </p>
+     *
+     * @param project the project the target module belongs to
+     * @param originalLines the target module as it stands
+     * @param sourceProjectName the project the source module belongs to; blank means the target's
+     * @param targetModulePath the target path, for the conflict message
+     * @param sourceModulePath the source path under {@code src/}
+     * @param methodNamesJson the JSON array of names
+     * @param normalizeInvalidCharacters whether the copied text passes through the character pass
+     * @param characterFix collects what that pass changed
+     * @return the result: the new lines with the names copied and missing, or a refusal
+     */
+    private static CopyResult applyCopyMethods(IProject project, List<String> originalLines,
+        String sourceProjectName, String targetModulePath, String sourceModulePath,
+        String methodNamesJson, boolean normalizeInvalidCharacters,
+        InvalidCharacters.Report characterFix)
+    {
+        List<String> names = new ArrayList<>();
+        String nameProblem = readCopyNames(methodNamesJson, names);
+        if (nameProblem != null)
+        {
+            return CopyResult.error(nameProblem);
+        }
+        if (sourceModulePath == null || sourceModulePath.trim().isEmpty())
+        {
+            return CopyResult.error("Error: sourceModulePath must be supplied for copyMethods mode - " //$NON-NLS-1$
+                + "the module the methods are copied from."); //$NON-NLS-1$
+        }
+        String sourcePath = sourceModulePath.trim();
+        while (sourcePath.regionMatches(true, 0, "src/", 0, 4) //$NON-NLS-1$
+            || sourcePath.regionMatches(true, 0, "src\\", 0, 4)) //$NON-NLS-1$
+        {
+            sourcePath = sourcePath.substring(4);
+        }
+        if (sourcePath.indexOf('\\') >= 0)
+        {
+            return CopyResult.error("Error: sourceModulePath has to use forward slashes. The same " //$NON-NLS-1$
+                + "path is '" + sourcePath.replace('\\', '/') + "'."); //$NON-NLS-1$ //$NON-NLS-2$
+        }
+        if (sourcePath.contains("..")) //$NON-NLS-1$
+        {
+            return CopyResult.error("Error: sourceModulePath is not allowed to contain '..'"); //$NON-NLS-1$
+        }
+        if (!sourcePath.endsWith(".bsl")) //$NON-NLS-1$
+        {
+            return CopyResult.error("Error: sourceModulePath is a path to a .bsl file inside the " //$NON-NLS-1$
+                + "source project, such as CommonModules/<name>/Module.bsl. Got '" + sourcePath + "'."); //$NON-NLS-1$ //$NON-NLS-2$
+        }
+
+        IProject sourceProject = project;
+        String sourceOwner = sourceProjectName == null ? null : sourceProjectName.trim();
+        if (sourceOwner != null && !sourceOwner.isEmpty())
+        {
+            sourceProject = ProjectResolver.resolve(sourceOwner);
+            if (sourceProject == null)
+            {
+                return CopyResult.error("Error: " + ProjectResolver.describeNotFound(sourceOwner)); //$NON-NLS-1$
+            }
+        }
+        IFile sourceFile = sourceProject.getFile(new Path("src").append(sourcePath)); //$NON-NLS-1$
+        ModuleTextSelection selection =
+            ModuleTextSelection.select(sourceProject, sourcePath, sourceFile);
+        if (selection.isAbsent())
+        {
+            return CopyResult.error("Error: no such module: src/" + sourcePath + " in project " //$NON-NLS-1$ //$NON-NLS-2$
+                + sourceProject.getName() + ". Expected a path like " //$NON-NLS-1$
+                + "'CommonModules/ModuleName/Module.bsl'. Nothing was written."); //$NON-NLS-1$
+        }
+        List<String> sourceLines;
+        try
+        {
+            sourceLines = selection.lines();
+        }
+        catch (Exception e)
+        {
+            return CopyResult.error("Error: could not read the source module src/" + sourcePath //$NON-NLS-1$
+                + ": " + TextSuggest.safeMessage(e) + ". Nothing was written."); //$NON-NLS-1$ //$NON-NLS-2$
+        }
+
+        Map<String, List<Integer>> sourceDeclarations = declarationsOf(sourceLines);
+        Map<String, String> targetDeclarations = new LinkedHashMap<>();
+        for (Map.Entry<String, List<Integer>> entry : declarationsOf(originalLines).entrySet())
+        {
+            targetDeclarations.put(entry.getKey(),
+                declaredName(originalLines.get(entry.getValue().get(0))));
+        }
+
+        List<int[]> spans = new ArrayList<>();
+        List<String> found = new ArrayList<>();
+        List<String> missing = new ArrayList<>();
+        List<String> ambiguous = new ArrayList<>();
+        List<String> unterminated = new ArrayList<>();
+        List<String> conflicts = new ArrayList<>();
+        for (String name : names)
+        {
+            String key = name.toLowerCase(Locale.ROOT);
+            List<Integer> declarations = sourceDeclarations.get(key);
+            if (declarations == null)
+            {
+                missing.add(name);
+                continue;
+            }
+            if (declarations.size() > 1)
+            {
+                ambiguous.add(name);
+                continue;
+            }
+            String declared = declaredName(sourceLines.get(declarations.get(0)));
+            String targetName = targetDeclarations.get(key);
+            if (targetName != null)
+            {
+                conflicts.add(targetName);
+                continue;
+            }
+            int[] span = findMethodSpan(sourceLines, declared);
+            if (span == null)
+            {
+                unterminated.add(declared);
+                continue;
+            }
+            spans.add(span);
+            found.add(declared);
+        }
+        if (!ambiguous.isEmpty())
+        {
+            return CopyResult.error("Error: the source module src/" + sourcePath //$NON-NLS-1$
+                + " declares " + String.join(", ", ambiguous) //$NON-NLS-1$
+                + " more than once, so the copy cannot tell which method was meant. Nothing was " //$NON-NLS-1$
+                + "written."); //$NON-NLS-1$
+        }
+        if (!unterminated.isEmpty())
+        {
+            return CopyResult.error("Error: the source module src/" + sourcePath //$NON-NLS-1$
+                + " has no EndProcedure/EndFunction that closes " //$NON-NLS-1$
+                + String.join(", ", unterminated) //$NON-NLS-1$
+                + ", so its span cannot be cut. Nothing was written."); //$NON-NLS-1$
+        }
+        if (!conflicts.isEmpty())
+        {
+            return CopyResult.error("Error: src/" + targetModulePath //$NON-NLS-1$
+                + " already declares " + String.join(", ", conflicts) //$NON-NLS-1$
+                + " - a module with two methods of one name is rejected by the runtime, and the copy " //$NON-NLS-1$
+                + "does not overwrite the method the target already has. Rename the target's method, " //$NON-NLS-1$
+                + "or copy a different one. Nothing was written."); //$NON-NLS-1$
+        }
+        if (found.isEmpty())
+        {
+            return CopyResult.error("Error: none of the requested methods exist in src/" + sourcePath //$NON-NLS-1$
+                + " (" + String.join(", ", missing) + "). Nothing was copied and nothing was written."); //$NON-NLS-1$ //$NON-NLS-2$
+        }
+
+        List<String> block = new ArrayList<>();
+        for (int[] span : spans)
+        {
+            int start = includeLeadingCommentBlock(sourceLines, span[0]);
+            if (!block.isEmpty())
+            {
+                block.add(""); //$NON-NLS-1$
+            }
+            block.addAll(sourceLines.subList(start, span[1] + 1));
+        }
+        String copiedText = String.join("\n", block); //$NON-NLS-1$
+        if (copiedText.length() > MAX_SOURCE_LENGTH)
+        {
+            return CopyResult.error("Error: the copied methods are longer than the maximum one " //$NON-NLS-1$
+                + "write allows (" + MAX_SOURCE_LENGTH + " characters). Copy fewer methods per call. " //$NON-NLS-1$ //$NON-NLS-2$
+                + "Nothing was written."); //$NON-NLS-1$
+        }
+        String normalized = normalizeWhereWritten(copiedText,
+            moduleTextBefore(originalLines, originalLines.size()), normalizeInvalidCharacters,
+            characterFix, "copy"); //$NON-NLS-1$
+        List<String> newLines = new ArrayList<>(originalLines);
+        newLines.addAll(separatedInsert(normalized,
+            originalLines.isEmpty() ? null : originalLines.get(originalLines.size() - 1), null));
+        return CopyResult.ok(newLines, found, missing);
+    }
+
+    /**
+     * The method names a module declares, keyed by the lower-cased name, with every declaration
+     * line in source order. A name declared twice answers two entries, which is what makes an
+     * ambiguous copy a refusal rather than a guess.
+     *
+     * @param lines the module lines
+     * @return the declarations; empty when the module declares nothing
+     */
+    private static Map<String, List<Integer>> declarationsOf(List<String> lines)
+    {
+        Map<String, List<Integer>> declarations = new LinkedHashMap<>();
+        for (int i = 0; i < lines.size(); i++)
+        {
+            String name = declaredName(lines.get(i));
+            if (name == null)
+            {
+                continue;
+            }
+            declarations.computeIfAbsent(name.toLowerCase(Locale.ROOT), key -> new ArrayList<>())
+                .add(Integer.valueOf(i));
+        }
+        return declarations;
+    }
+
+    /**
+     * The method a line declares, in the spelling the module uses.
+     *
+     * @param line one module line
+     * @return the name, or <code>null</code> when the line declares no method
+     */
+    private static String declaredName(String line)
+    {
+        Matcher matcher = BslModuleAccess.METHOD_START_PATTERN.matcher(line);
+        if (!matcher.find())
+        {
+            return null;
+        }
+        String name = matcher.group(1);
+        return name == null || name.isEmpty() ? null : name;
+    }
+
+    /**
+     * Names what a copy copied and what it could not find, in the response's front matter.
+     *
+     * @param fm the front matter being built
+     * @param copied the names copied, in request order
+     * @param missing the names the source does not hold
+     */
+    private static void putCopyNames(YamlFrontMatter fm, List<String> copied, List<String> missing)
+    {
+        fm.put("copiedMethods", String.join(", ", copied)); //$NON-NLS-1$ //$NON-NLS-2$
+        if (!missing.isEmpty())
+        {
+            fm.put("missingMethods", String.join(", ", missing)); //$NON-NLS-1$ //$NON-NLS-2$
+        }
+    }
+
+    /**
+     * Names what a copy took and what it could not find, in the answer's body.
+     *
+     * @param body the body being built
+     * @param copied the names copied, in request order
+     * @param missing the names the source does not hold
+     * @param preview whether the answer is a preview, which has copied nothing yet
+     */
+    private static void appendCopyNotes(StringBuilder body, List<String> copied,
+        List<String> missing, boolean preview)
+    {
+        body.append(preview ? "\n\n**Methods this copy would take (" : "\n\n**Copied methods (") //$NON-NLS-1$ //$NON-NLS-2$
+            .append(copied.size()).append("): ").append(String.join(", ", copied)).append("**"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        if (!missing.isEmpty())
+        {
+            body.append("\n\n**Not found in the source module, so not copied: ") //$NON-NLS-1$
+                .append(String.join(", ", missing)).append("**"); //$NON-NLS-1$ //$NON-NLS-2$
+        }
+    }
+
+    /**
+     * Outcome of {@link #applyCopyMethods}: the new target text with what was copied, or a refusal.
+     */
+    private static final class CopyResult
+    {
+        final List<String> newLines;
+        final List<String> copied;
+        final List<String> missing;
+        final String error;
+
+        private CopyResult(List<String> newLines, List<String> copied, List<String> missing,
+            String error)
+        {
+            this.newLines = newLines;
+            this.copied = copied;
+            this.missing = missing;
+            this.error = error;
+        }
+
+        static CopyResult error(String message)
+        {
+            return new CopyResult(null, new ArrayList<>(), new ArrayList<>(), message);
+        }
+
+        static CopyResult ok(List<String> lines, List<String> copied, List<String> missing)
+        {
+            return new CopyResult(lines, copied, missing, null);
+        }
     }
 
     /**

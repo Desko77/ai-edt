@@ -281,7 +281,11 @@ public class TheProseOfParameterDescriptionsIsWeighedTest
         PROSE.put("dcs_workshop", Integer.valueOf(4986));
         // Cut from 4985 (measured 5108) by the same pass: the mode list, the source rules and the
         // protection sentence lost their repetition, not their conditions. Measured 31.10: 4288.
-        PROSE.put("write_module_source", Integer.valueOf(4288));
+        // Raised from 4288 to 4884 for the copy mode and the snapshot guard: one sentence each for
+        // sourceProjectName, sourceModulePath, methodNames and expectedContentHash, and the dry-run
+        // sentence now names the diff it answers. The rules behind them stay in this file's help
+        // and in the tool's own answer. Measured 11.12: 4884.
+        PROSE.put("write_module_source", Integer.valueOf(4884));
         PROSE.put("code_search", Integer.valueOf(3357));
         // Raised by 463 for connectionString, makeDefault and name: registering an existing server
         // infobase is named by the string, and the flag says whether it becomes the default. And
@@ -744,5 +748,8 @@ public class TheProseOfParameterDescriptionsIsWeighedTest
      */
     // Measured: the current parameter descriptions occupy 105939 UTF-8 bytes.
     // Raised to 107260 on 24.11 for remove_method (+762) and the deleteLines prose.
-    private static final int DOCUMENT_PROSE = 107260;
+    // Raised to 107856 for the copy mode and the snapshot guard on write_module_source: its
+    // parameter prose grew by 596 bytes (+4884 over the recorded 4288), and nothing else in the
+    // list changed.
+    private static final int DOCUMENT_PROSE = 107856;
 }
