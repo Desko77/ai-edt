@@ -487,9 +487,11 @@ public final class FormResourceBorrow
      * The resource half of an answer, as the one map both the preview and the borrow write.
      * <p>
      * {@code resources} holds the fresh addresses - the ones a borrow would place - so the preview
-     * and the executed borrow name the same list. {@code added} holds what a borrow placed, and is
-     * absent from a plan-only answer. Everything the plan refuses, and every reference it could
-     * not address, is beside them rather than left to be inferred from a shorter list.
+     * and the executed borrow name the same list. {@code added} holds what a borrow placed; a
+     * plan-only answer carries it as an empty map rather than leaving the key out, so the block a
+     * preview shows has the same shape as the block the write returns and a client reads one shape
+     * for both. Everything the plan refuses, and every reference it could not address, is beside
+     * them rather than left to be inferred from a shorter list.
      * </p>
      *
      * @param plan the plan
@@ -509,10 +511,10 @@ public final class FormResourceBorrow
             summary.put("platform", plan.platform); //$NON-NLS-1$
         }
         summary.put("resources", plan.candidates); //$NON-NLS-1$
-        if (outcome != null)
-        {
-            summary.put("added", outcome.added); //$NON-NLS-1$
-        }
+        // Present before the write too, and empty: an absent key would make the preview's block a
+        // different shape from the borrow's, and a client that reads added would find nothing where
+        // a borrow answers {}.
+        summary.put("added", outcome == null ? new LinkedHashMap<>() : outcome.added); //$NON-NLS-1$
         Map<String, List<String>> already = new LinkedHashMap<>(plan.alreadyAttached);
         if (outcome != null)
         {
@@ -566,10 +568,7 @@ public final class FormResourceBorrow
     {
         Map<String, Object> counted = new LinkedHashMap<>();
         counted.put("resources", total(plan.candidates)); //$NON-NLS-1$
-        if (outcome != null)
-        {
-            counted.put("added", total(outcome.added)); //$NON-NLS-1$
-        }
+        counted.put("added", outcome == null ? 0 : total(outcome.added)); //$NON-NLS-1$
         counted.put("alreadyBorrowed", total(plan.alreadyAttached) //$NON-NLS-1$
             + (outcome == null ? 0 : total(outcome.alreadyBorrowed)));
         counted.put("notAdopted", plan.notAdopted.size()); //$NON-NLS-1$

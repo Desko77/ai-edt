@@ -830,6 +830,8 @@ public class ExtensionWorkshopTool implements IMcpTool
             }
         };
         BorrowPreview.Plan plan = BorrowPreview.plan(objectFqn, includeChildren, source);
+        // The same block the executed form borrows answer with, so a client reads one name for it
+        // before and after the write; a plan-only block carries what a resource plan always does.
         Map<String, Object> formResources = namesAForm(objectFqn)
             ? FormResourceBorrow.summary(planFormResources(objectFqn, extension, base), null)
             : null;
@@ -1668,8 +1670,9 @@ public class ExtensionWorkshopTool implements IMcpTool
             sb.append("- preview_borrow - read-only plan for a fresh borrow_object: the root's " //$NON-NLS-1$
                 + "attachment state, the children a walk would ask for, the ones already there and " //$NON-NLS-1$
                 + "the ones whose state is unknown. Writes nothing; includeChildren reads the same " //$NON-NLS-1$
-                + "way as borrow_object. An address that names a form also carries formResources, " //$NON-NLS-1$
-                + "the resources the borrow will add\n"); //$NON-NLS-1$
+                + "way as borrow_object. An address that names a form also carries formResources - " //$NON-NLS-1$
+                + "the same block borrow_form_resources answers with, nested under that one name and " //$NON-NLS-1$
+                + "not spread into the root - with an empty added because nothing is written\n"); //$NON-NLS-1$
             sb.append("- borrow_objects - batch borrow with per-FQN results\n"); //$NON-NLS-1$
             sb.append("- borrow_child - borrow a single attribute/tabular section/form/template\n"); //$NON-NLS-1$
             sb.append("- borrow_form_item - borrow a single form item by name\n"); //$NON-NLS-1$
