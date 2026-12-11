@@ -297,6 +297,7 @@ EditMetadataTool	setup_settings_composer_on_form	composerName:?,dryRun:boolean,f
 EditMetadataTool	sync_export	projectName:string	handler SpecializedOps.opSyncExport, read in place	dryRun:boolean
 ExtensionWorkshopTool	borrow_child	baseProjectName:string,childKind:string,objectFqn:string,projectName:string	read in place	childName:string,formName:string,itemName:string,name:string
 ExtensionWorkshopTool	borrow_form_item	baseProjectName:string,objectFqn:string,projectName:string	read in place	childKind:string,childName:string,formName:string,itemName:string,name:string
+ExtensionWorkshopTool	borrow_form_resources	baseProjectName:string,objectFqn:string,projectName:string	read in place	
 ExtensionWorkshopTool	borrow_module	baseProjectName:string,moduleType:string,objectFqn:string,projectName:string	read in place	childKind:string,childName:string,formName:string,itemName:string,name:string
 ExtensionWorkshopTool	borrow_object	baseProjectName:string,includeChildren:boolean,objectFqn:string,projectName:string	read in place	childKind:string,childName:string,formName:string,itemName:string,name:string
 ExtensionWorkshopTool	borrow_objects	baseProjectName:string,objectFqns:string[],projectName:string,runKey:string	read in place	

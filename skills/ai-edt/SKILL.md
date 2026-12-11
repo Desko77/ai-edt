@@ -90,6 +90,20 @@ See `references/expected-behavior.md` and `references/facades.md` for the exact 
   It does not override modules and does not walk other objects by reference. Default false
   borrows only the named object. `borrow_objects` does not read the argument.
 
+  A borrowed form is not one object. It shows common pictures, draws with style items and palette
+  colours, reads a settings storage, its command interface names commands and its dynamic list may
+  show a document journal - and an extension that carries the form without them builds a `.cfe` the
+  client refuses to load. Those resources are borrowed one at a time, by the borrow that takes the
+  form (`borrow_child` with `childKind=Form`, `borrow_form_item`, or a form address in
+  `borrow_object`), and alone by `borrow_form_resources` (`projectName`, `objectFqn` - a
+  `CommonForm.X` or `Type.Owner.Form.X` address, optional `baseProjectName`). A journal is borrowed
+  as itself; the documents it registers are a reference of the journal, not a part of it, so they
+  are not borrowed. The answer carries `formResources` with `resources` (what a borrow would add),
+  `added`, `alreadyBorrowed`, `notAdopted` (the platform's refusal, or a palette colour on 8.3 where
+  the model has the kind only from 8.5.1) and `unresolved` (a reference no address follows from -
+  never dropped silently). `preview_borrow` on a form address shows the same fields before
+  anything is written, counted the same way.
+
   To widen the type of something the extension has adopted, use
   `edit_metadata operation=extend_object_type` - **not** `set_object_type`. Setting a type
   replaces a composition the adopted object does not have; extending adds an entry marked

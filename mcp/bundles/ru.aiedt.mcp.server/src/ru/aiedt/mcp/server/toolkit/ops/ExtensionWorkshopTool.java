@@ -34,9 +34,12 @@ import ru.aiedt.mcp.server.toolkit.IMcpTool;
 import ru.aiedt.mcp.server.support.BmBinaryImportHelper;
 import ru.aiedt.mcp.server.support.BmExtensionHelper;
 import ru.aiedt.mcp.server.support.BmExtensionProjectHelper;
+import ru.aiedt.mcp.server.support.BmObjectHelper;
 import ru.aiedt.mcp.server.support.ChildBorrow;
 import ru.aiedt.mcp.server.support.FacadeParameterHelp;
 import ru.aiedt.mcp.server.support.ErrorTags;
+import ru.aiedt.mcp.server.support.FormResourceBorrow;
+import ru.aiedt.mcp.server.support.FormResourceReader;
 import ru.aiedt.mcp.server.support.MetadataTypeCatalog;
 import ru.aiedt.mcp.server.support.PendingExecutor;
 import ru.aiedt.mcp.server.support.PendingWorkRegistry;
@@ -121,7 +124,10 @@ public class ExtensionWorkshopTool implements IMcpTool
     {
         return SchemaComposer.object()
             .stringProperty("operation", //$NON-NLS-1$
-                "create_extension_project / borrow_object / preview_borrow / borrow_objects / borrow_child / " //$NON-NLS-1$
+                // The catalogue opens with the one operation the list below did not grow out of,
+                // and the rest keeps the order it has always had: the published entry is weighed
+                // against a ceiling, and a caller reads this line as a set rather than a sequence.
+                "borrow_form_resources / create_extension_project / borrow_object / preview_borrow / borrow_objects / borrow_child / " //$NON-NLS-1$
                     + "borrow_form_item / borrow_module / list_borrowed / update_borrowed / " //$NON-NLS-1$
                     + "install_extension / uninstall_extension / list_extension / " //$NON-NLS-1$
                     + "export_extension / extension_lifecycle / extension_diff / " //$NON-NLS-1$
@@ -167,8 +173,8 @@ public class ExtensionWorkshopTool implements IMcpTool
             .stringProperty("outputPath", //$NON-NLS-1$
                 "export_extension: write the extracted .cfe.") //$NON-NLS-1$
             .stringProperty("applicationId", //$NON-NLS-1$
-                "install_extension / uninstall_extension / list_extension / export_extension. " //$NON-NLS-1$
-                    + "Omit: project default.") //$NON-NLS-1$
+                // The four operations it applies to are named in the catalogue above.
+                "Deployment operations. Omit: project default.") //$NON-NLS-1$
             .booleanProperty("updateDatabase", //$NON-NLS-1$
                 "install_extension: update the infobase configuration after install. Default true.") //$NON-NLS-1$
             .stringProperty("targetFqn", //$NON-NLS-1$
@@ -291,6 +297,8 @@ public class ExtensionWorkshopTool implements IMcpTool
                     JsonUtils.extractStringArgument(params, "childKind")); //$NON-NLS-1$
             case "borrow_form_item": //$NON-NLS-1$
                 return doBorrow(params, op, "Form"); //$NON-NLS-1$
+            case "borrow_form_resources": //$NON-NLS-1$
+                return doBorrowFormResources(params);
             case "borrow_module": //$NON-NLS-1$
                 // The module kind travels with the borrow: each kind of object keeps its override
                 // flag under its own property, and without knowing which one was meant the linkage
@@ -532,6 +540,18 @@ public class ExtensionWorkshopTool implements IMcpTool
         }
         BmExtensionHelper.BorrowResult r = BmExtensionHelper.attemptBorrow(project,
             baseProjectName, borrowFqn, childKind);
+        if (r.ok && namesAForm(borrowFqn))
+        {
+            // A borrowed form is not one object: it shows pictures, draws with style items and
+            // palette colours, reads a settings storage and may show a document journal. Those are
+            // borrowed one at a time, from the same base, in the same call.
+            ChildBorrow.Outcome children = includeChildren
+                ? ChildBorrow.outcome(project, baseProjectName, borrowFqn,
+                    fqn -> ChildBorrow.fromBorrow(BmExtensionHelper.attemptBorrow(project,
+                        baseProjectName, fqn, null)))
+                : null;
+            return borrowedForm(op, borrowFqn, project, baseProjectName, r, children);
+        }
         if (includeChildren && r.ok)
         {
             return ChildBorrow.finish(op, borrowFqn, r, project, baseProjectName,
@@ -539,6 +559,167 @@ public class ExtensionWorkshopTool implements IMcpTool
                     baseProjectName, fqn, null)));
         }
         return formatResult(r, op, borrowFqn);
+    }
+
+    /**
+     * Borrows the resources one form needs, and answers with what the call placed.
+     * <p>
+     * The form itself is borrowed by the caller; this is the composition that rides with it. The
+     * resources are the addresses the form names outside itself, each borrowed the way the form was
+     * borrowed, and the answer reports them under {@code formResources}: what was placed, what was
+     * already there, what the platform refuses and what the form names without an address. The same
+     * fields are what {@code preview_borrow} shows before anything is written, so the two lists are
+     * comparable.
+     * </p>
+     *
+     * @param operation the operation the caller used
+     * @param formFqn the form's address
+     * @param extension the extension the form was borrowed into
+     * @param baseProjectName the base configuration, or empty to derive it
+     * @param root the form's own borrow, already successful
+     * @param children the caller's child walk, or <code>null</code> when none was asked for
+     * @return the JSON answer
+     */
+    private String borrowedForm(String operation, String formFqn, IProject extension,
+        String baseProjectName, BmExtensionHelper.BorrowResult root, ChildBorrow.Outcome children)
+    {
+        IProject base = baseProjectOf(extension, baseProjectName);
+        FormResourceBorrow.Plan plan = planFormResources(formFqn, extension, base);
+        FormResourceBorrow.Outcome outcome = FormResourceBorrow.run(plan,
+            fqn -> ChildBorrow.fromBorrow(BmExtensionHelper.attemptBorrow(extension,
+                base == null ? baseProjectName : base.getName(), fqn, null)));
+        return FormResourceBorrow.answer(operation, formFqn, root, plan, outcome, children);
+    }
+
+    /**
+     * The read-only plan of a form's resources, through the live model.
+     *
+     * @param formFqn the form's address
+     * @param extension the extension the form would be borrowed into
+     * @param base the base configuration, or <code>null</code> when it could not be resolved
+     * @return the plan, never <code>null</code>
+     */
+    private static FormResourceBorrow.Plan planFormResources(String formFqn, IProject extension,
+        IProject base)
+    {
+        FormResourceBorrow.Request request = FormResourceReader.read(
+            BmExtensionHelper.sourceObject(extension, base == null ? null : base.getName(), formFqn));
+        com._1c.g5.v8.dt.platform.version.Version version =
+            BmExtensionHelper.runtimeVersion(base == null ? extension : base);
+        FormResourceBorrow.State state = new FormResourceBorrow.State()
+        {
+            @Override
+            public BmExtensionHelper.Attachment attachmentOf(String fqn)
+            {
+                return base == null ? BmExtensionHelper.attachmentState(extension, fqn)
+                    : BmExtensionHelper.attachmentState(extension, base, fqn);
+            }
+
+            @Override
+            public FormResourceBorrow.Answer adoptable(String fqn, String kind)
+            {
+                BmExtensionHelper.Adoptability answer = BmExtensionHelper.adoptability(extension,
+                    base == null ? null : base.getName(), fqn);
+                if (answer == BmExtensionHelper.Adoptability.ADOPTABLE)
+                {
+                    return FormResourceBorrow.Answer.YES;
+                }
+                if (answer == BmExtensionHelper.Adoptability.NOT_ADOPTABLE)
+                {
+                    return FormResourceBorrow.Answer.NO;
+                }
+                return FormResourceBorrow.Answer.UNASKED;
+            }
+        };
+        return FormResourceBorrow.plan(request, state, FormResourceBorrow.Flavour.of(version),
+            version == null ? null : version.toString());
+    }
+
+    /**
+     * The base configuration a borrow works against.
+     *
+     * @param extension the extension, or <code>null</code>
+     * @param baseProjectName the name the caller gave, or <code>null</code>
+     * @return the base project, or <code>null</code> when it could not be resolved
+     */
+    private static IProject baseProjectOf(IProject extension, String baseProjectName)
+    {
+        if (baseProjectName != null && !baseProjectName.isBlank())
+        {
+            return ProjectResolver.resolve(baseProjectName);
+        }
+        return extension == null ? null : BmCommonModuleGuards.parentProjectOf(extension);
+    }
+
+    /**
+     * Whether an address names a form.
+     * <p>
+     * A form is addressed as {@code CommonForm.Name} or as {@code Type.Owner.Form.Name}, and the
+     * kinds are read through the catalogue so the Russian spellings of them are the same answer.
+     * </p>
+     *
+     * @param fqn the address, or <code>null</code>
+     * @return <code>true</code> when the address names a form
+     */
+    static boolean namesAForm(String fqn)
+    {
+        if (fqn == null || fqn.isBlank())
+        {
+            return false;
+        }
+        String[] parts = fqn.trim().split("\\."); //$NON-NLS-1$
+        if (parts.length == 2)
+        {
+            return "CommonForm".equals(MetadataTypeCatalog.toEnglishSingular(parts[0])); //$NON-NLS-1$
+        }
+        return parts.length == 4 && "Form".equals(BmObjectHelper.canonicalChildKind(parts[2])); //$NON-NLS-1$
+    }
+
+    /**
+     * Borrows the resources of an already borrowed form, without borrowing the form again.
+     *
+     * @param params the call
+     * @return the answer as JSON
+     */
+    private String doBorrowFormResources(Map<String, String> params)
+    {
+        String projectName = JsonUtils.extractStringArgument(params, "projectName"); //$NON-NLS-1$
+        String objectFqn = JsonUtils.extractStringArgument(params, "objectFqn"); //$NON-NLS-1$
+        String baseProjectName = JsonUtils.extractStringArgument(params, "baseProjectName"); //$NON-NLS-1$
+        if (projectName == null || objectFqn == null)
+        {
+            return ToolResult.error(TextSuggest.missingParam("objectFqn", //$NON-NLS-1$
+                "borrow_form_resources projectName=MyExt objectFqn=Catalog.Products.Form.ItemForm"))
+                .put("operation", "borrow_form_resources").toJson(); //$NON-NLS-1$ //$NON-NLS-2$
+        }
+        if (!namesAForm(objectFqn))
+        {
+            return ToolResult.error("objectFqn must be a form: CommonForm.Name or " //$NON-NLS-1$
+                + "Type.Owner.Form.Name. This operation borrows what a form refers to, and '" //$NON-NLS-1$
+                + objectFqn + "' is not a form address; nothing was borrowed.") //$NON-NLS-1$
+                .put("operation", "borrow_form_resources").toJson(); //$NON-NLS-1$ //$NON-NLS-2$
+        }
+        IProject extension = ProjectResolver.resolve(projectName);
+        if (extension == null)
+        {
+            return ProjectResolver.notFound(projectName).toJson();
+        }
+        IProject base = baseProjectOf(extension, baseProjectName);
+        if (base == null)
+        {
+            return ToolResult.error("the extension's parent configuration could not be resolved; " //$NON-NLS-1$
+                + "pass baseProjectName. Nothing was borrowed.").toJson(); //$NON-NLS-1$
+        }
+        // The form has to be in the extension before what it refers to can be: a resource adopted
+        // into an extension whose form is not there would be an object nothing in the extension
+        // uses. The borrow is idempotent, so an already borrowed form is not an error.
+        BmExtensionHelper.BorrowResult root = BmExtensionHelper.attemptBorrow(extension,
+            base.getName(), objectFqn, "Form"); //$NON-NLS-1$
+        if (!root.ok)
+        {
+            return formatResult(root, "borrow_form_resources", objectFqn); //$NON-NLS-1$
+        }
+        return borrowedForm("borrow_form_resources", objectFqn, extension, base.getName(), root, null); //$NON-NLS-1$
     }
 
     /**
@@ -646,8 +827,11 @@ public class ExtensionWorkshopTool implements IMcpTool
             }
         };
         BorrowPreview.Plan plan = BorrowPreview.plan(objectFqn, includeChildren, source);
+        Map<String, Object> formResources = namesAForm(objectFqn)
+            ? FormResourceBorrow.summary(planFormResources(objectFqn, extension, base), null)
+            : null;
         return BorrowPreview.answer(objectFqn, includeChildren, plan, source,
-            BmExtensionHelper.resolvedAdoptServiceClass());
+            BmExtensionHelper.resolvedAdoptServiceClass(), formResources);
     }
 
     /**
@@ -1481,10 +1665,19 @@ public class ExtensionWorkshopTool implements IMcpTool
             sb.append("- preview_borrow - read-only plan for a fresh borrow_object: the root's " //$NON-NLS-1$
                 + "attachment state, the children a walk would ask for, the ones already there and " //$NON-NLS-1$
                 + "the ones whose state is unknown. Writes nothing; includeChildren reads the same " //$NON-NLS-1$
-                + "way as borrow_object\n"); //$NON-NLS-1$
+                + "way as borrow_object. An address that names a form also carries formResources, " //$NON-NLS-1$
+                + "the resources the borrow will add\n"); //$NON-NLS-1$
             sb.append("- borrow_objects - batch borrow with per-FQN results\n"); //$NON-NLS-1$
             sb.append("- borrow_child - borrow a single attribute/tabular section/form/template\n"); //$NON-NLS-1$
             sb.append("- borrow_form_item - borrow a single form item by name\n"); //$NON-NLS-1$
+            sb.append("- borrow_form_resources - the composition of a form: the common pictures it " //$NON-NLS-1$
+                + "shows, the style items and palette colours it draws with, the settings storage it " //$NON-NLS-1$
+                + "reads, the commands its command interface names and the document journals its " //$NON-NLS-1$
+                + "dynamic list shows - borrowed one at a time, never by cascade (a journal's " //$NON-NLS-1$
+                + "registered documents are a reference, not a part of it). A borrowed form brings " //$NON-NLS-1$
+                + "them in the same call; preview_borrow shows the same list before anything is " //$NON-NLS-1$
+                + "written. Answer: formResources { resources, added, alreadyBorrowed, notAdopted, " //$NON-NLS-1$
+                + "unresolved, counted }\n"); //$NON-NLS-1$
             sb.append("- borrow_module - borrow a specific module of an object\n"); //$NON-NLS-1$
             sb.append("- list_borrowed - report the discovered adopt API and a hint\n"); //$NON-NLS-1$
             sb.append("- update_borrowed - how far the borrowed objects drifted from the " //$NON-NLS-1$
@@ -1554,6 +1747,12 @@ public class ExtensionWorkshopTool implements IMcpTool
                             + "objectFqns=[\"Catalog.A\",\"Document.B.Form.C\"]\n" //$NON-NLS-1$
                             + "6. After successful borrow the extension can override " //$NON-NLS-1$
                             + "attributes / forms via edit_metadata / edit_form.\n" //$NON-NLS-1$
+                            + "7. A borrowed form brings what it refers to as well - common " //$NON-NLS-1$
+                            + "pictures, style items, palette colours, its settings storage, the " //$NON-NLS-1$
+                            + "commands of its command interface and any document journal its list " //$NON-NLS-1$
+                            + "shows. Each is borrowed as one object; a journal's documents are not. " //$NON-NLS-1$
+                            + "Re-run that half alone with borrow_form_resources, or read it first with " //$NON-NLS-1$
+                            + "preview_borrow.\n" //$NON-NLS-1$
                             + "Child FQN examples: Catalog.Name.Form.FormName, " //$NON-NLS-1$
                             + "Document.Name.Attribute.AttrName, Document.Name.TabularSection.TsName, " //$NON-NLS-1$
                             + "Catalog.Name.Template.TplName, Catalog.Name.Command.CmdName, " //$NON-NLS-1$
@@ -1635,6 +1834,7 @@ public class ExtensionWorkshopTool implements IMcpTool
             "create_extension_project", //$NON-NLS-1$
             "borrow_object", "preview_borrow", "borrow_objects", "borrow_child", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
             "borrow_form_item", "borrow_module", "list_borrowed", "update_borrowed", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            "borrow_form_resources", //$NON-NLS-1$
             "install_extension", "uninstall_extension", "list_extension", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             "export_extension", "extension_lifecycle", "extension_diff", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             "list_interceptors", "check_release_fitness", "check_platform_verdict")) //$NON-NLS-1$
