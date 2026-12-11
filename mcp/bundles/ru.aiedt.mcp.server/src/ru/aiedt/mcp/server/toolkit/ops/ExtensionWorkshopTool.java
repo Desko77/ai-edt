@@ -342,6 +342,9 @@ public class ExtensionWorkshopTool implements IMcpTool
      * <p>
      * Every object the extension borrowed is looked up in the delivery by name. The check reports
      * missing or replaced objects and attributes, and changes to borrowed attribute types.
+     * Adopted objects and attributes that carry no adoption link are one summary finding with
+     * their counts and examples rather than a finding each: nothing about them was compared, and
+     * a line per object made the real findings unreadable on a real extension.
      * Use {@code list_interceptors} with the same base project to check whether each interceptor's
      * handler still matches its target's signature.
      * </p>
@@ -1699,7 +1702,13 @@ public class ExtensionWorkshopTool implements IMcpTool
             sb.append("- list_interceptors - method interceptors declared by extensions\n\n"); //$NON-NLS-1$
             sb.append("- check_release_fitness - what a new delivery breaks in an extension: " //$NON-NLS-1$
                 + "missing or replaced adopted objects and borrowed attributes, or changed attribute " //$NON-NLS-1$
-                + "types. Needs baseProjectName. Finding nothing does NOT mean the extension applies.\n"); //$NON-NLS-1$
+                + "types. An adopted object or attribute with no adoption link (no " //$NON-NLS-1$
+                + "extendedConfigurationObject) has no base to be compared with, so all of them are " //$NON-NLS-1$
+                + "ONE summary finding - kind=adoption link - carrying the counts, a few example " //$NON-NLS-1$
+                + "addresses and the way forward, not one finding each; it comes after every real " //$NON-NLS-1$
+                + "finding. update_borrowed lists those addresses under notChecked and writes no " //$NON-NLS-1$
+                + "link; borrow_object writes it. Needs baseProjectName. Finding nothing does NOT " //$NON-NLS-1$
+                + "mean the extension applies.\n"); //$NON-NLS-1$
             sb.append("- check_platform_verdict - the platform itself loads the extension against " //$NON-NLS-1$
                 + "a delivery .cf, in a staging infobase created for the run and removed after " //$NON-NLS-1$
                 + "it. Takes configurationFile and extensionFile. The working infobase is not " //$NON-NLS-1$

@@ -167,16 +167,6 @@ public class ExtensionFitnessTest
     }
 
     @Test
-    public void aMissingAdoptionLinkIsNotAgreement()
-    {
-        Catalog extension = adoptedCatalog();
-        extension.setExtendedConfigurationObject(null);
-
-        assertOnlyFinding(checkModels(extension, catalog(extension.getUuid())), "Catalog.Products",
-            "object UUID", "the UUID could not be read on the extension's side, so nothing was compared");
-    }
-
-    @Test
     public void aMissingDeliveryAttributeUuidIsNotAgreement()
     {
         Catalog extension = adoptedCatalog();
@@ -188,18 +178,125 @@ public class ExtensionFitnessTest
             "the UUID could not be read on the delivery's side, so nothing was compared");
     }
 
+    /**
+     * An adopted address with no link has no base to compare with, and that is one condition of
+     * the project - counted once, not reported per object.
+     * <p>
+     * Measured on a real extension: 46 adopted objects carried {@code objectBelonging=Adopted}
+     * and no {@code extendedConfigurationObject}, and the check answered 52 findings that each
+     * said the UUID could not be read. The one real finding among them was unreadable.
+     * </p>
+     */
     @Test
-    public void missingUuidsOnBothSidesAreNotAgreement()
+    public void anAdoptedObjectWithNoLinkIsOneSummaryFinding()
+    {
+        Catalog extension = adoptedCatalog();
+        extension.setExtendedConfigurationObject(null);
+
+        ExtensionFitness.Verdict verdict = checkModels(extension, catalog(extension.getUuid()));
+        assertOnlySummary(verdict, "1 adopted object and 0 adopted attributes");
+        assertEquals(1, verdict.unlinkedObjects);
+        assertEquals(0, verdict.unlinkedAttributes);
+    }
+
+    /**
+     * A project where every adopted object lacks a link answers with the summary alone: no
+     * per-object UUID line is left to be read as one more thing to fix.
+     */
+    @Test
+    public void aProjectWhereEveryAdoptedObjectLacksALinkIsOneSummaryFinding()
+    {
+        Catalog first = adoptedCatalogWithoutLink();
+        first.setName("First"); //$NON-NLS-1$
+        first.getAttributes().add(borrowedAttributeWithoutLink());
+        Catalog second = adoptedCatalogWithoutLink();
+        second.setName("Second"); //$NON-NLS-1$
+        Catalog firstDelivery = catalog("First", first.getUuid()); //$NON-NLS-1$
+        firstDelivery.getAttributes().add(attribute(UUID.randomUUID()));
+        Catalog secondDelivery = catalog("Second", second.getUuid()); //$NON-NLS-1$
+
+        ExtensionFitness.Verdict verdict = checkModels(List.of(first, second),
+            List.of(firstDelivery, secondDelivery));
+
+        assertEquals(2, verdict.adoptedObjects);
+        assertOnlySummary(verdict, "2 adopted objects and 1 adopted attribute");
+        assertEquals(2, verdict.unlinkedObjects);
+        assertEquals(1, verdict.unlinkedAttributes);
+        ExtensionFitness.Finding summary = verdict.findings.get(0);
+        assertEquals("Examples: Catalog.First, Catalog.First.Price, Catalog.Second", //$NON-NLS-1$
+            summary.what.substring(summary.what.indexOf("Examples: "), //$NON-NLS-1$
+                summary.what.indexOf(". update_borrowed"))); //$NON-NLS-1$
+    }
+
+    /**
+     * The summary does not replace the check: a linked project still reports what the release did
+     * to each borrowed object, and carries no summary at all.
+     */
+    @Test
+    public void aLinkedProjectKeepsItsPerObjectFindingsAndNoSummary()
+    {
+        Catalog extension = adoptedCatalog();
+        ExtensionFitness.Verdict verdict = checkModels(extension, catalog(UUID.randomUUID()));
+
+        assertOnlyFinding(verdict, "Catalog.Products", "object UUID", //$NON-NLS-1$ //$NON-NLS-2$
+            "the delivery has a different object under this name (UUID mismatch)"); //$NON-NLS-1$
+        assertEquals(0, verdict.unlinkedObjects);
+        assertEquals(0, verdict.unlinkedAttributes);
+    }
+
+    /**
+     * The summary comes last, and the answer says how many objects and attributes it stands for
+     * and how to link them - the two facts the 52 flat lines did not give.
+     */
+    @Test
+    public void aMixedProjectKeepsTheRealFindingsBeforeTheSummary()
+    {
+        Catalog linked = adoptedCatalog();
+        linked.setName("Linked"); //$NON-NLS-1$
+        Catalog linkedDelivery = catalog("Linked", UUID.randomUUID()); //$NON-NLS-1$
+
+        Catalog unlinked = adoptedCatalogWithoutLink();
+        unlinked.setName("Unlinked"); //$NON-NLS-1$
+        unlinked.getAttributes().add(borrowedAttributeWithoutLink());
+        Catalog unlinkedDelivery = catalog("Unlinked", unlinked.getUuid()); //$NON-NLS-1$
+        unlinkedDelivery.getAttributes().add(attribute(UUID.randomUUID()));
+
+        ExtensionFitness.Verdict verdict = checkModels(List.of(linked, unlinked),
+            List.of(linkedDelivery, unlinkedDelivery));
+
+        assertEquals(2, verdict.findings.size());
+        ExtensionFitness.Finding real = verdict.findings.get(0);
+        assertEquals("Catalog.Linked", real.object); //$NON-NLS-1$
+        assertEquals("the delivery has a different object under this name (UUID mismatch)", //$NON-NLS-1$
+            real.what);
+        ExtensionFitness.Finding summary = verdict.findings.get(1);
+        assertEquals("adoption link", summary.kind); //$NON-NLS-1$
+        assertEquals("1 adopted object and 1 adopted attribute", summary.object); //$NON-NLS-1$
+        assertEquals(1, verdict.unlinkedObjects);
+        assertEquals(1, verdict.unlinkedAttributes);
+        assertTrue(summary.what, summary.what.contains("update_borrowed lists every one of them " //$NON-NLS-1$
+            + "under notChecked")); //$NON-NLS-1$
+        assertTrue(summary.what,
+            summary.what.contains("borrow_object (borrow_child for a borrowed attribute) writes it")); //$NON-NLS-1$
+    }
+
+    /**
+     * An unlinked attribute is the same condition as an unlinked object: counted in the summary,
+     * not compared with a same-named delivery attribute whose UUID may belong to another thing.
+     */
+    @Test
+    public void anUnlinkedAttributeIsCountedOnceRatherThanCompared()
     {
         Catalog extension = adoptedCatalog();
         Catalog delivery = catalog(extension.getExtendedConfigurationObject());
-        CatalogAttribute field = borrowedAttribute();
-        field.setExtendedConfigurationObject(null);
+        CatalogAttribute field = borrowedAttributeWithoutLink();
         extension.getAttributes().add(field);
         delivery.getAttributes().add(attribute(null));
 
-        assertOnlyFinding(checkModels(extension, delivery), "Catalog.Products.Price", "attribute UUID",
-            "the UUID could not be read on either side, so nothing was compared");
+        ExtensionFitness.Verdict verdict = checkModels(extension, delivery);
+        assertOnlySummary(verdict, "0 adopted objects and 1 adopted attribute");
+        assertEquals(0, verdict.unlinkedObjects);
+        assertEquals(1, verdict.unlinkedAttributes);
     }
 
     @Test
@@ -217,10 +314,16 @@ public class ExtensionFitnessTest
 
     private static ExtensionFitness.Verdict checkModels(Catalog extension, Catalog delivery)
     {
+        return checkModels(List.of(extension), List.of(delivery));
+    }
+
+    private static ExtensionFitness.Verdict checkModels(List<Catalog> extension,
+        List<Catalog> delivery)
+    {
         Configuration extConfig = MdClassFactory.eINSTANCE.createConfiguration();
         Configuration deliveryConfig = MdClassFactory.eINSTANCE.createConfiguration();
-        extConfig.getCatalogs().add(extension);
-        deliveryConfig.getCatalogs().add(delivery);
+        extConfig.getCatalogs().addAll(extension);
+        deliveryConfig.getCatalogs().addAll(delivery);
         ExtensionFitness.Verdict verdict = new ExtensionFitness.Verdict();
         ExtensionFitness.walk(extConfig, deliveryConfig, verdict);
         return verdict;
@@ -236,6 +339,23 @@ public class ExtensionFitnessTest
         assertEquals(what, finding.what);
     }
 
+    /**
+     * Asserts the answer is the one summary finding for addresses without an adoption link.
+     *
+     * @param verdict the answer
+     * @param affected the count phrase the finding is about
+     */
+    private static void assertOnlySummary(ExtensionFitness.Verdict verdict, String affected)
+    {
+        assertEquals("the linked objects keep their own findings and the unlinked ones are one " //$NON-NLS-1$
+            + "summary: " + verdict.findings, 1, verdict.findings.size());
+        ExtensionFitness.Finding summary = verdict.findings.get(0);
+        assertEquals("adoption link", summary.kind); //$NON-NLS-1$
+        assertEquals(affected, summary.object);
+        assertEquals(ExtensionFitness.describeAffected(verdict.unlinkedObjects,
+            verdict.unlinkedAttributes), summary.object);
+    }
+
     private static Catalog adoptedCatalog()
     {
         Catalog catalog = catalog(UUID.randomUUID());
@@ -244,10 +364,22 @@ public class ExtensionFitnessTest
         return catalog;
     }
 
+    private static Catalog adoptedCatalogWithoutLink()
+    {
+        Catalog catalog = adoptedCatalog();
+        catalog.setExtendedConfigurationObject(null);
+        return catalog;
+    }
+
     private static Catalog catalog(UUID uuid)
     {
+        return catalog("Products", uuid); //$NON-NLS-1$
+    }
+
+    private static Catalog catalog(String name, UUID uuid)
+    {
         Catalog catalog = MdClassFactory.eINSTANCE.createCatalog();
-        catalog.setName("Products");
+        catalog.setName(name);
         catalog.setUuid(uuid);
         return catalog;
     }
@@ -261,6 +393,13 @@ public class ExtensionFitnessTest
         BasicFeatureExtension block = MdClassExtensionFactory.eINSTANCE.createBasicFeatureExtension();
         block.setTypeExtension(MdClassExtensionFactory.eINSTANCE.createTypeDescriptionExtension());
         attribute.setExtension(block);
+        return attribute;
+    }
+
+    private static CatalogAttribute borrowedAttributeWithoutLink()
+    {
+        CatalogAttribute attribute = borrowedAttribute();
+        attribute.setExtendedConfigurationObject(null);
         return attribute;
     }
 
