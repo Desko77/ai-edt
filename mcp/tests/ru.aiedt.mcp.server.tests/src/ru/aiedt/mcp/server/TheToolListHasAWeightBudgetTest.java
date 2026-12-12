@@ -305,7 +305,11 @@ public class TheToolListHasAWeightBudgetTest
     // edited text with no other entry touched; the whole document was not weighed again, so this is
     // the entry's growth and not a measurement of the document. 2266 + 158 = 2424 stays inside that
     // entry's own budget plus headroom, so only the document budget moves.
-    private static final int DOCUMENT_BUDGET = 194789;
+    // Raised to 194801 by the rename of write_module_source's snapshot-guard argument: the entry
+    // grows by the same measured 12 bytes, counted off the edited text with no other entry
+    // touched; the whole document was not weighed again, so this is the entry's growth and not a
+    // measurement of the document.
+    private static final int DOCUMENT_BUDGET = 194801;
 
     private LiveServer server;
 
@@ -478,10 +482,13 @@ public class TheToolListHasAWeightBudgetTest
         BUDGETS.put("infobase_admin", Integer.valueOf(12789)); //$NON-NLS-1$
         // Cut from 6887 by the same pass. Measured 31.10: 5851.
         // Raised from 5851 to 6633 for the copy mode and the snapshot guard: sourceProjectName,
-        // sourceModulePath and methodNames declare what a copy names, and expectedContentHash makes
+        // sourceModulePath and methodNames declare what a copy names, and expectedRevisionDigest makes
         // the next edit refuse a module that changed. A client that cannot see them cannot use
         // either capability (measured 11.12: 6633).
-        BUDGETS.put("write_module_source", Integer.valueOf(6633)); //$NON-NLS-1$
+        // Raised to 6645 by the rename of that guard's argument: the tool description, the property
+        // name and the sentence naming it grow the entry by 12 bytes, counted off the edited text
+        // with no other entry touched.
+        BUDGETS.put("write_module_source", Integer.valueOf(6645)); //$NON-NLS-1$
         // Raised by 1803 for export_database_configuration and export_database_extension: the
         // guarded .cf/.cfe dumps declare overwrite and allowOutOfSync in the schema, and the
         // description says an old file can never pass as the result (measured 28.09: 7748).

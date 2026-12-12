@@ -40,8 +40,8 @@ import org.junit.Test;
  * <p>
  * An agent that has just written a module already knows what the module holds; making it read the
  * module back only to prove nothing else touched it is a round trip that can lose a race. The answer
- * therefore carries {@code contentHash}, and the next edit can name it as
- * {@code expectedContentHash}: a module that no longer hashes to it refuses the edit before a byte
+ * therefore carries {@code revisionDigest}, and the next edit can name it as
+ * {@code expectedRevisionDigest}: a module that no longer hashes to it refuses the edit before a byte
  * is written, in the same non-destructive way the {@code expectedText} guard refuses a stale line
  * range.
  * </p>
@@ -196,7 +196,7 @@ public class AWriteAnswersTheHashOfWhatItWroteTest
         assertTrue(answer, answer.contains("status: success")); //$NON-NLS-1$
         String expected = sha256(Arrays.asList(WRITTEN_LINES));
         assertTrue("the answer has to carry the hash of the written text, got: " + answer, //$NON-NLS-1$
-            answer.contains("contentHash: " + expected)); //$NON-NLS-1$
+            answer.contains("revisionDigest: " + expected)); //$NON-NLS-1$
         assertEquals("the file holds that text", text(WRITTEN_LINES), //$NON-NLS-1$
             new String(Files.readAllBytes(moduleFile().getLocation().toFile().toPath()),
                 StandardCharsets.UTF_8));
@@ -217,10 +217,10 @@ public class AWriteAnswersTheHashOfWhatItWroteTest
             "source", "    \u0417\u043d\u0430\u0447\u0435\u043d\u0438\u0435 = 2;", //$NON-NLS-1$
             "dryRun", "true")); //$NON-NLS-1$ //$NON-NLS-2$
 
-        assertTrue(answer, answer.contains("wouldBeContentHash: " //$NON-NLS-1$
+        assertTrue(answer, answer.contains("wouldBeRevisionDigest: " //$NON-NLS-1$
             + sha256(Arrays.asList(WRITTEN_LINES))));
-        assertFalse("a preview did not write, so it has no contentHash of its own", //$NON-NLS-1$
-            answer.contains("contentHash: ")); //$NON-NLS-1$
+        assertFalse("a preview did not write, so it has no revisionDigest of its own", //$NON-NLS-1$
+            answer.contains("revisionDigest: ")); //$NON-NLS-1$
     }
 
     // ---------- the guard ----------
@@ -236,7 +236,7 @@ public class AWriteAnswersTheHashOfWhatItWroteTest
             "mode", "searchReplace", //$NON-NLS-1$ //$NON-NLS-2$
             "oldSource", "    \u0417\u043d\u0430\u0447\u0435\u043d\u0438\u0435 = 1;", //$NON-NLS-1$
             "source", "    \u0417\u043d\u0430\u0447\u0435\u043d\u0438\u0435 = 2;", //$NON-NLS-1$
-            "expectedContentHash", current)); //$NON-NLS-1$
+            "expectedRevisionDigest", current)); //$NON-NLS-1$
 
         assertTrue(answer, answer.contains("status: success")); //$NON-NLS-1$
         assertEquals(text(WRITTEN_LINES),
@@ -257,10 +257,10 @@ public class AWriteAnswersTheHashOfWhatItWroteTest
             "mode", "searchReplace", //$NON-NLS-1$ //$NON-NLS-2$
             "oldSource", "    \u0417\u043d\u0430\u0447\u0435\u043d\u0438\u0435 = 1;", //$NON-NLS-1$
             "source", "    \u0417\u043d\u0430\u0447\u0435\u043d\u0438\u0435 = 2;", //$NON-NLS-1$
-            "expectedContentHash", stale)); //$NON-NLS-1$
+            "expectedRevisionDigest", stale)); //$NON-NLS-1$
 
         assertTrue(answer, answer.startsWith("Error:")); //$NON-NLS-1$
-        assertTrue(answer, answer.contains("expectedContentHash")); //$NON-NLS-1$
+        assertTrue(answer, answer.contains("expectedRevisionDigest")); //$NON-NLS-1$
         assertTrue("the refusal names both hashes so a caller can see it is stale", //$NON-NLS-1$
             answer.contains(stale) && answer.contains(sha256(Arrays.asList(MODULE_LINES))));
         assertEquals("the refusal left the file alone", Arrays.toString(before), //$NON-NLS-1$
@@ -280,7 +280,7 @@ public class AWriteAnswersTheHashOfWhatItWroteTest
             "mode", "searchReplace", //$NON-NLS-1$ //$NON-NLS-2$
             "oldSource", "    \u0417\u043d\u0430\u0447\u0435\u043d\u0438\u0435 = 1;", //$NON-NLS-1$
             "source", "    \u0417\u043d\u0430\u0447\u0435\u043d\u0438\u0435 = 2;", //$NON-NLS-1$
-            "expectedContentHash", "0000000000000000000000000000000000000000000000000000000000000000", //$NON-NLS-1$
+            "expectedRevisionDigest", "0000000000000000000000000000000000000000000000000000000000000000", //$NON-NLS-1$
             "dryRun", "true")); //$NON-NLS-1$ //$NON-NLS-2$
 
         assertTrue(answer, answer.startsWith("Error:")); //$NON-NLS-1$
@@ -294,6 +294,6 @@ public class AWriteAnswersTheHashOfWhatItWroteTest
     @Test
     public void anEmptyModuleHashesToTheHashOfNoLine() throws Exception
     {
-        assertEquals(sha256(new ArrayList<>()), ModuleSourceWriter.contentHashOf(new ArrayList<>()));
+        assertEquals(sha256(new ArrayList<>()), ModuleSourceWriter.revisionDigestOf(new ArrayList<>()));
     }
 }

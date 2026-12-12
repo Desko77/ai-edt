@@ -53,15 +53,18 @@ public class TheWriteModuleSourceRecordIsSmallerWithoutLosingItsContractTest
 
     private static final String CONDITIONS = "prose-baseline/critical-conditions.json"; //$NON-NLS-1$
 
+    // Re-measured after the snapshot guard's argument took the name revisionDigest: the property
+    // name and the one sentence that names it add 12 bytes to the entry and 3 bytes to its
+    // parameter prose, and nothing else in the fixture changed.
     /** SHA-256 of the measured tools/list entry, hex. */
     private static final String FIXTURE_SHA256 =
-        "0df6254f08b5f060317f9a7cd91ba6b937a94536ce1d0cce63179a155d860237"; //$NON-NLS-1$
+        "f1f95a2e8612f5b353fb5d8559b861bc74e4cf01a8d26e0cce5ffeaba8b94beb"; //$NON-NLS-1$
 
     /** UTF-8 bytes of that entry. */
-    private static final int RECORDED_BYTES = 6988;
+    private static final int RECORDED_BYTES = 7000;
 
     /** UTF-8 bytes of the parameter descriptions inside it, excluding the tool description. */
-    private static final int RECORDED_PROSE = 5231;
+    private static final int RECORDED_PROSE = 5234;
 
     private static final int RECORDED_PROPERTIES = 24;
 

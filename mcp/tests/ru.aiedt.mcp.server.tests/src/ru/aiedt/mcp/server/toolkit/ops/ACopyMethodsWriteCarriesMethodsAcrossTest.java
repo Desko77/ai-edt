@@ -42,7 +42,7 @@ import org.junit.Test;
  * is rejected by the runtime, and the copy does not overwrite what the target already has. A name
  * the source does not hold is reported and skipped; a call that would copy nothing at all is a
  * refusal, not a success with an empty list. The copy then walks the writer's usual road: preview,
- * syntax check, shrink guard, provider and {@code contentHash}.
+ * syntax check, shrink guard, provider and {@code revisionDigest}.
  * </p>
  */
 public class ACopyMethodsWriteCarriesMethodsAcrossTest
@@ -206,7 +206,7 @@ public class ACopyMethodsWriteCarriesMethodsAcrossTest
         assertTrue(answer, answer.contains("Copied methods (2)")); //$NON-NLS-1$
         assertFalse("nothing was missing", answer.contains("missingMethods")); //$NON-NLS-1$
         assertTrue("the field carries the hash of what it wrote", //$NON-NLS-1$
-            answer.contains("contentHash: ")); //$NON-NLS-1$
+            answer.contains("revisionDigest: ")); //$NON-NLS-1$
 
         String text = targetText();
         assertTrue(text, text.contains("// Builds the value")); //$NON-NLS-1$
@@ -330,8 +330,8 @@ public class ACopyMethodsWriteCarriesMethodsAcrossTest
         assertTrue(answer, answer.contains("Methods this copy would take (2)")); //$NON-NLS-1$
         assertTrue(answer, answer.contains("copiedMethods: \"Build, Apply\"")); //$NON-NLS-1$
         assertTrue("a preview has no write hash, only the hash it would write", //$NON-NLS-1$
-            answer.contains("wouldBeContentHash: ")); //$NON-NLS-1$
-        assertFalse(answer, answer.contains("contentHash: ")); //$NON-NLS-1$
+            answer.contains("wouldBeRevisionDigest: ")); //$NON-NLS-1$
+        assertFalse(answer, answer.contains("revisionDigest: ")); //$NON-NLS-1$
         assertEquals("the preview wrote nothing", TARGET_TEXT, targetText()); //$NON-NLS-1$
     }
 
