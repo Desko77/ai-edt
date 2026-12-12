@@ -17,9 +17,12 @@ import org.eclipse.swt.graphics.ImageData;
 import org.eclipse.swt.graphics.PaletteData;
 import org.junit.Test;
 
+import com.google.gson.JsonParser;
+
 import ru.aiedt.mcp.server.support.EditorImageCapture;
 import ru.aiedt.mcp.server.support.EditorImageCapture.CaptureResult;
 import ru.aiedt.mcp.server.support.EditorImageCapture.PictureSource;
+import ru.aiedt.mcp.server.support.FormWindowCapture;
 
 /**
  * A frame one colour dominates is not a form, and is not handed over as one.
@@ -232,6 +235,150 @@ public class AFormScreenshotRefusesABlankFrameTest
         assertTrue("the answer has to say one colour and how much of the frame it took", //$NON-NLS-1$
             FormScreenshotGrabber.blankFrameAnswer(PictureSource.OFFSCREEN_BUFFER)
                 .contains("more than 99 per cent of the pixels")); //$NON-NLS-1$
+    }
+
+    /**
+     * A screen copy that comes back flat under the convention this process reports is read once more
+     * under the other one: the convention is a comparison of what the two toolkits say, and a
+     * comparison that could not be made is a guess. The frame from the other interpretation is handed
+     * over when it is a picture.
+     */
+    @Test
+    public void aFlatFrameIsRetakenUnderTheOtherConvention()
+    {
+        AtomicInteger attempts = new AtomicInteger();
+        ImageData settled = frameWithOneElement();
+
+        CaptureResult result = FormScreenshotGrabber.retakeUnderTheOtherConvention(
+            FormWindowCapture.Convention.SWT_DEVICE_PIXELS, () ->
+            {
+                attempts.incrementAndGet();
+                return CaptureResult.success(blankFrame(), PictureSource.WINDOW_CAPTURE);
+            }, () ->
+            {
+                attempts.incrementAndGet();
+                return CaptureResult.success(settled, PictureSource.WINDOW_CAPTURE);
+            }, PictureSource.WINDOW_CAPTURE);
+
+        assertTrue(result.isSuccess());
+        assertSame(settled, result.getImage());
+        assertEquals("one retake, not a third attempt", 2, attempts.get()); //$NON-NLS-1$
+    }
+
+    /**
+     * A frame that is a picture under the convention this process reports is handed over at once - the
+     * other interpretation is not tried after one has answered.
+     */
+    @Test
+    public void aPictureOnTheFirstConventionIsNotRetaken()
+    {
+        AtomicInteger attempts = new AtomicInteger();
+        ImageData picture = frameWithOneElement();
+
+        CaptureResult result = FormScreenshotGrabber.retakeUnderTheOtherConvention(
+            FormWindowCapture.Convention.SAME_UNITS, () ->
+            {
+                attempts.incrementAndGet();
+                return CaptureResult.success(picture, PictureSource.WINDOW_CAPTURE);
+            }, () ->
+            {
+                attempts.incrementAndGet();
+                return CaptureResult.success(blankFrame(), PictureSource.WINDOW_CAPTURE);
+            }, PictureSource.WINDOW_CAPTURE);
+
+        assertTrue(result.isSuccess());
+        assertSame(picture, result.getImage());
+        assertEquals("a picture is not retaken under the other convention", 1, attempts.get()); //$NON-NLS-1$
+    }
+
+    /**
+     * When both interpretations come back flat the answer is the empty-frame refusal, never a success:
+     * no frame that failed the detector is handed over. That refusal names the two VM options that
+     * give EDT an offscreen buffer, because the E2E case accepts a refusal only when it does.
+     */
+    @Test
+    public void twoFlatConventionsAreTheEmptyFrameRefusalWithTheVmOptions()
+    {
+        AtomicInteger attempts = new AtomicInteger();
+
+        CaptureResult result = FormScreenshotGrabber.retakeUnderTheOtherConvention(
+            FormWindowCapture.Convention.SAME_UNITS, () ->
+            {
+                attempts.incrementAndGet();
+                return CaptureResult.success(blankFrame(), PictureSource.WINDOW_CAPTURE);
+            }, () ->
+            {
+                attempts.incrementAndGet();
+                return CaptureResult.success(blankFrame(), PictureSource.WINDOW_CAPTURE);
+            }, PictureSource.WINDOW_CAPTURE);
+
+        assertFalse(result.isSuccess());
+        assertEquals(2, attempts.get());
+        assertTrue(result.getError(), result.getError().contains("\"success\":false")); //$NON-NLS-1$
+        assertTrue(result.getError(), result.getError().contains("\"drawn\":false")); //$NON-NLS-1$
+
+        String message = errorText(result.getError());
+        assertTrue("the refusal has to name the VM option that gives EDT an offscreen buffer", //$NON-NLS-1$
+            message.contains("-DnativeFormBufferedLayoutRender=true")); //$NON-NLS-1$
+        assertTrue("and the buffer directory with its trailing separator", //$NON-NLS-1$
+            message.contains("-Djava.io.tmpdir=<dir>\\")); //$NON-NLS-1$
+        assertTrue("and the launcher ini the options go in", message.contains("1cedt.ini")); //$NON-NLS-1$
+    }
+
+    /**
+     * The empty-frame refusal names both VM options, the trailing separator and the launcher file, so
+     * a caller left without a picture has the same way forward the visibility refusal gives. The E2E
+     * case failed on exactly this text before.
+     */
+    @Test
+    public void theBlankAnswerNamesBothVmOptionsAndTheirLauncherFile()
+    {
+        String answer = errorText(FormScreenshotGrabber.blankFrameAnswer(PictureSource.WINDOW_CAPTURE));
+
+        assertTrue(answer, answer.contains("-DnativeFormBufferedLayoutRender=true")); //$NON-NLS-1$
+        assertTrue(answer, answer.contains("-Djava.io.tmpdir=<dir>\\")); //$NON-NLS-1$
+        assertTrue(answer, answer.contains("trailing separator")); //$NON-NLS-1$
+        assertTrue(answer, answer.contains("1cedt.ini")); //$NON-NLS-1$
+        assertTrue(answer, answer.contains("1cedtc.ini")); //$NON-NLS-1$
+        assertTrue("the refusal has to say the form was not drawn", //$NON-NLS-1$
+            answer.contains("EDT did not draw the form")); //$NON-NLS-1$
+    }
+
+    /**
+     * @param answerJson a JSON answer body
+     * @return the message a client reads out of it, with the JSON escaping undone - the option
+     *         separators arrive escaped in the body itself
+     */
+    private static String errorText(String answerJson)
+    {
+        return JsonParser.parseString(answerJson).getAsJsonObject().get("error").getAsString(); //$NON-NLS-1$
+    }
+
+    /**
+     * A refusal on one attempt is not retaken: there is no frame to compare, and the answer that came
+     * back is the honest one. Only a frame the detector rejects sends the capture back for the other
+     * interpretation.
+     */
+    @Test
+    public void aRefusalUnderTheDerivedConventionIsNotRetaken()
+    {
+        AtomicInteger attempts = new AtomicInteger();
+        String refusal = "{\"success\":false,\"error\":\"the editor tab is not in front\"}"; //$NON-NLS-1$
+
+        CaptureResult result = FormScreenshotGrabber.retakeUnderTheOtherConvention(
+            FormWindowCapture.Convention.SWT_DEVICE_PIXELS, () ->
+            {
+                attempts.incrementAndGet();
+                return CaptureResult.error(refusal);
+            }, () ->
+            {
+                attempts.incrementAndGet();
+                return CaptureResult.success(frameWithOneElement(), PictureSource.WINDOW_CAPTURE);
+            }, PictureSource.WINDOW_CAPTURE);
+
+        assertFalse(result.isSuccess());
+        assertEquals(refusal, result.getError());
+        assertEquals(1, attempts.get());
     }
 
     /**

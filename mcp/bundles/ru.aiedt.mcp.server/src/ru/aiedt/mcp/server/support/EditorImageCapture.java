@@ -288,12 +288,8 @@ public final class EditorImageCapture
      * <p>
      * The answer names the condition that failed - a minimized window, another editor tab in front, a
      * designer with no area - says that nothing was changed to make a picture possible, and names the
-     * one supported way to get a picture that does not depend on the screen: the two VM options that
-     * are read when EDT starts. The trailing separator of the buffer directory is not a style choice:
-     * EDT joins that directory and the buffer file name without one of its own, so a directory given
-     * without it leaves an invalid path and a grey designer. The scale warning belongs here too -
-     * buffered mode has a cost of its own on Windows, and a caller who turns it on should meet it in
-     * the answer rather than by watching clicks land on the wrong element.
+     * one supported way to get a picture that does not depend on the screen
+     * ({@link #bufferedStartAdvice()}).
      * </p>
      *
      * @param problem the condition that stopped the copy, in words
@@ -305,17 +301,38 @@ public final class EditorImageCapture
             + ". Nothing was changed to make a picture possible. Without a buffer EDT paints the " //$NON-NLS-1$
             + "form straight into its window and keeps no image of it, so the screen is the only " //$NON-NLS-1$
             + "surface there is: bring the form's WYSIWYG tab to the front in a restored, " //$NON-NLS-1$
-            + "unobstructed EDT window and call again. For a picture that does not depend on what is " //$NON-NLS-1$
-            + "on screen, start EDT in buffered mode: add both -D" + BUFFERED_RENDER_PROPERTY + "=true " //$NON-NLS-1$ //$NON-NLS-2$
-            + "and -D" + BUFFER_DIRECTORY_PROPERTY + "=<dir>\\ with the trailing separator to the " //$NON-NLS-1$ //$NON-NLS-2$
-            + "VM arguments after -vmargs in " + LAUNCHER_INI + " beside 1cedt.exe, or in " //$NON-NLS-1$ //$NON-NLS-2$
-            + LAUNCHER_INI_ALTERNATE + " for a launcher named 1cedtc, then restart EDT - EDT joins " //$NON-NLS-1$
-            + "that directory and the buffer file name without a separator, so a directory given " //$NON-NLS-1$
-            + "without the trailing one leaves the buffer path invalid. In buffered mode the Windows " //$NON-NLS-1$
-            + "designer ignores the screen scale: elements look enlarged and a click in the canvas " //$NON-NLS-1$
-            + "selects the wrong element in the element tree. The mode is fixed for the session and " //$NON-NLS-1$
-            + "changes only with a restart. Without either option, vanessa with formToOpen " //$NON-NLS-1$
-            + "photographs a form of a running 1C client instead."; //$NON-NLS-1$
+            + "unobstructed EDT window and call again. " + bufferedStartAdvice() //$NON-NLS-1$
+            + " Without either option, vanessa with formToOpen photographs a form of a running 1C " //$NON-NLS-1$
+            + "client instead."; //$NON-NLS-1$
+    }
+
+    /**
+     * The two VM options that give EDT an offscreen buffer of every form it renders, the file they go
+     * in, and what turning them on costs on Windows.
+     * <p>
+     * One text for every refusal that leaves the caller without a picture, because it is the one way
+     * forward when the screen cannot be read: the empty-frame refusal and the visibility refusal must
+     * not offer different advice. The trailing separator of the buffer directory is not a style
+     * choice - EDT joins that directory and the buffer file name without one of its own, so a
+     * directory given without it leaves an invalid path and a grey designer. The scale warning
+     * belongs here too: buffered mode has a cost of its own on Windows, and a caller who turns it on
+     * should meet it in the answer rather than by watching clicks land on the wrong element.
+     * </p>
+     *
+     * @return the way to a picture that does not depend on the screen
+     */
+    public static String bufferedStartAdvice()
+    {
+        return "For a picture that does not depend on what is on screen, start EDT in buffered " //$NON-NLS-1$
+            + "mode: add both -D" + BUFFERED_RENDER_PROPERTY + "=true and -D" //$NON-NLS-1$ //$NON-NLS-2$
+            + BUFFER_DIRECTORY_PROPERTY + "=<dir>\\ with the trailing separator to the VM " //$NON-NLS-1$
+            + "arguments after -vmargs in " + LAUNCHER_INI + " beside 1cedt.exe, or in " //$NON-NLS-1$ //$NON-NLS-2$
+            + LAUNCHER_INI_ALTERNATE + " for a launcher named 1cedtc, then restart EDT - EDT " //$NON-NLS-1$
+            + "joins that directory and the buffer file name without a separator, so a directory " //$NON-NLS-1$
+            + "given without the trailing one leaves the buffer path invalid. In buffered mode the " //$NON-NLS-1$
+            + "Windows designer ignores the screen scale: elements look enlarged and a click in the " //$NON-NLS-1$
+            + "canvas selects the wrong element in the element tree. The mode is fixed for the " //$NON-NLS-1$
+            + "session and changes only with a restart."; //$NON-NLS-1$
     }
 
     /**

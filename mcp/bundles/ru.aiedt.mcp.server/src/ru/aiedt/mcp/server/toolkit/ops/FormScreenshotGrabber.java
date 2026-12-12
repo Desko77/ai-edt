@@ -233,9 +233,10 @@ public class FormScreenshotGrabber implements IMcpTool
     /**
      * Runs the capture on the SWT thread. Finds the editor page (opening one when a path was given),
      * optionally flips to a Page, and reads the picture out of the surface the session's render mode
-     * offers. A frame of one uniform colour is taken once more after a pause and refused when it stays
-     * flat. Any failure comes back as a {@link CaptureResult} carrying a ready-to-return JSON error
-     * body.
+     * offers. A frame of one uniform colour is taken once more and refused when it stays flat - for a
+     * screen copy, the second attempt reads the canvas rectangle under the other screen-coordinate
+     * convention, because that interpretation is derived rather than given. Any failure comes back as
+     * a {@link CaptureResult} carrying a ready-to-return JSON error body.
      *
      * @param projectName the project, or {@code null} when capturing the already-active editor
      * @param formPath the form to open, or {@code null} to use the active editor
@@ -306,7 +307,18 @@ public class FormScreenshotGrabber implements IMcpTool
                 EditorImageCapture.refreshViewer(wysiwygViewer);
             }
 
-            return retakeWhileBlank(attemptFor(wysiwygViewer, source), source);
+            switch (source)
+            {
+            case WINDOW_CAPTURE:
+                // The screen copy retakes under the other screen-coordinate convention itself, so
+                // the blank-frame retake below is not applied on top of it.
+                return windowFrame(wysiwygViewer, source);
+            case OFFSCREEN_BUFFER:
+                return retakeWhileBlank(() -> bufferedFrame(wysiwygViewer, source), source);
+            case ON_SCREEN_CANVAS:
+            default:
+                return retakeWhileBlank(() -> canvasFrame(wysiwygViewer, source), source);
+            }
         }
         catch (Exception e)
         {
@@ -328,25 +340,6 @@ public class FormScreenshotGrabber implements IMcpTool
     }
 
     /**
-     * @param wysiwygViewer the viewer, from the editor page
-     * @param source the surface to read
-     * @return how to take one frame from that surface
-     */
-    private static FrameAttempt attemptFor(Object wysiwygViewer, EditorImageCapture.PictureSource source)
-    {
-        switch (source)
-        {
-        case OFFSCREEN_BUFFER:
-            return () -> bufferedFrame(wysiwygViewer, source);
-        case ON_SCREEN_CANVAS:
-            return () -> canvasFrame(wysiwygViewer, source);
-        case WINDOW_CAPTURE:
-        default:
-            return () -> windowFrame(wysiwygViewer, source);
-        }
-    }
-
-    /**
      * Takes a frame, and takes it once more after a pause when one colour covers the surface.
      * <p>
      * A designer that has not been painted yet answers a flat fill - white, grey, or whatever the
@@ -354,7 +347,9 @@ public class FormScreenshotGrabber implements IMcpTool
      * rather than a picture that failed. The same is true of a frame that is one colour with a strip
      * of something else along one edge, which is what a screen copy of a region that is mostly off the
      * display comes back as. Hence the second attempt: the pause lets the render land, and a frame
-     * that is still dominated by one colour is refused instead of handed over.
+     * that is still dominated by one colour is refused instead of handed over. A screen copy is not
+     * retaken here: its second attempt changes the interpretation of the canvas rectangle, which is
+     * what {@link #retakeUnderTheOtherConvention} is for.
      * </p>
      *
      * @param frames how to take a frame
@@ -377,6 +372,67 @@ public class FormScreenshotGrabber implements IMcpTool
             return second;
         }
         return CaptureResult.error(blankFrameAnswer(source));
+    }
+
+    /**
+     * Takes the screen copy under the convention this process reports, and takes it once more under
+     * the other one before calling the surface empty.
+     * <p>
+     * The convention is derived by comparing what the two toolkits report, and a derivation that
+     * cannot be proven is a guess: a wrong guess maps the canvas onto a region of the screen that
+     * holds something else, and the frame that comes back is a picture - of the wrong place. The
+     * detector is what tells the two apart, and the wrong region it was written for came back as
+     * almost one colour. So a frame the detector rejects is retaken under the other interpretation
+     * of the same rectangle, and when that is still one colour the answer is the empty-frame refusal.
+     * A frame that passes is returned as it is: nothing is retaken once a picture is in hand, and no
+     * frame that did not pass the detector is ever handed over.
+     * </p>
+     *
+     * @param derived the screen-coordinate convention this process reports
+     * @param onDerived how to take a frame under it
+     * @param onOther how to take a frame under the other one
+     * @param source the surface being read, for the answer
+     * @return the frame from whichever convention produced a picture, or the empty-frame refusal
+     */
+    static CaptureResult retakeUnderTheOtherConvention(FormWindowCapture.Convention derived,
+        FrameAttempt onDerived, FrameAttempt onOther, EditorImageCapture.PictureSource source)
+    {
+        CaptureResult first = onDerived.take();
+        if (!first.isSuccess() || !EditorImageCapture.oneColourDominates(first.getImage()))
+        {
+            logHandedOverConvention(first.isSuccess() ? derived : null, source);
+            return first;
+        }
+
+        EditorImageCapture.pauseForRender();
+
+        CaptureResult second = onOther.take();
+        if (!second.isSuccess() || !EditorImageCapture.oneColourDominates(second.getImage()))
+        {
+            logHandedOverConvention(second.isSuccess() ? derived.other() : null, source);
+            return second;
+        }
+        return CaptureResult.error(blankFrameAnswer(source));
+    }
+
+    /**
+     * Records, at debug level, which interpretation of the canvas rectangle the frame handed over was
+     * read under. A frame is only ever handed over after the detector accepted it, so this line names
+     * the convention of a picture the caller actually received.
+     *
+     * @param convention the convention that produced the frame, or <code>null</code> when there is no
+     *            frame to name
+     * @param source the surface being read
+     */
+    private static void logHandedOverConvention(FormWindowCapture.Convention convention,
+        EditorImageCapture.PictureSource source)
+    {
+        if (convention != null)
+        {
+            Activator.logDebug("get_form_screenshot " + source.getTag() //$NON-NLS-1$
+                + ": the frame handed over was read under the " + convention.getTag() //$NON-NLS-1$
+                + " screen-coordinate convention"); //$NON-NLS-1$
+        }
     }
 
     /**
@@ -437,9 +493,10 @@ public class FormScreenshotGrabber implements IMcpTool
      * <p>
      * The conditions are checked before anything is read: a minimized window or another editor tab in
      * front is refused with that condition named, never silently replaced by a picture of whatever
-     * happens to be on screen. The canvas rectangle SWT reports is in points, so
-     * {@link FormWindowCapture#capture} maps it to the pixels of the display that holds it before AWT
-     * is asked for anything; a canvas no display holds is refused rather than guessed at.
+     * happens to be on screen. The canvas rectangle SWT reports is mapped into the space AWT reads by
+     * the convention this process reports, and because that convention is a comparison rather than a
+     * promise the frame is taken once more under the other one when one colour dominates the first;
+     * a canvas no display holds is refused rather than guessed at in either interpretation.
      * </p>
      *
      * @param wysiwygViewer the viewer, from the editor page
@@ -468,9 +525,32 @@ public class FormScreenshotGrabber implements IMcpTool
                 .toJson());
         }
 
+        FormWindowCapture.EditorView view = FormWindowCapture.EditorView.of((Control)control);
+        FormWindowCapture.ScreenLayout layout = FormWindowCapture.screenLayout();
+        FormWindowCapture.ScreenGrabber grabber = FormWindowCapture.screenGrabber();
+        FormWindowCapture.Convention derived = layout.convention();
+
+        return retakeUnderTheOtherConvention(derived,
+            () -> frameUnder(view, layout, grabber, derived, source),
+            () -> frameUnder(view, layout, grabber, derived.other(), source), source);
+    }
+
+    /**
+     * One screen copy under one interpretation of the canvas rectangle.
+     *
+     * @param view the rectangle SWT reported
+     * @param layout the displays of this session
+     * @param grabber where the pixels come from
+     * @param convention the space the rectangle is read in
+     * @param source the surface being read
+     * @return the frame, or the refusal that stopped the copy
+     */
+    private static CaptureResult frameUnder(FormWindowCapture.EditorView view,
+        FormWindowCapture.ScreenLayout layout, FormWindowCapture.ScreenGrabber grabber,
+        FormWindowCapture.Convention convention, EditorImageCapture.PictureSource source)
+    {
         FormWindowCapture.Outcome outcome =
-            FormWindowCapture.capture(FormWindowCapture.EditorView.of((Control)control),
-                FormWindowCapture.screenLayout(), FormWindowCapture.screenGrabber());
+            FormWindowCapture.capture(view, layout, convention, grabber);
         if (!outcome.isTaken())
         {
             return CaptureResult.error(
@@ -484,6 +564,12 @@ public class FormScreenshotGrabber implements IMcpTool
      * is no picture of the form to hand over. The structured answer says so too - {@code success:false},
      * {@code drawn:false}, and a {@code renderModeDetail} that reads as the failure rather than as a
      * description of a picture that was taken.
+     * <p>
+     * The text names the two VM options that give EDT an offscreen buffer, for the same reason the
+     * visibility refusal does: a surface that stays empty is refused only when nothing on the screen
+     * could be read, and a caller left without a picture needs the one way to a picture that does not
+     * depend on the screen.
+     * </p>
      *
      * @param source the surface that came back empty
      * @return the JSON answer
@@ -494,9 +580,10 @@ public class FormScreenshotGrabber implements IMcpTool
             "EDT did not draw the form: the surface came back empty - more than " //$NON-NLS-1$
                 + EditorImageCapture.DOMINANT_COLOUR_PERCENT + " per cent of the pixels of " //$NON-NLS-1$
                 + source.getDetail() + " were one colour when the frame was taken, and it was still " //$NON-NLS-1$
-                + "dominated by one colour after a pause for the render to settle - so the frame is " //$NON-NLS-1$
-                + "not a picture of the form and is not handed over. Call again with refresh=true; if " //$NON-NLS-1$
-                + "the frame stays empty, open the form in EDT and read the error shown on its editor."); //$NON-NLS-1$
+                + "dominated by one colour on a second attempt - so the frame is not a picture of " //$NON-NLS-1$
+                + "the form and is not handed over. " + EditorImageCapture.bufferedStartAdvice() //$NON-NLS-1$
+                + " Call again with refresh=true; if the frame stays empty, open the form in EDT " //$NON-NLS-1$
+                + "and read the error shown on its editor."); //$NON-NLS-1$
         answer.put("drawn", false); //$NON-NLS-1$
         putRenderMode(answer, source, "EDT did not draw the form: more than " //$NON-NLS-1$
             + EditorImageCapture.DOMINANT_COLOUR_PERCENT + " per cent of the pixels of " //$NON-NLS-1$

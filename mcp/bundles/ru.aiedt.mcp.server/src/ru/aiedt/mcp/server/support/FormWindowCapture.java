@@ -11,12 +11,16 @@ import java.awt.GraphicsDevice;
 import java.awt.GraphicsEnvironment;
 import java.awt.geom.AffineTransform;
 import java.awt.image.BufferedImage;
+import java.util.ArrayList;
+import java.util.List;
 
 import org.eclipse.swt.graphics.ImageData;
 import org.eclipse.swt.graphics.PaletteData;
 import org.eclipse.swt.graphics.Point;
 import org.eclipse.swt.graphics.Rectangle;
 import org.eclipse.swt.widgets.Control;
+import org.eclipse.swt.widgets.Display;
+import org.eclipse.swt.widgets.Monitor;
 import org.eclipse.swt.widgets.Shell;
 
 import ru.aiedt.mcp.server.Activator;
@@ -42,14 +46,17 @@ import ru.aiedt.mcp.server.Activator;
  * over as a form.
  * </p>
  * <p>
- * The rectangle is the other half of the price, and it is where a screen copy goes silently wrong. SWT
- * reports a control in points, while AWT reads the screen in device pixels, and the two spaces are
- * not the same number scaled everywhere: a display at 125% has its own transform, and a desktop of two
- * such displays has two of them. Passing the SWT rectangle straight to {@code Robot} therefore
- * photographed a region that mostly did not exist - a frame of black with one row of pixels at its
- * edge, reported as a picture. The mapping here is per display: the display whose AWT bounds hold the
- * canvas supplies its own transform, applied to the canvas's offset inside that display, and a canvas
- * that no AWT display holds is refused rather than guessed at ({@link #capture}).
+ * The rectangle is the other half of the price, and it is where a screen copy goes silently wrong.
+ * The two toolkits do not have to report the same numbers for the same place: in one process SWT
+ * reports device pixels while {@code java.awt.Robot} reads AWT's user space, and a display at 125 per
+ * cent makes those differ by exactly that factor. Neither direction may be assumed. The numbers are
+ * therefore compared on both sides for the displays of this desktop ({@link #deriveConvention}), and
+ * the mapping that takes SWT units into AWT user space is applied - pass-through when the two agree,
+ * the display's own scale when they differ. The direction of that scale was established live and not
+ * from a manual: a capture at the SWT rectangle divided by 1.25 showed the form designer, while the
+ * multiplied rectangle ran past the bottom of the display AWT reports and came back black, which can
+ * only happen if SWT was reporting device pixels and AWT the user space. A canvas no display holds
+ * after the mapping is refused rather than guessed at ({@link #capture}).
  * </p>
  * <p>
  * Two other routes were weighed and not taken. {@code PrintWindow}/{@code WM_PRINT} asks the window
@@ -72,9 +79,64 @@ public final class FormWindowCapture
     /** A 24-bit direct palette: what an RGB screen copy reads back as. */
     private static final PaletteData RGB_PALETTE = new PaletteData(0xFF0000, 0x00FF00, 0x0000FF);
 
+    /**
+     * How far a display rectangle SWT reports may be from the same rectangle AWT reports before the
+     * two are called different, in pixels of the space they are compared in.
+     * <p>
+     * Not zero: a window manager may round a scaled monitor's size or placement by a pixel, and a
+     * comparison that fails on that would answer "neither" for a desktop that is plainly one of the
+     * two. Two pixels is far below the factor this distinguishes, which is the whole transform of a
+     * scaled display.
+     * </p>
+     */
+    private static final int BOUNDS_TOLERANCE = 2;
+
     private FormWindowCapture()
     {
         // utility
+    }
+
+    /**
+     * How this process reports a screen position on the SWT side, against the space AWT reads.
+     * <p>
+     * Derived, never assumed: {@link #deriveConvention} compares the displays both toolkits report
+     * for the same desktop.
+     * </p>
+     */
+    public enum Convention
+    {
+        /** Both toolkits report the same units, so the rectangle is passed through unchanged. */
+        SAME_UNITS("sameUnits"), //$NON-NLS-1$
+
+        /**
+         * SWT reports device pixels and AWT reads user space, so the rectangle is divided by the
+         * display's own scale before AWT is asked for the pixels.
+         */
+        SWT_DEVICE_PIXELS("swtDevicePixels"); //$NON-NLS-1$
+
+        private final String tag;
+
+        Convention(String tag)
+        {
+            this.tag = tag;
+        }
+
+        /**
+         * @return the name this convention carries in the debug line
+         */
+        public String getTag()
+        {
+            return tag;
+        }
+
+        /**
+         * @return the other convention - what a second attempt reads the canvas rectangle under
+         *         when the first produced no picture
+         */
+        public Convention other()
+        {
+            return this == SAME_UNITS ? SWT_DEVICE_PIXELS : SAME_UNITS;
+        }
     }
 
     /**
@@ -87,8 +149,8 @@ public final class FormWindowCapture
     public interface ScreenGrabber
     {
         /**
-         * @param x the region's left edge, in the device pixels AWT reads the screen in
-         * @param y the region's top edge, in the same pixels
+         * @param x the region's left edge, in the coordinates AWT reads the screen in
+         * @param y the region's top edge, in the same coordinates
          * @param width the region's width
          * @param height the region's height
          * @return the pixels, never <code>null</code>
@@ -237,7 +299,7 @@ public final class FormWindowCapture
         }
 
         /**
-         * @return the region to copy, as the left edge on screen
+         * @return the region to copy, as the left edge on screen in the units SWT reports
          */
         public int getX()
         {
@@ -245,7 +307,7 @@ public final class FormWindowCapture
         }
 
         /**
-         * @return the region to copy, as the top edge on screen
+         * @return the region to copy, as the top edge on screen in the units SWT reports
          */
         public int getY()
         {
@@ -334,26 +396,58 @@ public final class FormWindowCapture
      */
     public static Outcome capture(EditorView view, ScreenLayout layout, ScreenGrabber grabber)
     {
+        return capture(view, layout, layout.convention(), grabber);
+    }
+
+    /**
+     * Copies the visible designer under one interpretation of the canvas rectangle.
+     * <p>
+     * The convention is passed in rather than read off the layout so that a caller can retake the
+     * same canvas under the other one - the derivation is a comparison, and a comparison that cannot
+     * be made is a guess. Nothing is read before both display questions are answered: a canvas that
+     * no display holds in the coordinates SWT gave, and a rectangle whose mapped position no display
+     * holds in the coordinates AWT will be asked for, are both refused with the position and the
+     * displays named. The second question is the invariant this mapping exists for and should never
+     * fail for a canvas whose SWT position was found; it is asked so that it cannot quietly stop
+     * being true.
+     * </p>
+     *
+     * @param view what the editor offers right now; may be <code>null</code>
+     * @param layout the displays as AWT reports them; must not be <code>null</code>
+     * @param convention which space SWT's numbers are in; must not be <code>null</code>
+     * @param grabber where the pixels come from; must not be <code>null</code>
+     * @return the picture, or the reason there is not one; never <code>null</code>
+     */
+    public static Outcome capture(EditorView view, ScreenLayout layout, Convention convention,
+        ScreenGrabber grabber)
+    {
         String problem = visibilityProblem(view);
         if (problem != null)
         {
             return Outcome.refused(problem);
         }
 
-        ScreenDevice device = layout.deviceFor(view.getX(), view.getY());
+        ScreenDevice device = layout.deviceFor(view.getX(), view.getY(), convention);
         if (device == null)
         {
-            return Outcome.refused(noDisplayProblem(view));
+            return Outcome.refused(noDisplayProblem(view.getX(), view.getY(), convention, layout));
         }
 
-        PhysicalRectangle region =
-            device.physicalRectangle(view.getX(), view.getY(), view.getWidth(), view.getHeight());
+        AwtRectangle mapped = device.awtRectangle(view.getX(), view.getY(), view.getWidth(),
+            view.getHeight(), convention);
+        if (layout.deviceForAwt(mapped.getX(), mapped.getY()) == null)
+        {
+            return Outcome.refused(
+                noDisplayProblem(mapped.getX(), mapped.getY(), convention, layout));
+        }
+
+        AwtRectangle region = device.clipToBounds(mapped);
         if (region.getWidth() <= 0 || region.getHeight() <= 0)
         {
             return Outcome.refused("the form designer lies outside the display AWT reports for it"); //$NON-NLS-1$
         }
 
-        Activator.logDebug(captureTrace(view, device, region));
+        Activator.logDebug(captureTrace(view, device, region, convention));
 
         try
         {
@@ -373,21 +467,27 @@ public final class FormWindowCapture
     }
 
     /**
-     * The refusal for a canvas no display holds, naming the position so the disagreement can be read
-     * off the answer.
+     * The refusal for a position no display holds, naming the position and the displays the process
+     * reports - the two numbers a reader compares against a probe of the same desktop.
      *
-     * @param view the editor the copy was asked for
+     * @param pointX the horizontal coordinate that was evaluated
+     * @param pointY the vertical coordinate that was evaluated
+     * @param convention the interpretation the position was evaluated under
+     * @param layout the displays this process reports
      * @return the condition in words
      */
-    private static String noDisplayProblem(EditorView view)
+    private static String noDisplayProblem(int pointX, int pointY, Convention convention,
+        ScreenLayout layout)
     {
-        return "the form designer sits at " + view.getX() + "," + view.getY() //$NON-NLS-1$ //$NON-NLS-2$
-            + " on screen, a position that is on no display this system reports, so there are no " //$NON-NLS-1$
-            + "pixels to read there"; //$NON-NLS-1$
+        return "the form designer sits at " + pointX + "," + pointY //$NON-NLS-1$ //$NON-NLS-2$
+            + " on screen, a position that is on no display this process reports (" //$NON-NLS-1$
+            + layout.describeDisplays() + ") under the " + convention.getTag() //$NON-NLS-1$
+            + " screen-coordinate convention, so there are no pixels to read there"; //$NON-NLS-1$
     }
 
     /**
-     * One line for the debug trace: both rectangles, the display between them and its scale.
+     * One line for the debug trace: both rectangles, the display between them, its scale and the
+     * convention the mapping used.
      * <p>
      * Written only when the debug preference is on ({@link Activator#logDebug(String)}), because a
      * screenshot that lands in the wrong place cannot be diagnosed from the picture it produced -
@@ -398,14 +498,17 @@ public final class FormWindowCapture
      * @param view the rectangle SWT reported
      * @param device the display chosen for it
      * @param region the rectangle AWT is asked to read
+     * @param convention the interpretation that produced it
      * @return the line, in the form a reader can compare against a probe
      */
-    static String captureTrace(EditorView view, ScreenDevice device, PhysicalRectangle region)
+    static String captureTrace(EditorView view, ScreenDevice device, AwtRectangle region,
+        Convention convention)
     {
         return "get_form_screenshot window capture: SWT rectangle " //$NON-NLS-1$
             + described(view.getX(), view.getY(), view.getWidth(), view.getHeight())
             + "; device " + device.describe() //$NON-NLS-1$
-            + "; physical rectangle " + region.describe(); //$NON-NLS-1$
+            + "; convention " + convention.getTag() //$NON-NLS-1$
+            + "; AWT rectangle " + region.describe(); //$NON-NLS-1$
     }
 
     /**
@@ -421,9 +524,9 @@ public final class FormWindowCapture
     }
 
     /**
-     * A rectangle in the pixels AWT reads: the coordinates the screen copy is asked from.
+     * A rectangle in the coordinates AWT reads: the coordinates the screen copy is asked from.
      */
-    public static final class PhysicalRectangle
+    public static final class AwtRectangle
     {
         private final int x;
 
@@ -439,7 +542,7 @@ public final class FormWindowCapture
          * @param width the width
          * @param height the height
          */
-        public PhysicalRectangle(int x, int y, int width, int height)
+        public AwtRectangle(int x, int y, int width, int height)
         {
             this.x = x;
             this.y = y;
@@ -560,41 +663,143 @@ public final class FormWindowCapture
         }
 
         /**
-         * Maps a rectangle this display holds onto the pixels the display is read in.
+         * @param pointX the point's horizontal position as SWT reports it
+         * @param pointY the point's vertical position as SWT reports it
+         * @param convention which space SWT's numbers are in
+         * @return whether this display holds the point
+         */
+        public boolean holdsSwt(int pointX, int pointY, Convention convention)
+        {
+            if (convention == Convention.SAME_UNITS)
+            {
+                return holds(pointX, pointY);
+            }
+
+            int left = swtOriginX();
+            int top = swtOriginY();
+            return pointX >= left && pointX < left + swtWidth() && pointY >= top
+                && pointY < top + swtHeight();
+        }
+
+        /**
+         * @param bounds a display as SWT reports it, as {x, y, width, height}
+         * @return whether this display's AWT bounds are that rectangle
+         */
+        boolean matchesAwtBounds(int[] bounds)
+        {
+            return sameRectangle(bounds, x, y, width, height);
+        }
+
+        /**
+         * @param bounds a display as SWT reports it, as {x, y, width, height}
+         * @return whether this display's bounds, scaled into the device pixels SWT reports, are that
+         *         rectangle
+         */
+        boolean matchesScaledBounds(int[] bounds)
+        {
+            return sameRectangle(bounds, swtOriginX(), swtOriginY(), swtWidth(), swtHeight());
+        }
+
+        /**
+         * @return whether this display's transform is the identity
+         */
+        boolean isUnscaled()
+        {
+            return scaleX == 1.0 && scaleY == 1.0;
+        }
+
+        /**
+         * Maps a rectangle this display holds into the coordinates AWT reads.
          * <p>
-         * Rounded outward, so the copy covers the whole canvas rather than a row or a column short of
-         * it: the left and top edges go down, the right and bottom edges go up. The result is then
-         * kept inside the display, which both drops a canvas that runs past its edge instead of
-         * reading black and stops the outward rounding from asking for a pixel the display does not
-         * have.
+         * The factor is applied in the direction the comparison established: a display whose SWT
+         * bounds are its AWT bounds multiplied by its transform reports device pixels, so the numbers
+         * are divided by that transform to land in AWT's user space. Rounded outward, so the copy
+         * covers the whole canvas rather than a row or a column short of it: the left and top edges
+         * go down, the right and bottom edges go up. Nothing is clipped here - the caller checks the
+         * mapped position against the displays first, and only then keeps the rectangle on the
+         * display ({@link #clipToBounds}), which stops a canvas that runs past its edge from being
+         * read as black without hiding a mapping that landed somewhere else entirely.
          * </p>
          *
-         * @param pointX the rectangle's left edge in AWT's desktop space
-         * @param pointY the rectangle's top edge in AWT's desktop space
+         * @param pointX the rectangle's left edge as SWT reported it
+         * @param pointY the rectangle's top edge as SWT reported it
          * @param rectangleWidth the rectangle's width
          * @param rectangleHeight the rectangle's height
-         * @return the same rectangle in device pixels
+         * @param convention which space SWT's numbers are in
+         * @return the same rectangle in the coordinates AWT reads
          */
-        public PhysicalRectangle physicalRectangle(int pointX, int pointY, int rectangleWidth,
-            int rectangleHeight)
+        public AwtRectangle awtRectangle(int pointX, int pointY, int rectangleWidth,
+            int rectangleHeight, Convention convention)
         {
-            int left = x + (int)Math.floor((pointX - (double)x) * scaleX);
-            int top = y + (int)Math.floor((pointY - (double)y) * scaleY);
-            int right = x
-                + (int)Math.ceil((pointX + (double)rectangleWidth - x) * scaleX);
-            int bottom = y
-                + (int)Math.ceil((pointY + (double)rectangleHeight - y) * scaleY);
+            if (convention == Convention.SAME_UNITS)
+            {
+                return new AwtRectangle(pointX, pointY, rectangleWidth, rectangleHeight);
+            }
 
-            int displayRight = x + (int)Math.floor(width * scaleX);
-            int displayBottom = y + (int)Math.floor(height * scaleY);
+            int originX = swtOriginX();
+            int originY = swtOriginY();
+            int left = x + (int)Math.floor((pointX - (double)originX) / scaleX);
+            int top = y + (int)Math.floor((pointY - (double)originY) / scaleY);
+            int right = x + (int)Math.ceil((pointX + (double)rectangleWidth - originX) / scaleX);
+            int bottom = y + (int)Math.ceil((pointY + (double)rectangleHeight - originY) / scaleY);
 
-            left = Math.max(left, x);
-            top = Math.max(top, y);
-            right = Math.min(right, displayRight);
-            bottom = Math.min(bottom, displayBottom);
+            return new AwtRectangle(left, top, Math.max(0, right - left), Math.max(0, bottom - top));
+        }
 
-            return new PhysicalRectangle(left, top, Math.max(0, right - left),
+        /**
+         * Drops the part of a rectangle that lies outside this display.
+         * <p>
+         * A canvas that runs past the edge of its display is photographed as far as it goes, which is
+         * the honest answer: the rest of it is not on the screen, and asking AWT for it would read
+         * black. The outward rounding of {@link #awtRectangle} also cannot ask for a pixel this
+         * display does not have.
+         * </p>
+         *
+         * @param rectangle the rectangle, in the coordinates AWT reads
+         * @return the part of it this display covers
+         */
+        public AwtRectangle clipToBounds(AwtRectangle rectangle)
+        {
+            int left = Math.max(rectangle.getX(), x);
+            int top = Math.max(rectangle.getY(), y);
+            int right = Math.min(rectangle.getX() + rectangle.getWidth(), x + width);
+            int bottom = Math.min(rectangle.getY() + rectangle.getHeight(), y + height);
+            return new AwtRectangle(left, top, Math.max(0, right - left),
                 Math.max(0, bottom - top));
+        }
+
+        /**
+         * @return this display's left edge in the device pixels the comparison established SWT
+         *         reports, which is its AWT edge multiplied by its own transform
+         */
+        private int swtOriginX()
+        {
+            return (int)Math.round(x * scaleX);
+        }
+
+        /**
+         * @return this display's top edge in the device pixels the comparison established SWT
+         *         reports
+         */
+        private int swtOriginY()
+        {
+            return (int)Math.round(y * scaleY);
+        }
+
+        /**
+         * @return this display's width in the device pixels the comparison established SWT reports
+         */
+        private int swtWidth()
+        {
+            return (int)Math.round(width * scaleX);
+        }
+
+        /**
+         * @return this display's height in the device pixels the comparison established SWT reports
+         */
+        private int swtHeight()
+        {
+            return (int)Math.round(height * scaleY);
         }
 
         /**
@@ -607,24 +812,162 @@ public final class FormWindowCapture
     }
 
     /**
-     * The displays of this desktop, asked which one holds a point.
-     * <p>
-     * A seam, like {@link ScreenGrabber}: the mapping is arithmetic over the displays and is checked
-     * by a test against made-up ones, so no test needs a screen.
-     * </p>
+     * @param bounds a display as one toolkit reports it, as {x, y, width, height}
+     * @param x the left edge to compare with
+     * @param y the top edge to compare with
+     * @param width the width to compare with
+     * @param height the height to compare with
+     * @return whether the two rectangles are the same within {@value #BOUNDS_TOLERANCE} pixels
      */
-    public interface ScreenLayout
+    private static boolean sameRectangle(int[] bounds, int x, int y, int width, int height)
     {
-        /**
-         * @param pointX the point's horizontal position in AWT's desktop space
-         * @param pointY the point's vertical position in AWT's desktop space
-         * @return the display that holds the point, or <code>null</code> when none does
-         */
-        ScreenDevice deviceFor(int pointX, int pointY);
+        return Math.abs(bounds[0] - x) <= BOUNDS_TOLERANCE
+            && Math.abs(bounds[1] - y) <= BOUNDS_TOLERANCE
+            && Math.abs(bounds[2] - width) <= BOUNDS_TOLERANCE
+            && Math.abs(bounds[3] - height) <= BOUNDS_TOLERANCE;
     }
 
     /**
-     * The displays AWT reports for this session.
+     * The displays of this desktop, and how this process reports screen positions on the SWT side.
+     * <p>
+     * A seam, like {@link ScreenGrabber}: the mapping and the convention are arithmetic over the
+     * displays and are checked by a test against made-up ones, so no test needs a screen.
+     * </p>
+     */
+    public abstract static class ScreenLayout
+    {
+        /**
+         * @param pointX the point's horizontal position as SWT reports it
+         * @param pointY the point's vertical position as SWT reports it
+         * @param convention which space SWT's numbers are in
+         * @return the display that holds the point, or <code>null</code> when none does
+         */
+        public ScreenDevice deviceFor(int pointX, int pointY, Convention convention)
+        {
+            for (ScreenDevice device : devices())
+            {
+                if (device.holdsSwt(pointX, pointY, convention))
+                {
+                    return device;
+                }
+            }
+            return null;
+        }
+
+        /**
+         * @param pointX the point's horizontal position in AWT's user space
+         * @param pointY the point's vertical position in AWT's user space
+         * @return the display AWT reports for the point, or <code>null</code> when none holds it
+         */
+        public ScreenDevice deviceForAwt(int pointX, int pointY)
+        {
+            for (ScreenDevice device : devices())
+            {
+                if (device.holds(pointX, pointY))
+                {
+                    return device;
+                }
+            }
+            return null;
+        }
+
+        /**
+         * @return how this process reports screen positions on the SWT side
+         */
+        public abstract Convention convention();
+
+        /**
+         * @return the displays this process reports, each as a reader can compare it against a probe
+         *         of the same desktop
+         */
+        public String describeDisplays()
+        {
+            List<ScreenDevice> devices = devices();
+            if (devices.isEmpty())
+            {
+                return "no display is reported"; //$NON-NLS-1$
+            }
+
+            StringBuilder text = new StringBuilder();
+            for (ScreenDevice device : devices)
+            {
+                if (text.length() > 0)
+                {
+                    text.append("; "); //$NON-NLS-1$
+                }
+                text.append(device.describe());
+            }
+            return text.toString();
+        }
+
+        /**
+         * @return the displays of this desktop, in AWT's user space
+         */
+        protected abstract List<ScreenDevice> devices();
+    }
+
+    /**
+     * Derives how SWT reports screen positions by comparing the displays both toolkits describe.
+     * <p>
+     * The same display is reported twice for this process: once by SWT and once by AWT. When the two
+     * rectangles are the same, the toolkits are in one space and the SWT rectangle is passed through
+     * unchanged. When SWT's rectangle is AWT's bounds multiplied by the display's transform, SWT is
+     * reporting device pixels and the rectangle is divided to land in AWT's user space. The direction
+     * is not read off a manual: it was established on a live 125 per cent desktop, where the
+     * multiplied rectangle ran past the bottom of the display AWT reports and came back black while
+     * the divided one showed the form designer - pixels AWT has no room for cannot be photographed,
+     * so the multiplied rectangle was the wrong side of the factor.
+     * </p>
+     * <p>
+     * With no display readable on either side the answer is still needed. A process whose AWT side
+     * reports a transform other than 1 is reading a user space that differs from the device pixels
+     * SWT reports on the same desktop - the live measurement - so the scaled convention is chosen;
+     * with every transform at 1 the two spaces carry the same numbers and pass-through is. Neither
+     * choice can be proven there, which is why the caller takes a second frame under the other one.
+     * </p>
+     *
+     * @param swtDisplays the displays as SWT reports them, each as {x, y, width, height}
+     * @param awtDevices the displays as AWT reports them
+     * @return the convention that takes SWT units into AWT user space
+     */
+    static Convention deriveConvention(int[][] swtDisplays, List<ScreenDevice> awtDevices)
+    {
+        int sameUnits = 0;
+        int devicePixels = 0;
+
+        for (ScreenDevice device : awtDevices)
+        {
+            for (int[] display : swtDisplays)
+            {
+                if (device.matchesAwtBounds(display))
+                {
+                    sameUnits++;
+                }
+                else if (device.matchesScaledBounds(display))
+                {
+                    devicePixels++;
+                }
+            }
+        }
+
+        if (sameUnits != 0 || devicePixels != 0)
+        {
+            return sameUnits >= devicePixels ? Convention.SAME_UNITS : Convention.SWT_DEVICE_PIXELS;
+        }
+
+        for (ScreenDevice device : awtDevices)
+        {
+            if (!device.isUnscaled())
+            {
+                return Convention.SWT_DEVICE_PIXELS;
+            }
+        }
+        return Convention.SAME_UNITS;
+    }
+
+    /**
+     * The displays AWT reports for this session, and the convention derived from what SWT reports
+     * beside it.
      * <p>
      * Read on every call rather than cached: a capture happens at human pace, and a display added,
      * removed, moved or rescaled between two calls is a real thing this must not answer from an old
@@ -636,31 +979,70 @@ public final class FormWindowCapture
      */
     public static ScreenLayout screenLayout()
     {
-        return (pointX, pointY) ->
+        return new ScreenLayout()
         {
-            if (GraphicsEnvironment.isHeadless())
+            @Override
+            public Convention convention()
             {
-                return null;
+                return deriveConvention(swtMonitorBounds(), devices());
             }
 
-            for (GraphicsDevice device : GraphicsEnvironment.getLocalGraphicsEnvironment()
-                .getScreenDevices())
+            @Override
+            protected List<ScreenDevice> devices()
             {
-                ScreenDevice screen = ScreenDevice.of(device);
-                if (screen.holds(pointX, pointY))
-                {
-                    return screen;
-                }
+                return awtDevices();
             }
-            return null;
         };
     }
 
     /**
-     * The screen as this session shows it, in device pixels.
+     * @return the displays of this session as AWT reports them; empty for a headless JVM
+     */
+    static List<ScreenDevice> awtDevices()
+    {
+        List<ScreenDevice> devices = new ArrayList<>();
+        if (GraphicsEnvironment.isHeadless())
+        {
+            return devices;
+        }
+
+        for (GraphicsDevice device : GraphicsEnvironment.getLocalGraphicsEnvironment()
+            .getScreenDevices())
+        {
+            devices.add(ScreenDevice.of(device));
+        }
+        return devices;
+    }
+
+    /**
+     * @return the displays of this session as SWT reports them, each as {x, y, width, height};
+     *         empty when this call is not on a display thread, which leaves the comparison without
+     *         SWT's half
+     */
+    static int[][] swtMonitorBounds()
+    {
+        Display display = Display.getCurrent();
+        if (display == null || display.isDisposed())
+        {
+            return new int[0][];
+        }
+
+        Monitor[] monitors = display.getMonitors();
+        int[][] bounds = new int[monitors.length][];
+        for (int index = 0; index < monitors.length; index++)
+        {
+            Rectangle area = monitors[index].getBounds();
+            bounds[index] = new int[] {area.x, area.y, area.width, area.height};
+        }
+        return bounds;
+    }
+
+    /**
+     * The screen as this session shows it, in AWT's user space.
      * <p>
-     * AWT reads the region it is given in the pixels of the display, so the rectangle it receives is
-     * the one {@link ScreenDevice#physicalRectangle} produced - never the SWT rectangle itself.
+     * AWT reads the region it is given in the coordinates its own displays report, so the rectangle
+     * it receives is the one {@link ScreenDevice#awtRectangle} produced - never the SWT rectangle
+     * itself.
      * </p>
      *
      * @return the grabber the tool uses in a live IDE
@@ -681,6 +1063,15 @@ public final class FormWindowCapture
 
     /**
      * Turns an AWT screen copy into the picture SWT saves.
+     * <p>
+     * Row by row, into the row of the destination the row belongs to: SWT's five-argument
+     * {@code setPixels} writes the width and one row it is given, so asking it for the whole frame
+     * once wrote the first row and left every other row of the picture black - the "black frame with
+     * one line" the live check caught, and the reason a 1553 by 1018 screen copy reported one row
+     * with any non-zero byte in it. The row is written at offset {@code y * bytesPerLine} by SWT
+     * itself, which is what keeps the destination's stride, its byte order and its alpha right
+     * rather than re-deriving them here.
+     * </p>
      *
      * @param shot the copy
      * @return the same pixels as SWT image data
@@ -693,7 +1084,12 @@ public final class FormWindowCapture
         shot.getRGB(0, 0, width, height, pixels, 0, width);
 
         ImageData image = new ImageData(width, height, 24, RGB_PALETTE);
-        image.setPixels(0, 0, width, pixels, 0);
+        int[] row = new int[width];
+        for (int y = 0; y < height; y++)
+        {
+            System.arraycopy(pixels, y * width, row, 0, width);
+            image.setPixels(0, y, width, row, 0);
+        }
         return image;
     }
 
