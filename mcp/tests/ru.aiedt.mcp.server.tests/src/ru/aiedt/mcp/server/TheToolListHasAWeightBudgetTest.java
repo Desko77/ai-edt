@@ -285,13 +285,7 @@ public class TheToolListHasAWeightBudgetTest
     // grew by the measured 782 bytes, and nothing else in the list changed.
     // Raised to 193661 for bypassedCheckIds and skipValidation on infobase_admin: the two
     // arguments, their types and their sentences add 517 bytes to that entry, as written.
-    // Raised to 194179 for get_form_screenshot: its description now names the render mode the
-    // picture comes from and the VM option that gives EDT an offscreen buffer, which is what the
-    // call does instead of switching that mode itself, and its savePath sentence names the
-    // renderMode and renderModeDetail fields. The entry grew by the measured 518 bytes; the whole
-    // document was not weighed again, so this is the entry's growth and not a measurement of the
-    // document.
-    private static final int DOCUMENT_BUDGET = 194179;
+    private static final int DOCUMENT_BUDGET = 193661;
 
     private LiveServer server;
 
@@ -538,11 +532,7 @@ public class TheToolListHasAWeightBudgetTest
         // First weigh of tag_admin: five operations, the tag node each answer carries, and
         // the two places the refusals are named. Measured 08.10: 2904.
         BUDGETS.put("tag_admin", Integer.valueOf(2904)); //$NON-NLS-1$
-        // Raised from 1748 to 2266 for the render-mode contract on get_form_screenshot: the
-        // description now names the mode the picture comes from, the resource name that carries
-        // it, and the VM option that gives EDT an offscreen buffer when it is missing; the
-        // savePath sentence names renderMode and renderModeDetail.
-        BUDGETS.put("get_form_screenshot", Integer.valueOf(2266)); //$NON-NLS-1$
+        BUDGETS.put("get_form_screenshot", Integer.valueOf(1748)); //$NON-NLS-1$
         // Raised from 1673 to 1937 for excludeEvents on read_event_log: the declaration and the
         // sentence that says a name or its start may be given, and that the exclusion runs
         // before the limit. Measured 14.10: 1937.

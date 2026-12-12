@@ -385,14 +385,7 @@ UUID and other properties are preserved.
   (`FormField`, for one) and the properties that are allowed, and a list-valued property (`items`) is
   refused with a pointer to the structure operations.
 - `get_form_screenshot` refuses while the form editor holds unsaved changes, and closes nothing. Its
-  `activePage` is matched exactly first and without regard to case after that. It never changes EDT's
-  render mode: the answer names the mode the picture came from, so the embedded resource carries it -
-  `ItemForm-bufferedNative.png` from the offscreen buffer EDT fills when it is started with
-  `-DnativeFormBufferedLayoutRender=true`, `ItemForm-canvas.png` from a print of the visible WYSIWYG
-  canvas when the form is drawn by SWT. In the default Windows mode (native render, no buffer) EDT
-  keeps no image at all, so the call refuses and names that VM option, which goes after `-vmargs` in
-  the launcher's `1cedt.ini` (or `1cedtc.ini` for a launcher named `1cedtc`) before a restart. With
-  `savePath` the confirmation carries `renderMode` and `renderModeDetail`.
+  `activePage` is matched exactly first and without regard to case after that.
 - `add_radio_button` answers JSON.
 
 Under `dryRun`, a form operation whose action is refused inside the preview answers the refusal as a

@@ -9,18 +9,15 @@ package ru.aiedt.mcp.server.support;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 
+import ru.aiedt.mcp.server.Activator;
+
 /**
  * The reflection this plugin needs to reach past EDT's published API.
  * <p>
  * Two features have no other way in: rendering a form to a PNG drives the WYSIWYG editor's internals,
  * and reporting a symbol under the cursor reads the BSL text hover. Neither is API, so both are
- * reached by name. That is a deliberate, contained trade: the three primitives here are the only place
+ * reached by name. That is a deliberate, contained trade: the four primitives here are the only place
  * that knows it, and each degrades rather than throwing when a future EDT renames what it looks for.
- * </p>
- * <p>
- * Reading is all these primitives do. A write into a class this plugin does not own belongs to no
- * feature here: a form picture is taken from the render mode the user started EDT with, never by
- * flipping that mode under a running IDE.
  * </p>
  */
 public final class ReflectionAccess
@@ -114,5 +111,54 @@ public final class ReflectionAccess
             }
         }
         return null;
+    }
+
+    /**
+     * Overwrites a {@code static final boolean} of a class this plugin does not own.
+     * <p>
+     * There is one use: EDT decides whether a form editor renders into an offscreen buffer by reading
+     * such a flag, and a screenshot needs the flag the other way round. The JDK offers no supported way
+     * to reassign it, so this goes through {@code sun.misc.Unsafe}, which is reached by name rather
+     * than by import - the bundle does not import {@code sun.misc}, and a compile-time reference would
+     * leave it unresolvable under OSGi.
+     * </p>
+     * <p>
+     * Failure is expected to be survivable, so nothing propagates: a JVM that has closed this door logs
+     * a warning, the answer is <code>false</code>, and the caller falls back to a lower-fidelity path.
+     * </p>
+     *
+     * @param targetClass the class declaring the field
+     * @param fieldName the {@code static final boolean} to overwrite
+     * @param value the value to write
+     * @return <code>true</code> when the field now holds the value; <code>false</code> when the write
+     *         could not be made, for any reason
+     */
+    public static boolean forceStaticFinalBoolean(Class<?> targetClass, String fieldName, boolean value)
+    {
+        try
+        {
+            Class<?> unsafeClass = Class.forName("sun.misc.Unsafe"); //$NON-NLS-1$
+            Field theUnsafe = unsafeClass.getDeclaredField("theUnsafe"); //$NON-NLS-1$
+            theUnsafe.setAccessible(true);
+            Object unsafe = theUnsafe.get(null);
+
+            Field target = targetClass.getDeclaredField(fieldName);
+            target.setAccessible(true);
+
+            Method staticFieldBase = unsafeClass.getMethod("staticFieldBase", Field.class); //$NON-NLS-1$
+            Method staticFieldOffset = unsafeClass.getMethod("staticFieldOffset", Field.class); //$NON-NLS-1$
+            Method putBooleanVolatile =
+                unsafeClass.getMethod("putBooleanVolatile", Object.class, long.class, boolean.class); //$NON-NLS-1$
+
+            Object base = staticFieldBase.invoke(unsafe, target);
+            long offset = ((Long)staticFieldOffset.invoke(unsafe, target)).longValue();
+            putBooleanVolatile.invoke(unsafe, base, Long.valueOf(offset), Boolean.valueOf(value));
+            return true;
+        }
+        catch (Exception e)
+        {
+            Activator.logWarning("The Unsafe-based patch of the static final boolean failed: " + e.getMessage()); //$NON-NLS-1$
+            return false;
+        }
     }
 }

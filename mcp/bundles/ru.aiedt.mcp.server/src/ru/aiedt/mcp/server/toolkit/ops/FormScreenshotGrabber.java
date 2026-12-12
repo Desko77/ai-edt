@@ -28,19 +28,10 @@ import ru.aiedt.mcp.server.support.ReflectionAccess;
 /**
  * Hands an agent a picture of a 1C form the way EDT draws it in its WYSIWYG editor.
  * <p>
- * The heavy lifting (opening the editor, reading the pixels out of EDT's render surfaces) lives in
- * {@link EditorImageCapture}; this tool is the thin front door that reads the request, checks which
- * render mode the session runs in, runs the capture on the SWT thread, and decides whether to return
- * the picture inline or drop it on disk.
- * </p>
- * <p>
- * The tool follows the render mode the user started EDT with and never changes it: the mode is a
- * session-wide setting, and flipping it for one picture would relayout every form the user has open.
- * What it can do therefore depends on the mode, and the answer says which one the picture came from -
- * the offscreen buffer EDT fills when started with {@code -DnativeFormBufferedLayoutRender=true}, or
- * the visible WYSIWYG canvas when the form is drawn by SWT. When the native visualizer paints the
- * form window and keeps no buffer, EDT holds no image at all: the call refuses and names that VM
- * option instead of pretending otherwise.
+ * The heavy lifting (opening the editor, switching the render into a buffer, pulling the pixels out
+ * of EDT's internals) lives in {@link EditorImageCapture}; this tool is the thin front door that
+ * reads the request, runs the capture on the SWT thread, and decides whether to return the picture
+ * inline or drop it on disk.
  * </p>
  * <p>
  * The capture itself runs through {@code Display.syncExec} because EDT will only give an image up on
@@ -68,15 +59,9 @@ public class FormScreenshotGrabber implements IMcpTool
     @Override
     public String getDescription()
     {
-        return "Grabs a PNG snapshot of the form shown in EDT's WYSIWYG editor. " //$NON-NLS-1$
-            + "With a metadata FQN path it opens that form and brings it to the front first; " //$NON-NLS-1$
-            + "activePage switches a Page element of the form to the front before the capture. " //$NON-NLS-1$
-            + "The answer names the render mode the picture came from: the resource is named " //$NON-NLS-1$
-            + "ItemForm-bufferedNative.png for the offscreen buffer EDT rendered the form into, or " //$NON-NLS-1$
-            + "ItemForm-canvas.png for a print of the visible WYSIWYG canvas. EDT renders into that " //$NON-NLS-1$
-            + "buffer only when it is started with the VM option -DnativeFormBufferedLayoutRender=true; " //$NON-NLS-1$
-            + "a native-rendered form without it keeps no image to hand over, so the call is refused " //$NON-NLS-1$
-            + "with the option and where it goes. With savePath the confirmation JSON carries renderMode."; //$NON-NLS-1$
+        return "Grabs a PNG snapshot of the form currently shown in EDT's WYSIWYG editor. " //$NON-NLS-1$
+            + "When given a metadata FQN path it opens that form and brings it to the front first. " //$NON-NLS-1$
+            + "Pass activePage to switch to a specific Page element of the form before the capture is taken."; //$NON-NLS-1$
     }
 
     @Override
@@ -99,9 +84,9 @@ public class FormScreenshotGrabber implements IMcpTool
             .stringProperty("savePath", //$NON-NLS-1$
                 "Optional absolute path to save the captured PNG to (missing parent folders are " //$NON-NLS-1$
                     + "created automatically). Once set, the tool writes the file to disk and answers with a compact " //$NON-NLS-1$
-                    + "JSON object {savedPath, width, height, bytes, renderMode, renderModeDetail} rather than the " //$NON-NLS-1$
-                    + "inline image data - handy for keeping a large base64 payload out of the conversation. " //$NON-NLS-1$
-                    + "Leaving it unset returns the PNG inline as an embedded image resource, same as before.") //$NON-NLS-1$
+                    + "JSON object {savedPath, width, height, bytes} rather than the inline image data - handy for " //$NON-NLS-1$
+                    + "keeping a large base64 payload out of the conversation. Leaving it unset returns the PNG " //$NON-NLS-1$
+                    + "inline as an embedded image resource, same as before.") //$NON-NLS-1$
             .build();
     }
 
@@ -114,43 +99,16 @@ public class FormScreenshotGrabber implements IMcpTool
     @Override
     public String getResultFileName(Map<String, String> params)
     {
-        return pictureFileName(formBaseName(params),
-            EditorImageCapture.pictureSourceFor(EditorImageCapture.currentRenderMode()));
-    }
-
-    /**
-     * Names the resource a picture arrives as, so that its name says which render mode the picture
-     * came from even to a client that only shows the resource.
-     *
-     * @param formBaseName the form's own name, without an extension
-     * @param source the surface the picture came from, or <code>null</code> when there is none
-     * @return the file name for the picture
-     */
-    static String pictureFileName(String formBaseName, EditorImageCapture.PictureSource source)
-    {
-        if (source == null)
-        {
-            return formBaseName + ".png"; //$NON-NLS-1$
-        }
-        return formBaseName + "-" + source.getTag() + ".png"; //$NON-NLS-1$ //$NON-NLS-2$
-    }
-
-    /**
-     * @param params the call's arguments
-     * @return the form's simple name, or {@code form} when the call named no form
-     */
-    private static String formBaseName(Map<String, String> params)
-    {
         String formPath = params.get("formPath"); //$NON-NLS-1$
         if (formPath != null && !formPath.isEmpty())
         {
             String[] segments = formPath.split("\\."); //$NON-NLS-1$
             if (segments.length > 0)
             {
-                return segments[segments.length - 1];
+                return segments[segments.length - 1] + ".png"; //$NON-NLS-1$
             }
         }
-        return "form"; //$NON-NLS-1$
+        return "form.png"; //$NON-NLS-1$
     }
 
     @Override
@@ -173,15 +131,6 @@ public class FormScreenshotGrabber implements IMcpTool
             return ToolResult.error("activePage cannot be used without formPath").toJson(); //$NON-NLS-1$
         }
 
-        // The render mode is a session-wide setting that this tool never changes. Asking first keeps
-        // a refusal cheap: no editor is closed or reopened for a picture that cannot be taken.
-        EditorImageCapture.PictureSource source =
-            EditorImageCapture.pictureSourceFor(EditorImageCapture.currentRenderMode());
-        if (source == null)
-        {
-            return ToolResult.error(EditorImageCapture.bufferedRenderRefusal()).toJson();
-        }
-
         Display display = Display.getDefault();
         if (display == null || display.isDisposed())
         {
@@ -189,7 +138,7 @@ public class FormScreenshotGrabber implements IMcpTool
         }
 
         AtomicReference<CaptureResult> captured = new AtomicReference<>();
-        display.syncExec(() -> captured.set(capture(projectName, formPath, refresh, activePage, source)));
+        display.syncExec(() -> captured.set(capture(projectName, formPath, refresh, activePage)));
         CaptureResult result = captured.get();
 
         if (!result.isSuccess())
@@ -199,7 +148,7 @@ public class FormScreenshotGrabber implements IMcpTool
 
         if (savePath != null && !savePath.isEmpty())
         {
-            return writePngToDisk(result.getBase64Data(), savePath, result.getSource());
+            return writePngToDisk(result.getBase64Data(), savePath);
         }
 
         return result.getBase64Data();
@@ -207,19 +156,16 @@ public class FormScreenshotGrabber implements IMcpTool
 
     /**
      * Runs the capture on the SWT thread. Finds the editor page (opening one when a path was given),
-     * optionally flips to a Page, and reads the picture out of the surface the session's render mode
-     * offers. Any failure comes back as a {@link CaptureResult} carrying a ready-to-return JSON error
-     * body.
+     * optionally flips to a Page, and pulls the rendered image out of EDT. Any failure comes back as a
+     * {@link CaptureResult} carrying a ready-to-return JSON error body.
      *
      * @param projectName the project, or {@code null} when capturing the already-active editor
      * @param formPath the form to open, or {@code null} to use the active editor
      * @param refresh whether to ask the viewer to redraw first
      * @param activePage a Page element to bring to the front, or {@code null}
-     * @param source the surface the session's render mode offers; never {@code null}
      * @return the capture, or the reason there is not one
      */
-    private CaptureResult capture(String projectName, String formPath, boolean refresh, String activePage,
-        EditorImageCapture.PictureSource source)
+    private CaptureResult capture(String projectName, String formPath, boolean refresh, String activePage)
     {
         try
         {
@@ -227,6 +173,8 @@ public class FormScreenshotGrabber implements IMcpTool
 
             if (formPath != null && !formPath.isEmpty())
             {
+                EditorImageCapture.ensureBufferedNativeRenderMode();
+
                 String openError = EditorImageCapture.openAndActivateForm(projectName, formPath);
                 if (openError != null)
                 {
@@ -280,8 +228,19 @@ public class FormScreenshotGrabber implements IMcpTool
                 EditorImageCapture.refreshViewer(wysiwygViewer);
             }
 
-            return source == EditorImageCapture.PictureSource.OFFSCREEN_BUFFER
-                ? bufferedCapture(wysiwygViewer, source) : canvasCapture(wysiwygViewer, source);
+            // Prefer the image EDT already rendered; fall back to making the canvas paint itself.
+            ImageData imageData = EditorImageCapture.extractFormImageData(wysiwygViewer);
+            if (imageData == null)
+            {
+                imageData = EditorImageCapture.captureControlImageData(wysiwygViewer);
+            }
+
+            if (imageData == null || imageData.width <= 0 || imageData.height <= 0)
+            {
+                return CaptureResult.error(ToolResult.error("No form image data is available").toJson()); //$NON-NLS-1$
+            }
+
+            return CaptureResult.success(EditorImageCapture.encodePng(imageData));
         }
         catch (Exception e)
         {
@@ -292,71 +251,15 @@ public class FormScreenshotGrabber implements IMcpTool
     }
 
     /**
-     * Reads the picture EDT rendered into its offscreen buffer - the whole laid-out form.
-     *
-     * @param wysiwygViewer the viewer, from the editor page
-     * @param source the surface being read
-     * @return the capture, or the refusal for a representation that held no image
-     */
-    private CaptureResult bufferedCapture(Object wysiwygViewer, EditorImageCapture.PictureSource source)
-    {
-        try
-        {
-            ImageData imageData = EditorImageCapture.extractFormImageData(wysiwygViewer);
-            if (imageData == null || imageData.width <= 0 || imageData.height <= 0)
-            {
-                return CaptureResult.error(
-                    ToolResult.error(EditorImageCapture.missingBufferedImageRefusal()).toJson());
-            }
-            return CaptureResult.success(EditorImageCapture.encodePng(imageData), source);
-        }
-        catch (Exception e)
-        {
-            Activator.logError("Could not read the buffered form image", e); //$NON-NLS-1$
-            return CaptureResult.error(
-                ToolResult.error("Could not read the buffered form image: " + e.getMessage()).toJson()); //$NON-NLS-1$
-        }
-    }
-
-    /**
-     * Prints the visible WYSIWYG canvas.
-     *
-     * @param wysiwygViewer the viewer, from the editor page
-     * @param source the surface being read
-     * @return the capture, or the refusal for a canvas that could not be printed
-     */
-    private CaptureResult canvasCapture(Object wysiwygViewer, EditorImageCapture.PictureSource source)
-    {
-        try
-        {
-            ImageData imageData = EditorImageCapture.captureControlImageData(wysiwygViewer);
-            if (imageData == null || imageData.width <= 0 || imageData.height <= 0)
-            {
-                return CaptureResult.error(ToolResult.error(EditorImageCapture.missingCanvasRefusal()).toJson());
-            }
-            return CaptureResult.success(EditorImageCapture.encodePng(imageData), source);
-        }
-        catch (Exception e)
-        {
-            Activator.logError("Could not print the WYSIWYG canvas", e); //$NON-NLS-1$
-            return CaptureResult.error(
-                ToolResult.error("Could not print the WYSIWYG canvas: " + e.getMessage()).toJson()); //$NON-NLS-1$
-        }
-    }
-
-    /**
      * Writes the captured PNG to {@code savePath} (making parent folders) and returns a small JSON
-     * confirmation instead of the base64 blob, naming the render mode the picture came from. The PNG
-     * is decoded first so the reported byte count and dimensions are real. A capture that succeeds
-     * but cannot be written is reported as such.
+     * confirmation instead of the base64 blob. The PNG is decoded first so the reported byte count and
+     * dimensions are real. A capture that succeeds but cannot be written is reported as such.
      *
      * @param base64 the PNG, base64 encoded
      * @param savePath where to write it
-     * @param source the surface the picture came from
-     * @return a JSON success body with the absolute path, byte size, dimensions and render mode, or a
-     *         JSON error
+     * @return a JSON success body with the absolute path, byte size and dimensions, or a JSON error
      */
-    private String writePngToDisk(String base64, String savePath, EditorImageCapture.PictureSource source)
+    private String writePngToDisk(String base64, String savePath)
     {
         try
         {
@@ -377,7 +280,6 @@ public class FormScreenshotGrabber implements IMcpTool
             {
                 ok.put("width", dims[0]).put("height", dims[1]); //$NON-NLS-1$ //$NON-NLS-2$
             }
-            putRenderMode(ok, source);
             return ok.put("message", "PNG screenshot saved.").toJson(); //$NON-NLS-1$ //$NON-NLS-2$
         }
         catch (Exception e)
@@ -386,23 +288,6 @@ public class FormScreenshotGrabber implements IMcpTool
             return ToolResult.error("Captured the screenshot but failed to write it to '" + savePath //$NON-NLS-1$
                 + "': " + e.getMessage()).toJson(); //$NON-NLS-1$
         }
-    }
-
-    /**
-     * Adds the render mode to a JSON answer: the short tag a client can compare, and the surface in
-     * words. Package-private so the answer shape can be checked without a running workbench.
-     *
-     * @param result the answer being built
-     * @param source the surface the picture came from
-     */
-    static void putRenderMode(ToolResult result, EditorImageCapture.PictureSource source)
-    {
-        if (source == null)
-        {
-            return;
-        }
-        result.put("renderMode", source.getTag()) //$NON-NLS-1$
-            .put("renderModeDetail", source.getDetail()); //$NON-NLS-1$
     }
 
     /**
