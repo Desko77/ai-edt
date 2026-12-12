@@ -282,10 +282,12 @@ public class TheProseOfParameterDescriptionsIsWeighedTest
         // Cut from 4985 (measured 5108) by the same pass: the mode list, the source rules and the
         // protection sentence lost their repetition, not their conditions. Measured 31.10: 4288.
         // Raised from 4288 to 4884 for the copy mode and the snapshot guard: one sentence each for
-        // sourceProjectName, sourceModulePath, methodNames and expectedContentHash, and the dry-run
+        // sourceProjectName, sourceModulePath, methodNames and expectedRevisionDigest, and the dry-run
         // sentence now names the diff it answers. The rules behind them stay in this file's help
         // and in the tool's own answer. Measured 11.12: 4884.
-        PROSE.put("write_module_source", Integer.valueOf(4884));
+        // Raised to 4887 by the rename of that argument: the sentence naming the snapshot guard is
+        // three bytes longer, and nothing else in the list changed.
+        PROSE.put("write_module_source", Integer.valueOf(4887));
         PROSE.put("code_search", Integer.valueOf(3357));
         // Raised by 463 for connectionString, makeDefault and name: registering an existing server
         // infobase is named by the string, and the flag says whether it becomes the default. And
@@ -760,5 +762,8 @@ public class TheProseOfParameterDescriptionsIsWeighedTest
     // parameter prose grew by 596 bytes (+4884 over the recorded 4288), and nothing else in the
     // list changed.
     // Raised to 108241 for bypassedCheckIds and skipValidation on infobase_admin (+385).
-    private static final int DOCUMENT_PROSE = 108241;
+    // Raised to 108244 by the rename of write_module_source's snapshot-guard argument: three bytes
+    // in the one sentence that names it. The whole document was not weighed again, so this is the
+    // entry's growth and not a measurement of the document.
+    private static final int DOCUMENT_PROSE = 108244;
 }
