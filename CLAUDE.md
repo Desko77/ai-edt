@@ -10,11 +10,12 @@ AI-EDT is an Eclipse RCP plugin for 1C:EDT that implements the Model Context Pro
 assistants can work against the live EDT model instead of scraping project files. Java 17, OSGi.
 
 - **Plugin ID:** `ru.aiedt.mcp.server`
-- **Version:** poms carry the next release as a snapshot - one micro above the newest tag, so a tree
-  at `0.2.36-SNAPSHOT` sits on top of `v0.2.35`. The shipped version comes from the release tag
-  (tycho-versions rewrites every pom during the release run), so what the tree carries never reaches
-  a release; it exists so a local build outranks the release it will replace. Bump it once, right
-  after a release. Between releases only the timestamp qualifier moves.
+- **Version:** after a release, bump the development POMs to the next patch snapshot once
+  (for example, `v1.1.0` → `1.1.1-SNAPSHOT`). This is the local development version, not a
+  promise about the next release number. The release workflow takes the shipped version from
+  the tag and applies it with `tycho-versions`. Between releases, keep the snapshot version
+  unchanged and let only the timestamp qualifier vary across local builds. Check the intended
+  worktree's `mcp/pom.xml` and the release tag rather than treating the example as current.
 - **Target platform:** EDT 2026.1 (pulled from `edt.1c.ru` by `mcp/targets/default/default.target`)
 - **License:** AGPL-3.0-or-later. See `LICENSE`, the per-file headers, and `docs/PROVENANCE.md`.
 - **Origin:** the project began as a fork of `DitriXNew/EDT-MCP` and has since been fully
@@ -28,8 +29,9 @@ assistants can work against the live EDT model instead of scraping project files
 - Before committing, verify `git diff --cached` carries no private data: real project or customer
   names, absolute local paths, IP addresses, credentials, non-default dev ports.
 - **A CHANGE IS NOT DELIVERED UNTIL IT IS DESCRIBED AND RELEASED.** When work lands on `main`,
-  five things follow before the task is done: the tree version is bumped one micro above the
-  newest tag; `README.md` and `README.en.md` say what the user can now do, both or neither;
+  five things follow before the task is done: after tagging the release, the development POMs
+  on `main` are bumped to the next patch snapshot; `README.md` and `README.en.md` say what the user
+  can now do, both or neither;
   `CHANGELOG.md` gains a row for the release, and `docs/tools/README.ru.md` gains the arguments
   a caller has to know; the new tool names, operations and arguments reach **all four** places the
   agent reads them from - the skill under `skills/ai-edt/` in this repository, the skill
