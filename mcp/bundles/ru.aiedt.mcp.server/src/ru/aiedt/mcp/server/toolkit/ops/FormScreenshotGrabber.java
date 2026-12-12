@@ -375,32 +375,36 @@ public class FormScreenshotGrabber implements IMcpTool
     }
 
     /**
-     * Takes the screen copy under the convention this process reports, and takes it once more under
-     * the other one before calling the surface empty.
+     * Takes the screen copy under the rectangle containment selected, and takes it once more under
+     * the other convention before calling the surface empty.
      * <p>
-     * The convention is derived by comparing what the two toolkits report, and a derivation that
-     * cannot be proven is a guess: a wrong guess maps the canvas onto a region of the screen that
-     * holds something else, and the frame that comes back is a picture - of the wrong place. The
-     * detector is what tells the two apart, and the wrong region it was written for came back as
-     * almost one colour. So a frame the detector rejects is retaken under the other interpretation
-     * of the same rectangle, and when that is still one colour the answer is the empty-frame refusal.
-     * A frame that passes is returned as it is: nothing is retaken once a picture is in hand, and no
-     * frame that did not pass the detector is ever handed over.
+     * Containment already decides which convention may be read - a rectangle that does not fit a
+     * display is refused rather than clipped - so the second attempt asks for the other convention
+     * alone: it is a different place on the screen, not a different guess about the first. A wrong
+     * interpretation maps the canvas onto a region that holds something else, and the frame that
+     * comes back is a picture - of the wrong place. The detector is what tells the two apart, and the
+     * wrong region it was written for came back as almost one colour. So a frame the detector rejects
+     * is retaken under the other interpretation of the same rectangle, and when that is still one
+     * colour the answer is the empty-frame refusal. A frame that passes is returned as it is: nothing
+     * is retaken once a picture is in hand, and no frame that did not pass the detector is ever handed
+     * over.
+     * </p>
+     * <p>
+     * Which rectangle each attempt read is recorded by the mapping itself, in the debug line that
+     * names every candidate and the convention it used.
      * </p>
      *
-     * @param derived the screen-coordinate convention this process reports
-     * @param onDerived how to take a frame under it
-     * @param onOther how to take a frame under the other one
+     * @param onChosen how to take a frame under containment's choice
+     * @param onOther how to take a frame under the other convention alone
      * @param source the surface being read, for the answer
-     * @return the frame from whichever convention produced a picture, or the empty-frame refusal
+     * @return the frame from whichever attempt produced a picture, or the empty-frame refusal
      */
-    static CaptureResult retakeUnderTheOtherConvention(FormWindowCapture.Convention derived,
-        FrameAttempt onDerived, FrameAttempt onOther, EditorImageCapture.PictureSource source)
+    static CaptureResult retakeUnderTheOtherConvention(FrameAttempt onChosen, FrameAttempt onOther,
+        EditorImageCapture.PictureSource source)
     {
-        CaptureResult first = onDerived.take();
+        CaptureResult first = onChosen.take();
         if (!first.isSuccess() || !EditorImageCapture.oneColourDominates(first.getImage()))
         {
-            logHandedOverConvention(first.isSuccess() ? derived : null, source);
             return first;
         }
 
@@ -409,30 +413,9 @@ public class FormScreenshotGrabber implements IMcpTool
         CaptureResult second = onOther.take();
         if (!second.isSuccess() || !EditorImageCapture.oneColourDominates(second.getImage()))
         {
-            logHandedOverConvention(second.isSuccess() ? derived.other() : null, source);
             return second;
         }
         return CaptureResult.error(blankFrameAnswer(source));
-    }
-
-    /**
-     * Records, at debug level, which interpretation of the canvas rectangle the frame handed over was
-     * read under. A frame is only ever handed over after the detector accepted it, so this line names
-     * the convention of a picture the caller actually received.
-     *
-     * @param convention the convention that produced the frame, or <code>null</code> when there is no
-     *            frame to name
-     * @param source the surface being read
-     */
-    private static void logHandedOverConvention(FormWindowCapture.Convention convention,
-        EditorImageCapture.PictureSource source)
-    {
-        if (convention != null)
-        {
-            Activator.logDebug("get_form_screenshot " + source.getTag() //$NON-NLS-1$
-                + ": the frame handed over was read under the " + convention.getTag() //$NON-NLS-1$
-                + " screen-coordinate convention"); //$NON-NLS-1$
-        }
     }
 
     /**
@@ -493,10 +476,12 @@ public class FormScreenshotGrabber implements IMcpTool
      * <p>
      * The conditions are checked before anything is read: a minimized window or another editor tab in
      * front is refused with that condition named, never silently replaced by a picture of whatever
-     * happens to be on screen. The canvas rectangle SWT reports is mapped into the space AWT reads by
-     * the convention this process reports, and because that convention is a comparison rather than a
-     * promise the frame is taken once more under the other one when one colour dominates the first;
-     * a canvas no display holds is refused rather than guessed at in either interpretation.
+     * happens to be on screen. The canvas rectangle SWT reports is mapped under both screen-coordinate
+     * conventions and read only from the rectangle that lies whole inside a display, so a
+     * mis-derived convention cannot photograph the panel beside the designer or the desktop below it;
+     * a canvas that fits no display is refused instead. Because that choice is a comparison rather
+     * than a promise, a frame one colour dominates is retaken under the other convention alone before
+     * the surface is called empty.
      * </p>
      *
      * @param wysiwygViewer the viewer, from the editor page
@@ -530,27 +515,23 @@ public class FormScreenshotGrabber implements IMcpTool
         FormWindowCapture.ScreenGrabber grabber = FormWindowCapture.screenGrabber();
         FormWindowCapture.Convention derived = layout.convention();
 
-        return retakeUnderTheOtherConvention(derived,
-            () -> frameUnder(view, layout, grabber, derived, source),
-            () -> frameUnder(view, layout, grabber, derived.other(), source), source);
+        return retakeUnderTheOtherConvention(
+            () -> frameFrom(FormWindowCapture.capture(view, layout, grabber), source),
+            () -> frameFrom(FormWindowCapture.captureUnder(view, layout, derived.other(), grabber),
+                source),
+            source);
     }
 
     /**
-     * One screen copy under one interpretation of the canvas rectangle.
+     * Turns one screen-copy outcome into the tool's capture result.
      *
-     * @param view the rectangle SWT reported
-     * @param layout the displays of this session
-     * @param grabber where the pixels come from
-     * @param convention the space the rectangle is read in
+     * @param outcome the mapping's answer
      * @param source the surface being read
-     * @return the frame, or the refusal that stopped the copy
+     * @return the frame, or the refusal naming the condition that stopped the copy
      */
-    private static CaptureResult frameUnder(FormWindowCapture.EditorView view,
-        FormWindowCapture.ScreenLayout layout, FormWindowCapture.ScreenGrabber grabber,
-        FormWindowCapture.Convention convention, EditorImageCapture.PictureSource source)
+    private static CaptureResult frameFrom(FormWindowCapture.Outcome outcome,
+        EditorImageCapture.PictureSource source)
     {
-        FormWindowCapture.Outcome outcome =
-            FormWindowCapture.capture(view, layout, convention, grabber);
         if (!outcome.isTaken())
         {
             return CaptureResult.error(

@@ -49,14 +49,21 @@ import ru.aiedt.mcp.server.Activator;
  * The rectangle is the other half of the price, and it is where a screen copy goes silently wrong.
  * The two toolkits do not have to report the same numbers for the same place: in one process SWT
  * reports device pixels while {@code java.awt.Robot} reads AWT's user space, and a display at 125 per
- * cent makes those differ by exactly that factor. Neither direction may be assumed. The numbers are
- * therefore compared on both sides for the displays of this desktop ({@link #deriveConvention}), and
- * the mapping that takes SWT units into AWT user space is applied - pass-through when the two agree,
- * the display's own scale when they differ. The direction of that scale was established live and not
- * from a manual: a capture at the SWT rectangle divided by 1.25 showed the form designer, while the
- * multiplied rectangle ran past the bottom of the display AWT reports and came back black, which can
- * only happen if SWT was reporting device pixels and AWT the user space. A canvas no display holds
- * after the mapping is refused rather than guessed at ({@link #capture}).
+ * cent makes those differ by exactly that factor. Neither direction may be assumed, and neither may
+ * the comparison that derives it. The numbers are compared on both sides for the displays of this
+ * desktop ({@link #deriveConvention}) and that answer is only a first guess: on a live 125-per-cent
+ * desktop both toolkits reported the display as 2048 by 1280, so the comparison answered pass-through,
+ * and the canvas rectangle was still in device pixels - 466 plus 907 reaches 1373, past a display AWT
+ * reports as 1280 high. The old code clipped the height to 814 and photographed the properties panel,
+ * the taskbar and the desktop. Clipping was what hid the contradiction.
+ * </p>
+ * <p>
+ * Containment is the rule that replaced it ({@link #capture}). Both conventions are mapped, the
+ * derived one first, and a candidate is usable only while its whole rectangle lies inside one AWT
+ * display. The first candidate that does is read; the derived one is preferred when both do; when
+ * neither does, nothing is read and the refusal names the position, the displays and both rectangles.
+ * A rectangle that fits needs no clip, so no clip remains: the part that would have to be dropped is
+ * evidence that the mapping is wrong, not a row to remove quietly.
  * </p>
  * <p>
  * Two other routes were weighed and not taken. {@code PrintWindow}/{@code WM_PRINT} asks the window
@@ -383,10 +390,15 @@ public final class FormWindowCapture
     /**
      * Copies the visible designer into a picture, or refuses with the condition that failed.
      * <p>
-     * The SWT rectangle is mapped to the pixels AWT reads before anything is read: the display that
-     * holds the canvas supplies the scale, and the region is that display's own. A canvas no display
-     * holds is refused - the two toolkits disagree about where the window is, and a region guessed
-     * from their disagreement is exactly the frame of black this mapping exists to prevent.
+     * Containment decides which mapping of the canvas rectangle is used. Both conventions are mapped
+     * into the space AWT reads - the one this process derives first, then the other - and a candidate
+     * is usable only while its whole rectangle lies inside one display. That rule is not a preference
+     * but the fact that caught the defect this method was fixed for: a live desktop derived
+     * pass-through from equal display bounds, and the canvas rectangle was nevertheless in device
+     * pixels, so its bottom edge reached 1373 on a display AWT reports as 1280 high. The fitting
+     * candidate was the divided one, and the form appeared there. A candidate that does not fit is
+     * never clipped to size: the part that would have to go is the evidence that the mapping is
+     * wrong, so it is quoted in the debug line and the refusal instead of being dropped.
      * </p>
      *
      * @param view what the editor offers right now; may be <code>null</code>
@@ -396,20 +408,34 @@ public final class FormWindowCapture
      */
     public static Outcome capture(EditorView view, ScreenLayout layout, ScreenGrabber grabber)
     {
-        return capture(view, layout, layout.convention(), grabber);
+        String problem = visibilityProblem(view);
+        if (problem != null)
+        {
+            return Outcome.refused(problem);
+        }
+
+        Convention derived = layout.convention();
+        Candidate preferred = candidate(view, layout, derived);
+        Candidate alternative = candidate(view, layout, derived.other());
+        Candidate chosen = preferred.fits() ? preferred : alternative.fits() ? alternative : null;
+
+        Activator.logDebug(captureTrace(view, preferred, alternative,
+            chosen == null ? null : chosen.getConvention()));
+
+        if (chosen == null)
+        {
+            return Outcome.refused(noDisplayProblem(view, layout, preferred, alternative));
+        }
+        return read(chosen, grabber);
     }
 
     /**
      * Copies the visible designer under one interpretation of the canvas rectangle.
      * <p>
-     * The convention is passed in rather than read off the layout so that a caller can retake the
-     * same canvas under the other one - the derivation is a comparison, and a comparison that cannot
-     * be made is a guess. Nothing is read before both display questions are answered: a canvas that
-     * no display holds in the coordinates SWT gave, and a rectangle whose mapped position no display
-     * holds in the coordinates AWT will be asked for, are both refused with the position and the
-     * displays named. The second question is the invariant this mapping exists for and should never
-     * fail for a canvas whose SWT position was found; it is asked so that it cannot quietly stop
-     * being true.
+     * The convention is passed in rather than derived so that a caller can retake the same canvas
+     * under the other one when the frame comes back flat ({@code FormScreenshotGrabber}). Containment
+     * still decides whether the rectangle may be read: one that does not lie inside a display is
+     * refused there, never clipped and never read from whatever else is at its edges.
      * </p>
      *
      * @param view what the editor offers right now; may be <code>null</code>
@@ -418,7 +444,7 @@ public final class FormWindowCapture
      * @param grabber where the pixels come from; must not be <code>null</code>
      * @return the picture, or the reason there is not one; never <code>null</code>
      */
-    public static Outcome capture(EditorView view, ScreenLayout layout, Convention convention,
+    public static Outcome captureUnder(EditorView view, ScreenLayout layout, Convention convention,
         ScreenGrabber grabber)
     {
         String problem = visibilityProblem(view);
@@ -427,28 +453,27 @@ public final class FormWindowCapture
             return Outcome.refused(problem);
         }
 
-        ScreenDevice device = layout.deviceFor(view.getX(), view.getY(), convention);
-        if (device == null)
+        Candidate only = candidate(view, layout, convention);
+        Activator.logDebug(captureTrace(view, only, null, only.fits() ? convention : null));
+
+        if (!only.fits())
         {
-            return Outcome.refused(noDisplayProblem(view.getX(), view.getY(), convention, layout));
+            return Outcome.refused(noDisplayProblem(view, layout, only));
         }
+        return read(only, grabber);
+    }
 
-        AwtRectangle mapped = device.awtRectangle(view.getX(), view.getY(), view.getWidth(),
-            view.getHeight(), convention);
-        if (layout.deviceForAwt(mapped.getX(), mapped.getY()) == null)
-        {
-            return Outcome.refused(
-                noDisplayProblem(mapped.getX(), mapped.getY(), convention, layout));
-        }
-
-        AwtRectangle region = device.clipToBounds(mapped);
-        if (region.getWidth() <= 0 || region.getHeight() <= 0)
-        {
-            return Outcome.refused("the form designer lies outside the display AWT reports for it"); //$NON-NLS-1$
-        }
-
-        Activator.logDebug(captureTrace(view, device, region, convention));
-
+    /**
+     * Reads the pixels of a rectangle that lies inside a display, and answers the picture or the
+     * reason there is not one.
+     *
+     * @param chosen the rectangle and the display that holds all of it
+     * @param grabber where the pixels come from
+     * @return the picture, or the reason there is not one
+     */
+    private static Outcome read(Candidate chosen, ScreenGrabber grabber)
+    {
+        AwtRectangle region = chosen.getRectangle();
         try
         {
             ImageData frame = grabber.grab(region.getX(), region.getY(), region.getWidth(),
@@ -467,48 +492,126 @@ public final class FormWindowCapture
     }
 
     /**
-     * The refusal for a position no display holds, naming the position and the displays the process
-     * reports - the two numbers a reader compares against a probe of the same desktop.
+     * The refusal for a canvas whose rectangle fits no display under the conventions that were tried,
+     * naming the position, the displays the process reports and each mapped rectangle - the numbers a
+     * reader compares against a probe of the same desktop.
      *
-     * @param pointX the horizontal coordinate that was evaluated
-     * @param pointY the vertical coordinate that was evaluated
-     * @param convention the interpretation the position was evaluated under
+     * @param view the rectangle SWT reported
      * @param layout the displays this process reports
+     * @param candidates every interpretation that was mapped, none of which fit
      * @return the condition in words
      */
-    private static String noDisplayProblem(int pointX, int pointY, Convention convention,
-        ScreenLayout layout)
+    private static String noDisplayProblem(EditorView view, ScreenLayout layout,
+        Candidate... candidates)
     {
-        return "the form designer sits at " + pointX + "," + pointY //$NON-NLS-1$ //$NON-NLS-2$
-            + " on screen, a position that is on no display this process reports (" //$NON-NLS-1$
-            + layout.describeDisplays() + ") under the " + convention.getTag() //$NON-NLS-1$
-            + " screen-coordinate convention, so there are no pixels to read there"; //$NON-NLS-1$
+        StringBuilder text = new StringBuilder();
+        text.append("the form designer sits at ").append(view.getX()).append(',') //$NON-NLS-1$
+            .append(view.getY())
+            .append(" on screen, a position that is on no display this process reports (") //$NON-NLS-1$
+            .append(layout.describeDisplays())
+            .append("), and no candidate rectangle lies whole inside one of them - "); //$NON-NLS-1$
+        for (int index = 0; index < candidates.length; index++)
+        {
+            if (index > 0)
+            {
+                text.append(index == candidates.length - 1 ? ", and " : ", "); //$NON-NLS-1$ //$NON-NLS-2$
+            }
+            text.append(candidates[index].describeFit());
+        }
+        text.append(" - so there are no pixels to read there"); //$NON-NLS-1$
+        return text.toString();
     }
 
     /**
-     * One line for the debug trace: both rectangles, the display between them, its scale and the
-     * convention the mapping used.
+     * Maps the canvas rectangle under one convention and says which display holds the whole of it.
      * <p>
-     * Written only when the debug preference is on ({@link Activator#logDebug(String)}), because a
-     * screenshot that lands in the wrong place cannot be diagnosed from the picture it produced -
-     * the numbers that produced it are what say why. At normal logging level the call costs nothing
-     * and writes nothing.
+     * The display that holds the SWT position supplies the scale: that is the display the canvas is
+     * on, and mapping it with another display's scale would put a correctly placed canvas in the wrong
+     * place. Only when no display holds that position is the mapper unknown, and then each display is
+     * tried in turn - a comparison between the toolkits that cannot be proven also leaves the
+     * convention uncertain, and a mapping that lands whole inside a display is stronger evidence than
+     * the position test alone. Either way the mapping still has to fit a whole display, so a guess
+     * cannot be handed over as a picture.
      * </p>
      *
      * @param view the rectangle SWT reported
-     * @param device the display chosen for it
-     * @param region the rectangle AWT is asked to read
-     * @param convention the interpretation that produced it
+     * @param layout the displays of this session
+     * @param convention the space the rectangle is read in
+     * @return the mapped rectangle with the display that holds it, or the first mapping when none does
+     */
+    static Candidate candidate(EditorView view, ScreenLayout layout, Convention convention)
+    {
+        ScreenDevice owner = layout.deviceFor(view.getX(), view.getY(), convention);
+        List<ScreenDevice> mappers = new ArrayList<>();
+        if (owner != null)
+        {
+            mappers.add(owner);
+        }
+        else
+        {
+            mappers.addAll(layout.devices());
+        }
+
+        AwtRectangle first = null;
+        for (ScreenDevice mapper : mappers)
+        {
+            AwtRectangle rectangle = mapper.awtRectangle(view.getX(), view.getY(), view.getWidth(),
+                view.getHeight(), convention);
+            if (first == null)
+            {
+                first = rectangle;
+            }
+            ScreenDevice holder = layout.displayHolding(rectangle);
+            if (holder != null)
+            {
+                return new Candidate(convention, rectangle, holder);
+            }
+        }
+
+        if (first == null)
+        {
+            // No display at all: there is nothing to map against, so the SWT numbers are all there is
+            // to quote and the candidate cannot fit.
+            first = new AwtRectangle(view.getX(), view.getY(), view.getWidth(), view.getHeight());
+        }
+        return new Candidate(convention, first, null);
+    }
+
+    /**
+     * One line for the debug trace: the rectangle SWT reported, every candidate the mapping built
+     * with its rectangle and whether it fit a display, and the convention that was finally used.
+     * <p>
+     * Written only when the debug preference is on ({@link Activator#logDebug(String)}), because a
+     * screenshot that lands in the wrong place cannot be diagnosed from the picture it produced - the
+     * numbers that produced it are what say why. The fit verdict is the half that matters here. The
+     * line this one replaced showed only the clipped rectangle, and the defect it failed to explain
+     * was a canvas whose bottom edge reached past the display it was read on - an edge the clip had
+     * already removed.
+     * </p>
+     *
+     * @param view the rectangle SWT reported
+     * @param preferred the candidate built from the derived convention
+     * @param alternative the candidate built from the other convention, or <code>null</code> when the
+     *            capture was asked for one convention only
+     * @param used the convention the pixels were read under, or <code>null</code> when nothing was
+     *            read
      * @return the line, in the form a reader can compare against a probe
      */
-    static String captureTrace(EditorView view, ScreenDevice device, AwtRectangle region,
-        Convention convention)
+    static String captureTrace(EditorView view, Candidate preferred, Candidate alternative,
+        Convention used)
     {
-        return "get_form_screenshot window capture: SWT rectangle " //$NON-NLS-1$
-            + described(view.getX(), view.getY(), view.getWidth(), view.getHeight())
-            + "; device " + device.describe() //$NON-NLS-1$
-            + "; convention " + convention.getTag() //$NON-NLS-1$
-            + "; AWT rectangle " + region.describe(); //$NON-NLS-1$
+        StringBuilder text = new StringBuilder("get_form_screenshot window capture: SWT rectangle "); //$NON-NLS-1$
+        text.append(described(view.getX(), view.getY(), view.getWidth(), view.getHeight()));
+        text.append("; ").append(preferred.describe()); //$NON-NLS-1$
+        if (alternative != null)
+        {
+            text.append("; ").append(alternative.describe()); //$NON-NLS-1$
+        }
+        text.append("; convention used "); //$NON-NLS-1$
+        text.append(used == null
+            ? "none, because no candidate fits a display" //$NON-NLS-1$
+            : used.getTag());
+        return text.toString();
     }
 
     /**
@@ -588,6 +691,86 @@ public final class FormWindowCapture
         public String describe()
         {
             return described(x, y, width, height);
+        }
+    }
+
+    /**
+     * One interpretation of the canvas rectangle: the rectangle it maps to in the space AWT reads,
+     * and the display that holds all of it when one does.
+     * <p>
+     * A candidate that fits nothing is kept rather than dropped. Its numbers are what the debug line
+     * and the refusal quote, and a reader comparing them against a probe of the same desktop sees
+     * which mapping ran past which edge - the fact that says the convention was the wrong one.
+     * </p>
+     */
+    public static final class Candidate
+    {
+        private final Convention convention;
+
+        private final AwtRectangle rectangle;
+
+        private final ScreenDevice display;
+
+        /**
+         * @param convention the interpretation the rectangle was mapped under
+         * @param rectangle the rectangle it maps to
+         * @param display the display holding all of it, or <code>null</code> when none does
+         */
+        Candidate(Convention convention, AwtRectangle rectangle, ScreenDevice display)
+        {
+            this.convention = convention;
+            this.rectangle = rectangle;
+            this.display = display;
+        }
+
+        /**
+         * @return the interpretation the rectangle was mapped under
+         */
+        public Convention getConvention()
+        {
+            return convention;
+        }
+
+        /**
+         * @return the rectangle in the space AWT reads
+         */
+        public AwtRectangle getRectangle()
+        {
+            return rectangle;
+        }
+
+        /**
+         * @return the display that holds every pixel of the rectangle, or <code>null</code> when none
+         *         does
+         */
+        public ScreenDevice getDisplay()
+        {
+            return display;
+        }
+
+        /**
+         * @return whether the whole rectangle lies inside one display, and so may be read
+         */
+        public boolean fits()
+        {
+            return display != null;
+        }
+
+        /**
+         * @return the numbers and the fit verdict, for the debug line
+         */
+        public String describe()
+        {
+            return "candidate " + convention.getTag() + ": AWT rectangle " + rectangle.describe() //$NON-NLS-1$ //$NON-NLS-2$
+                + (fits() ? " - fits " + display.describe() : " - fits no display"); //$NON-NLS-1$ //$NON-NLS-2$
+        }
+
+        /**
+         * @return the numbers and the interpretation, for a refusal
+         */
+        String describeFit()
+        {
+            return "under " + convention.getTag() + " it maps to " + rectangle.describe(); //$NON-NLS-1$ //$NON-NLS-2$
         }
     }
 
@@ -715,10 +898,11 @@ public final class FormWindowCapture
          * bounds are its AWT bounds multiplied by its transform reports device pixels, so the numbers
          * are divided by that transform to land in AWT's user space. Rounded outward, so the copy
          * covers the whole canvas rather than a row or a column short of it: the left and top edges
-         * go down, the right and bottom edges go up. Nothing is clipped here - the caller checks the
-         * mapped position against the displays first, and only then keeps the rectangle on the
-         * display ({@link #clipToBounds}), which stops a canvas that runs past its edge from being
-         * read as black without hiding a mapping that landed somewhere else entirely.
+         * go down, the right and bottom edges go up. Nothing is clipped or corrected here - the
+         * caller keeps a rectangle only while the whole of it lies inside a display
+         * ({@link #holdsAll}), and refuses it otherwise. Outward rounding can therefore never be used
+         * to ask for a pixel the display does not have, and a mapping that landed somewhere else
+         * cannot be made to look right by a clip.
          * </p>
          *
          * @param pointX the rectangle's left edge as SWT reported it
@@ -747,25 +931,16 @@ public final class FormWindowCapture
         }
 
         /**
-         * Drops the part of a rectangle that lies outside this display.
-         * <p>
-         * A canvas that runs past the edge of its display is photographed as far as it goes, which is
-         * the honest answer: the rest of it is not on the screen, and asking AWT for it would read
-         * black. The outward rounding of {@link #awtRectangle} also cannot ask for a pixel this
-         * display does not have.
-         * </p>
-         *
-         * @param rectangle the rectangle, in the coordinates AWT reads
-         * @return the part of it this display covers
+         * @param rectangle a rectangle in the coordinates AWT reads
+         * @return whether this display holds every pixel of it - a rectangle that runs past an edge
+         *         is not on this display as a whole, whatever part of it is
          */
-        public AwtRectangle clipToBounds(AwtRectangle rectangle)
+        public boolean holdsAll(AwtRectangle rectangle)
         {
-            int left = Math.max(rectangle.getX(), x);
-            int top = Math.max(rectangle.getY(), y);
-            int right = Math.min(rectangle.getX() + rectangle.getWidth(), x + width);
-            int bottom = Math.min(rectangle.getY() + rectangle.getHeight(), y + height);
-            return new AwtRectangle(left, top, Math.max(0, right - left),
-                Math.max(0, bottom - top));
+            return rectangle.getWidth() > 0 && rectangle.getHeight() > 0
+                && rectangle.getX() >= x && rectangle.getY() >= y
+                && rectangle.getX() + rectangle.getWidth() <= x + width
+                && rectangle.getY() + rectangle.getHeight() <= y + height;
         }
 
         /**
@@ -855,15 +1030,15 @@ public final class FormWindowCapture
         }
 
         /**
-         * @param pointX the point's horizontal position in AWT's user space
-         * @param pointY the point's vertical position in AWT's user space
-         * @return the display AWT reports for the point, or <code>null</code> when none holds it
+         * @param rectangle a rectangle in the coordinates AWT reads
+         * @return the display whose bounds hold every pixel of the rectangle, or <code>null</code>
+         *         when none does
          */
-        public ScreenDevice deviceForAwt(int pointX, int pointY)
+        public ScreenDevice displayHolding(AwtRectangle rectangle)
         {
             for (ScreenDevice device : devices())
             {
-                if (device.holds(pointX, pointY))
+                if (device.holdsAll(rectangle))
                 {
                     return device;
                 }
@@ -917,6 +1092,12 @@ public final class FormWindowCapture
      * multiplied rectangle ran past the bottom of the display AWT reports and came back black while
      * the divided one showed the form designer - pixels AWT has no room for cannot be photographed,
      * so the multiplied rectangle was the wrong side of the factor.
+     * </p>
+     * <p>
+     * The answer is a first guess and not a decision. {@link #capture} tests it by containment and
+     * falls back to the other convention when its rectangle does not lie whole inside a display,
+     * because the live desktop that produced the measurement above also reported equal display bounds
+     * and so derived pass-through for a canvas rectangle that was in device pixels.
      * </p>
      * <p>
      * With no display readable on either side the answer is still needed. A process whose AWT side
