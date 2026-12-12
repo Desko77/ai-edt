@@ -22,7 +22,6 @@ import com.google.gson.JsonParser;
 import ru.aiedt.mcp.server.support.EditorImageCapture;
 import ru.aiedt.mcp.server.support.EditorImageCapture.CaptureResult;
 import ru.aiedt.mcp.server.support.EditorImageCapture.PictureSource;
-import ru.aiedt.mcp.server.support.FormWindowCapture;
 
 /**
  * A frame one colour dominates is not a form, and is not handed over as one.
@@ -238,8 +237,8 @@ public class AFormScreenshotRefusesABlankFrameTest
     }
 
     /**
-     * A screen copy that comes back flat under the convention this process reports is read once more
-     * under the other one: the convention is a comparison of what the two toolkits say, and a
+     * A screen copy that comes back flat under the rectangle containment chose is read once more
+     * under the other convention: the convention is a comparison of what the two toolkits say, and a
      * comparison that could not be made is a guess. The frame from the other interpretation is handed
      * over when it is a picture.
      */
@@ -250,7 +249,7 @@ public class AFormScreenshotRefusesABlankFrameTest
         ImageData settled = frameWithOneElement();
 
         CaptureResult result = FormScreenshotGrabber.retakeUnderTheOtherConvention(
-            FormWindowCapture.Convention.SWT_DEVICE_PIXELS, () ->
+            () ->
             {
                 attempts.incrementAndGet();
                 return CaptureResult.success(blankFrame(), PictureSource.WINDOW_CAPTURE);
@@ -266,8 +265,8 @@ public class AFormScreenshotRefusesABlankFrameTest
     }
 
     /**
-     * A frame that is a picture under the convention this process reports is handed over at once - the
-     * other interpretation is not tried after one has answered.
+     * A frame that is a picture under containment's choice is handed over at once - the other
+     * interpretation is not tried after one has answered.
      */
     @Test
     public void aPictureOnTheFirstConventionIsNotRetaken()
@@ -276,7 +275,7 @@ public class AFormScreenshotRefusesABlankFrameTest
         ImageData picture = frameWithOneElement();
 
         CaptureResult result = FormScreenshotGrabber.retakeUnderTheOtherConvention(
-            FormWindowCapture.Convention.SAME_UNITS, () ->
+            () ->
             {
                 attempts.incrementAndGet();
                 return CaptureResult.success(picture, PictureSource.WINDOW_CAPTURE);
@@ -302,7 +301,7 @@ public class AFormScreenshotRefusesABlankFrameTest
         AtomicInteger attempts = new AtomicInteger();
 
         CaptureResult result = FormScreenshotGrabber.retakeUnderTheOtherConvention(
-            FormWindowCapture.Convention.SAME_UNITS, () ->
+            () ->
             {
                 attempts.incrementAndGet();
                 return CaptureResult.success(blankFrame(), PictureSource.WINDOW_CAPTURE);
@@ -366,7 +365,7 @@ public class AFormScreenshotRefusesABlankFrameTest
         String refusal = "{\"success\":false,\"error\":\"the editor tab is not in front\"}"; //$NON-NLS-1$
 
         CaptureResult result = FormScreenshotGrabber.retakeUnderTheOtherConvention(
-            FormWindowCapture.Convention.SWT_DEVICE_PIXELS, () ->
+            () ->
             {
                 attempts.incrementAndGet();
                 return CaptureResult.error(refusal);

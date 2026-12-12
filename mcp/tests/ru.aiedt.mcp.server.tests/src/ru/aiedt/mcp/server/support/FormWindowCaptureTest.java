@@ -36,7 +36,16 @@ import org.junit.Test;
  * the display AWT reports and came back black, and the same rectangle divided by it showed the form
  * designer. The direction is therefore derived by comparing the displays both toolkits report, and
  * checked here display by display - one at 125 per cent, one at 100, one above the primary with
- * negative coordinates, one canvas that runs past its display, and one no display holds at all.
+ * negative coordinates, and one canvas that runs past its display.
+ * </p>
+ * <p>
+ * The derivation is only a first guess, and the checks below hold the rule that outranks it:
+ * containment. A rectangle is read only while its whole self lies inside one display. The live
+ * evidence is here verbatim - a 125 per cent display that both toolkits report as 2048 by 1280, so the
+ * derivation answered pass-through, and a canvas at 466 with a height of 907 whose bottom edge
+ * reaches 1373. That rectangle is not clipped and not read; the divided candidate fits and is the
+ * one handed over. Refusing a rectangle that does not fit is what makes the wrong space visible: a
+ * clip turns the evidence into a picture of the panel beside the designer.
  * </p>
  * <p>
  * The conversion from AWT's image to SWT's is held here too, row by row. It used to write the first
@@ -207,30 +216,101 @@ public class FormWindowCaptureTest
     }
 
     /**
-     * A canvas that runs past its display is kept on the display: the outward rounding must not ask
-     * for a pixel the display does not have, and the part that is not there is not photographed as
-     * black.
+     * A canvas whose divided rectangle runs past the bottom of its display is read under the other
+     * convention - the exact shape of the live defect. Both toolkits reported the display as 2048 by
+     * 1280, so the derivation answered pass-through, while the canvas rectangle was in device pixels:
+     * 466 plus 907 reaches 1373, past that 1280. Containment rejects it and the divided rectangle, 356
+     * by 372 of 995 by 727, is the one read. It is not the clipped 814-high rectangle the old code
+     * asked for, and the picture is the whole divided canvas rather than a rectangle trimmed to fit.
      */
     @Test
-    public void aCanvasRunningPastItsDisplayIsKeptOnIt()
+    public void aCanvasPastTheDisplayBottomIsReadUnderTheOtherConvention()
     {
-        FormWindowCapture.ScreenDevice device = display(0, 0, 1000, 800, 1.0);
+        AtomicInteger askedX = new AtomicInteger(-1);
+        AtomicInteger askedY = new AtomicInteger(-1);
+        AtomicInteger askedWidth = new AtomicInteger(-1);
+        AtomicInteger askedHeight = new AtomicInteger(-1);
 
-        FormWindowCapture.AwtRectangle mapped =
-            device.awtRectangle(900, 700, 200, 200, FormWindowCapture.Convention.SAME_UNITS);
-        FormWindowCapture.AwtRectangle region = device.clipToBounds(mapped);
+        FormWindowCapture.Outcome outcome = FormWindowCapture.capture(
+            FormWindowCapture.EditorView.showing(446, 466, 1242, 907),
+            layout(FormWindowCapture.Convention.SAME_UNITS, display(0, 0, 2048, 1280, 1.25)),
+            (x, y, width, height) ->
+            {
+                askedX.set(x);
+                askedY.set(y);
+                askedWidth.set(width);
+                askedHeight.set(height);
+                return frame(width, height);
+            });
 
-        assertEquals(900, region.getX());
-        assertEquals(700, region.getY());
-        assertEquals(100, region.getWidth());
-        assertEquals(100, region.getHeight());
+        assertTrue(outcome.getProblem(), outcome.isTaken());
+        assertEquals(356, askedX.get());
+        assertEquals(372, askedY.get());
+        assertEquals(995, askedWidth.get());
+        assertEquals("the divided height, not the 814 a clip would have kept", 727, askedHeight.get()); //$NON-NLS-1$
+        assertEquals(995, outcome.getFrame().width);
+        assertEquals(727, outcome.getFrame().height);
+    }
+
+    /**
+     * When both rectangles fit, the one the process derived is used: containment decides whether a
+     * candidate may be read, not which one is preferred. A pass-through rectangle at 100,100 of 400 by
+     * 400 and its divided 80,80 of 320 by 320 both lie inside a 2048 by 1280 display, and the derived
+     * convention is pass-through here.
+     */
+    @Test
+    public void whenBothConventionsFitTheDerivedOneIsUsed()
+    {
+        AtomicInteger askedX = new AtomicInteger(-1);
+        AtomicInteger askedWidth = new AtomicInteger(-1);
+
+        FormWindowCapture.Outcome outcome = FormWindowCapture.capture(
+            FormWindowCapture.EditorView.showing(100, 100, 400, 400),
+            layout(FormWindowCapture.Convention.SAME_UNITS, display(0, 0, 2048, 1280, 1.25)),
+            (x, y, width, height) ->
+            {
+                askedX.set(x);
+                askedWidth.set(width);
+                return frame(width, height);
+            });
+
+        assertTrue(outcome.isTaken());
+        assertEquals("the derived convention is preferred when both fit", 100, askedX.get()); //$NON-NLS-1$
+        assertEquals(400, askedWidth.get());
+    }
+
+    /**
+     * A canvas that runs past its display is refused instead of clipped, and nothing is read. The old
+     * code kept the 100 by 100 part that was on the display and handed it over as the designer; that
+     * clip is exactly what hid a rectangle which had landed in the wrong space. The refusal quotes the
+     * whole rectangle so a reader sees the edge that runs past.
+     */
+    @Test
+    public void aCanvasRunningPastItsDisplayIsRefusedInsteadOfClipped()
+    {
+        AtomicBoolean read = new AtomicBoolean(false);
+
+        FormWindowCapture.Outcome outcome = FormWindowCapture.capture(
+            FormWindowCapture.EditorView.showing(900, 700, 200, 200),
+            layout(FormWindowCapture.Convention.SAME_UNITS, display(0, 0, 1000, 800, 1.0)),
+            (x, y, width, height) ->
+            {
+                read.set(true);
+                return frame(width, height);
+            });
+
+        assertFalse(outcome.isTaken());
+        assertNull(outcome.getFrame());
+        assertFalse("a rectangle that would need a clip must not be read", read.get()); //$NON-NLS-1$
+        assertTrue(outcome.getProblem(),
+            outcome.getProblem().contains("x=900,y=700,width=200,height=200")); //$NON-NLS-1$
     }
 
     /**
      * A position no display holds is refused, and the screen is not read: SWT and AWT disagree about
      * where the window is, and a rectangle guessed from that disagreement is exactly the black frame
      * this mapping exists to prevent. The refusal names the position and the displays this process
-     * reports, evaluated in the coordinates the mapping produced.
+     * reports, evaluated in the coordinates each convention produced.
      */
     @Test
     public void aCanvasNoDisplayHoldsIsRefusedAndNothingIsRead()
@@ -334,25 +414,53 @@ public class FormWindowCaptureTest
     }
 
     /**
-     * The debug trace names both rectangles, the display between them, its scale and the convention
-     * that produced the second rectangle - the numbers a probe of the same desktop can be compared
-     * against when a copy lands somewhere else.
+     * The debug trace names the SWT rectangle, every candidate with its rectangle and whether it fit a
+     * display, and the convention that was used - the numbers a probe of the same desktop can be
+     * compared against when a copy lands somewhere else. The fit verdict is what makes the wrong space
+     * visible: the line this one replaced showed only the clipped rectangle, so the edge that ran past
+     * the display was already gone from it.
      */
     @Test
-    public void theDebugTraceNamesBothRectanglesTheScaleAndTheConvention()
+    public void theDebugTraceNamesEveryCandidateItsVerdictAndTheConventionUsed()
     {
-        FormWindowCapture.ScreenDevice device = display(0, -1600, 2048, 1280, 1.25);
-        FormWindowCapture.EditorView view = FormWindowCapture.EditorView.showing(100, -1500, 200, 100);
+        FormWindowCapture.ScreenLayout layout =
+            layout(FormWindowCapture.Convention.SAME_UNITS, display(0, 0, 2048, 1280, 1.25));
+        FormWindowCapture.EditorView view = FormWindowCapture.EditorView.showing(446, 466, 1242, 907);
+        FormWindowCapture.Candidate preferred =
+            FormWindowCapture.candidate(view, layout, FormWindowCapture.Convention.SAME_UNITS);
+        FormWindowCapture.Candidate alternative =
+            FormWindowCapture.candidate(view, layout, FormWindowCapture.Convention.SWT_DEVICE_PIXELS);
 
-        String trace = FormWindowCapture.captureTrace(view, device,
-            device.awtRectangle(view.getX(), view.getY(), view.getWidth(), view.getHeight(),
-                FormWindowCapture.Convention.SWT_DEVICE_PIXELS),
+        String trace = FormWindowCapture.captureTrace(view, preferred, alternative,
             FormWindowCapture.Convention.SWT_DEVICE_PIXELS);
 
-        assertTrue(trace, trace.contains("SWT rectangle x=100,y=-1500,width=200,height=100")); //$NON-NLS-1$
-        assertTrue(trace, trace.contains("Display0 at x=0,y=-1600,width=2048,height=1280, scale 1.25x1.25")); //$NON-NLS-1$
-        assertTrue(trace, trace.contains("convention swtDevicePixels")); //$NON-NLS-1$
-        assertTrue(trace, trace.contains("AWT rectangle x=80,y=-1200,width=160,height=80")); //$NON-NLS-1$
+        assertTrue(trace, trace.contains("SWT rectangle x=446,y=466,width=1242,height=907")); //$NON-NLS-1$
+        assertTrue(trace, trace.contains("candidate sameUnits: AWT rectangle " //$NON-NLS-1$
+            + "x=446,y=466,width=1242,height=907 - fits no display")); //$NON-NLS-1$
+        assertTrue(trace, trace.contains("candidate swtDevicePixels: AWT rectangle " //$NON-NLS-1$
+            + "x=356,y=372,width=995,height=727 - fits Display0 at " //$NON-NLS-1$
+            + "x=0,y=0,width=2048,height=1280, scale 1.25x1.25")); //$NON-NLS-1$
+        assertTrue(trace, trace.contains("convention used swtDevicePixels")); //$NON-NLS-1$
+    }
+
+    /**
+     * A trace of a capture that read nothing says so instead of naming a convention that was never
+     * used, so a reader cannot mistake a refused copy for a successful one.
+     */
+    @Test
+    public void theDebugTraceSaysWhenNoCandidateFits()
+    {
+        FormWindowCapture.ScreenLayout layout =
+            layout(FormWindowCapture.Convention.SAME_UNITS, display(0, 0, 1000, 1000, 1.0));
+        FormWindowCapture.EditorView view = FormWindowCapture.EditorView.showing(9000, 9000, 200, 100);
+        FormWindowCapture.Candidate only =
+            FormWindowCapture.candidate(view, layout, FormWindowCapture.Convention.SAME_UNITS);
+
+        String trace = FormWindowCapture.captureTrace(view, only, null, null);
+
+        assertTrue(trace, trace.contains("candidate sameUnits: AWT rectangle " //$NON-NLS-1$
+            + "x=9000,y=9000,width=200,height=100 - fits no display")); //$NON-NLS-1$
+        assertTrue(trace, trace.contains("convention used none")); //$NON-NLS-1$
     }
 
     /**
