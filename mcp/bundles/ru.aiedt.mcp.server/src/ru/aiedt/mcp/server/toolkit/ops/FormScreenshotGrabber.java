@@ -47,9 +47,12 @@ import ru.aiedt.mcp.server.support.ReflectionAccess;
  * that give EDT a buffer and the cost of turning them on.
  * </p>
  * <p>
- * A picture can be taken and still be no picture of a form: a frame of one uniform colour is what a
- * designer that has not been painted yet answers. The tool takes such a frame once more after a pause
- * and, when it is still flat, refuses rather than handing an empty rectangle over as the form.
+ * A picture can be taken and still be no picture of a form: a frame one colour covers almost all of -
+ * what a designer that has not been painted yet answers, and what a screen copy reads when the
+ * rectangle was not on the display - is not a form. The tool takes such a frame once more after a pause
+ * and, when one colour still dominates it, refuses rather than handing an empty rectangle over as the
+ * form. The share rather than "every pixel is the same" is the test, because the screen copy of the
+ * defect this tool was fixed for was 99.89 per cent one colour with one row of pixels at its edge.
  * </p>
  * <p>
  * The capture itself runs through {@code Display.syncExec} because EDT will only give an image up on
@@ -90,8 +93,10 @@ public class FormScreenshotGrabber implements IMcpTool
             + "restart (EDT joins that directory and the buffer file name without one, and in " //$NON-NLS-1$
             + "buffered mode the Windows designer ignores the screen scale, so elements look " //$NON-NLS-1$
             + "enlarged and a click in the canvas selects the wrong element); ItemForm-canvas.png is " //$NON-NLS-1$
-            + "a print of the visible canvas when SWT draws the form. A frame of one uniform colour " //$NON-NLS-1$
-            + "is refused rather than returned as the form. With savePath the confirmation JSON " //$NON-NLS-1$
+            + "a print of the visible canvas when SWT draws the form. A frame one colour covers " //$NON-NLS-1$
+            + "almost entirely - 99 per cent of it or more - is refused rather than returned as the " //$NON-NLS-1$
+            + "form: on some sessions the screen copy comes back empty, and the tool then refuses " //$NON-NLS-1$
+            + "instead of handing over a black frame. With savePath the confirmation JSON " //$NON-NLS-1$
             + "carries renderMode and renderModeDetail."; //$NON-NLS-1$
     }
 
@@ -342,12 +347,14 @@ public class FormScreenshotGrabber implements IMcpTool
     }
 
     /**
-     * Takes a frame, and takes it once more after a pause when every sampled pixel carries one colour.
+     * Takes a frame, and takes it once more after a pause when one colour covers the surface.
      * <p>
      * A designer that has not been painted yet answers a flat fill - white, grey, or whatever the
      * widget was last filled with - and a caller who receives that as a screenshot reads an empty form
-     * rather than a picture that failed. Hence the second attempt: the pause lets the render land, and
-     * a frame that is still flat is refused instead of handed over.
+     * rather than a picture that failed. The same is true of a frame that is one colour with a strip
+     * of something else along one edge, which is what a screen copy of a region that is mostly off the
+     * display comes back as. Hence the second attempt: the pause lets the render land, and a frame
+     * that is still dominated by one colour is refused instead of handed over.
      * </p>
      *
      * @param frames how to take a frame
@@ -357,7 +364,7 @@ public class FormScreenshotGrabber implements IMcpTool
     static CaptureResult retakeWhileBlank(FrameAttempt frames, EditorImageCapture.PictureSource source)
     {
         CaptureResult first = frames.take();
-        if (!first.isSuccess() || !EditorImageCapture.isUniformColour(first.getImage()))
+        if (!first.isSuccess() || !EditorImageCapture.oneColourDominates(first.getImage()))
         {
             return first;
         }
@@ -365,7 +372,7 @@ public class FormScreenshotGrabber implements IMcpTool
         EditorImageCapture.pauseForRender();
 
         CaptureResult second = frames.take();
-        if (!second.isSuccess() || !EditorImageCapture.isUniformColour(second.getImage()))
+        if (!second.isSuccess() || !EditorImageCapture.oneColourDominates(second.getImage()))
         {
             return second;
         }
@@ -430,7 +437,9 @@ public class FormScreenshotGrabber implements IMcpTool
      * <p>
      * The conditions are checked before anything is read: a minimized window or another editor tab in
      * front is refused with that condition named, never silently replaced by a picture of whatever
-     * happens to be on screen.
+     * happens to be on screen. The canvas rectangle SWT reports is in points, so
+     * {@link FormWindowCapture#capture} maps it to the pixels of the display that holds it before AWT
+     * is asked for anything; a canvas no display holds is refused rather than guessed at.
      * </p>
      *
      * @param wysiwygViewer the viewer, from the editor page
@@ -461,7 +470,7 @@ public class FormScreenshotGrabber implements IMcpTool
 
         FormWindowCapture.Outcome outcome =
             FormWindowCapture.capture(FormWindowCapture.EditorView.of((Control)control),
-                FormWindowCapture.screenGrabber());
+                FormWindowCapture.screenLayout(), FormWindowCapture.screenGrabber());
         if (!outcome.isTaken())
         {
             return CaptureResult.error(
@@ -471,25 +480,27 @@ public class FormScreenshotGrabber implements IMcpTool
     }
 
     /**
-     * The answer for a frame that stayed one colour: EDT drew nothing on that surface, so there is no
-     * picture of the form to hand over. The structured answer says so too - {@code success:false},
+     * The answer for a frame one colour came to dominate: EDT drew nothing on that surface, so there
+     * is no picture of the form to hand over. The structured answer says so too - {@code success:false},
      * {@code drawn:false}, and a {@code renderModeDetail} that reads as the failure rather than as a
      * description of a picture that was taken.
      *
-     * @param source the surface that stayed flat
+     * @param source the surface that came back empty
      * @return the JSON answer
      */
     static String blankFrameAnswer(EditorImageCapture.PictureSource source)
     {
         ToolResult answer = ToolResult.error(
-            "EDT did not draw the form: every sampled pixel of " + source.getDetail() + " was one " //$NON-NLS-1$
-                + "colour when the frame was taken, and still one colour after a pause for the render " //$NON-NLS-1$
-                + "to settle, so the frame is not a picture of the form and is not handed over. Call " //$NON-NLS-1$
-                + "again with refresh=true; if the frame stays empty, open the form in EDT and read " //$NON-NLS-1$
-                + "the error shown on its editor."); //$NON-NLS-1$
+            "EDT did not draw the form: the surface came back empty - more than " //$NON-NLS-1$
+                + EditorImageCapture.DOMINANT_COLOUR_PERCENT + " per cent of the pixels of " //$NON-NLS-1$
+                + source.getDetail() + " were one colour when the frame was taken, and it was still " //$NON-NLS-1$
+                + "dominated by one colour after a pause for the render to settle - so the frame is " //$NON-NLS-1$
+                + "not a picture of the form and is not handed over. Call again with refresh=true; if " //$NON-NLS-1$
+                + "the frame stays empty, open the form in EDT and read the error shown on its editor."); //$NON-NLS-1$
         answer.put("drawn", false); //$NON-NLS-1$
-        putRenderMode(answer, source, "EDT did not draw the form: " + source.getDetail() //$NON-NLS-1$
-            + " was one uniform colour, so no picture of the form could be taken"); //$NON-NLS-1$
+        putRenderMode(answer, source, "EDT did not draw the form: more than " //$NON-NLS-1$
+            + EditorImageCapture.DOMINANT_COLOUR_PERCENT + " per cent of the pixels of " //$NON-NLS-1$
+            + source.getDetail() + " were one colour, so no picture of the form could be taken"); //$NON-NLS-1$
         return answer.toJson();
     }
 

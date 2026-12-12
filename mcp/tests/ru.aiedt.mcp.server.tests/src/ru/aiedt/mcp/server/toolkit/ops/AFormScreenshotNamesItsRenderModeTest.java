@@ -73,8 +73,8 @@ public class AFormScreenshotNamesItsRenderModeTest
 
     /**
      * The tool's description tells the caller what it gets: the surface in the answer, the visibility
-     * the screen copy needs, both VM options, the trailing separator, and the scale buffered mode
-     * ignores on Windows.
+     * the screen copy needs, that such a copy can come back empty and is then refused, both VM
+     * options, the trailing separator, and the scale buffered mode ignores on Windows.
      */
     @Test
     public void theDescriptionNamesTheSurfaceTheOptionsAndTheirCost()
@@ -93,8 +93,10 @@ public class AFormScreenshotNamesItsRenderModeTest
             description.contains("trailing separator")); //$NON-NLS-1$
         assertTrue(description, description.contains("screen scale")); //$NON-NLS-1$
         assertTrue(description, description.contains("renderMode")); //$NON-NLS-1$
-        assertTrue("a flat frame is refused, and the description says so", //$NON-NLS-1$
-            description.contains("uniform colour")); //$NON-NLS-1$
+        assertTrue("a frame that one colour dominates is refused, and the description says so", //$NON-NLS-1$
+            description.contains("99 per cent")); //$NON-NLS-1$
+        assertTrue("a screen copy that comes back empty is refused, not handed over", //$NON-NLS-1$
+            description.contains("comes back empty")); //$NON-NLS-1$
     }
 
     /**

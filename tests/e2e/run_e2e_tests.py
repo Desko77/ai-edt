@@ -15,6 +15,7 @@ Environment variables:
 """
 
 import argparse
+import base64
 import json
 import os
 import re
@@ -23,6 +24,7 @@ import tempfile
 import time
 import urllib.request
 import urllib.error
+import zlib
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -113,6 +115,181 @@ def call_tool(url: str, tool_name: str, arguments: dict | None = None,
     if arguments:
         params["arguments"] = arguments
     return send_jsonrpc(url, "tools/call", params, session_id, timeout)
+
+
+# ──────────────────────────────────────────────────────────────────────────────
+# PNG inspection
+#
+# A picture that is named like a form and is a blank surface is not a pass. The
+# resource name says which surface the capture came from; only the pixels say
+# whether there was anything on it, so the blob is decoded and read.
+# ──────────────────────────────────────────────────────────────────────────────
+
+PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+
+# Points sampled across each row, and what a picture has to show.
+#
+# Every row is sampled, up to this many columns of it. A square grid of rows and
+# columns would be cheaper and wrong for the frame this check exists for: a strip
+# along one edge is either stepped over entirely - and a blank surface passes -
+# or lands on as a whole sampled row, which reads as one per cent of the picture
+# when it is one row in 480. With every row sampled, the strip is neither missed
+# nor overweighted, and its share is the share of the picture.
+#
+# A blank surface answers one colour, or one colour with that strip. Eight
+# distinct colours is far below what any drawn form shows - a background, a
+# frame, field fills, captions, a tab strip and antialiased text - and far above
+# a two-tone surface. The share rule is what refuses the 1242x907 frame that made
+# this check exist: 99.89 per cent black with one row of pixels at its top.
+PNG_SAMPLE_COLUMNS = 96
+MIN_PICTURE_COLOURS = 8
+MAX_ONE_COLOUR_SHARE = 0.99
+
+
+@dataclass
+class PictureVariety:
+    """What a sampled picture holds: how many colours, and how much of it one covers."""
+
+    distinct: int
+    dominant_share: float
+    width: int
+    height: int
+
+    def is_picture(self) -> bool:
+        """Whether these pixels carry a picture rather than a blank surface.
+
+        Two rules, because the two failures differ: a flat frame has one colour,
+        and a frame from a region that was mostly off the display has one colour
+        plus a strip. Squeezing that strip into one per cent of the samples is what
+        the second rule refuses.
+        """
+        return (self.distinct >= MIN_PICTURE_COLOURS
+                and self.dominant_share <= MAX_ONE_COLOUR_SHARE)
+
+
+def picture_variety(png: bytes, columns: int = PNG_SAMPLE_COLUMNS) -> PictureVariety:
+    """Samples a PNG row by row and reports its colours.
+
+    Decoded here rather than with an image library because the suite runs on the
+    EDT machine with the standard library only. SWT writes 8-bit RGB or RGBA, and
+    those are the only colour types accepted: a guess at another depth would
+    report colours the picture does not have.
+    """
+    width, height, channels, rows = decode_png(png)
+    if width <= 0 or height <= 0:
+        raise ValueError(f"a PNG with no pixels: {width}x{height}")
+
+    across = min(width, columns)
+    counts: dict[tuple[int, int, int], int] = {}
+    sampled = 0
+
+    for row in rows:
+        for column in range(across):
+            x = 0 if across == 1 else column * (width - 1) // (across - 1)
+            at = x * channels
+            colour = (row[at], row[at + 1], row[at + 2])
+            counts[colour] = counts.get(colour, 0) + 1
+            sampled += 1
+
+    dominant = max(counts.values()) if counts else 0
+    return PictureVariety(distinct=len(counts), dominant_share=dominant / sampled,
+                          width=width, height=height)
+
+
+def decode_png(png: bytes) -> tuple[int, int, int, list[bytes]]:
+    """Decodes an 8-bit, non-interlaced PNG into its unfiltered scanlines.
+
+    Returns ``(width, height, channels, rows)``, one ``bytes`` per scanline. The
+    filters are undone row by row because each one may refer to the row above.
+    """
+    if not png.startswith(PNG_SIGNATURE):
+        raise ValueError("not a PNG: the signature is missing")
+
+    width = height = channels = None
+    compressed = bytearray()
+    at = len(PNG_SIGNATURE)
+    while at + 8 <= len(png):
+        length = int.from_bytes(png[at:at + 4], "big")
+        chunk_type = png[at + 4:at + 8]
+        data = png[at + 8:at + 8 + length]
+        at += 12 + length  # length, type, data, CRC
+        if chunk_type == b"IHDR":
+            width = int.from_bytes(data[0:4], "big")
+            height = int.from_bytes(data[4:8], "big")
+            depth, colour_type, _, _, interlace = data[8], data[9], data[10], data[11], data[12]
+            if depth != 8:
+                raise ValueError(f"PNG bit depth {depth} is not 8, which is all this decode reads")
+            if interlace != 0:
+                raise ValueError("an interlaced PNG is not decoded here")
+            channels = {0: 1, 2: 3, 4: 2, 6: 4}.get(colour_type)
+            if channels is None or colour_type not in (2, 6):
+                raise ValueError(
+                    f"PNG colour type {colour_type} is not RGB or RGBA, so its colours "
+                    "cannot be read without decoding a palette this suite does not need")
+        elif chunk_type == b"IDAT":
+            compressed += data
+        elif chunk_type == b"IEND":
+            break
+
+    if width is None or channels is None:
+        raise ValueError("PNG holds no IHDR chunk")
+
+    raw = zlib.decompress(bytes(compressed))
+    stride = width * channels
+    rows: list[bytes] = []
+    previous = bytearray(stride)
+    at = 0
+    for _ in range(height):
+        filter_type = raw[at]
+        at += 1
+        line = bytearray(raw[at:at + stride])
+        at += stride
+        unfilter_line(filter_type, line, previous, channels)
+        rows.append(bytes(line))
+        previous = line
+    return width, height, channels, rows
+
+
+def unfilter_line(filter_type: int, line: bytearray, previous: bytearray, channels: int) -> None:
+    """Undoes one PNG scanline filter in place.
+
+    ``None`` is copied as it is, which is what SWT's own writer produces and the
+    quick path; the other four are the definitions of the format, and are here so
+    a picture written by anything else is still read rather than reported blank.
+    """
+    if filter_type == 0:
+        return
+    if filter_type == 1:  # Sub
+        for index in range(channels, len(line)):
+            line[index] = (line[index] + line[index - channels]) & 0xFF
+    elif filter_type == 2:  # Up
+        for index in range(len(line)):
+            line[index] = (line[index] + previous[index]) & 0xFF
+    elif filter_type == 3:  # Average
+        for index in range(len(line)):
+            left = line[index - channels] if index >= channels else 0
+            line[index] = (line[index] + ((left + previous[index]) >> 1)) & 0xFF
+    elif filter_type == 4:  # Paeth
+        for index in range(len(line)):
+            left = line[index - channels] if index >= channels else 0
+            up = previous[index]
+            up_left = previous[index - channels] if index >= channels else 0
+            line[index] = (line[index] + _paeth(left, up, up_left)) & 0xFF
+    else:
+        raise ValueError(f"PNG filter type {filter_type} is not one of 0-4")
+
+
+def _paeth(left: int, up: int, up_left: int) -> int:
+    """The predictor PNG's Paeth filter uses: whichever neighbour is closest."""
+    estimate = left + up - up_left
+    to_left = abs(estimate - left)
+    to_up = abs(estimate - up)
+    to_up_left = abs(estimate - up_left)
+    if to_left <= to_up and to_left <= to_up_left:
+        return left
+    if to_up <= to_up_left:
+        return up
+    return up_left
 
 
 # ──────────────────────────────────────────────────────────────────────────────
@@ -600,7 +777,7 @@ class TestRunner:
         self._assert_success(resp)
 
     def test_get_form_screenshot(self):
-        """A form picture, or the documented refusal that names the buffer options.
+        """A form picture that holds pixels, or the documented refusal that names the options.
 
         The tool does not switch EDT's render mode to take one screenshot: the mode
         is fixed when EDT starts, and flipping it under a running IDE relayouts
@@ -610,10 +787,20 @@ class TestRunner:
         offscreen buffer; on a default Windows install the picture is a copy of the
         visible designer and the name says `windowCapture`; with native rendering
         off it is a print of the SWT-drawn canvas. A picture that is refused - the
-        editor minimized, another tab in front, EDT not drawn the form on the
-        surface - has to name the two VM options that give EDT a buffer. Either is
-        a pass; a picture that does not say where it came from, or a refusal that
-        does not name the options, is not.
+        editor minimized, another tab in front, EDT not drawing the form on the
+        surface, the screen copy coming back empty - has to name the two VM
+        options that give EDT a buffer. Either is a pass; a resource name on a
+        blank surface, a picture that does not say where it came from, or a
+        refusal that does not name the options is not.
+
+        The name is not evidence. A capture answered `success:true` with a
+        `-windowCapture.png` resource that was 99.89 per cent black and one row of
+        pixels at its top, so the blob is decoded here and its pixels are read: at
+        least MIN_PICTURE_COLOURS distinct colours over every row of the picture,
+        sampled PNG_SAMPLE_COLUMNS times across, and no single colour covering more
+        than MAX_ONE_COLOUR_SHARE of those points. `picture_variety` and
+        `decode_png` are the whole check and are exercised without a server by
+        scripts/tests/test_e2e_png_variety.py.
         """
         resp = self._call("get_form_screenshot", {
             "projectName": self.config.project,
@@ -623,10 +810,22 @@ class TestRunner:
 
         content = resp.get("result", {}).get("content", [])
         if content and content[0].get("type") == "resource":
-            uri = content[0].get("resource", {}).get("uri", "")
+            resource = content[0].get("resource", {})
+            uri = resource.get("uri", "")
             assert re.search(r"-(bufferedNative|canvas|windowCapture)\.png$", uri), (
                 "the picture resource name has to say which surface it came from, got "
                 f"{uri!r}")
+            blob = resource.get("blob", "")
+            assert blob, (
+                f"the picture resource {uri!r} carries no PNG blob, so there are no pixels to "
+                "check and the capture cannot be told apart from an empty answer")
+            variety = picture_variety(base64.b64decode(blob))
+            assert variety.is_picture(), (
+                "the resource is named like a form picture and its pixels are a blank surface: "
+                f"{variety.distinct} distinct colours over {PNG_SAMPLE_COLUMNS} points of every "
+                f"row, the most common one covering {variety.dominant_share:.2%} of the points of "
+                f"a {variety.width}x{variety.height} picture. A surface that came back empty has to "
+                "be refused by the tool, not named as a form")
             return resp
 
         payload = self._payload(resp)
