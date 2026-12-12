@@ -365,7 +365,9 @@ public class TheProseOfParameterDescriptionsIsWeighedTest
         // and every object type accepted by the standalone audit.
         PROSE.put("security_audit", Integer.valueOf(1792));
         PROSE.put("xdto_workshop", Integer.valueOf(1155));
-        PROSE.put("get_form_screenshot", Integer.valueOf(1154));
+        // Raised from 1154 to 1184 for renderMode and renderModeDetail in the savePath sentence:
+        // the confirmation JSON names the render mode of the picture beside the file it wrote.
+        PROSE.put("get_form_screenshot", Integer.valueOf(1184));
         PROSE.put("code_review", Integer.valueOf(1129));
         PROSE.put("get_metadata_objects", Integer.valueOf(1090));
         // Raised from 1077 to 1123 for reuseRecent on the facade: the flag that takes a report of a
