@@ -66,6 +66,14 @@ jobs:
           python3 scripts/tests/test_check_tool_catalog.py
           python3 scripts/tests/test_test_coverage_audit.py
 
+      # The E2E form-screenshot case used to accept a picture by its resource name,
+      # and on the stand a 99.89 per cent black frame with one row of pixels at its
+      # top passed as a form. The check that replaced the name decodes the PNG and
+      # reads its pixels; it is a pure function over bytes, so it is held here
+      # without a server, a display or a running EDT.
+      - name: E2E picture check
+        run: python3 scripts/tests/test_e2e_png_variety.py
+
       - name: Test coverage census
         run: python3 scripts/test-coverage-audit.py --check
 

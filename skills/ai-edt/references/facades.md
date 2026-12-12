@@ -392,16 +392,21 @@ UUID and other properties are preserved.
   screen: `ItemForm-windowCapture.png`. That copy needs the editor on screen; a minimized window,
   another editor tab in front or a designer with no area is refused with the condition named, never
   replaced by a picture of whatever else the screen showed. Anything covering the editor is in the
-  picture, and its scale follows the Windows display setting. `ItemForm-bufferedNative.png` comes from
-  the offscreen buffer EDT fills with the whole laid-out form, and needs both
+  picture, and its scale follows the Windows display setting. On some sessions such a copy comes back
+  empty - the form is drawn on screen and the rectangle reads nothing - and then the call refuses
+  rather than handing over a black frame. The rectangle is mapped to the pixels of the display that
+  holds the designer, by that display's own scale, so a 125 per cent screen or a desktop of displays
+  at different settings does not shift the copy. `ItemForm-bufferedNative.png` is the reliable
+  picture: it comes from the offscreen buffer EDT fills with the whole laid-out form, and needs both
   `-DnativeFormBufferedLayoutRender=true` and `-Djava.io.tmpdir=<dir>\` - with the trailing
   separator, because EDT joins that directory and the buffer file name without one - after `-vmargs`
   in the launcher's `1cedt.ini` (or `1cedtc.ini` for a launcher named `1cedtc`), then a restart. In
   buffered mode the Windows designer ignores the screen scale: elements look enlarged and a click in
   the canvas selects the wrong element in the element tree. The mode is fixed for the session.
   `ItemForm-canvas.png` is a print of the visible WYSIWYG canvas when the form is drawn by SWT. A frame
-  of one uniform colour is not handed over as a form: it is taken once more after a pause and then
-  refused with `drawn: false`, the text and `renderModeDetail` saying that EDT did not draw the form.
+  one colour covers almost all of - 99 per cent of it or more - is not handed over as a form: it is
+  taken once more after a pause and then refused with `drawn: false`, the text and `renderModeDetail`
+  saying the surface came back empty and naming it.
   With `savePath` the confirmation carries `renderMode` and `renderModeDetail`.
 - `add_radio_button` answers JSON.
 

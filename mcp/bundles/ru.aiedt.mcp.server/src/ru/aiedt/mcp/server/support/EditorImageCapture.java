@@ -10,7 +10,9 @@ import java.io.ByteArrayOutputStream;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.Base64;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 import org.eclipse.core.resources.IFile;
 import org.eclipse.core.resources.IProject;
@@ -123,8 +125,20 @@ public final class EditorImageCapture
     private static final long CONTROL_INTERVAL_MS = 200;
     private static final int MAX_PARENT_HOPS = 100;
 
-    /** How many points across a frame are sampled before it is called one colour. */
-    private static final int UNIFORM_SAMPLES = 16;
+    /**
+     * The share of a frame, in per cent, one colour may cover before the frame is called blank.
+     * <p>
+     * Chosen from what a form costs the fill it is drawn on and what the failure measured: a real
+     * designer spends far more than one per cent of its area on a frame, field borders, captions and
+     * text, while the frame this check exists for - a screen copy taken from a rectangle that was not
+     * on any display - was 99.89 per cent one colour with a single row of pixels at its edge. One per
+     * cent separates those two by a wide margin in both directions.
+     * </p>
+     */
+    public static final int DOMINANT_COLOUR_PERCENT = 99;
+
+    /** How many distinct colours are counted before a frame is taken for a picture and not counted further. */
+    private static final int MAX_COLOURS = 4096;
 
     private EditorImageCapture()
     {
@@ -664,43 +678,71 @@ public final class EditorImageCapture
     }
 
     /**
-     * Says whether a frame shows anything at all: one colour, and the same colour everywhere.
+     * Says whether a frame is no picture: one colour covers more than {@value #DOMINANT_COLOUR_PERCENT}
+     * per cent of it.
      * <p>
      * A frame that came back before EDT drew the form - a designer still settling, a canvas that has
      * not been painted yet - is one flat fill, and handing it over as a screenshot reads as a picture
-     * of an empty form. This samples a grid across the frame instead of hashing every pixel: a form
-     * has borders, fields and text, so a couple of hundred points spread over its area land on more
-     * than one colour, while a blank surface has nothing to land on but its own fill.
+     * of an empty form. A flat fill is not the only shape that failure takes: a screen copy taken from
+     * the wrong rectangle comes back as one colour with a strip of something else along one edge, and
+     * a detector that only asks "is every pixel the same" waves that through as a form. The share is
+     * what separates the two. A form has a background, a frame, fields, borders and text, so even a
+     * nearly empty designer spends several per cent of its area on something that is not the fill;
+     * a surface that leaves under one per cent for everything else carries no form.
+     * </p>
+     * <p>
+     * The boundary is deliberate and is tested: <em>more than</em> the threshold is refused, so a frame
+     * whose other pixels are exactly one per cent of it is kept. On a 100-row frame that is a whole row
+     * of something other than the fill, which is a picture - a thin one - rather than an empty surface.
+     * Each pixel is counted, not sampled: the defect this was written for is a strip along one edge,
+     * and a grid of samples can step over a strip.
      * </p>
      *
      * @param imageData the frame; may be <code>null</code>
-     * @return whether every sampled point carries the same colour; <code>false</code> for a frame
-     *         that is not there
+     * @return whether one colour covers more than the threshold; <code>false</code> for a frame that
+     *         is not there, which is a missing picture rather than a blank one
      */
-    public static boolean isUniformColour(ImageData imageData)
+    public static boolean oneColourDominates(ImageData imageData)
     {
         if (imageData == null || imageData.width <= 0 || imageData.height <= 0)
         {
             return false;
         }
 
-        int first = imageData.getPixel(0, 0);
-        int across = Math.min(imageData.width, UNIFORM_SAMPLES);
-        int down = Math.min(imageData.height, UNIFORM_SAMPLES);
+        long total = (long)imageData.width * imageData.height;
+        Map<Integer, Integer> counts = new HashMap<>();
+        int[] row = new int[imageData.width];
+        long counted = 0;
+        long dominant = 0;
 
-        for (int column = 0; column < across; column++)
+        for (int y = 0; y < imageData.height; y++)
         {
-            int x = across == 1 ? 0 : column * (imageData.width - 1) / (across - 1);
-            for (int row = 0; row < down; row++)
+            imageData.getPixels(0, y, imageData.width, row, 0);
+            for (int x = 0; x < imageData.width; x++)
             {
-                int y = down == 1 ? 0 : row * (imageData.height - 1) / (down - 1);
-                if (imageData.getPixel(x, y) != first)
+                Integer seen = counts.get(Integer.valueOf(row[x]));
+                long now = seen == null ? 1 : seen.longValue() + 1;
+                counts.put(Integer.valueOf(row[x]), Integer.valueOf((int)now));
+                if (now > dominant)
                 {
+                    dominant = now;
+                }
+                counted++;
+
+                // Enough other pixels have turned up to be the one per cent that makes it a picture.
+                if ((counted - dominant) * 100L >= total)
+                {
+                    return false;
+                }
+                if (counts.size() > MAX_COLOURS)
+                {
+                    // A frame with more colours than this is a picture by any measure this needs.
                     return false;
                 }
             }
         }
-        return true;
+
+        return (total - dominant) * 100L < total;
     }
 
     /**
