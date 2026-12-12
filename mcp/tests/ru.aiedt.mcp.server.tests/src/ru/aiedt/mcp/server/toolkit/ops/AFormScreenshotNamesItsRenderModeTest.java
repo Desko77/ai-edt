@@ -16,18 +16,19 @@ import ru.aiedt.mcp.server.support.EditorImageCapture.PictureSource;
 import ru.aiedt.mcp.server.wire.ToolResult;
 
 /**
- * A form picture says which render mode it came from, in the answer a caller actually receives.
+ * A form picture says which surface it came from, in the answer a caller actually receives.
  * <p>
  * The wire shapes an image answer as one embedded binary resource, so the resource name is where the
- * mode can ride along without disturbing the picture; the {@code savePath} answer is JSON and carries
- * the mode as fields. The tool's own description promises both, and names the VM option that is the
- * only supported way to give EDT an offscreen buffer.
+ * surface can ride along without disturbing the picture; the {@code savePath} answer is JSON and
+ * carries it as fields. The tool's own description promises both, and names the visibility the screen
+ * copy needs, both VM options a buffered picture needs - including the trailing separator of the
+ * buffer directory - and what buffered mode costs on Windows.
  * </p>
  */
 public class AFormScreenshotNamesItsRenderModeTest
 {
     /**
-     * The embedded resource is named after the surface: the buffer, or the canvas.
+     * The embedded resource is named after the surface: the buffer, the canvas, or the screen copy.
      */
     @Test
     public void theResourceNameNamesTheSurface()
@@ -36,11 +37,13 @@ public class AFormScreenshotNamesItsRenderModeTest
             FormScreenshotGrabber.pictureFileName("ItemForm", PictureSource.OFFSCREEN_BUFFER)); //$NON-NLS-1$
         assertEquals("ItemForm-canvas.png", //$NON-NLS-1$
             FormScreenshotGrabber.pictureFileName("ItemForm", PictureSource.ON_SCREEN_CANVAS)); //$NON-NLS-1$
+        assertEquals("ItemForm-windowCapture.png", //$NON-NLS-1$
+            FormScreenshotGrabber.pictureFileName("ItemForm", PictureSource.WINDOW_CAPTURE)); //$NON-NLS-1$
         assertEquals("ItemForm.png", FormScreenshotGrabber.pictureFileName("ItemForm", null)); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     /**
-     * The saved-file answer carries the mode as a comparable tag and as words.
+     * The saved-file answer carries the surface as a comparable tag and as words.
      */
     @Test
     public void theSavedFileAnswerCarriesTheRenderMode()
@@ -57,6 +60,11 @@ public class AFormScreenshotNamesItsRenderModeTest
         FormScreenshotGrabber.putRenderMode(buffered, PictureSource.OFFSCREEN_BUFFER);
         assertTrue(buffered.toJson(), buffered.toJson().contains("\"renderMode\":\"bufferedNative\"")); //$NON-NLS-1$
 
+        ToolResult onScreen = ToolResult.success();
+        FormScreenshotGrabber.putRenderMode(onScreen, PictureSource.WINDOW_CAPTURE);
+        assertTrue(onScreen.toJson(), onScreen.toJson().contains("\"renderMode\":\"windowCapture\"")); //$NON-NLS-1$
+        assertTrue(onScreen.toJson(), onScreen.toJson().contains("visible form designer")); //$NON-NLS-1$
+
         ToolResult noSurface = ToolResult.success();
         FormScreenshotGrabber.putRenderMode(noSurface, null);
         assertFalse("a picture that was not taken names no mode", //$NON-NLS-1$
@@ -64,20 +72,29 @@ public class AFormScreenshotNamesItsRenderModeTest
     }
 
     /**
-     * The tool's description tells the caller what it gets: the mode in the answer, and the VM option
-     * when the session cannot give a picture at all.
+     * The tool's description tells the caller what it gets: the surface in the answer, the visibility
+     * the screen copy needs, both VM options, the trailing separator, and the scale buffered mode
+     * ignores on Windows.
      */
     @Test
-    public void theDescriptionNamesTheModeAndTheVmOption()
+    public void theDescriptionNamesTheSurfaceTheOptionsAndTheirCost()
     {
         String description = new FormScreenshotGrabber().getDescription();
 
         assertTrue(description, description.contains("render mode")); //$NON-NLS-1$
         assertTrue(description, description.contains("bufferedNative")); //$NON-NLS-1$
         assertTrue(description, description.contains("canvas")); //$NON-NLS-1$
+        assertTrue("the screen copy is the default on Windows", //$NON-NLS-1$
+            description.contains("windowCapture")); //$NON-NLS-1$
+        assertTrue("and it needs the editor on screen", description.contains("visible and unobstructed")); //$NON-NLS-1$
         assertTrue(description, description.contains("-DnativeFormBufferedLayoutRender=true")); //$NON-NLS-1$
+        assertTrue(description, description.contains("-Djava.io.tmpdir=<dir>\\")); //$NON-NLS-1$
+        assertTrue("the trailing separator is the difference between a picture and a grey designer", //$NON-NLS-1$
+            description.contains("trailing separator")); //$NON-NLS-1$
+        assertTrue(description, description.contains("screen scale")); //$NON-NLS-1$
         assertTrue(description, description.contains("renderMode")); //$NON-NLS-1$
-        assertTrue(description, description.contains("refused")); //$NON-NLS-1$
+        assertTrue("a flat frame is refused, and the description says so", //$NON-NLS-1$
+            description.contains("uniform colour")); //$NON-NLS-1$
     }
 
     /**

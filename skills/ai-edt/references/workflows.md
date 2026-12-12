@@ -90,10 +90,15 @@ broke.
 1. `get_form_structure` to see the element tree, with `depth` or `subtree` for a large form.
 2. `edit_metadata` form operations to add, change or remove elements.
 3. `get_form_screenshot` to see the result as the editor renders it. The picture is named after the
-   render mode it came from; for the whole laid-out form EDT has to be started with
-   `-DnativeFormBufferedLayoutRender=true` (in the launcher's `1cedt.ini` after `-vmargs`, then a
-   restart), and the call refuses and says so when it was not. A form the SWT renderer draws (native
-   rendering off) is photographed as the visible canvas instead.
+   surface it came from. On a default Windows install that is a copy of the visible designer taken
+   from the screen (`-windowCapture.png`), so the editor has to be visible: a minimized window or
+   another editor tab in front is refused with that condition named. For the whole laid-out form EDT
+   has to be started with both `-DnativeFormBufferedLayoutRender=true` and
+   `-Djava.io.tmpdir=<dir>\` - trailing separator included, EDT joins the directory and the file name
+   without one - in the launcher's `1cedt.ini` after `-vmargs`, then a restart; in buffered mode the
+   Windows designer ignores the screen scale, so elements look enlarged and a click selects the wrong
+   element. A form the SWT renderer draws (native rendering off) is photographed as the visible canvas
+   instead. A frame of one colour is refused as blank rather than returned.
 4. Revalidate, then read errors.
 
 Never hand-write `.form` XML. The form model has invariants the constructor maintains and a

@@ -386,13 +386,23 @@ UUID and other properties are preserved.
   refused with a pointer to the structure operations.
 - `get_form_screenshot` refuses while the form editor holds unsaved changes, and closes nothing. Its
   `activePage` is matched exactly first and without regard to case after that. It never changes EDT's
-  render mode: the answer names the mode the picture came from, so the embedded resource carries it -
-  `ItemForm-bufferedNative.png` from the offscreen buffer EDT fills when it is started with
-  `-DnativeFormBufferedLayoutRender=true`, `ItemForm-canvas.png` from a print of the visible WYSIWYG
-  canvas when the form is drawn by SWT. In the default Windows mode (native render, no buffer) EDT
-  keeps no image at all, so the call refuses and names that VM option, which goes after `-vmargs` in
-  the launcher's `1cedt.ini` (or `1cedtc.ini` for a launcher named `1cedtc`) before a restart. With
-  `savePath` the confirmation carries `renderMode` and `renderModeDetail`.
+  render mode: the answer names the surface the picture came from, so the embedded resource carries
+  it. In the default Windows mode - native render, no buffer - the form is painted straight into its
+  window and EDT keeps no image, so the picture is a copy of the visible form designer taken from the
+  screen: `ItemForm-windowCapture.png`. That copy needs the editor on screen; a minimized window,
+  another editor tab in front or a designer with no area is refused with the condition named, never
+  replaced by a picture of whatever else the screen showed. Anything covering the editor is in the
+  picture, and its scale follows the Windows display setting. `ItemForm-bufferedNative.png` comes from
+  the offscreen buffer EDT fills with the whole laid-out form, and needs both
+  `-DnativeFormBufferedLayoutRender=true` and `-Djava.io.tmpdir=<dir>\` - with the trailing
+  separator, because EDT joins that directory and the buffer file name without one - after `-vmargs`
+  in the launcher's `1cedt.ini` (or `1cedtc.ini` for a launcher named `1cedtc`), then a restart. In
+  buffered mode the Windows designer ignores the screen scale: elements look enlarged and a click in
+  the canvas selects the wrong element in the element tree. The mode is fixed for the session.
+  `ItemForm-canvas.png` is a print of the visible WYSIWYG canvas when the form is drawn by SWT. A frame
+  of one uniform colour is not handed over as a form: it is taken once more after a pause and then
+  refused with `drawn: false`, the text and `renderModeDetail` saying that EDT did not draw the form.
+  With `savePath` the confirmation carries `renderMode` and `renderModeDetail`.
 - `add_radio_button` answers JSON.
 
 Under `dryRun`, a form operation whose action is refused inside the preview answers the refusal as a
