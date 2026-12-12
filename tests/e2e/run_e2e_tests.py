@@ -600,18 +600,20 @@ class TestRunner:
         self._assert_success(resp)
 
     def test_get_form_screenshot(self):
-        """A form picture, or the documented refusal that names the buffer option.
+        """A form picture, or the documented refusal that names the buffer options.
 
-        The tool no longer switches EDT's render mode to take one screenshot: the
-        mode is fixed when EDT starts, and flipping it under a running IDE
-        relayouts every open form for the rest of the session. So the outcome
-        depends on how the stand was started - with
-        `-DnativeFormBufferedLayoutRender=true` it hands back a PNG whose resource
-        name says the picture came from the offscreen buffer; without it, EDT's
-        native visualizer keeps no image to give, and the honest answer is the
-        refusal that names that VM option. Either is a pass; a picture that does
-        not say where it came from, or a refusal that does not name the option,
-        is not.
+        The tool does not switch EDT's render mode to take one screenshot: the mode
+        is fixed when EDT starts, and flipping it under a running IDE relayouts
+        every open form for the rest of the session. So the outcome depends on how
+        the stand was started - with `-DnativeFormBufferedLayoutRender=true` it
+        hands back a PNG whose resource name says the picture came from the
+        offscreen buffer; on a default Windows install the picture is a copy of the
+        visible designer and the name says `windowCapture`; with native rendering
+        off it is a print of the SWT-drawn canvas. A picture that is refused - the
+        editor minimized, another tab in front, EDT not drawn the form on the
+        surface - has to name the two VM options that give EDT a buffer. Either is
+        a pass; a picture that does not say where it came from, or a refusal that
+        does not name the options, is not.
         """
         resp = self._call("get_form_screenshot", {
             "projectName": self.config.project,
@@ -622,8 +624,8 @@ class TestRunner:
         content = resp.get("result", {}).get("content", [])
         if content and content[0].get("type") == "resource":
             uri = content[0].get("resource", {}).get("uri", "")
-            assert re.search(r"-(bufferedNative|canvas)\.png$", uri), (
-                "the picture resource name has to say which render mode it came from, got "
+            assert re.search(r"-(bufferedNative|canvas|windowCapture)\.png$", uri), (
+                "the picture resource name has to say which surface it came from, got "
                 f"{uri!r}")
             return resp
 
@@ -632,8 +634,11 @@ class TestRunner:
         assert "-DnativeFormBufferedLayoutRender=true" in payload, (
             "the refusal has to name the VM option that gives EDT an offscreen buffer, got "
             f"{payload[:400]}")
+        assert "-Djava.io.tmpdir=" in payload, (
+            "the refusal has to name the buffer directory option and its trailing separator, "
+            f"got {payload[:400]}")
         assert "1cedt.ini" in payload, (
-            f"the refusal has to name the launcher ini the option goes in, got {payload[:400]}")
+            f"the refusal has to name the launcher ini the options go in, got {payload[:400]}")
         assert '"success":true' not in squeezed, (
             "a refusal must not claim success, got " + payload[:400])
         return resp

@@ -14,6 +14,7 @@ import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
 
 import org.eclipse.swt.graphics.ImageData;
+import org.eclipse.swt.widgets.Control;
 import org.eclipse.swt.widgets.Display;
 
 import ru.aiedt.mcp.server.Activator;
@@ -23,24 +24,32 @@ import ru.aiedt.mcp.server.wire.ToolResult;
 import ru.aiedt.mcp.server.toolkit.IMcpTool;
 import ru.aiedt.mcp.server.support.EditorImageCapture;
 import ru.aiedt.mcp.server.support.EditorImageCapture.CaptureResult;
+import ru.aiedt.mcp.server.support.FormWindowCapture;
 import ru.aiedt.mcp.server.support.ReflectionAccess;
 
 /**
  * Hands an agent a picture of a 1C form the way EDT draws it in its WYSIWYG editor.
  * <p>
  * The heavy lifting (opening the editor, reading the pixels out of EDT's render surfaces) lives in
- * {@link EditorImageCapture}; this tool is the thin front door that reads the request, checks which
- * render mode the session runs in, runs the capture on the SWT thread, and decides whether to return
- * the picture inline or drop it on disk.
+ * {@link EditorImageCapture} and {@link FormWindowCapture}; this tool is the thin front door that reads
+ * the request, checks which render mode the session runs in, runs the capture on the SWT thread, and
+ * decides whether to return the picture inline or drop it on disk.
  * </p>
  * <p>
  * The tool follows the render mode the user started EDT with and never changes it: the mode is a
  * session-wide setting, and flipping it for one picture would relayout every form the user has open.
- * What it can do therefore depends on the mode, and the answer says which one the picture came from -
- * the offscreen buffer EDT fills when started with {@code -DnativeFormBufferedLayoutRender=true}, or
- * the visible WYSIWYG canvas when the form is drawn by SWT. When the native visualizer paints the
- * form window and keeps no buffer, EDT holds no image at all: the call refuses and names that VM
- * option instead of pretending otherwise.
+ * What it can do therefore depends on the mode, and the answer says which surface the picture came
+ * from - the offscreen buffer EDT fills when started with {@code -DnativeFormBufferedLayoutRender=true},
+ * the visible WYSIWYG canvas when the form is drawn by SWT, or, when the native visualizer paints the
+ * form window and keeps no buffer (the default on Windows), a copy of the visible form designer taken
+ * off the screen. A copy of the screen needs the editor to be visible, so a minimized window or
+ * another editor tab in front is refused with that condition named, together with the two VM options
+ * that give EDT a buffer and the cost of turning them on.
+ * </p>
+ * <p>
+ * A picture can be taken and still be no picture of a form: a frame of one uniform colour is what a
+ * designer that has not been painted yet answers. The tool takes such a frame once more after a pause
+ * and, when it is still flat, refuses rather than handing an empty rectangle over as the form.
  * </p>
  * <p>
  * The capture itself runs through {@code Display.syncExec} because EDT will only give an image up on
@@ -71,12 +80,19 @@ public class FormScreenshotGrabber implements IMcpTool
         return "Grabs a PNG snapshot of the form shown in EDT's WYSIWYG editor. " //$NON-NLS-1$
             + "With a metadata FQN path it opens that form and brings it to the front first; " //$NON-NLS-1$
             + "activePage switches a Page element of the form to the front before the capture. " //$NON-NLS-1$
-            + "The answer names the render mode the picture came from: the resource is named " //$NON-NLS-1$
-            + "ItemForm-bufferedNative.png for the offscreen buffer EDT rendered the form into, or " //$NON-NLS-1$
-            + "ItemForm-canvas.png for a print of the visible WYSIWYG canvas. EDT renders into that " //$NON-NLS-1$
-            + "buffer only when it is started with the VM option -DnativeFormBufferedLayoutRender=true; " //$NON-NLS-1$
-            + "a native-rendered form without it keeps no image to hand over, so the call is refused " //$NON-NLS-1$
-            + "with the option and where it goes. With savePath the confirmation JSON carries renderMode."; //$NON-NLS-1$
+            + "The answer names the surface the picture came from as its render mode, and the " //$NON-NLS-1$
+            + "resource name carries it: " //$NON-NLS-1$
+            + "ItemForm-windowCapture.png is a copy of the visible form designer taken from the " //$NON-NLS-1$
+            + "screen - the default on Windows - so the editor has to be visible and unobstructed " //$NON-NLS-1$
+            + "there; ItemForm-bufferedNative.png is the offscreen buffer EDT renders the whole " //$NON-NLS-1$
+            + "laid-out form into, which needs both -DnativeFormBufferedLayoutRender=true and " //$NON-NLS-1$
+            + "-Djava.io.tmpdir=<dir>\\ with the trailing separator after -vmargs in 1cedt.ini and a " //$NON-NLS-1$
+            + "restart (EDT joins that directory and the buffer file name without one, and in " //$NON-NLS-1$
+            + "buffered mode the Windows designer ignores the screen scale, so elements look " //$NON-NLS-1$
+            + "enlarged and a click in the canvas selects the wrong element); ItemForm-canvas.png is " //$NON-NLS-1$
+            + "a print of the visible canvas when SWT draws the form. A frame of one uniform colour " //$NON-NLS-1$
+            + "is refused rather than returned as the form. With savePath the confirmation JSON " //$NON-NLS-1$
+            + "carries renderMode and renderModeDetail."; //$NON-NLS-1$
     }
 
     @Override
@@ -119,8 +135,8 @@ public class FormScreenshotGrabber implements IMcpTool
     }
 
     /**
-     * Names the resource a picture arrives as, so that its name says which render mode the picture
-     * came from even to a client that only shows the resource.
+     * Names the resource a picture arrives as, so that its name says which surface the picture came
+     * from even to a client that only shows the resource.
      *
      * @param formBaseName the form's own name, without an extension
      * @param source the surface the picture came from, or <code>null</code> when there is none
@@ -173,13 +189,16 @@ public class FormScreenshotGrabber implements IMcpTool
             return ToolResult.error("activePage cannot be used without formPath").toJson(); //$NON-NLS-1$
         }
 
-        // The render mode is a session-wide setting that this tool never changes. Asking first keeps
-        // a refusal cheap: no editor is closed or reopened for a picture that cannot be taken.
+        // The render mode is a session-wide setting that this tool never changes. Asking first
+        // decides which surface the picture is read from - and keeps a refusal cheap: no editor is
+        // closed or reopened for a picture that cannot be taken.
         EditorImageCapture.PictureSource source =
             EditorImageCapture.pictureSourceFor(EditorImageCapture.currentRenderMode());
         if (source == null)
         {
-            return ToolResult.error(EditorImageCapture.bufferedRenderRefusal()).toJson();
+            return ToolResult.error(
+                "EDT did not report how it draws forms in this session, so there is no surface to take a picture from") //$NON-NLS-1$
+                .toJson();
         }
 
         Display display = Display.getDefault();
@@ -197,18 +216,20 @@ public class FormScreenshotGrabber implements IMcpTool
             return result.getError();
         }
 
+        String base64 = EditorImageCapture.encodePng(result.getImage());
         if (savePath != null && !savePath.isEmpty())
         {
-            return writePngToDisk(result.getBase64Data(), savePath, result.getSource());
+            return writePngToDisk(base64, savePath, result.getSource());
         }
 
-        return result.getBase64Data();
+        return base64;
     }
 
     /**
      * Runs the capture on the SWT thread. Finds the editor page (opening one when a path was given),
      * optionally flips to a Page, and reads the picture out of the surface the session's render mode
-     * offers. Any failure comes back as a {@link CaptureResult} carrying a ready-to-return JSON error
+     * offers. A frame of one uniform colour is taken once more after a pause and refused when it stays
+     * flat. Any failure comes back as a {@link CaptureResult} carrying a ready-to-return JSON error
      * body.
      *
      * @param projectName the project, or {@code null} when capturing the already-active editor
@@ -280,8 +301,7 @@ public class FormScreenshotGrabber implements IMcpTool
                 EditorImageCapture.refreshViewer(wysiwygViewer);
             }
 
-            return source == EditorImageCapture.PictureSource.OFFSCREEN_BUFFER
-                ? bufferedCapture(wysiwygViewer, source) : canvasCapture(wysiwygViewer, source);
+            return retakeWhileBlank(attemptFor(wysiwygViewer, source), source);
         }
         catch (Exception e)
         {
@@ -292,13 +312,74 @@ public class FormScreenshotGrabber implements IMcpTool
     }
 
     /**
+     * One attempt at a frame: the picture, or the answer to return when it could not be taken.
+     */
+    interface FrameAttempt
+    {
+        /**
+         * @return the frame, or a failed capture carrying its refusal
+         */
+        CaptureResult take();
+    }
+
+    /**
+     * @param wysiwygViewer the viewer, from the editor page
+     * @param source the surface to read
+     * @return how to take one frame from that surface
+     */
+    private static FrameAttempt attemptFor(Object wysiwygViewer, EditorImageCapture.PictureSource source)
+    {
+        switch (source)
+        {
+        case OFFSCREEN_BUFFER:
+            return () -> bufferedFrame(wysiwygViewer, source);
+        case ON_SCREEN_CANVAS:
+            return () -> canvasFrame(wysiwygViewer, source);
+        case WINDOW_CAPTURE:
+        default:
+            return () -> windowFrame(wysiwygViewer, source);
+        }
+    }
+
+    /**
+     * Takes a frame, and takes it once more after a pause when every sampled pixel carries one colour.
+     * <p>
+     * A designer that has not been painted yet answers a flat fill - white, grey, or whatever the
+     * widget was last filled with - and a caller who receives that as a screenshot reads an empty form
+     * rather than a picture that failed. Hence the second attempt: the pause lets the render land, and
+     * a frame that is still flat is refused instead of handed over.
+     * </p>
+     *
+     * @param frames how to take a frame
+     * @param source the surface being read, for the answer
+     * @return the frame that shows the form, or the refusal for one that never did
+     */
+    static CaptureResult retakeWhileBlank(FrameAttempt frames, EditorImageCapture.PictureSource source)
+    {
+        CaptureResult first = frames.take();
+        if (!first.isSuccess() || !EditorImageCapture.isUniformColour(first.getImage()))
+        {
+            return first;
+        }
+
+        EditorImageCapture.pauseForRender();
+
+        CaptureResult second = frames.take();
+        if (!second.isSuccess() || !EditorImageCapture.isUniformColour(second.getImage()))
+        {
+            return second;
+        }
+        return CaptureResult.error(blankFrameAnswer(source));
+    }
+
+    /**
      * Reads the picture EDT rendered into its offscreen buffer - the whole laid-out form.
      *
      * @param wysiwygViewer the viewer, from the editor page
      * @param source the surface being read
      * @return the capture, or the refusal for a representation that held no image
      */
-    private CaptureResult bufferedCapture(Object wysiwygViewer, EditorImageCapture.PictureSource source)
+    private static CaptureResult bufferedFrame(Object wysiwygViewer, EditorImageCapture.PictureSource source)
     {
         try
         {
@@ -308,7 +389,7 @@ public class FormScreenshotGrabber implements IMcpTool
                 return CaptureResult.error(
                     ToolResult.error(EditorImageCapture.missingBufferedImageRefusal()).toJson());
             }
-            return CaptureResult.success(EditorImageCapture.encodePng(imageData), source);
+            return CaptureResult.success(imageData, source);
         }
         catch (Exception e)
         {
@@ -325,7 +406,7 @@ public class FormScreenshotGrabber implements IMcpTool
      * @param source the surface being read
      * @return the capture, or the refusal for a canvas that could not be printed
      */
-    private CaptureResult canvasCapture(Object wysiwygViewer, EditorImageCapture.PictureSource source)
+    private static CaptureResult canvasFrame(Object wysiwygViewer, EditorImageCapture.PictureSource source)
     {
         try
         {
@@ -334,7 +415,7 @@ public class FormScreenshotGrabber implements IMcpTool
             {
                 return CaptureResult.error(ToolResult.error(EditorImageCapture.missingCanvasRefusal()).toJson());
             }
-            return CaptureResult.success(EditorImageCapture.encodePng(imageData), source);
+            return CaptureResult.success(imageData, source);
         }
         catch (Exception e)
         {
@@ -345,10 +426,78 @@ public class FormScreenshotGrabber implements IMcpTool
     }
 
     /**
+     * Copies the visible form designer off the screen - the picture a native visualizer leaves behind.
+     * <p>
+     * The conditions are checked before anything is read: a minimized window or another editor tab in
+     * front is refused with that condition named, never silently replaced by a picture of whatever
+     * happens to be on screen.
+     * </p>
+     *
+     * @param wysiwygViewer the viewer, from the editor page
+     * @param source the surface being read
+     * @return the capture, or the refusal naming the condition that stopped it
+     */
+    private static CaptureResult windowFrame(Object wysiwygViewer, EditorImageCapture.PictureSource source)
+    {
+        Object control;
+        try
+        {
+            control = ReflectionAccess.invokeMethod(wysiwygViewer, "getControl"); //$NON-NLS-1$
+        }
+        catch (Exception e)
+        {
+            Activator.logError("Could not reach the WYSIWYG canvas to copy it", e); //$NON-NLS-1$
+            return CaptureResult.error(ToolResult
+                .error(EditorImageCapture.windowCaptureRefusal("the WYSIWYG viewer would not give up its canvas")) //$NON-NLS-1$
+                .toJson());
+        }
+
+        if (!(control instanceof Control))
+        {
+            return CaptureResult.error(ToolResult
+                .error(EditorImageCapture.windowCaptureRefusal("the WYSIWYG viewer holds no canvas to copy")) //$NON-NLS-1$
+                .toJson());
+        }
+
+        FormWindowCapture.Outcome outcome =
+            FormWindowCapture.capture(FormWindowCapture.EditorView.of((Control)control),
+                FormWindowCapture.screenGrabber());
+        if (!outcome.isTaken())
+        {
+            return CaptureResult.error(
+                ToolResult.error(EditorImageCapture.windowCaptureRefusal(outcome.getProblem())).toJson());
+        }
+        return CaptureResult.success(outcome.getFrame(), source);
+    }
+
+    /**
+     * The answer for a frame that stayed one colour: EDT drew nothing on that surface, so there is no
+     * picture of the form to hand over. The structured answer says so too - {@code success:false},
+     * {@code drawn:false}, and a {@code renderModeDetail} that reads as the failure rather than as a
+     * description of a picture that was taken.
+     *
+     * @param source the surface that stayed flat
+     * @return the JSON answer
+     */
+    static String blankFrameAnswer(EditorImageCapture.PictureSource source)
+    {
+        ToolResult answer = ToolResult.error(
+            "EDT did not draw the form: every sampled pixel of " + source.getDetail() + " was one " //$NON-NLS-1$
+                + "colour when the frame was taken, and still one colour after a pause for the render " //$NON-NLS-1$
+                + "to settle, so the frame is not a picture of the form and is not handed over. Call " //$NON-NLS-1$
+                + "again with refresh=true; if the frame stays empty, open the form in EDT and read " //$NON-NLS-1$
+                + "the error shown on its editor."); //$NON-NLS-1$
+        answer.put("drawn", false); //$NON-NLS-1$
+        putRenderMode(answer, source, "EDT did not draw the form: " + source.getDetail() //$NON-NLS-1$
+            + " was one uniform colour, so no picture of the form could be taken"); //$NON-NLS-1$
+        return answer.toJson();
+    }
+
+    /**
      * Writes the captured PNG to {@code savePath} (making parent folders) and returns a small JSON
-     * confirmation instead of the base64 blob, naming the render mode the picture came from. The PNG
-     * is decoded first so the reported byte count and dimensions are real. A capture that succeeds
-     * but cannot be written is reported as such.
+     * confirmation instead of the base64 blob, naming the surface the picture came from. The PNG is
+     * decoded first so the reported byte count and dimensions are real. A capture that succeeds but
+     * cannot be written is reported as such.
      *
      * @param base64 the PNG, base64 encoded
      * @param savePath where to write it
@@ -401,8 +550,25 @@ public class FormScreenshotGrabber implements IMcpTool
         {
             return;
         }
+        putRenderMode(result, source, source.getDetail());
+    }
+
+    /**
+     * Adds the render mode with a description of its own, for an answer that has to say what the
+     * surface did NOT hold.
+     *
+     * @param result the answer being built
+     * @param source the surface the picture came from
+     * @param detail the surface in words
+     */
+    static void putRenderMode(ToolResult result, EditorImageCapture.PictureSource source, String detail)
+    {
+        if (source == null)
+        {
+            return;
+        }
         result.put("renderMode", source.getTag()) //$NON-NLS-1$
-            .put("renderModeDetail", source.getDetail()); //$NON-NLS-1$
+            .put("renderModeDetail", detail); //$NON-NLS-1$
     }
 
     /**

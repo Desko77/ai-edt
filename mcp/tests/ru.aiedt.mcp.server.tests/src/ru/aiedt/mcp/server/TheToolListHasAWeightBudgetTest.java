@@ -291,7 +291,14 @@ public class TheToolListHasAWeightBudgetTest
     // renderMode and renderModeDetail fields. The entry grew by the measured 518 bytes; the whole
     // document was not weighed again, so this is the entry's growth and not a measurement of the
     // document.
-    private static final int DOCUMENT_BUDGET = 194179;
+    // Raised to 194631 for the window capture of get_form_screenshot: on a default Windows install
+    // the picture is now a copy of the visible designer instead of a refusal, so the description
+    // has to say that the editor must be visible, that a buffered picture needs both
+    // -DnativeFormBufferedLayoutRender=true and a -Djava.io.tmpdir with its trailing separator,
+    // and what buffered mode costs on Windows - the scale it ignores. The entry grew by the
+    // measured 452 bytes and is still inside its own budget plus headroom; only the document
+    // crossed, by the same measured 452 bytes, and it was not weighed again.
+    private static final int DOCUMENT_BUDGET = 194631;
 
     private LiveServer server;
 
