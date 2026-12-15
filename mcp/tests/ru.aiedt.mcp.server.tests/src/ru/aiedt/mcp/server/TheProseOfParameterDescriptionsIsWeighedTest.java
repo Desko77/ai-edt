@@ -281,7 +281,13 @@ public class TheProseOfParameterDescriptionsIsWeighedTest
         PROSE.put("dcs_workshop", Integer.valueOf(4986));
         // Cut from 4985 (measured 5108) by the same pass: the mode list, the source rules and the
         // protection sentence lost their repetition, not their conditions. Measured 31.10: 4288.
-        PROSE.put("write_module_source", Integer.valueOf(4288));
+        // Raised from 4288 to 4884 for the copy mode and the snapshot guard: one sentence each for
+        // sourceProjectName, sourceModulePath, methodNames and expectedRevisionDigest, and the dry-run
+        // sentence now names the diff it answers. The rules behind them stay in this file's help
+        // and in the tool's own answer. Measured 11.12: 4884.
+        // Raised to 4887 by the rename of that argument: the sentence naming the snapshot guard is
+        // three bytes longer, and nothing else in the list changed.
+        PROSE.put("write_module_source", Integer.valueOf(4887));
         PROSE.put("code_search", Integer.valueOf(3357));
         // Raised by 463 for connectionString, makeDefault and name: registering an existing server
         // infobase is named by the string, and the flag says whether it becomes the default. And
@@ -300,8 +306,10 @@ public class TheProseOfParameterDescriptionsIsWeighedTest
         // And for verifyInfobaseContent: an incremental update can be asked to read the infobase's
         // own ConfigDumpInfo and refuse when it does not match the stored copy. Measured 29.09:
         // 8364. Raised to 8538 for the excludeEvents sentence on the facade schema. Measured 14.10:
-        // 8538.
-        PROSE.put("infobase_admin", Integer.valueOf(8538));
+        // 8538. Raised to 8923 for bypassedCheckIds and skipValidation: the first names the check
+        // ids a call lets through, the second says it skips the whole scan and stays the last
+        // resort; the two sentences add 385 bytes as written.
+        PROSE.put("infobase_admin", Integer.valueOf(8923));
         // Raised from 3064 for the objects argument of export_infobase_objects - the three
         // address shapes a caller cannot guess - and the sentences outputPath, timeoutSeconds and
         // runKey gained naming that operation (measured 24.09: 3810). And by 924 for
@@ -359,7 +367,9 @@ public class TheProseOfParameterDescriptionsIsWeighedTest
         // and every object type accepted by the standalone audit.
         PROSE.put("security_audit", Integer.valueOf(1792));
         PROSE.put("xdto_workshop", Integer.valueOf(1155));
-        PROSE.put("get_form_screenshot", Integer.valueOf(1154));
+        // Raised from 1154 to 1184 for renderMode and renderModeDetail in the savePath sentence:
+        // the confirmation JSON names the render mode of the picture beside the file it wrote.
+        PROSE.put("get_form_screenshot", Integer.valueOf(1184));
         PROSE.put("code_review", Integer.valueOf(1129));
         PROSE.put("get_metadata_objects", Integer.valueOf(1090));
         // Raised from 1077 to 1123 for reuseRecent on the facade: the flag that takes a report of a
@@ -741,8 +751,19 @@ public class TheProseOfParameterDescriptionsIsWeighedTest
      * And from 106746 to 106746 measured 24.11: remove_method joined BSL_CODE (+762) and the
      * deleteLines sentences on write_module_source; the headroom note records the measured total.
      * </p>
+     * <p>
+     * And from 107856 to 108241 for bypassedCheckIds and skipValidation on infobase_admin: their
+     * two sentences add 385 bytes of parameter prose, as written.
+     * </p>
      */
     // Measured: the current parameter descriptions occupy 105939 UTF-8 bytes.
     // Raised to 107260 on 24.11 for remove_method (+762) and the deleteLines prose.
-    private static final int DOCUMENT_PROSE = 107260;
+    // Raised to 107856 for the copy mode and the snapshot guard on write_module_source: its
+    // parameter prose grew by 596 bytes (+4884 over the recorded 4288), and nothing else in the
+    // list changed.
+    // Raised to 108241 for bypassedCheckIds and skipValidation on infobase_admin (+385).
+    // Raised to 108244 by the rename of write_module_source's snapshot-guard argument: three bytes
+    // in the one sentence that names it. The whole document was not weighed again, so this is the
+    // entry's growth and not a measurement of the document.
+    private static final int DOCUMENT_PROSE = 108244;
 }

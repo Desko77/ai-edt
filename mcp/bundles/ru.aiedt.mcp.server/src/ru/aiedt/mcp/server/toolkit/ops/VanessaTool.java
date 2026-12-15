@@ -55,6 +55,7 @@ import ru.aiedt.mcp.server.support.JUnitReportFormatter;
 import ru.aiedt.mcp.server.support.JUnitRunOutcome;
 import ru.aiedt.mcp.server.support.JUnitXmlReader;
 import ru.aiedt.mcp.server.support.PendingWorkRegistry;
+import ru.aiedt.mcp.server.support.ResponseDeadline;
 import ru.aiedt.mcp.server.support.RunReceipts;
 import ru.aiedt.mcp.server.support.TextSuggest;
 import com.google.gson.JsonObject;
@@ -970,7 +971,9 @@ public class VanessaTool implements IMcpTool
             PREPARATION_EXIT.put(jobKey, exited);
             entry.attachWorkExit(() -> exited.set(true));
         }
-        String done = entry.await(async ? ASYNC_FIRST_WAIT_MS : settledTimeout * 1000L);
+        long waitMs = async ? ASYNC_FIRST_WAIT_MS
+            : ResponseDeadline.capWaitMillis(settledTimeout * 1000L);
+        String done = entry.await(waitMs);
         if (done != null && preparationLeft(jobKey))
         {
             registry.remove(jobKey, entry);
@@ -978,7 +981,7 @@ public class VanessaTool implements IMcpTool
                 String.valueOf(async ? 0 : Math.max(0, settledTimeout - entry.elapsedMs() / 1000L))));
             return done;
         }
-        return ToolResult.success()
+        return ResponseDeadline.noteCutWait(ToolResult.success()
             .put("operation", NAME) //$NON-NLS-1$
             .put("status", "Pending") //$NON-NLS-1$ //$NON-NLS-2$
             .put(ru.aiedt.mcp.server.support.PendingEnvelope.MARK, true)
@@ -987,8 +990,8 @@ public class VanessaTool implements IMcpTool
             .put("hint", "The scenarios are still playing. Come back with runKey=\"" //$NON-NLS-1$ //$NON-NLS-2$
                 + jobKey + "\", or stop it with that key and cancel=true. Poll by the key: " //$NON-NLS-1$
                 + "repeating the arguments does not find this run, and is refused while it " //$NON-NLS-1$
-                + "goes.") //$NON-NLS-1$
-            .toJson();
+                + "goes."), //$NON-NLS-1$
+            async ? ASYNC_FIRST_WAIT_MS : settledTimeout * 1000L, waitMs).toJson();
     }
 
     /**
@@ -1119,7 +1122,8 @@ public class VanessaTool implements IMcpTool
             PREPARATION_EXIT.put(key, exited);
             entry.attachWorkExit(() -> exited.set(true));
         }
-        String done = entry.await(async ? 0L : timeout * 1000L);
+        long waitMs = async ? 0L : ResponseDeadline.capWaitMillis(timeout * 1000L);
+        String done = entry.await(waitMs);
         if (done != null && preparationLeft(key))
         {
             registry.remove(key, entry);
@@ -1128,9 +1132,12 @@ public class VanessaTool implements IMcpTool
             PREPARATION_EXIT.remove(key);
             return done;
         }
-        return ToolResult.success().put("operation", NAME).put("status", "Pending")
+        return ResponseDeadline.noteCutWait(ToolResult.success().put("operation", NAME)
+            .put("status", "Pending")
             .put(ru.aiedt.mcp.server.support.PendingEnvelope.MARK, true).put("runKey", key)
-            .put("elapsedMs", entry.elapsedMs()).toJson();
+            .put("elapsedMs", entry.elapsedMs())
+            .put("hint", "The named manager run is still going. Poll it with runKey=\"" + key + "\"."),
+            async ? 0L : timeout * 1000L, waitMs).toJson();
     }
 
     private File namedConfiguredFile(String preference)

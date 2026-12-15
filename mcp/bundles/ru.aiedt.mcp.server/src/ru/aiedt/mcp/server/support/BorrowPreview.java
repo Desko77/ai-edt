@@ -281,6 +281,33 @@ public final class BorrowPreview
     public static String answer(String objectFqn, boolean includeChildren, Plan plan,
         Source source, String adoptServiceApi)
     {
+        return answer(objectFqn, includeChildren, plan, source, adoptServiceApi, null);
+    }
+
+    /**
+     * The answer the operation returns, with the resource block a form address adds.
+     * <p>
+     * A form names resources that live outside it, and a preview of a form has to show them in the
+     * same words the borrow will use. Those fields are built by the class that owns them -
+     * {@link FormResourceBorrow#summary} - and handed in here as one block, so the preview and the
+     * write describe the same thing in the same place rather than in two spellings. The block is
+     * nested under {@code formResources} and nothing from it is spread into the answer's root: a
+     * client that reads {@code formResources} after a borrow reads it after a preview too, and
+     * {@code resources} in the root means the borrow plan's own list and nothing else.
+     * </p>
+     *
+     * @param objectFqn the root address
+     * @param includeChildren whether the caller asked for the children
+     * @param plan the plan, never <code>null</code>
+     * @param source where the model was read
+     * @param adoptServiceApi the discovered adopt API class, or <code>null</code>
+     * @param formResources the block {@link FormResourceBorrow#summary} builds, or
+     *            <code>null</code> for an address that names no form
+     * @return the JSON answer
+     */
+    public static String answer(String objectFqn, boolean includeChildren, Plan plan,
+        Source source, String adoptServiceApi, Map<String, Object> formResources)
+    {
         boolean available = source != null && source.adoptServiceAvailable();
         Map<String, Object> service = new LinkedHashMap<>();
         service.put("available", available); //$NON-NLS-1$
@@ -304,7 +331,7 @@ public final class BorrowPreview
         planJson.put("attachmentUnknown", //$NON-NLS-1$
             plan == null ? List.of() : plan.attachmentUnknown);
 
-        return ToolResult.success()
+        ToolResult result = ToolResult.success()
             .put("operation", "preview_borrow") //$NON-NLS-1$ //$NON-NLS-2$
             .put("objectFqn", objectFqn) //$NON-NLS-1$
             .put("includeChildren", includeChildren) //$NON-NLS-1$
@@ -313,8 +340,12 @@ public final class BorrowPreview
             .put("adoptService", service) //$NON-NLS-1$
             .put("plan", planJson) //$NON-NLS-1$
             .put("blockers", blockers(plan, available)) //$NON-NLS-1$
-            .put("limits", limits()) //$NON-NLS-1$
-            .toJson();
+            .put("limits", limits()); //$NON-NLS-1$
+        if (formResources != null)
+        {
+            result.put("formResources", formResources); //$NON-NLS-1$
+        }
+        return result.toJson();
     }
 
     private static List<String> blockers(Plan plan, boolean adoptServiceAvailable)
@@ -363,7 +394,9 @@ public final class BorrowPreview
             + "before the adopt service runs and are not listed"); //$NON-NLS-1$
         limits.add("each child is a separate adopt call; a failed child does not roll back the " //$NON-NLS-1$
             + "children already placed"); //$NON-NLS-1$
-        limits.add("module flags and the contents of forms are not part of this plan"); //$NON-NLS-1$
+        limits.add("module flags are not part of this plan"); //$NON-NLS-1$
+        limits.add("a form's own items are not planned one by one; the resources a form names " //$NON-NLS-1$
+            + "outside itself are, under formResources"); //$NON-NLS-1$
         limits.add("this preview does not lock the project, reserve names or call the adopt " //$NON-NLS-1$
             + "service"); //$NON-NLS-1$
         limits.add("under a write-blocking preset the whole extension_workshop facade, preview " //$NON-NLS-1$

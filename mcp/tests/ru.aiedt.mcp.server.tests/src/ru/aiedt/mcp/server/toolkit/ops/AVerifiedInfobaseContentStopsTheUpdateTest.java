@@ -135,7 +135,7 @@ public class AVerifiedInfobaseContentStopsTheUpdateTest
         String off = DatabaseUpdater.runKeyFor("proj", "app-1", false, true, false, false, false, //$NON-NLS-1$ //$NON-NLS-2$
             true, false);
         String on = DatabaseUpdater.runKeyFor("proj", "app-1", false, true, false, false, false, //$NON-NLS-1$ //$NON-NLS-2$
-            true, false, true);
+            true, false, true, ""); //$NON-NLS-1$
         assertNotEquals(off, on);
     }
 

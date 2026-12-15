@@ -52,7 +52,12 @@ public class TheTwoToolDescriptionsAreSmallerWithoutLosingTheirContractTest
     private static final Map<String, Integer> BASELINE_BYTES = new HashMap<>();
     static
     {
-        BASELINE_BYTES.put("write_module_source", Integer.valueOf(7113)); //$NON-NLS-1$
+        // Raised from 5851 to 7818: the copy mode's three names and the snapshot guard sit in the
+        // baseline with the prose the live schema carries, so the live record still has to weigh
+        // less than the whole (measured 11.12: 7818).
+        // Raised to 7830 by the rename of the snapshot guard's argument: the property name and the
+        // sentence naming it grow the baseline entry by 12 bytes, and the live record by the same.
+        BASELINE_BYTES.put("write_module_source", Integer.valueOf(7830)); //$NON-NLS-1$
         BASELINE_BYTES.put("compare_three_way", Integer.valueOf(6728)); //$NON-NLS-1$
     }
 
@@ -60,7 +65,11 @@ public class TheTwoToolDescriptionsAreSmallerWithoutLosingTheirContractTest
     private static final Map<String, Integer> BASELINE_PROSE = new HashMap<>();
     static
     {
-        BASELINE_PROSE.put("write_module_source", Integer.valueOf(5108)); //$NON-NLS-1$
+        // Raised with the bytes above, for the same four declarations: 5108 of cut prose plus the
+        // sentences the new arguments publish (measured 11.12: 6051).
+        // Raised to 6054 with the same rename: the sentence that names the snapshot guard's
+        // argument is three bytes longer.
+        BASELINE_PROSE.put("write_module_source", Integer.valueOf(6054)); //$NON-NLS-1$
         BASELINE_PROSE.put("compare_three_way", Integer.valueOf(3747)); //$NON-NLS-1$
     }
 

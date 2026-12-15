@@ -26,17 +26,19 @@ AI-EDT is an MCP server implemented as a plugin running **inside a live 1C:EDT i
 
 Instead of treating an EDT workspace as a directory of XML and BSL files, an assistant can use EDT's own semantic model, indexes, validators and debug services.
 
-### New in 1.3.0
+### New in 1.4.0
 
-**A code editor for ordinary forms in EDT.** The module of an ordinary form is now edited right in EDT, in the same window as the layout. The editor has two tabs: **`Форма`** (Form) and **`Модуль`** (Module). The code has highlighting, search, line numbers and its own undo/redo history. **Ctrl+S** saves the layout and the code into one form file; on a conflict with a change on disk the draft stays until you discard it explicitly.
+**Borrowing a form's resources.** An extension form refers to common pictures, style items, palette colours, settings storages, commands and document journals. The new operation `extension_workshop operation=borrow_form_resources` borrows each of them as a separate object, never by cascade, and `preview_borrow` shows the list before anything is written.
 
-- **Form editor:** find elements by name or caption, add a label, field or button to the selected page, set exact coordinates and anchors in the inspector.
-- **`validate_module_queries`** checks every query of a module in one call and marks the ones assembled in code at run time.
-- **`remove_method`** removes a method only after a preview: if the module changed in between, the removal is refused.
-- **Vanessa:** one `.feature` runs under several saved TestClient profiles - arguments `launchConfigurationName` and `testClientProfile`.
-- **Fixed:** [#67](https://github.com/Desko77/ai-edt/issues/67) - a new managed-form input field accepts text by default; [#68](https://github.com/Desko77/ai-edt/issues/68) - `dryRun` no longer deletes anything when removing an object.
+- **`write_module_source`:** `dryRun` answers the exact line diff, every write answers `revisionDigest`, and `expectedRevisionDigest` protects the next edit from a stale module text. The `copyMethods` mode moves up to 20 methods from another module.
+- **`diagnostics`:** the operation `model_availability` tells whether EDT's model is free and who holds it, without queueing behind the holder.
+- **`update_database`:** the argument `bypassedCheckIds` lets through the findings of the pre-update scan that your task did not cause; the answer lists them in `bypassedFindings`.
+- **Call arguments:** an argument name a tool does not accept is refused before a writing tool runs and listed in `ignoredArguments` by a reading one; an invalid numeric value is a refusal, not a default.
+- **`get_form_screenshot`:** works on Windows without EDT startup flags - it copies the visible form designer from the screen.
+- **`dcs_workshop`:** settings are written into the variant named by `variantName`; with several variants a call without the name is refused with the `settingsVariantRequired` tag.
+- **Fixed:** a call's wait is capped at 570 seconds and no longer ends as a broken exchange, and a regular expression search cannot stall on one module. `check_release_fitness` compares the UUIDs of adopted objects, and `form-handler-no-event` is no longer reported for the command handlers of an extension form.
 
-**The skill is updated.** `skills/ai-edt` describes the code editor, module query checks, method removal and preparing TestClient profiles for Vanessa. See the [changelog](CHANGELOG.md).
+**The skill is updated.** `skills/ai-edt` describes borrowing a form's resources, `revisionDigest` and `copyMethods`, `model_availability`, `bypassedCheckIds`, choosing a DCS settings variant and the screenshot modes. See the [changelog](CHANGELOG.md).
 
 > [!IMPORTANT]
 > The current line runs on **1C:EDT 2026.2** and **2026.1**. It is built against 2026.1, so one artifact installs on both. The plugin runs wherever EDT runs; only the build and installation scripts documented below assume Windows.

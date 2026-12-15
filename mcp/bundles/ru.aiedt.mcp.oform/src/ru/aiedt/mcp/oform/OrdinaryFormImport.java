@@ -42,6 +42,7 @@ import com.google.gson.JsonParser;
 import ru.aiedt.mcp.server.Activator;
 import ru.aiedt.mcp.server.support.BmObjectHelper;
 import ru.aiedt.mcp.server.support.MetadataTypeCatalog;
+import ru.aiedt.mcp.server.support.ResponseDeadline;
 import ru.aiedt.mcp.server.support.ToolCallScope;
 import ru.aiedt.mcp.server.support.UiSync;
 import ru.aiedt.mcp.server.toolkit.IToolRoad;
@@ -68,7 +69,7 @@ import ru.aiedt.mcp.server.toolkit.ToolRoadOutcome;
  * <p>The export runs through the plugin's tool road, never through the tool object: the road is
  * where the gates, the heavy-call limiter and the cancellation live. A slow export answers
  * {@code Pending}; the import resumes it until it finishes, no longer than the call's own
- * timeout or {@link #EXPORT_WAIT_SECONDS}. A cancellation of the import's own call - checked
+ * timeout or {@link ResponseDeadline#MAX_WAIT_SECONDS}. A cancellation of the import's own call - checked
  * before the call, after every resume and before the write - and the deadline both stop the run
  * by its run key and answer at once: the road drops the run as it cancels it, so there is
  * nothing left to wait on, while the Designer the run started goes on writing into the parent
@@ -95,15 +96,10 @@ public final class OrdinaryFormImport
     /** The export operation of that tool. */
     private static final String EXPORT_OPERATION = "export_infobase_objects"; //$NON-NLS-1$
 
-    /** How long one resume waits before the loop looks again. */
-    private static final long RESUME_WAIT_MILLIS = 2000L;
-
     /**
-     * The bound of the whole wait for one export when the call carries no negotiated timeout of
-     * its own: one designer start plus one form export stays inside it, and a run still going
-     * past it is cancelled and refused instead of being waited on forever.
+     * How long one resume waits before the loop looks again.
      */
-    private static final long EXPORT_WAIT_SECONDS = 600L;
+    private static final long RESUME_WAIT_MILLIS = 2000L;
 
     /**
      * The ceiling of the background removal of a cancelled export's parent: the Designer's own
@@ -619,7 +615,8 @@ public final class OrdinaryFormImport
     /**
      * Calls the export through the road and waits for it: the caller's cancellation is checked
      * before the call and after every resume, a {@code Pending} outcome is resumed until the run
-     * finishes, and no longer than the call's own timeout or {@link #EXPORT_WAIT_SECONDS}. On a
+     * finishes, and no longer than the call's own timeout or
+     * {@link ResponseDeadline#MAX_WAIT_SECONDS}. On a
      * cancellation or at the deadline the run is cancelled by its run key and the answer is a
      * refusal at once - the road drops the run as it cancels it, so there is nothing left to
      * wait on, and the Designer the run started is left to the background removal of the
@@ -689,15 +686,16 @@ public final class OrdinaryFormImport
 
     /**
      * @param scope the call's scope, or {@code null} outside a tool call
-     * @return the call's own negotiated timeout, or {@link #EXPORT_WAIT_SECONDS} when it has none
+     * @return the call's own negotiated timeout, cut to what one HTTP request can carry, or
+     *         {@link ResponseDeadline#MAX_WAIT_SECONDS} when it has none
      */
     private static long waitSeconds(ToolCallScope scope)
     {
         if (scope != null && scope.timeoutSeconds() != ToolCallScope.UNSET)
         {
-            return scope.timeoutSeconds();
+            return ResponseDeadline.capWaitSeconds(scope.timeoutSeconds());
         }
-        return EXPORT_WAIT_SECONDS;
+        return ResponseDeadline.MAX_WAIT_SECONDS;
     }
 
     /** What waiting for the export ended with. */

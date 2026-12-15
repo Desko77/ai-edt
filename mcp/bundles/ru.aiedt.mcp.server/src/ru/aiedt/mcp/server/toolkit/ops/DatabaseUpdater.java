@@ -173,6 +173,12 @@ public class DatabaseUpdater implements IMcpTool
             + "update and refuses the same way when it does not match the stored copy; a dry run and a " //$NON-NLS-1$
             + "full update do not read it and say so. The answer of an update that " //$NON-NLS-1$
             + "went through says what the file held and which base it is about in infobaseChangeCheck. " //$NON-NLS-1$
+            + "Before the update starts, the project is scanned by AI-EDT's own static pre-export scan " //$NON-NLS-1$
+            + "(the validate_for_export checks) and a finding stops the call - these are our findings, " //$NON-NLS-1$
+            + "not a verdict of the platform. A finding your task did not cause is not yours to fix: " //$NON-NLS-1$
+            + "name its check id in bypassedCheckIds, which lets through only the ids named and lists " //$NON-NLS-1$
+            + "them in the answer; report those findings to the owner. skipValidation=true skips the " //$NON-NLS-1$
+            + "whole scan and stays the last resort. " //$NON-NLS-1$
             + "A slow full / restructure run replies with a Pending status and a runKey instead of blocking - " //$NON-NLS-1$
             + "call this tool again passing that runKey to keep waiting (cancel=true plus the runKey stops tracking)."; //$NON-NLS-1$
     }
@@ -223,6 +229,19 @@ public class DatabaseUpdater implements IMcpTool
                     + "with acceptDataLoss=true is what carries it through; the answer then names " //$NON-NLS-1$
                     + "what it accepted. Only the deletion this comparison found is ever accepted, " //$NON-NLS-1$
                     + "and only for that call.") //$NON-NLS-1$
+            .stringArrayProperty("bypassedCheckIds", //$NON-NLS-1$
+                "Check ids from validate_for_export findings that this call knowingly lets through. " //$NON-NLS-1$
+                    + "Only the named ids are bypassed; every other finding still stops the update. " //$NON-NLS-1$
+                    + "An id the scan does not know is refused before anything is scanned, so a " //$NON-NLS-1$
+                    + "caller never believes it bypassed something that was not there. A finding " //$NON-NLS-1$
+                    + "your own task did not cause is not yours to fix: name its check id here, and " //$NON-NLS-1$
+                    + "the answer lists every finding that was let through in bypassedFindings so " //$NON-NLS-1$
+                    + "you can report them to the owner.") //$NON-NLS-1$
+            .booleanProperty("skipValidation", //$NON-NLS-1$
+                "Skip the pre-update static scan of the whole project (default: false). This is the " //$NON-NLS-1$
+                    + "last resort: it skips every check and reports nothing. bypassedCheckIds is " //$NON-NLS-1$
+                    + "the narrow way - it lets through only the check ids named there, still refuses " //$NON-NLS-1$
+                    + "every other finding, and lists what it bypassed in the answer.") //$NON-NLS-1$
             .booleanProperty("ignoreBranchBinding", "Update even when the branch this project is " //$NON-NLS-1$ //$NON-NLS-2$
                 + "on is bound to a different application (see branch_infobase). Off by default: " //$NON-NLS-1$
                 + "the binding exists to stop an update restructuring the wrong infobase after a " //$NON-NLS-1$
@@ -450,6 +469,15 @@ public class DatabaseUpdater implements IMcpTool
         // Same word the .cf dump uses for the same guard, so one habit covers both.
         boolean skipValidation =
             JsonUtils.extractBooleanArgument(params, "skipValidation", false); //$NON-NLS-1$
+        // The check ids this call knowingly lets through. Validated here, before any run is
+        // started or joined and before the project is scanned: an id the scan cannot produce means
+        // the caller believes something was bypassed when nothing was.
+        List<String> bypassedCheckIds = JsonUtils.extractArrayArgument(params, "bypassedCheckIds"); //$NON-NLS-1$
+        String bypassProblem = unknownCheckIdsProblem(bypassedCheckIds);
+        if (bypassProblem != null)
+        {
+            return ToolResult.error(bypassProblem).toJson();
+        }
         boolean checkOnly = JsonUtils.extractBooleanArgument(params, "dryRun", false); //$NON-NLS-1$
 
         boolean hasName = configName != null && !configName.isEmpty();
@@ -515,6 +543,8 @@ public class DatabaseUpdater implements IMcpTool
         final boolean fFree = autoFreeClients;
         final boolean fIgnoreBranch = ignoreBranchBinding;
         final boolean fSkipValidation = skipValidation;
+        final List<String> fBypassedCheckIds =
+            bypassedCheckIds == null ? List.of() : List.copyOf(bypassedCheckIds);
         final boolean fProtect = protectData;
         final boolean fAcceptLoss = acceptDataLoss;
         final boolean fIgnoreDumpInfo =
@@ -530,13 +560,34 @@ public class DatabaseUpdater implements IMcpTool
         // are not one run. A probe carries none of it - it is not a run, and the key below is the
         // one a real update under these arguments owns.
         String runKey = runKeyFor(fProjectName, fApplicationId, fFull, fRestr, fFree, fIgnoreBranch,
-            fIgnoreDumpInfo, fProtect, fAcceptLoss, fVerifyContent);
+            fIgnoreDumpInfo, fProtect, fAcceptLoss, fVerifyContent, bypassKeyOf(fBypassedCheckIds));
         long timeoutMs = TimeoutArgs.readSeconds(params, DEFAULT_TIMEOUT_SECONDS,
             MIN_TIMEOUT_SECONDS, MAX_TIMEOUT_SECONDS) * 1000L;
 
         return runOrAnswer(checkOnly, runKey, PendingWorkRegistry.UPDATE, fProjectName, timeoutMs,
-            entry -> updateDatabase(fProjectName, fApplicationId, fFull, fRestr, fFree, fIgnoreBranch,
-                fSkipValidation, checkOnly, fProtect, fAcceptLoss, params, entry));
+            entry -> {
+                List<Map<String, Object>> bypassedFindings = new ArrayList<>();
+                String answer = updateDatabase(fProjectName, fApplicationId, fFull, fRestr, fFree,
+                    fIgnoreBranch, fSkipValidation, fBypassedCheckIds, checkOnly, fProtect,
+                    fAcceptLoss, bypassedFindings, params, entry);
+                return withBypassedFindings(answer, bypassedFindings);
+            });
+    }
+
+    /**
+     * The form a bypass list takes inside a run key: sorted and joined, so two calls naming the
+     * same ids in another order are one intention, and an empty list contributes nothing.
+     *
+     * @param bypassedCheckIds the ids the call lets through; may be <code>null</code>
+     * @return the key fragment, never <code>null</code>
+     */
+    static String bypassKeyOf(List<String> bypassedCheckIds)
+    {
+        if (bypassedCheckIds == null || bypassedCheckIds.isEmpty())
+        {
+            return ""; //$NON-NLS-1$
+        }
+        return String.join(",", new java.util.TreeSet<>(bypassedCheckIds)); //$NON-NLS-1$
     }
 
     /**
@@ -554,22 +605,24 @@ public class DatabaseUpdater implements IMcpTool
      * @param acceptDataLoss whether a deletion it finds is carried through rather than refused
      * @param verifyInfobaseContent whether the infobase's own dump is read before an incremental
      *            update
+     * @param bypassedCheckIds the check ids this call lets through, as {@link #bypassKeyOf}
+     *            renders them
      * @return the run key
      */
     static String runKeyFor(String projectName, String applicationId, boolean fullUpdate,
         boolean autoRestructure, boolean autoFreeClients, boolean ignoreBranchBinding,
         boolean ignoreDumpInfoFormat, boolean protectData, boolean acceptDataLoss,
-        boolean verifyInfobaseContent)
+        boolean verifyInfobaseContent, String bypassedCheckIds)
     {
         return PendingWorkRegistry.computeRunKey(projectName, applicationId,
             String.valueOf(fullUpdate), String.valueOf(autoRestructure), String.valueOf(autoFreeClients),
             String.valueOf(ignoreBranchBinding), String.valueOf(ignoreDumpInfoFormat),
             String.valueOf(protectData), String.valueOf(acceptDataLoss),
-            String.valueOf(verifyInfobaseContent));
+            String.valueOf(verifyInfobaseContent), bypassedCheckIds);
     }
 
     /**
-     * As {@link #runKeyFor(String, String, boolean, boolean, boolean, boolean, boolean, boolean, boolean, boolean)}
+     * As {@link #runKeyFor(String, String, boolean, boolean, boolean, boolean, boolean, boolean, boolean, boolean, String)}
      * with the infobase read left off, which is the call that does not ask for it.
      *
      * @param projectName the project
@@ -588,7 +641,7 @@ public class DatabaseUpdater implements IMcpTool
         boolean ignoreDumpInfoFormat, boolean protectData, boolean acceptDataLoss)
     {
         return runKeyFor(projectName, applicationId, fullUpdate, autoRestructure, autoFreeClients,
-            ignoreBranchBinding, ignoreDumpInfoFormat, protectData, acceptDataLoss, false);
+            ignoreBranchBinding, ignoreDumpInfoFormat, protectData, acceptDataLoss, false, ""); //$NON-NLS-1$
     }
 
     /**
@@ -1549,10 +1602,12 @@ public class DatabaseUpdater implements IMcpTool
      * @param autoFreeClients whether to free held clients first
      * @param ignoreBranchBinding whether to go ahead when the branch names another application
      * @param skipValidation whether to skip the checks that refuse what the infobase would refuse
+     * @param bypassedCheckIds the pre-export check ids this call knowingly lets through
      * @param checkOnly whether to answer what an update would face and start nothing. Reached only
      *            from the caller's thread - a probe is never a tracked run, see {@link #runOrAnswer}
      * @param protectData whether the update stops for a restructure that would delete data
      * @param acceptDataLoss whether the caller accepted that loss up front
+     * @param bypassedOut receives the findings the caller let through, for the answer to name
      * @param params the full call, for the refreshWorkspace flag
      * @param entry the run this update belongs to, or <code>null</code> for a probe, which is
      *            answered on the caller's thread and is not a run
@@ -1560,15 +1615,17 @@ public class DatabaseUpdater implements IMcpTool
      */
     private String updateDatabase(String projectName, String requestedApplicationId, boolean fullUpdate,
         boolean autoRestructure, boolean autoFreeClients, boolean ignoreBranchBinding,
-        boolean skipValidation, boolean checkOnly, boolean protectData, boolean acceptDataLoss,
-        Map<String, String> params, PendingWorkRegistry.PendingEntry entry)
+        boolean skipValidation, List<String> bypassedCheckIds, boolean checkOnly, boolean protectData,
+        boolean acceptDataLoss, List<Map<String, Object>> bypassedOut, Map<String, String> params,
+        PendingWorkRegistry.PendingEntry entry)
     {
-        String blocked = exportScanBefore(projectName, skipValidation, checkOnly,
-            DatabaseUpdater::refuseWhatTheInfobaseWillRefuse);
-        if (blocked != null)
+        ExportScanOutcome scanOutcome = exportScanBefore(projectName, skipValidation, checkOnly,
+            bypassedCheckIds, DatabaseUpdater::refuseWhatTheInfobaseWillRefuse);
+        if (scanOutcome.refusal != null)
         {
-            return blocked;
+            return scanOutcome.refusal;
         }
+        bypassedOut.addAll(scanOutcome.bypassed);
         String applicationId = requestedApplicationId;
 
         // Populated by auto-free so both success and error paths can report what was stopped.
@@ -2052,8 +2109,11 @@ public class DatabaseUpdater implements IMcpTool
         }
     }
 
+    /** How many findings an answer lists when the scan holds more; the count stays the full one. */
+    private static final int LISTED_FINDINGS_LIMIT = 25;
+
     /**
-     * The export scan an update runs before it writes, or nothing for a dry run.
+     * The export scan an update runs before it writes, or nothing for a dry run or a skipped scan.
      * <p>
      * A dry run answers from what the environment already holds. The scan walks the whole
      * project, so a dry run does not run it and names it in {@code notCheckedInDryRun} instead.
@@ -2062,13 +2122,62 @@ public class DatabaseUpdater implements IMcpTool
      * @param projectName the project about to be written to an infobase.
      * @param skip whether the caller asked to go ahead unchecked.
      * @param probe whether this call is a dry run.
+     * @param bypassedCheckIds the check ids the caller knowingly lets through; may be empty.
      * @param scan the scan to run, {@link #refuseWhatTheInfobaseWillRefuse} outside tests.
-     * @return the refusal as a JSON body, or <code>null</code> to go ahead
+     * @return the scan's outcome; its refusal is <code>null</code> to go ahead
      */
-    static String exportScanBefore(String projectName, boolean skip, boolean probe,
-        java.util.function.BiFunction<String, Boolean, String> scan)
+    static ExportScanOutcome exportScanBefore(String projectName, boolean skip, boolean probe,
+        List<String> bypassedCheckIds, ExportScanRunner scan)
     {
-        return probe ? null : scan.apply(projectName, Boolean.valueOf(skip));
+        if (skip || probe)
+        {
+            // A dry run answers from what the environment already holds, and a skipped scan was
+            // the caller's own decision: neither leaves a finding to report.
+            return ExportScanOutcome.proceed();
+        }
+        return scan.run(projectName,
+            bypassedCheckIds == null ? List.of() : bypassedCheckIds);
+    }
+
+    /** One pre-update export scan: the project, and the check ids the caller lets through. */
+    interface ExportScanRunner
+    {
+        /**
+         * Scans one project.
+         *
+         * @param projectName the project about to be written to an infobase
+         * @param bypassedCheckIds the check ids the caller lets through, possibly empty
+         * @return the scan's outcome
+         */
+        ExportScanOutcome run(String projectName, List<String> bypassedCheckIds);
+    }
+
+    /** What a pre-update scan answered: a refusal to return, or the findings the caller let through. */
+    static final class ExportScanOutcome
+    {
+        /** The refusal as a JSON body; <code>null</code> to go ahead. */
+        final String refusal;
+
+        /** Findings whose check id the caller let through, in scan order. */
+        final List<Map<String, Object>> bypassed;
+
+        ExportScanOutcome(String refusal, List<Map<String, Object>> bypassed)
+        {
+            this.refusal = refusal;
+            this.bypassed = bypassed == null ? List.of() : List.copyOf(bypassed);
+        }
+
+        /** Going ahead with nothing bypassed. */
+        static ExportScanOutcome proceed()
+        {
+            return new ExportScanOutcome(null, List.of());
+        }
+
+        /** A refusal that lets nothing through - the scan itself was the thing that stopped. */
+        static ExportScanOutcome refusal(String body)
+        {
+            return new ExportScanOutcome(body, List.of());
+        }
     }
 
     /**
@@ -2080,56 +2189,228 @@ public class DatabaseUpdater implements IMcpTool
      * even that, because the update did not return and the answer was a timeout.
      * </p>
      * <p>
-     * Opting out is the same word the .cf dump uses, {@code ignoreBranchBinding} being taken: pass
-     * nothing and the scan runs. A scan that CANNOT run also blocks, for the same reason it blocks
-     * the dump - a guard that did not run has cleared nothing.
+     * Opting out is the caller naming the check ids it knows are not part of its task, or - as the
+     * last resort - skipping the scan whole. A scan that CANNOT run also blocks, for the same
+     * reason it blocks the dump: a guard that did not run has cleared nothing.
      * </p>
      *
      * @param projectName the project about to be written to an infobase.
-     * @param skip whether the caller asked to go ahead unchecked.
-     * @return the refusal as a JSON body, or <code>null</code> to go ahead
+     * @param bypassedCheckIds the check ids the caller lets through; may be empty.
+     * @return the scan's outcome; its refusal is <code>null</code> to go ahead
      */
-    private static String refuseWhatTheInfobaseWillRefuse(String projectName, boolean skip)
+    private static ExportScanOutcome refuseWhatTheInfobaseWillRefuse(String projectName,
+        List<String> bypassedCheckIds)
     {
-        if (skip)
-        {
-            return null;
-        }
         IProject project = ProjectResolver.resolve(projectName);
         if (project == null)
         {
             // Not this guard's business: the caller below reports an unknown project properly.
-            return null;
+            return ExportScanOutcome.proceed();
         }
+        boolean bypassing = bypassedCheckIds != null && !bypassedCheckIds.isEmpty();
         ValidateForExportTool.ExportScan scan;
         try
         {
-            scan = new ValidateForExportTool().scanForExport(project, null, null, 25);
+            // With ids to let through, the whole list is read. A truncated window cannot prove
+            // the findings outside it are all named, and letting an update through on a partial
+            // reading is exactly the silent bypass this argument must never become.
+            scan = new ValidateForExportTool().scanForExport(project, null, null,
+                bypassing ? Integer.MAX_VALUE : LISTED_FINDINGS_LIMIT);
         }
         catch (RuntimeException | LinkageError cannotScan)
         {
-            return ToolResult.error("The pre-update scan could not run, so nothing vouches for this " //$NON-NLS-1$
-                + "project: " + cannotScan + ". Run validate_for_export to see it in full, or pass " //$NON-NLS-1$
-                + "skipValidation=true to update unchecked.").toJson(); //$NON-NLS-1$
+            return ExportScanOutcome.refusal(ToolResult.error(
+                "The pre-update scan could not run, so nothing vouches for this " //$NON-NLS-1$
+                    + "project: " + cannotScan + ". Run validate_for_export to see it in full, or pass " //$NON-NLS-1$
+                    + "skipValidation=true to update unchecked.").toJson()); //$NON-NLS-1$
         }
         if (scan.error != null)
         {
-            return ToolResult.error("The pre-update scan could not complete, so nothing vouches for " //$NON-NLS-1$
-                + "this project: " + scan.error + ". Run validate_for_export to see it in full, or " //$NON-NLS-1$
-                + "pass skipValidation=true to update unchecked.").toJson(); //$NON-NLS-1$
+            return ExportScanOutcome.refusal(ToolResult.error(
+                "The pre-update scan could not complete, so nothing vouches for " //$NON-NLS-1$
+                    + "this project: " + scan.error + ". Run validate_for_export to see it in full, or " //$NON-NLS-1$
+                    + "pass skipValidation=true to update unchecked.").toJson()); //$NON-NLS-1$
         }
         if (scan.findingsCount == 0)
         {
+            return ExportScanOutcome.proceed();
+        }
+        return classifyScan(scan, bypassedCheckIds);
+    }
+
+    /**
+     * Splits a completed scan into the findings the caller let through and the ones still
+     * blocking, and answers with the refusal that names both.
+     * <p>
+     * Only findings whose check id is in the list are let through. Everything else keeps the guard
+     * it always had. The caller is told what it bypassed in the same answer, including when the
+     * update then stops on something else, so the findings can be reported to the owner instead of
+     * disappearing.
+     * </p>
+     *
+     * @param scan a completed scan whose findings are the whole list, not a window of it
+     * @param bypassedCheckIds the check ids the caller lets through; may be <code>null</code>
+     * @return the outcome; {@link ExportScanOutcome#refusal} is <code>null</code> to go ahead
+     */
+    static ExportScanOutcome classifyScan(ValidateForExportTool.ExportScan scan,
+        List<String> bypassedCheckIds)
+    {
+        Set<String> allowed = new LinkedHashSet<>();
+        if (bypassedCheckIds != null)
+        {
+            allowed.addAll(bypassedCheckIds);
+        }
+        List<Map<String, Object>> bypassed = new ArrayList<>();
+        List<Map<String, Object>> blocking = new ArrayList<>();
+        for (Map<String, Object> finding : scan.findings)
+        {
+            if (allowed.contains(String.valueOf(finding.get("check")))) //$NON-NLS-1$
+            {
+                bypassed.add(finding);
+            }
+            else
+            {
+                blocking.add(finding);
+            }
+        }
+        boolean incomplete = scan.limited || scan.findingsCount > scan.findings.size();
+        if (!bypassed.isEmpty() && incomplete)
+        {
+            // A finding the answer does not show could be one the caller never named. Naming ids
+            // cannot clear a list that was not read whole, and proceeding here would let an
+            // unnamed finding through with nothing saying so.
+            return ExportScanOutcome.refusal(ToolResult.error(
+                "The pre-update scan was truncated after " + scan.findings.size() + " of " //$NON-NLS-1$ //$NON-NLS-2$
+                    + scan.findingsCount + " finding(s), so bypassedCheckIds cannot be applied: a " //$NON-NLS-1$
+                    + "finding outside the list could be one you did not name. Run " //$NON-NLS-1$
+                    + "validate_for_export for the full list and name every check you are not " //$NON-NLS-1$
+                    + "going to fix, or pass skipValidation=true to update unchecked.").toJson()); //$NON-NLS-1$
+        }
+        if (blocking.isEmpty())
+        {
+            return new ExportScanOutcome(null, bypassed);
+        }
+        int total = incomplete ? scan.findingsCount : blocking.size();
+        List<Map<String, Object>> listed = blocking.size() > LISTED_FINDINGS_LIMIT
+            ? new ArrayList<>(blocking.subList(0, LISTED_FINDINGS_LIMIT))
+            : blocking;
+        boolean limited = incomplete || blocking.size() > listed.size();
+        return ExportScanOutcome.refusal(
+            refusalBody(total, listed, limited, bypassed));
+    }
+
+    /**
+     * The refusal that names AI-EDT's own static scan as its source, both ways past it, and - as
+     * the last resort - the whole-scan skip.
+     *
+     * @param blockingCount how many findings still stop the update
+     * @param listed the findings the answer shows
+     * @param limited whether more findings exist than the answer shows
+     * @param bypassed the findings the caller let through; may be empty
+     * @return the refusal as a JSON body
+     */
+    private static String refusalBody(int blockingCount, List<Map<String, Object>> listed,
+        boolean limited, List<Map<String, Object>> bypassed)
+    {
+        ToolResult refusal = ToolResult.error(blockingCount + " export-breaker(s) found - the " //$NON-NLS-1$
+            + "database was NOT updated. These are findings of AI-EDT's own static pre-export scan, " //$NON-NLS-1$
+            + "not a verdict of the platform: they pass get_project_errors and are refused when " //$NON-NLS-1$
+            + "the infobase loads the configuration. Fix them, or - when a finding is not caused by " //$NON-NLS-1$
+            + "your task - bypass the check ids you are not going to fix with bypassedCheckIds, for " //$NON-NLS-1$
+            + "example bypassedCheckIds=[\"form-handler-no-event\"]: only the ids you name are let " //$NON-NLS-1$
+            + "through, an id the scan does not know is refused before anything is scanned, and the " //$NON-NLS-1$
+            + "answer lists every finding that was bypassed. skipValidation=true is the last resort " //$NON-NLS-1$
+            + "- it skips the whole scan instead of named ids.") //$NON-NLS-1$
+            .put("findingsCount", blockingCount) //$NON-NLS-1$
+            .put("findings", listed) //$NON-NLS-1$
+            .put("findingsShown", listed.size()) //$NON-NLS-1$
+            .put("findingsLimited", limited); //$NON-NLS-1$
+        if (bypassed != null && !bypassed.isEmpty())
+        {
+            refusal.put("bypassedFindings", bypassed) //$NON-NLS-1$
+                .put("bypassedCount", bypassed.size()); //$NON-NLS-1$
+        }
+        return refusal.toJson();
+    }
+
+    /**
+     * Refuses a bypass list that names a check id this scan cannot produce.
+     * <p>
+     * The list is a promise about what was let through. Accepting an id nobody knows would leave
+     * the caller believing a gate opened that never existed, so the whole call is refused before
+     * a run starts and before anything is scanned - the one answer that cannot be mistaken for
+     * "nothing to bypass".
+     * </p>
+     *
+     * @param bypassedCheckIds the ids the call names; may be <code>null</code>
+     * @return the refusal text, or <code>null</code> when every id is known
+     */
+    static String unknownCheckIdsProblem(List<String> bypassedCheckIds)
+    {
+        if (bypassedCheckIds == null || bypassedCheckIds.isEmpty())
+        {
             return null;
         }
-        return ToolResult.error(scan.findingsCount + " export-breaker(s) found - the database was " //$NON-NLS-1$
-            + "NOT updated. These pass get_project_errors and are refused by the platform. Fix " //$NON-NLS-1$
-            + "them, or pass skipValidation=true to update unchecked.")
-            .put("findingsCount", scan.findingsCount) //$NON-NLS-1$
-            .put("findings", scan.findings) //$NON-NLS-1$
-            .put("findingsShown", scan.findings.size()) //$NON-NLS-1$
-            .put("findingsLimited", scan.limited) //$NON-NLS-1$
-            .toJson();
+        List<String> unknown = new ArrayList<>();
+        for (String id : bypassedCheckIds)
+        {
+            if (!ValidateForExportTool.knowsCheckId(id))
+            {
+                unknown.add(id);
+            }
+        }
+        if (unknown.isEmpty())
+        {
+            return null;
+        }
+        StringBuilder named = new StringBuilder();
+        for (int i = 0; i < unknown.size(); i++)
+        {
+            named.append(i > 0 ? (i + 1 == unknown.size() ? " and " : ", ") : "") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                .append('\'').append(unknown.get(i)).append('\'');
+        }
+        return "bypassedCheckIds names " + named + ", which the pre-update scan does not know, so " //$NON-NLS-1$ //$NON-NLS-2$
+            + "nothing would have been bypassed. A check id is the 'check' field of a finding; " //$NON-NLS-1$
+            + "known ids: " + String.join(", ", ValidateForExportTool.knownCheckIds()) + "."; //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    /**
+     * Adds the findings a call let through to whatever answer the update produced.
+     * <p>
+     * The list is attached at the one place every outcome passes - the body the run hands back -
+     * so a successful update and an update stopped by a later guard both name what the caller
+     * bypassed. A refusal from the scan itself already carries the list, and a call that bypassed
+     * nothing is answered untouched.
+     * </p>
+     *
+     * @param answer the update's JSON body
+     * @param bypassed the findings the caller let through
+     * @return the body, with the bypassed list when there is one
+     */
+    static String withBypassedFindings(String answer, List<Map<String, Object>> bypassed)
+    {
+        if (answer == null || answer.isEmpty() || bypassed == null || bypassed.isEmpty())
+        {
+            return answer;
+        }
+        try
+        {
+            JsonObject body = com.google.gson.JsonParser.parseString(answer).getAsJsonObject();
+            body.add("bypassedFindings", //$NON-NLS-1$
+                com.google.gson.JsonParser.parseString(ToolResult.toJsonStatic(bypassed)));
+            body.addProperty("bypassedCount", bypassed.size()); //$NON-NLS-1$
+            body.addProperty("bypassedFindingsNote", //$NON-NLS-1$
+                "Bypassed at the caller's request: AI-EDT's own static pre-export scan reported " //$NON-NLS-1$
+                    + "these and the update ran anyway. This is not a platform verdict - report " //$NON-NLS-1$
+                    + "them to the owner."); //$NON-NLS-1$
+            return body.toString();
+        }
+        catch (RuntimeException notJson)
+        {
+            // An answer that is not a JSON object is not this helper's to rewrite. The update's
+            // own body is returned rather than replaced by a guess.
+            return answer;
+        }
     }
 
     /**

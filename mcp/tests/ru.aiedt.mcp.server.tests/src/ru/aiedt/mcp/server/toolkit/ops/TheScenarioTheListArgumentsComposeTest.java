@@ -27,6 +27,7 @@ import ru.aiedt.mcp.server.Activator;
 import ru.aiedt.mcp.server.settings.PrefKeys;
 import ru.aiedt.mcp.server.support.FailureScreenshots;
 import ru.aiedt.mcp.server.support.JUnitRunOutcome;
+import ru.aiedt.mcp.server.wire.ArgumentValueRefusedException;
 
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
@@ -78,6 +79,13 @@ public class TheScenarioTheListArgumentsComposeTest
 
     /**
      * Reads the given call, asserting it is refused.
+     * <p>
+     * A value the argument cannot take is refused by the shared extractor, which stops the read
+     * before this operation's own checks run; that refusal is thrown, not written into the
+     * {@code refusal} holder. A value that is a whole number but unusable here - zero - is refused
+     * by the operation itself, through the holder. Both are refusals of the same argument, so both
+     * are read as one here.
+     * </p>
      *
      * @param p the call's arguments.
      * @return the refusal
@@ -85,7 +93,14 @@ public class TheScenarioTheListArgumentsComposeTest
     private String refused(Map<String, String> p)
     {
         refusal[0] = null;
-        VanessaTool.ListActionArgs.read(p, refusal);
+        try
+        {
+            VanessaTool.ListActionArgs.read(p, refusal);
+        }
+        catch (ArgumentValueRefusedException refused)
+        {
+            return refused.getMessage();
+        }
         assertNotNull("accepted though it should be refused", refusal[0]); //$NON-NLS-1$
         return refusal[0];
     }
@@ -330,9 +345,9 @@ public class TheScenarioTheListArgumentsComposeTest
 
     /**
      * The wait goes into the step's text and into the document's asynchronous-step ceiling, and is
-     * bounded below: not a whole number or less than a second is refused; left out it is ten
-     * seconds. A wait above the run's own timeout is judged later, once that timeout has been
-     * clamped.
+     * bounded below: a value that is not a number or not whole is refused by the shared extractor,
+     * a whole number below a second by the operation, and a value left out is ten seconds. A wait
+     * above the run's own timeout is judged later, once that timeout has been clamped.
      */
     @Test
     public void theWaitGoesIntoTheStepAndTheDocument()

@@ -20,6 +20,11 @@ log.log
 
 # Agent context bound to one machine (paths, workspaces, dev ports)
 CLAUDE.local.md
+AGENTS.local.md
+
+# DSH project handoff, migration evidence and local connection settings
+/.dsh/
+/.codex/
 
 # Live MCP client config: points at a local dev instance, not at the shipped default.
 # The committed template is .mcp.json.example

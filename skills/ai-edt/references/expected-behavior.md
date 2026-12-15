@@ -30,6 +30,7 @@ For MXL and `diagnostics operation=revalidate_objects`, `not_started` with `muta
 | A data path bound on an extension form answered success | The required runtime checks passed or the complete own local typed path supplied positive proof. This is not a platform execution test. | Verify export and behavior in the intended development base; a successful binding is not a promise about arbitrary longer paths. |
 | Missing ownership, resolution or persistence checks on an extension path | Required proof is unavailable; the write is refused as `EXTENSION_BINDING_UNVERIFIED`, not accepted with skipped checks. | Resolve the unavailable service or use a positively verified own typed path. Do not expect the historical permissive `dataPathChecksNotPerformed` contract. |
 | A data composition write refused, naming what it could not set | The property or the target was not written. A write that does not land is refused rather than reported as done. | Fix the name or the path the refusal names. Do not treat the schema as changed. |
+| `settingsVariantRequired` with `variants` | A settings write of `dcs_workshop` (or of the `edit_metadata` operations that run it) on a schema with two or more settings variants, and the call named no `variantName`. Nothing was written: the first variant is no longer taken by default. | Repeat the call with `variantName` set to one of `variants`. For a variant that does not exist yet, create it first with `add_settings_variant` (`name`, optional `presentation`), then repeat. |
 
 Tools correct callers on their own: a wrong enumeration value comes back with the valid ones, a
 missing required parameter comes back with an example. Read the message instead of guessing the
@@ -92,6 +93,22 @@ update are not gated by it.
 your own initiative.** Both make EDT believe the infobase already matches the project. If a real
 difference exists, EDT will silently skip genuine changes. Only the user knows what has not
 changed.
+
+## A finding of the pre-update scan, and the one you did not cause
+
+`update_database` scans the project with AI-EDT's own static pre-export scan (`validate_for_export`)
+before it writes, and a finding stops the call. These are our findings, not a verdict of the
+platform: they pass `get_project_errors` and are refused when the infobase loads the configuration.
+
+A finding your task caused is yours to fix. A finding your task did not cause is not yours to fix
+and does not stop the work: pass its check id (`findings[].check`) in `bypassedCheckIds`. Only the
+named ids are let through; every other finding still stops the update; an id the scan does not know
+is refused before anything is scanned, so a misspelling cannot pass as a bypass; and the answer
+lists what was let through in `bypassedFindings` (`check`, `file`, `line`), with `bypassedCount` and
+`bypassedFindingsNote`. Report those findings to the owner in your final answer.
+
+`skipValidation=true` keeps its old meaning and stays the last resort: it skips the whole scan and
+reports nothing, including the findings you would have wanted to know about.
 
 ## An update that would delete data
 

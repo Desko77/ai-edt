@@ -140,7 +140,10 @@ public interface IMcpTool
      * The result is interpreted according to {@link #getResponseType()}. Declaring no checked
      * exception is deliberate: a tool reports failure in the document it returns. An unchecked
      * exception that escapes is caught by the protocol layer and reported to the agent as an
-     * internal error, which is a worse answer than a tool result carrying the reason.
+     * internal error, which is a worse answer than a tool result carrying the reason. There is one
+     * exception to that: {@code ArgumentValueRefusedException}, thrown by the argument extractors
+     * for a supplied value the argument cannot take, is answered as the call's own refusal - the
+     * tool stopped at its argument reading, before it did anything.
      * </p>
      *
      * @param params the arguments, flattened to strings; never <code>null</code>, possibly empty

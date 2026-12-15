@@ -19,6 +19,8 @@ import java.util.Map;
 import ru.aiedt.mcp.server.wire.SchemaComposer;
 import ru.aiedt.mcp.server.wire.JsonUtils;
 import ru.aiedt.mcp.server.support.DiagnosticsBaselineStore;
+import ru.aiedt.mcp.server.support.ModelHoldProbe;
+import ru.aiedt.mcp.server.support.ModelHoldReport;
 import ru.aiedt.mcp.server.support.ToolGate;
 import ru.aiedt.mcp.server.wire.ToolResult;
 import ru.aiedt.mcp.server.toolkit.IMcpTool;
@@ -41,6 +43,8 @@ import ru.aiedt.mcp.server.toolkit.IMcpTool;
  *       (delegates to {@link ValidateForExportTool})</li>
  *   <li>{@code get_check_description} - documentation for one EDT check
  *       (delegates to {@link CheckDocReader})</li>
+ *   <li>{@code model_availability} - whether EDT's transaction layer is free right now, who holds
+ *       it and for how long (read through {@link ModelHoldProbe}; handled here)</li>
  *   <li>{@code save_baseline} - record the project's current findings as the baseline that
  *       {@code get_project_errors} {@code sinceBaseline=true} subtracts from (handled here)</li>
  *   <li>{@code clear_baseline} - remove the project's recorded baseline (handled here)</li>
@@ -114,11 +118,12 @@ public class DiagnosticsFacadeTool implements IMcpTool
     public String getDescription()
     {
         return "Project validation: errors, problems, revalidation, cleaning, export readiness, " //$NON-NLS-1$
-            + "check docs and baseline. Operations: get_project_errors, get_problem_summary, " //$NON-NLS-1$
-            + "revalidate_objects, clean_project, validate_for_export, get_check_description, " //$NON-NLS-1$
-            + "save_baseline, clear_baseline, help. Pass operation=<name> (snake_case canonical; " //$NON-NLS-1$
-            + "camelCase like getProjectErrors is also accepted); call operation=help for the catalog. " //$NON-NLS-1$
-            + "The standalone tools remain available for back-compat."; //$NON-NLS-1$
+            + "check docs, the live model's transaction state and baseline. Operations: " //$NON-NLS-1$
+            + "get_project_errors, get_problem_summary, revalidate_objects, clean_project, " //$NON-NLS-1$
+            + "validate_for_export, get_check_description, model_availability, save_baseline, " //$NON-NLS-1$
+            + "clear_baseline, help. Pass operation=<name> (snake_case canonical; camelCase like " //$NON-NLS-1$
+            + "getProjectErrors is also accepted); call operation=help for the catalog. The " //$NON-NLS-1$
+            + "standalone tools remain available for back-compat."; //$NON-NLS-1$
     }
 
     @Override
@@ -127,8 +132,8 @@ public class DiagnosticsFacadeTool implements IMcpTool
         return SchemaComposer.object()
             .stringProperty("operation", //$NON-NLS-1$
                 "get_project_errors / get_problem_summary / revalidate_objects / clean_project / " //$NON-NLS-1$
-                    + "validate_for_export / get_check_description / save_baseline / " //$NON-NLS-1$
-                    + "clear_baseline / help (snake_case canonical; " //$NON-NLS-1$
+                    + "validate_for_export / get_check_description / model_availability / " //$NON-NLS-1$
+                    + "save_baseline / clear_baseline / help (snake_case canonical; " //$NON-NLS-1$
                     + "camelCase like getProjectErrors is also accepted). Pass operation=help " //$NON-NLS-1$
                     + "without other params for the operation catalog.", true) //$NON-NLS-1$
             .stringProperty("topic", //$NON-NLS-1$
@@ -196,8 +201,8 @@ public class DiagnosticsFacadeTool implements IMcpTool
         {
             return ToolResult.error("operation is required. Allowed: get_project_errors / " //$NON-NLS-1$
                 + "get_problem_summary / revalidate_objects / clean_project / " //$NON-NLS-1$
-                + "validate_for_export / get_check_description / save_baseline / clear_baseline / " //$NON-NLS-1$
-                + "help.").toJson(); //$NON-NLS-1$
+                + "validate_for_export / get_check_description / model_availability / " //$NON-NLS-1$
+                + "save_baseline / clear_baseline / help.").toJson(); //$NON-NLS-1$
         }
         operation = JsonUtils.normalizeOperationToken(operation);
         if ("help".equals(operation)) //$NON-NLS-1$
@@ -236,6 +241,8 @@ public class DiagnosticsFacadeTool implements IMcpTool
                 return new ValidateForExportTool().execute(params);
             case "get_check_description": //$NON-NLS-1$
                 return new CheckDocReader().execute(params);
+            case "model_availability": //$NON-NLS-1$
+                return modelAvailability();
             case "save_baseline": //$NON-NLS-1$
                 return saveBaseline(params);
             case "clear_baseline": //$NON-NLS-1$
@@ -244,6 +251,22 @@ public class DiagnosticsFacadeTool implements IMcpTool
                 return ToolResult.error("Unhandled operation: " + operation + ". Allowed: " //$NON-NLS-1$ //$NON-NLS-2$
                     + String.join(" / ", OPS.keySet()) + " / help.").toJson(); //$NON-NLS-1$ //$NON-NLS-2$
         }
+    }
+
+    /**
+     * Answers whether EDT's transaction layer is free right now, and who holds it when it is not.
+     * <p>
+     * The reading itself lives in {@link ModelHoldProbe}, which never opens a transaction and says
+     * which facts the running EDT version does not publish. The threshold is the stated default of
+     * {@link ModelHoldReport#DEFAULT_HOLD_THRESHOLD_MS}: the answer prints it beside the verdict and
+     * beside every age it judged, so a caller can check the word rather than trust it.
+     * </p>
+     *
+     * @return the markdown answer
+     */
+    private static String modelAvailability()
+    {
+        return ModelHoldProbe.read(ModelHoldReport.DEFAULT_HOLD_THRESHOLD_MS).toMarkdown();
     }
 
     /**
@@ -430,6 +453,9 @@ public class DiagnosticsFacadeTool implements IMcpTool
                 + "source files for defects get_project_errors cannot see (it validates the " //$NON-NLS-1$
                 + "in-memory model, not the exported XDTO).\n"); //$NON-NLS-1$
             sb.append("- **get_check_description** - documentation for one EDT check id.\n"); //$NON-NLS-1$
+            sb.append("- **model_availability** - is EDT's transaction layer free right now, which " //$NON-NLS-1$
+                + "thread holds a write transaction, and how long it has been observed; names what " //$NON-NLS-1$
+                + "the running EDT version cannot answer instead of guessing. Read-only.\n"); //$NON-NLS-1$
             sb.append("- **save_baseline** - record the project's current findings as the " //$NON-NLS-1$
                 + "baseline that sinceBaseline=true subtracts from; objects=[...] narrows the " //$NON-NLS-1$
                 + "record to those FQNs.\n"); //$NON-NLS-1$
@@ -451,10 +477,25 @@ public class DiagnosticsFacadeTool implements IMcpTool
             sb.append("| Will update_database crash on a hand-edited .mdo/.form | " //$NON-NLS-1$
                 + "validate_for_export |\n"); //$NON-NLS-1$
             sb.append("| What does check X mean | get_check_description |\n"); //$NON-NLS-1$
+            sb.append("| A write was refused because the model is busy - who holds it | " //$NON-NLS-1$
+                + "model_availability |\n"); //$NON-NLS-1$
             sb.append("| Only what appeared since my last check | save_baseline, edit, then " //$NON-NLS-1$
                 + "get_project_errors sinceBaseline=true |\n"); //$NON-NLS-1$
             sb.append("| Drop that recorded \"before\" | clear_baseline |\n"); //$NON-NLS-1$
             return sb.toString();
+        }
+        if ("model_availability".equals(topic)) //$NON-NLS-1$
+        {
+            // Said here rather than left to the operation map, because the map records "nothing
+            // derived" and "takes nothing" alike and answers both as "not recorded". This
+            // operation takes no argument of its own by design, and a caller asking what to send
+            // has to be told that rather than sent looking for a parameter that does not exist.
+            return "# model_availability - parameters\n\n" //$NON-NLS-1$
+                + "The operation takes no argument of its own: `operation=model_availability` is " //$NON-NLS-1$
+                + "the whole call. It reads the live transaction state and answers a verdict - " //$NON-NLS-1$
+                + "`clear`, `held`, `heldWithWaiters`, `heldPastThreshold` or `notRead` - with the " //$NON-NLS-1$
+                + "holder's thread name and id, the measured age, the 30-second threshold that " //$NON-NLS-1$
+                + "judged it, and the facts this EDT version does not publish.\n"; //$NON-NLS-1$
         }
         return FacadeParameterHelp.answer(topic, DESCRIBED, OPS.keySet(),
             "workflow", "DiagnosticsFacadeTool", schema, buildHelp(null, null, schema)); //$NON-NLS-1$
@@ -467,7 +508,7 @@ public class DiagnosticsFacadeTool implements IMcpTool
             "get_project_errors", "get_problem_summary", //$NON-NLS-1$ //$NON-NLS-2$
             "revalidate_objects", "clean_project", //$NON-NLS-1$ //$NON-NLS-2$
             "validate_for_export", "get_check_description", //$NON-NLS-1$ //$NON-NLS-2$
-            "save_baseline", "clear_baseline")) //$NON-NLS-1$ //$NON-NLS-2$
+            "model_availability", "save_baseline", "clear_baseline")) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         {
             m.put(op, op);
         }

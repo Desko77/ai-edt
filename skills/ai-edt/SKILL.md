@@ -19,7 +19,17 @@ than all of them.
 - Field binding in an extension does not borrow dependencies implicitly. Read the typed `errorCode`; own typed scalars/columns and unverified complex paths are different cases.
 - `start_client` without an application id selects only the named project's registered default or sole application; never guess another project or silently replace an invalid explicit id.
 - Treat MXL `outcome_unknown` and `committed_unconfirmed` as inspect-before-recovery, not as permission to replay. A refresh warning after a successful write does not justify repeating the mutation.
+- A write refused as busy (`uiBusy`) did not change anything, but a blind retry can wait behind the same holder again. Run `diagnostics operation=model_availability` first: it names the thread holding a write transaction, how long it has been held, and whether the wait queue or the counters are available at all. Stop the holder or wait on that reading instead of retrying on a hunch.
 - For Vanessa file/text scenarios, `testManager` now defaults to true and `testClient` remains opt-in. Use `vanessaExt`, not reserved JSON keys, to control the add-in. The observation deadline returns `Pending` without stopping the owned client: poll its `runKey`; only explicit cancel requests termination, and bundle shutdown closes the owned job (the owned client is terminated, owner-approved). `progressAvailable=false` is not a current-step feed. `cleanupRequired=true` with `retryable=true` is a containment release the same key retries; `retryable=false` is the legacy global hold/claim failure that needs investigation, not another launch. If `cleanupRequired=true` without `retryable`, inspect the existing `runKey` and retained resources; do not replay the mutation or start another run. Pending and unresolved-cleanup replies expose `containmentProof`; an ordinary terminal result does not necessarily include it. It is recorded proof, not a live probe: `notYetProven` while alive or when a close was not backed by an observed zero; `windowsJobObject`/`jobObjectActiveProcessesZero` only after an observed root exit and a zero job count; `unassignedSuspended`/`rootHandleExit` for a retained unassigned root. On the tested Windows setup, the Vanessa manager and its TestClient were observed in the same job, cancellation brought the job count to zero, and a separately launched TestClient survived normal completion and cancellation.
+- An argument the tool does not accept is reported, never dropped: a writing tool refuses before
+  executing and names the nearest declared argument; a reading tool still answers, leading with a
+  notice and carrying the names in `ignoredArguments` beside a structured payload - what you sent was
+  not applied. Service fields (`operation`, `action`, `dryRun`, `batch`, `runKey`, `projectName` and
+  the rest of the call's own vocabulary) and the legacy spellings of a wait stay accepted.
+- No call waits longer than 570 seconds: one HTTP request holds a 600-second deadline and 30 seconds
+  are kept for writing the answer, so a longer `timeoutSeconds` is cut to 570. Work that outlives the
+  wait answers `Pending` under its own key - poll that key; resending the call does not make it wait
+  longer.
 
 See `references/expected-behavior.md` and `references/facades.md` for the exact refusal and polling contracts.
 
@@ -90,6 +100,21 @@ See `references/expected-behavior.md` and `references/facades.md` for the exact 
   It does not override modules and does not walk other objects by reference. Default false
   borrows only the named object. `borrow_objects` does not read the argument.
 
+  A borrowed form is not one object. It shows common pictures, draws with style items and palette
+  colours, reads a settings storage, its command interface names commands and its dynamic list may
+  show a document journal - and an extension that carries the form without them builds a `.cfe` the
+  client refuses to load. Those resources are borrowed one at a time, by the borrow that takes the
+  form (`borrow_child` with `childKind=Form`, `borrow_form_item`, or a form address in
+  `borrow_object`), and alone by `borrow_form_resources` (`projectName`, `objectFqn` - a
+  `CommonForm.X` or `Type.Owner.Form.X` address, optional `baseProjectName`). A journal is borrowed
+  as itself; the documents it registers are a reference of the journal, not a part of it, so they
+  are not borrowed. The answer carries `formResources` with `resources` (what a borrow would add),
+  `added`, `alreadyBorrowed`, `notAdopted` (the platform's refusal - a settings storage is one,
+  extension-available on neither platform flavour - or a palette colour on 8.3, where
+  the model has the kind only from 8.5.1) and `unresolved` (a reference no address follows from -
+  never dropped silently). `preview_borrow` on a form address shows the same fields before
+  anything is written, counted the same way.
+
   To widen the type of something the extension has adopted, use
   `edit_metadata operation=extend_object_type` - **not** `set_object_type`. Setting a type
   replaces a composition the adopted object does not have; extending adds an entry marked
@@ -153,7 +178,7 @@ parameter (`action` for the debugger). Most facades carry their own catalogue - 
 |---|---|
 | `code_search` | Exploring code and model: search, references, definitions, call hierarchy, symbols. Read-only. |
 | `edit_metadata` | Creating and changing metadata and forms. Bulk work through `batch=true`. |
-| `diagnostics` | Project errors, summaries, revalidation, export readiness, check documentation. |
+| `diagnostics` | Project errors, summaries, revalidation, export readiness, check documentation, and the live transaction state behind a busy refusal. |
 | `launch_debugger` | The whole debugger: launch and attach, breakpoints, stepping, variables, evaluation, profiling. |
 | `project_admin` | Projects, configurations, subsystems, resync to disk, restarting EDT. |
 | `infobase_admin` | Infobases and launching: applications, the infobases EDT has registered, create and delete, credentials, starting a client, database update, dumping and loading the whole infobase as a `.dt`, sync control. |
@@ -205,7 +230,16 @@ EDT runtime supports.
    U+2012-U+2015 and the minus sign U+2212 with a hyphen, U+00A0 with a space, and drops U+00AD,
    outside BSL string literals; `invalidCharactersReplaced` is the count of changes and
    `invalidCharactersPositions` their line and column, the first 50 with the list marked when it
-   was cut. To delete a whole method, call `remove_method` in preview first, then apply with the
+   was cut. `dryRun=true` answers the exact change it would make: one heading per hunk
+   (`### Hunk 1 (old 4-9, new 4-10)`), the lines leaving as `- 5: ...` and arriving as `+ 5: ...`
+   with their numbers and a few lines of context, so a replacement that keeps the line count is
+   still visible. Past 40 changed lines the diff is cut and the answer states the cap and the real
+   total (`diffCapped: true`); nothing is written either way. Every write answers `revisionDigest`:
+   SHA-256 of the module text, the same value `remove_method` previews as its token. Hand it back
+   as `expectedRevisionDigest` on the next edit instead of reading the module again; a module that no
+   longer hashes to it refuses the edit before anything is written, naming both hashes. A dry run
+   writes nothing, so it answers `wouldBeRevisionDigest` instead. To move methods from another module, use `mode=copyMethods` with `sourceModulePath`, `sourceProjectName` when the source is in another open project, and `methodNames` - a JSON array of up to 20 names. The text never passes through you: the copy reads the source inside EDT and appends the methods, description comments and `&` directives included. The answer lists `copiedMethods` and `missingMethods`; a name the target already declares refuses the whole call, and a copy that finds nothing is a refusal, not an empty success. To delete a whole method, call
+   `remove_method` in preview first, then apply with the
    returned `token`: the preview shows the exact span (the method with its attached description
    and `&` directives), and any edit between preview and apply is a refusal, so nothing is
    deleted on a stale view.
@@ -221,8 +255,14 @@ EDT runtime supports.
    (`valid`, `invalid`, `notChecked`); a dynamically built query is reported `notChecked` with a
    reason, and an empty scan is not a pass.
 4. **Run `validate_for_export` before writing the configuration into an infobase** and before
-   building artifacts. This includes the implicit update that `yaxunit_tests` performs. Findings
-   block the operation: fix them first.
+   building artifacts. This includes the implicit update that `yaxunit_tests` performs. These are
+   AI-EDT's own findings, not the platform's verdict, and `update_database` runs the same scan
+   before it writes. A finding your task caused is yours to fix. A finding your task did not cause
+   is not yours to fix and does not stop the work: pass its check id (`findings[].check`) in
+   `update_database`'s `bypassedCheckIds`, which lets through only the ids you name, refuses an id
+   the scan does not know, still stops on every other finding, and lists what it bypassed in
+   `bypassedFindings` - report those findings to the owner in your final answer. `skipValidation`
+   skips the whole scan and is the last resort, not the way to handle one old finding.
 5. **After edits, revalidate before reading problems.** `diagnostics operation=revalidate_objects`
    on the objects you touched, then `diagnostics operation=get_project_errors` filtered to them.
    Reading problems without revalidating reports the previous state.
@@ -231,6 +271,10 @@ EDT runtime supports.
    `Form.oform` container. A write there updates the project only: `diagnostics
    operation=validate_for_export`, then `infobase_admin operation=update_database`, is what puts the
    form into the infobase.
+
+## On-demand tools (DSH)
+
+In DeepSeek Harness (DSH) the tools of an AI-EDT server do not enter the context all at once: the model sees only their names and short descriptions. Before the first call of a server's tool, load it with `<server>__load_tools` and the names you need, then call it as usual. Take the server name from the tool catalog of the current session. The answer `unknown tool "..."` means the tool was not loaded, not that it is missing: call `load_tools` and repeat the same call. Claude Code and Cursor do not need this step.
 
 ## Spending context wisely
 

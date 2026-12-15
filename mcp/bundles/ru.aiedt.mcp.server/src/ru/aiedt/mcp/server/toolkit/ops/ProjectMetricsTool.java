@@ -31,6 +31,7 @@ import ru.aiedt.mcp.server.support.MetadataTypeCatalog;
 import ru.aiedt.mcp.server.support.ProjectMetricsCollector;
 import ru.aiedt.mcp.server.support.ProjectResolver;
 import ru.aiedt.mcp.server.support.SubsystemMembership;
+import ru.aiedt.mcp.server.support.TimeoutArgs;
 import ru.aiedt.mcp.server.support.UiSync;
 import ru.aiedt.mcp.server.support.WalkNarrowing;
 
@@ -73,7 +74,7 @@ public class ProjectMetricsTool implements IMcpTool
             .stringProperty("format", "json | markdown (default json)") //$NON-NLS-1$ //$NON-NLS-2$
             .booleanProperty("includeDebtList", //$NON-NLS-1$
                 "Include detailed debt items list with file:line. Default false.") //$NON-NLS-1$
-            .integerProperty("timeoutSeconds", "Timeout cap (default 60)") //$NON-NLS-1$ //$NON-NLS-2$
+            .integerProperty("timeoutSeconds", "Timeout cap in seconds (default 60), cut to what one HTTP request can wait; the answer is partial when it is reached.") //$NON-NLS-1$ //$NON-NLS-2$
             .build();
     }
 
@@ -98,7 +99,10 @@ public class ProjectMetricsTool implements IMcpTool
         }
         boolean includeDebtList = JsonUtils.extractBooleanArgument(params, "includeDebtList", //$NON-NLS-1$
             false);
-        int timeoutSeconds = parseInt(params, "timeoutSeconds", 60); //$NON-NLS-1$
+        // Through the shared reader: the collector's deadline is a wait of this call, so it may
+        // not be a value the HTTP answer would be cut off before - and zero no longer means
+        // "unbounded" here, it means the smallest budget the reader allows.
+        int timeoutSeconds = TimeoutArgs.readSeconds(params, 60, 1, 0);
         String format = orDefault(JsonUtils.extractStringArgument(params, "format"), "json"); //$NON-NLS-1$ //$NON-NLS-2$
         WalkNarrowing.Decision decision = WalkNarrowing.decide(params, SCOPES,
             WalkNarrowing.Selectors.SUBSYSTEM_ONLY);
@@ -506,22 +510,5 @@ public class ProjectMetricsTool implements IMcpTool
     private static String orDefault(String value, String fallback)
     {
         return value != null && !value.isEmpty() ? value : fallback;
-    }
-
-    private static int parseInt(Map<String, String> params, String key, int fallback)
-    {
-        String s = JsonUtils.extractStringArgument(params, key);
-        if (s == null || s.isEmpty())
-        {
-            return fallback;
-        }
-        try
-        {
-            return Integer.parseInt(s.trim());
-        }
-        catch (NumberFormatException nfe)
-        {
-            return fallback;
-        }
     }
 }

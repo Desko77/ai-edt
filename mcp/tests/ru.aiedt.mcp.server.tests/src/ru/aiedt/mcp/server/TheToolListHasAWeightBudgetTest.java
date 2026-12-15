@@ -266,6 +266,13 @@ public class TheToolListHasAWeightBudgetTest
      * Lowered from 193361 to 190393 by the tools/list prose pass on write_module_source and
      * compare_three_way. Measured 31.10: 190393.
      * </p>
+     * <p>
+     * And from 193144 to 193661 for bypassedCheckIds and skipValidation on infobase_admin: an
+     * update lets a caller bypass the pre-export check id it knows is not its task, and the two
+     * arguments and their sentences add the 517 bytes the schema text carries. The entry was
+     * weighed from that text; the whole document was not weighed again, so this is the entry's
+     * growth and not a measurement of the document.
+     * </p>
      */
     // Measured: the current Canonical catalogue occupies 188734 compact UTF-8 bytes.
     // Raised to 190177 on 24.11 for validate_module_queries (+1443).
@@ -274,7 +281,35 @@ public class TheToolListHasAWeightBudgetTest
     // Raised to 192362 on 08.12 for naparnik: its description names 1.1.0 among the supported
     // versions, which grows the entry by 7 bytes. The entry was weighed off the server; the whole
     // document was not, so this is the entry's growth and not a measurement of the document.
-    private static final int DOCUMENT_BUDGET = 192362;
+    // Raised to 193144 for the copy mode and the snapshot guard on write_module_source: the entry
+    // grew by the measured 782 bytes, and nothing else in the list changed.
+    // Raised to 193661 for bypassedCheckIds and skipValidation on infobase_admin: the two
+    // arguments, their types and their sentences add 517 bytes to that entry, as written.
+    // Raised to 194179 for get_form_screenshot: its description now names the render mode the
+    // picture comes from and the VM option that gives EDT an offscreen buffer, which is what the
+    // call does instead of switching that mode itself, and its savePath sentence names the
+    // renderMode and renderModeDetail fields. The entry grew by the measured 518 bytes; the whole
+    // document was not weighed again, so this is the entry's growth and not a measurement of the
+    // document.
+    // Raised to 194631 for the window capture of get_form_screenshot: on a default Windows install
+    // the picture is now a copy of the visible designer instead of a refusal, so the description
+    // has to say that the editor must be visible, that a buffered picture needs both
+    // -DnativeFormBufferedLayoutRender=true and a -Djava.io.tmpdir with its trailing separator,
+    // and what buffered mode costs on Windows - the scale it ignores. The entry grew by the
+    // measured 452 bytes and is still inside its own budget plus headroom; only the document
+    // crossed, by the same measured 452 bytes, and it was not weighed again.
+    // Raised to 194789 for get_form_screenshot again: a frame one colour covers 99 per cent of is
+    // refused rather than returned - that is what the window capture of a rectangle mostly off the
+    // display came back as - and the description now says the copy can come back empty on some
+    // sessions and is then refused. The description grew by the measured 158 bytes, counted off the
+    // edited text with no other entry touched; the whole document was not weighed again, so this is
+    // the entry's growth and not a measurement of the document. 2266 + 158 = 2424 stays inside that
+    // entry's own budget plus headroom, so only the document budget moves.
+    // Raised to 194801 by the rename of write_module_source's snapshot-guard argument: the entry
+    // grows by the same measured 12 bytes, counted off the edited text with no other entry
+    // touched; the whole document was not weighed again, so this is the entry's growth and not a
+    // measurement of the document.
+    private static final int DOCUMENT_BUDGET = 194801;
 
     private LiveServer server;
 
@@ -446,7 +481,14 @@ public class TheToolListHasAWeightBudgetTest
         // 14.10: 12789.
         BUDGETS.put("infobase_admin", Integer.valueOf(12789)); //$NON-NLS-1$
         // Cut from 6887 by the same pass. Measured 31.10: 5851.
-        BUDGETS.put("write_module_source", Integer.valueOf(5851)); //$NON-NLS-1$
+        // Raised from 5851 to 6633 for the copy mode and the snapshot guard: sourceProjectName,
+        // sourceModulePath and methodNames declare what a copy names, and expectedRevisionDigest makes
+        // the next edit refuse a module that changed. A client that cannot see them cannot use
+        // either capability (measured 11.12: 6633).
+        // Raised to 6645 by the rename of that guard's argument: the tool description, the property
+        // name and the sentence naming it grow the entry by 12 bytes, counted off the edited text
+        // with no other entry touched.
+        BUDGETS.put("write_module_source", Integer.valueOf(6645)); //$NON-NLS-1$
         // Raised by 1803 for export_database_configuration and export_database_extension: the
         // guarded .cf/.cfe dumps declare overwrite and allowOutOfSync in the schema, and the
         // description says an old file can never pass as the result (measured 28.09: 7748).
@@ -517,7 +559,18 @@ public class TheToolListHasAWeightBudgetTest
         // First weigh of tag_admin: five operations, the tag node each answer carries, and
         // the two places the refusals are named. Measured 08.10: 2904.
         BUDGETS.put("tag_admin", Integer.valueOf(2904)); //$NON-NLS-1$
-        BUDGETS.put("get_form_screenshot", Integer.valueOf(1748)); //$NON-NLS-1$
+        // Raised from 1748 to 2266 for the render-mode contract on get_form_screenshot: the
+        // description now names the mode the picture comes from, the resource name that carries
+        // it, and the VM option that gives EDT an offscreen buffer when it is missing; the
+        // savePath sentence names renderMode and renderModeDetail.
+        // Raised from 2266 to 2951 for get_form_screenshot, as measured on this branch: a frame one
+        // colour covers 99 per cent of is refused rather than returned - that is what the window
+        // capture of a rectangle mostly off the display came back as - and the description now says
+        // the copy can come back empty on some sessions and is then refused. The entry is 2951 bytes
+        // of the Canonical document; the earlier note that it had grown to 2793 inside the old
+        // budget plus headroom was read off this same measurement, so the growth since the window
+        // capture joined is recorded here rather than left to the document total.
+        BUDGETS.put("get_form_screenshot", Integer.valueOf(2951)); //$NON-NLS-1$
         // Raised from 1673 to 1937 for excludeEvents on read_event_log: the declaration and the
         // sentence that says a name or its start may be given, and that the exclusion runs
         // before the limit. Measured 14.10: 1937.

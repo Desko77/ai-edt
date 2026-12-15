@@ -7,11 +7,12 @@
 package ru.aiedt.mcp.server.support;
 
 import java.io.ByteArrayOutputStream;
-import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.Base64;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 import org.eclipse.core.resources.IFile;
 import org.eclipse.core.resources.IProject;
@@ -39,10 +40,29 @@ import ru.aiedt.mcp.server.wire.ToolResult;
  * Drives EDT's form editor so that a 1C form can be handed back as a picture.
  * <p>
  * There is no API for this. EDT renders a form in its WYSIWYG editor and keeps the result to itself,
- * so the way to a PNG runs through the editor's internals: open the form, make sure EDT is rendering
- * into an offscreen buffer, wait for the canvas to exist, and then ask the render representation for
- * the image it already has. When that cannot be had, the control is asked to paint itself into an
- * image instead - lower fidelity, but a picture.
+ * so the way to a PNG runs through the editor's internals: open the form, wait for the canvas to
+ * exist, and read the picture out of whatever surface EDT drew the form on. Which surface that is
+ * decides where the picture has to be read from, and {@link #currentRenderMode()} answers it without
+ * changing anything:
+ * </p>
+ * <ul>
+ * <li><b>Buffered native render</b> - EDT draws the form into an offscreen buffer and the render
+ * representation hands that image over ({@link #extractFormImageData(Object)}). This is what starting
+ * EDT with {@code -DnativeFormBufferedLayoutRender=true} gives, and it is the only mode that yields
+ * the whole laid-out form.</li>
+ * <li><b>Native render without buffering</b> - the default on Windows. The native visualizer paints
+ * the form window itself and EDT keeps no image of it, so the only surface holding the picture is the
+ * screen: the visible form designer is copied region by region through
+ * {@link FormWindowCapture}, which needs the editor on screen and says which condition failed when it
+ * is not.</li>
+ * <li><b>SWT-drawn form</b> - with native rendering off, the form is made of SWT controls and the
+ * visible canvas can be printed ({@link #captureControlImageData(Object)}) - the visible part of the
+ * form, not the whole laid-out one.</li>
+ * </ul>
+ * <p>
+ * Nothing here writes to EDT's render service or to a system property, and that is deliberate: the
+ * render mode is fixed when EDT starts, and flipping it in a running IDE relayouts every form the
+ * user has open for the rest of the session. A picture is not worth that.
  * </p>
  * <p>
  * Unlike the breakpoint classes, everything here is in packages this bundle imports, so plain
@@ -68,8 +88,18 @@ public final class EditorImageCapture
     private static final String FIELD_WYSIWYG_REPRESENTATION = "wysiwygRepresentation"; //$NON-NLS-1$
 
     private static final String NATIVE_RENDER_SERVICE = "com._1c.g5.v8.dt.form.layout.service.NativeRenderService"; //$NON-NLS-1$
-    private static final String BUFFERED_RENDER_FIELD = "NATIVE_FORM_BUFFERED_LAYOUT_RENDER"; //$NON-NLS-1$
+
+    /** The VM option that makes EDT keep an offscreen buffer of every form it renders. */
     private static final String BUFFERED_RENDER_PROPERTY = "nativeFormBufferedLayoutRender"; //$NON-NLS-1$
+
+    /** The property EDT joins the buffer file name to, without a separator of its own. */
+    private static final String BUFFER_DIRECTORY_PROPERTY = "java.io.tmpdir"; //$NON-NLS-1$
+
+    /** The launcher ini that carries EDT's VM arguments on Windows; the block starts at {@code -vmargs}. */
+    private static final String LAUNCHER_INI = "1cedt.ini"; //$NON-NLS-1$
+
+    /** The same file for a launcher that carries the other name. */
+    private static final String LAUNCHER_INI_ALTERNATE = "1cedtc.ini"; //$NON-NLS-1$
 
     private static final String FORM_MODEL_CLASS = "com._1c.g5.v8.dt.form.model.Form"; //$NON-NLS-1$
     private static final String FORM_GROUP_CLASS = "com._1c.g5.v8.dt.form.model.FormGroup"; //$NON-NLS-1$
@@ -95,72 +125,246 @@ public final class EditorImageCapture
     private static final long CONTROL_INTERVAL_MS = 200;
     private static final int MAX_PARENT_HOPS = 100;
 
+    /**
+     * The share of a frame, in per cent, one colour may cover before the frame is called blank.
+     * <p>
+     * Chosen from what a form costs the fill it is drawn on and what the failure measured: a real
+     * designer spends far more than one per cent of its area on a frame, field borders, captions and
+     * text, while the frame this check exists for - a screen copy taken from a rectangle that was not
+     * on any display - was 99.89 per cent one colour with a single row of pixels at its edge. One per
+     * cent separates those two by a wide margin in both directions.
+     * </p>
+     */
+    public static final int DOMINANT_COLOUR_PERCENT = 99;
+
+    /** How many distinct colours are counted before a frame is taken for a picture and not counted further. */
+    private static final int MAX_COLOURS = 4096;
+
     private EditorImageCapture()
     {
         // utility
     }
 
     /**
-     * Makes EDT render forms into an offscreen buffer, which is the only mode a form can be read out of.
-     * <p>
-     * Two moves, because one is not enough. The system property is read when EDT's render service is
-     * first loaded, so setting it now does nothing at all if that has already happened - which, by the
-     * time an agent asks for a screenshot, it has. Hence the second move: the flag the service actually
-     * consults is overwritten in place. Setting the property still matters for the case where the
-     * service has not been loaded yet.
-     * </p>
-     * <p>
-     * Best effort throughout. If the flag cannot be turned, the warning says how to start EDT with it
-     * already on.
-     * </p>
+     * How this EDT session draws forms. It decides whether a picture can be taken at all, and it is
+     * answered from the render service's own getters - nothing here changes the mode.
      */
-    public static void ensureBufferedNativeRenderMode()
+    public enum RenderMode
     {
+        /** EDT renders the form into an offscreen buffer, and the buffer holds the whole laid-out form. */
+        BUFFERED_NATIVE,
+
+        /** EDT renders natively but keeps no buffer, so the visible designer is copied off screen. */
+        NATIVE_UNBUFFERED,
+
+        /** The form is drawn by SWT itself, so its visible canvas can be printed. */
+        SWT_DRAWN
+    }
+
+    /**
+     * The surface a picture came from - what the answer names as the render mode of the picture.
+     */
+    public enum PictureSource
+    {
+        /** The image EDT rendered into its offscreen buffer: the whole laid-out form. */
+        OFFSCREEN_BUFFER("bufferedNative", //$NON-NLS-1$
+            "the offscreen buffer EDT renders the whole laid-out form into"), //$NON-NLS-1$
+
+        /** A print of the visible WYSIWYG canvas: the form as far as the canvas shows it. */
+        ON_SCREEN_CANVAS("canvas", //$NON-NLS-1$
+            "a print of the visible WYSIWYG canvas, drawn by SWT"), //$NON-NLS-1$
+
+        /**
+         * A copy of the visible form designer taken off the screen: the form as the window shows it,
+         * whatever covers it included.
+         */
+        WINDOW_CAPTURE("windowCapture", //$NON-NLS-1$
+            "a copy of the visible form designer taken from the screen, whose scale follows the " //$NON-NLS-1$
+                + "Windows display setting and which includes anything that covered the editor"); //$NON-NLS-1$
+
+        private final String tag;
+
+        private final String detail;
+
+        PictureSource(String tag, String detail)
+        {
+            this.tag = tag;
+            this.detail = detail;
+        }
+
+        /**
+         * @return the short name the answer and the resource file name carry, never
+         *         <code>null</code>
+         */
+        public String getTag()
+        {
+            return tag;
+        }
+
+        /**
+         * @return the surface in words, for the answer that names the render mode
+         */
+        public String getDetail()
+        {
+            return detail;
+        }
+    }
+
+    /**
+     * Answers how this EDT session draws forms, without changing the answer.
+     * <p>
+     * EDT reads the two flags once, when the render service class is initialised, from the
+     * {@code nativeFormLayoutRender} and {@code nativeFormBufferedLayoutRender} system properties;
+     * after that they are frozen for the session, because they are {@code static final} booleans.
+     * This method only asks the service's own getters, so it writes neither a field nor a property.
+     * Setting the property from here is deliberately not done either: before the class loads it would
+     * decide the render mode of every form in the session, and after the class loads it changes
+     * nothing at all.
+     * </p>
+     * <p>
+     * EDT without the render service - or one that refuses the question - is the SWT-drawn case: that
+     * is what an installation without native form rendering looks like from here.
+     * </p>
+     *
+     * @return the mode this session runs in, never <code>null</code>
+     */
+    public static RenderMode currentRenderMode()
+    {
+        Class<?> service;
         try
         {
-            System.setProperty(BUFFERED_RENDER_PROPERTY, "true"); //$NON-NLS-1$
-
-            Class<?> service = Class.forName(NATIVE_RENDER_SERVICE);
-            boolean nativeRender = readFlag(service, "isNativeRender"); //$NON-NLS-1$
-            boolean buffered = readFlag(service, "isBufferedRender"); //$NON-NLS-1$
-
-            if (!nativeRender || buffered)
-            {
-                return;
-            }
-
-            try
-            {
-                Field flag = service.getDeclaredField(BUFFERED_RENDER_FIELD);
-                flag.setAccessible(true);
-                flag.setBoolean(null, true);
-            }
-            catch (Throwable t)
-            {
-                // A static final the JDK will not let us assign. There is one other way in.
-                ReflectionAccess.forceStaticFinalBoolean(service, BUFFERED_RENDER_FIELD, true);
-            }
-
-            if (!readFlag(service, "isBufferedRender")) //$NON-NLS-1$
-            {
-                Activator.logWarning(
-                    "EDT is not buffering form renders, so screenshots will come out lower fidelity. " //$NON-NLS-1$
-                        + "Restart EDT with the VM option -D" + BUFFERED_RENDER_PROPERTY + "=true"); //$NON-NLS-1$ //$NON-NLS-2$
-            }
+            service = Class.forName(NATIVE_RENDER_SERVICE);
         }
         catch (Throwable t)
         {
-            Activator.logWarning("Could not switch EDT to buffered native form render: " + t.getMessage()); //$NON-NLS-1$
+            // No native form rendering in this installation: SWT draws the form itself.
+            return RenderMode.SWT_DRAWN;
         }
+
+        try
+        {
+            if (!readFlag(service, "isNativeRender")) //$NON-NLS-1$
+            {
+                return RenderMode.SWT_DRAWN;
+            }
+            return readFlag(service, "isBufferedRender") //$NON-NLS-1$
+                ? RenderMode.BUFFERED_NATIVE : RenderMode.NATIVE_UNBUFFERED;
+        }
+        catch (Throwable t)
+        {
+            Activator.logWarning("Could not read EDT's form render mode: " + t.getMessage()); //$NON-NLS-1$
+            return RenderMode.SWT_DRAWN;
+        }
+    }
+
+    /**
+     * @param mode how the session draws forms; may be <code>null</code>
+     * @return the surface a picture can be taken from in that mode, or <code>null</code> when the
+     *         mode is unknown
+     */
+    public static PictureSource pictureSourceFor(RenderMode mode)
+    {
+        if (mode == null)
+        {
+            return null;
+        }
+
+        switch (mode)
+        {
+        case BUFFERED_NATIVE:
+            return PictureSource.OFFSCREEN_BUFFER;
+        case SWT_DRAWN:
+            return PictureSource.ON_SCREEN_CANVAS;
+        case NATIVE_UNBUFFERED:
+            return PictureSource.WINDOW_CAPTURE;
+        default:
+            return null;
+        }
+    }
+
+    /**
+     * The refusal for a session whose native visualizer paints the form window and keeps no buffer,
+     * when the visible designer cannot be copied off the screen.
+     * <p>
+     * The answer names the condition that failed - a minimized window, another editor tab in front, a
+     * designer with no area - says that nothing was changed to make a picture possible, and names the
+     * one supported way to get a picture that does not depend on the screen
+     * ({@link #bufferedStartAdvice()}).
+     * </p>
+     *
+     * @param problem the condition that stopped the copy, in words
+     * @return the refusal text, ready for a tool result
+     */
+    public static String windowCaptureRefusal(String problem)
+    {
+        return "The visible form designer of this form could not be copied off the screen: " + problem //$NON-NLS-1$
+            + ". Nothing was changed to make a picture possible. Without a buffer EDT paints the " //$NON-NLS-1$
+            + "form straight into its window and keeps no image of it, so the screen is the only " //$NON-NLS-1$
+            + "surface there is: bring the form's WYSIWYG tab to the front in a restored, " //$NON-NLS-1$
+            + "unobstructed EDT window and call again. " + bufferedStartAdvice() //$NON-NLS-1$
+            + " Without either option, vanessa with formToOpen photographs a form of a running 1C " //$NON-NLS-1$
+            + "client instead."; //$NON-NLS-1$
+    }
+
+    /**
+     * The two VM options that give EDT an offscreen buffer of every form it renders, the file they go
+     * in, and what turning them on costs on Windows.
+     * <p>
+     * One text for every refusal that leaves the caller without a picture, because it is the one way
+     * forward when the screen cannot be read: the empty-frame refusal and the visibility refusal must
+     * not offer different advice. The trailing separator of the buffer directory is not a style
+     * choice - EDT joins that directory and the buffer file name without one of its own, so a
+     * directory given without it leaves an invalid path and a grey designer. The scale warning
+     * belongs here too: buffered mode has a cost of its own on Windows, and a caller who turns it on
+     * should meet it in the answer rather than by watching clicks land on the wrong element.
+     * </p>
+     *
+     * @return the way to a picture that does not depend on the screen
+     */
+    public static String bufferedStartAdvice()
+    {
+        return "For a picture that does not depend on what is on screen, start EDT in buffered " //$NON-NLS-1$
+            + "mode: add both -D" + BUFFERED_RENDER_PROPERTY + "=true and -D" //$NON-NLS-1$ //$NON-NLS-2$
+            + BUFFER_DIRECTORY_PROPERTY + "=<dir>\\ with the trailing separator to the VM " //$NON-NLS-1$
+            + "arguments after -vmargs in " + LAUNCHER_INI + " beside 1cedt.exe, or in " //$NON-NLS-1$ //$NON-NLS-2$
+            + LAUNCHER_INI_ALTERNATE + " for a launcher named 1cedtc, then restart EDT - EDT " //$NON-NLS-1$
+            + "joins that directory and the buffer file name without a separator, so a directory " //$NON-NLS-1$
+            + "given without the trailing one leaves the buffer path invalid. In buffered mode the " //$NON-NLS-1$
+            + "Windows designer ignores the screen scale: elements look enlarged and a click in the " //$NON-NLS-1$
+            + "canvas selects the wrong element in the element tree. The mode is fixed for the " //$NON-NLS-1$
+            + "session and changes only with a restart."; //$NON-NLS-1$
+    }
+
+    /**
+     * The refusal for a buffered session whose form representation still held no image.
+     *
+     * @return the refusal text, ready for a tool result
+     */
+    public static String missingBufferedImageRefusal()
+    {
+        return "EDT is in buffered native form render mode but returned no image of this form: its " //$NON-NLS-1$
+            + "WYSIWYG representation has nothing to hand over, which usually means the form's " //$NON-NLS-1$
+            + "projection model did not build. Call again with refresh=true, or open the form in EDT " //$NON-NLS-1$
+            + "and read the error shown on its editor."; //$NON-NLS-1$
+    }
+
+    /**
+     * The refusal for a form whose SWT canvas could not be printed.
+     *
+     * @return the refusal text, ready for a tool result
+     */
+    public static String missingCanvasRefusal()
+    {
+        return "The WYSIWYG canvas of this form could not be printed: EDT has no drawable canvas for " //$NON-NLS-1$
+            + "it right now. Call again once the editor has settled, or pass refresh=true."; //$NON-NLS-1$
     }
 
     /**
      * Opens a form in EDT's form editor and brings its WYSIWYG page up.
      * <p>
-     * An editor that is already open for this form is closed first, without saving. That looks wasteful
-     * and is not: the render mode is chosen when the editor is built, and an editor built before we
-     * turned buffering on will never give up an image. An open editor holding unsaved changes is not
-     * closed: the call is refused instead ({@link #reopenRefusal}).
+     * An editor that is already open for this form is closed first, without saving, so that the picture
+     * is of the form as the model holds it rather than of a stale editor. An open editor holding
+     * unsaved changes is not closed: the call is refused instead ({@link #reopenRefusal}).
      * </p>
      * <p>
      * Must run on the UI thread.
@@ -339,17 +543,19 @@ public final class EditorImageCapture
     /**
      * Takes the rendered form straight out of EDT's render representation.
      * <p>
-     * The good path: EDT has already drawn the form into a buffer, and this asks for it. A re-render is
-     * requested first so the image is not one edit out of date, but a re-render that fails is not fatal
-     * - a slightly stale picture beats no picture.
+     * The buffered path. With buffered native rendering on, EDT has drawn the form into an offscreen
+     * buffer and this asks for that image - the whole laid-out form, not only the part the canvas
+     * happens to show. In every other render mode EDT keeps no such image and the answer is
+     * <code>null</code>. A re-render is requested first so the image is not one edit out of date, but
+     * a re-render that fails is not fatal - a slightly stale picture beats no picture.
      * </p>
      * <p>
      * Must run on the UI thread.
      * </p>
      *
      * @param wysiwygViewer the viewer, from the editor page
-     * @return the rendered form, or <code>null</code> when EDT has nothing to give - which is the
-     *         caller's cue to fall back to {@link #captureControlImageData(Object)}
+     * @return the rendered form, or <code>null</code> when EDT has nothing to give - which is a
+     *         refusal in the buffered mode and the cue to print the canvas in the SWT-drawn one
      * @throws Exception if the representation refuses the call outright
      */
     public static ImageData extractFormImageData(Object wysiwygViewer) throws Exception
@@ -396,9 +602,11 @@ public final class EditorImageCapture
     /**
      * Makes the form's canvas paint itself into an image.
      * <p>
-     * The fallback, for when EDT is not buffering its render and has no image to hand over. It is what
-     * is on screen rather than what was laid out, so it is only as good as the canvas is big - a form
-     * scrolled out of view is captured as it looks, cropped. Painted onto white first, because a
+     * The SWT-drawn path: with native form rendering off, the form is made of SWT controls and this
+     * prints the visible canvas. It is what is on screen rather than what was laid out, so it is only
+     * as good as the canvas is big - a form scrolled out of view is captured as it looks, cropped. The
+     * caller only comes here in the SWT-drawn mode, because a form painted by the native visualizer
+     * directly into its window prints as an empty surface. Painted onto white first, because a
      * control that does not paint its own background would otherwise come out on whatever the last
      * image left behind.
      * </p>
@@ -484,6 +692,83 @@ public final class EditorImageCapture
         ByteArrayOutputStream png = new ByteArrayOutputStream();
         loader.save(png, SWT.IMAGE_PNG);
         return Base64.getEncoder().encodeToString(png.toByteArray());
+    }
+
+    /**
+     * Says whether a frame is no picture: one colour covers more than {@value #DOMINANT_COLOUR_PERCENT}
+     * per cent of it.
+     * <p>
+     * A frame that came back before EDT drew the form - a designer still settling, a canvas that has
+     * not been painted yet - is one flat fill, and handing it over as a screenshot reads as a picture
+     * of an empty form. A flat fill is not the only shape that failure takes: a screen copy taken from
+     * the wrong rectangle comes back as one colour with a strip of something else along one edge, and
+     * a detector that only asks "is every pixel the same" waves that through as a form. The share is
+     * what separates the two. A form has a background, a frame, fields, borders and text, so even a
+     * nearly empty designer spends several per cent of its area on something that is not the fill;
+     * a surface that leaves under one per cent for everything else carries no form.
+     * </p>
+     * <p>
+     * The boundary is deliberate and is tested: <em>more than</em> the threshold is refused, so a frame
+     * whose other pixels are exactly one per cent of it is kept. On a 100-row frame that is a whole row
+     * of something other than the fill, which is a picture - a thin one - rather than an empty surface.
+     * Each pixel is counted, not sampled: the defect this was written for is a strip along one edge,
+     * and a grid of samples can step over a strip.
+     * </p>
+     *
+     * @param imageData the frame; may be <code>null</code>
+     * @return whether one colour covers more than the threshold; <code>false</code> for a frame that
+     *         is not there, which is a missing picture rather than a blank one
+     */
+    public static boolean oneColourDominates(ImageData imageData)
+    {
+        if (imageData == null || imageData.width <= 0 || imageData.height <= 0)
+        {
+            return false;
+        }
+
+        long total = (long)imageData.width * imageData.height;
+        Map<Integer, Integer> counts = new HashMap<>();
+        int[] row = new int[imageData.width];
+        long counted = 0;
+        long dominant = 0;
+
+        for (int y = 0; y < imageData.height; y++)
+        {
+            imageData.getPixels(0, y, imageData.width, row, 0);
+            for (int x = 0; x < imageData.width; x++)
+            {
+                Integer seen = counts.get(Integer.valueOf(row[x]));
+                long now = seen == null ? 1 : seen.longValue() + 1;
+                counts.put(Integer.valueOf(row[x]), Integer.valueOf((int)now));
+                if (now > dominant)
+                {
+                    dominant = now;
+                }
+                counted++;
+
+                // Enough other pixels have turned up to be the one per cent that makes it a picture.
+                if ((counted - dominant) * 100L >= total)
+                {
+                    return false;
+                }
+                if (counts.size() > MAX_COLOURS)
+                {
+                    // A frame with more colours than this is a picture by any measure this needs.
+                    return false;
+                }
+            }
+        }
+
+        return (total - dominant) * 100L < total;
+    }
+
+    /**
+     * Lets the UI catch up once, for a render that may not have landed when the frame was taken:
+     * pumps the event queue and waits a moment, which is where a redraw gets delivered.
+     */
+    public static void pauseForRender()
+    {
+        settle(SETTLE_STEPS, SETTLE_INTERVAL_MS);
     }
 
     /**
@@ -1064,26 +1349,31 @@ public final class EditorImageCapture
     }
 
     /**
-     * A capture: a PNG, or the reason there is not one.
+     * A capture: a frame and the surface it came from, or the reason there is no picture.
      */
     public static class CaptureResult
     {
-        private final String base64Data;
+        private final ImageData image;
+
+        private final PictureSource source;
+
         private final String error;
 
-        private CaptureResult(String base64Data, String error)
+        private CaptureResult(ImageData image, PictureSource source, String error)
         {
-            this.base64Data = base64Data;
+            this.image = image;
+            this.source = source;
             this.error = error;
         }
 
         /**
-         * @param base64 the PNG, base64 encoded
+         * @param image the picture; must not be <code>null</code>
+         * @param source the surface the picture came from; must not be <code>null</code>
          * @return a successful capture
          */
-        public static CaptureResult success(String base64)
+        public static CaptureResult success(ImageData image, PictureSource source)
         {
-            return new CaptureResult(base64, null);
+            return new CaptureResult(image, source, null);
         }
 
         /**
@@ -1092,7 +1382,7 @@ public final class EditorImageCapture
          */
         public static CaptureResult error(String errorJson)
         {
-            return new CaptureResult(null, errorJson);
+            return new CaptureResult(null, null, errorJson);
         }
 
         /**
@@ -1104,11 +1394,19 @@ public final class EditorImageCapture
         }
 
         /**
-         * @return the PNG, base64 encoded, or <code>null</code> when the capture failed
+         * @return the picture, or <code>null</code> when the capture failed
          */
-        public String getBase64Data()
+        public ImageData getImage()
         {
-            return base64Data;
+            return image;
+        }
+
+        /**
+         * @return the surface the picture came from, or <code>null</code> when the capture failed
+         */
+        public PictureSource getSource()
+        {
+            return source;
         }
 
         /**

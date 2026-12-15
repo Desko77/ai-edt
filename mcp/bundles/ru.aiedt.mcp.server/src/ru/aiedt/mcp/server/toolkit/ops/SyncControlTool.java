@@ -64,6 +64,7 @@ import ru.aiedt.mcp.server.support.PendingWorkRegistry;
 import ru.aiedt.mcp.server.support.ProjectResolver;
 import ru.aiedt.mcp.server.support.ProjectStateGuard;
 import ru.aiedt.mcp.server.support.RemovedObjectFiles;
+import ru.aiedt.mcp.server.support.ResponseDeadline;
 import ru.aiedt.mcp.server.support.SyncBaseline;
 import ru.aiedt.mcp.server.support.SupportSnapshotStore;
 import ru.aiedt.mcp.server.support.TextSuggest;
@@ -197,17 +198,20 @@ public class SyncControlTool implements IMcpTool
                 + "pulled, once the pull succeeded. A failed rewrite is baselineMarked=false with " //$NON-NLS-1$
                 + "the reason on the answer. Default false.") //$NON-NLS-1$
             .stringProperty("timeoutSeconds", "For operation=rebuild_dump_info: how long each " //$NON-NLS-1$ //$NON-NLS-2$
-                + "Designer run is waited for, 60-3600 (default 600). Past it the run is abandoned, " //$NON-NLS-1$
-                + "the stored file is not touched and the infobase is reconnected. For " //$NON-NLS-1$
-                + "operation=retrieve_database_changes: how long this call waits before answering " //$NON-NLS-1$
-                + "Pending with a runKey, 30-3600 (default 300). The same budget is what " //$NON-NLS-1$
-                + "BuildTaskHelper.waitForBuildAndDerivedData uses for the derived-data wait after " //$NON-NLS-1$
-                + "a pull; the build-job wait is not bounded, and running out of the derived-data " //$NON-NLS-1$
-                + "budget ends quietly without an error. The platform pull is not cancelled when " //$NON-NLS-1$
-                + "the budget runs out - call again with the runKey.") //$NON-NLS-1$
+                + "Designer run is waited for, 60-570 (default 570, the most one HTTP request can " //$NON-NLS-1$
+                + "wait), and an ask above that is cut with the answer saying so. Past it the run " //$NON-NLS-1$
+                + "is abandoned, the stored file is not touched and the infobase is reconnected. " //$NON-NLS-1$
+                + "For operation=retrieve_database_changes: the pull's own budget, 30-3600 " //$NON-NLS-1$
+                + "(default 300), also what BuildTaskHelper.waitForBuildAndDerivedData uses for the " //$NON-NLS-1$
+                + "derived-data wait after a pull; the build-job wait is not bounded, and running " //$NON-NLS-1$
+                + "out of the derived-data budget ends quietly without an error. The wait of this " //$NON-NLS-1$
+                + "call is capped to one request and then answers Pending with a runKey; the " //$NON-NLS-1$
+                + "platform pull is not cancelled when either budget runs out - call again with " //$NON-NLS-1$
+                + "the runKey.") //$NON-NLS-1$
             .stringProperty("runKey", "For operation=retrieve_database_changes: resumes a Pending " //$NON-NLS-1$ //$NON-NLS-2$
-                + "pull. How long this call waits before answering Pending again is timeoutSeconds. " //$NON-NLS-1$
-                + "A fresh call without runKey starts again and is not served a previous result.") //$NON-NLS-1$
+                + "pull. How long this call waits before answering Pending again is timeoutSeconds, " //$NON-NLS-1$
+                + "capped to what one HTTP request can carry. A fresh call without runKey starts " //$NON-NLS-1$
+                + "again and is not served a previous result.") //$NON-NLS-1$
             .booleanProperty("cancel", "For operation=retrieve_database_changes: with runKey, stop " //$NON-NLS-1$ //$NON-NLS-2$
                 + "tracking that pull. The platform call, once it has started, is still running, and " //$NON-NLS-1$
                 + "the answer says so.") //$NON-NLS-1$
@@ -1405,11 +1409,15 @@ public class SyncControlTool implements IMcpTool
     /** The least patience a rebuild is given - a full dump takes minutes, not seconds. */
     private static final long REBUILD_MIN_TIMEOUT_MS = 60_000L;
 
-    /** The most, for configurations whose full dump is genuinely long. */
-    private static final long REBUILD_MAX_TIMEOUT_MS = 3_600_000L;
-
-    /** The default: ten minutes. */
-    private static final long REBUILD_DEFAULT_TIMEOUT_MS = 600_000L;
+    /**
+     * The default: the longest one request can wait.
+     * <p>
+     * A Designer dump is not resumable: the answer is written when the run ends, and a run that
+     * outlives the exchange would leave the caller holding nothing. The default therefore is the
+     * shared ceiling rather than the ten minutes it used to be.
+     * </p>
+     */
+    private static final long REBUILD_DEFAULT_TIMEOUT_MS = ResponseDeadline.maxWaitMillis();
 
     /**
      * Rebuilds the stored {@code ConfigDumpInfo.xml} of one infobase with the platform's own
@@ -1441,6 +1449,7 @@ public class SyncControlTool implements IMcpTool
         }
         String applicationId = JsonUtils.extractStringArgument(params, "applicationId"); //$NON-NLS-1$
         long timeoutMs = readRebuildTimeout(params);
+        long requestedTimeoutMs = requestedRebuildTimeoutMs(params);
 
         DumpInfoRebuilder.Outcome outcome = DumpInfoRebuilder.rebuildViaEdt(project.getName(),
             applicationId, timeoutMs);
@@ -1509,14 +1518,34 @@ public class SyncControlTool implements IMcpTool
             answer.put("reconnectError", outcome.reconnectError); //$NON-NLS-1$
         }
         answer.put("durationMs", Long.valueOf(outcome.durationMs)); //$NON-NLS-1$
+        if (requestedTimeoutMs > timeoutMs)
+        {
+            // The Designer run is not resumable, so this is the one place a cut wait cannot hand
+            // back a key: the caller has to learn that the budget it named was shortened.
+            answer.put("requestedWaitMs", Long.valueOf(requestedTimeoutMs)) //$NON-NLS-1$
+                .put("waitCut", Boolean.TRUE) //$NON-NLS-1$
+                .put("waitCutExplanation", ResponseDeadline.oneRequestCeiling() //$NON-NLS-1$
+                    + " The Designer run cannot be resumed from a later call."); //$NON-NLS-1$
+        }
         return answer.toJson();
     }
 
     /**
-     * The wait budget off the call, clamped to the rebuild's own bounds and defaulted to ten
-     * minutes - a value in the update's 5-120s range would abandon nearly every real dump.
+     * The wait budget off the call, clamped to the rebuild's own bounds and to what one request
+     * can carry - a value in the update's 5-120s range would abandon nearly every real dump.
      */
     private static long readRebuildTimeout(Map<String, String> params)
+    {
+        return ResponseDeadline.capWaitMillis(requestedRebuildTimeoutMs(params));
+    }
+
+    /**
+     * What the call asked a rebuild to wait, before the one-request ceiling is applied.
+     *
+     * @param params the call
+     * @return the requested budget in milliseconds, never below the rebuild's own minimum
+     */
+    private static long requestedRebuildTimeoutMs(Map<String, String> params)
     {
         Integer askedSeconds = TimeoutArgs.requestedSeconds(params);
         if (askedSeconds == null)
@@ -1524,7 +1553,7 @@ public class SyncControlTool implements IMcpTool
             return REBUILD_DEFAULT_TIMEOUT_MS;
         }
         long askedMs = askedSeconds.intValue() * 1000L;
-        return Math.max(REBUILD_MIN_TIMEOUT_MS, Math.min(REBUILD_MAX_TIMEOUT_MS, askedMs));
+        return Math.max(REBUILD_MIN_TIMEOUT_MS, askedMs);
     }
 
     // ---- retrieve_database_changes (pull the infobase's changes into the project) -------
@@ -1957,10 +1986,15 @@ public class SyncControlTool implements IMcpTool
      * pull. An in-flight call with the same key joins that run. Past the budget the answer is Pending
      * and the run stays for a later call with the runKey.
      * </p>
+     * <p>
+     * The budget bounds the pull's own work and may be larger than one request can hold; the wait
+     * of this call is only ever {@link ResponseDeadline#MAX_WAIT_SECONDS}, and the Pending answer
+     * says when that cut it.
+     * </p>
      *
      * @param runKey the key these arguments own
      * @param projectName the project, named in a Pending body
-     * @param timeoutMs how long to wait before answering Pending
+     * @param timeoutMs how long the caller asked the pull to be given
      * @param work the pull, handed the entry it runs under
      * @return a JSON result body
      */
@@ -1978,20 +2012,21 @@ public class SyncControlTool implements IMcpTool
         entry.subject = projectName;
         entry.workKind = "retrieve_database_changes"; //$NON-NLS-1$
         entry.startedBy = "retrieve_database_changes"; //$NON-NLS-1$
-        String result = entry.await(timeoutMs);
+        long waitMs = ResponseDeadline.capWaitMillis(timeoutMs);
+        String result = entry.await(waitMs);
         if (result != null)
         {
             registry.remove(runKey);
             return result;
         }
-        return pendingRetrieveJson(runKey, entry, projectName, timeoutMs);
+        return pendingRetrieveJson(runKey, entry, projectName, timeoutMs, waitMs);
     }
 
     /**
      * Waits again on a pull that already answered Pending.
      *
      * @param runKey the key to poll
-     * @param timeoutMs how long to wait before answering Pending again
+     * @param timeoutMs how long the caller asked the pull to be given
      * @return a JSON result body
      */
     static String resumeRetrieve(String runKey, long timeoutMs)
@@ -2016,13 +2051,14 @@ public class SyncControlTool implements IMcpTool
                 .put("runKey", runKey) //$NON-NLS-1$
                 .toJson();
         }
-        String result = entry.await(timeoutMs);
+        long waitMs = ResponseDeadline.capWaitMillis(timeoutMs);
+        String result = entry.await(waitMs);
         if (result != null)
         {
             registry.remove(runKey);
             return result;
         }
-        return pendingRetrieveJson(runKey, entry, null, timeoutMs);
+        return pendingRetrieveJson(runKey, entry, null, timeoutMs, waitMs);
     }
 
     /**
@@ -2063,26 +2099,27 @@ public class SyncControlTool implements IMcpTool
     }
 
     /**
-     * The Pending body returned when the wait budget runs out before the pull finishes.
+     * The Pending body returned when the wait runs out before the pull finishes.
      *
      * @param runKey the key to resume with
      * @param entry the in-flight pull
      * @param projectName the project, or {@code null} to omit
-     * @param timeoutMs how long was waited
+     * @param requestedMs how long the caller asked the pull to be given
+     * @param waitedMs how long this call actually waited
      * @return a JSON Pending body
      */
     private static String pendingRetrieveJson(String runKey, PendingWorkRegistry.PendingEntry entry,
-        String projectName, long timeoutMs)
+        String projectName, long requestedMs, long waitedMs)
     {
         ToolResult body = ToolResult.success()
             .put("operation", "retrieve_database_changes") //$NON-NLS-1$ //$NON-NLS-2$
             .put("status", "Pending") //$NON-NLS-1$ //$NON-NLS-2$
             .put("runKey", runKey) //$NON-NLS-1$
             .put("elapsedMs", entry.elapsedMs()) //$NON-NLS-1$
-            .put("waitedMs", Long.valueOf(timeoutMs)) //$NON-NLS-1$
             .put("hint", "Pull still running. Re-invoke with runKey=\"" + runKey //$NON-NLS-1$ //$NON-NLS-2$
                 + "\" to keep waiting. Add cancel=true alongside the runKey to stop tracking it; " //$NON-NLS-1$
                 + "the platform call, once started, keeps running."); //$NON-NLS-1$
+        ResponseDeadline.noteCutWait(body, requestedMs, waitedMs);
         if (projectName != null)
         {
             body.put("projectName", projectName); //$NON-NLS-1$

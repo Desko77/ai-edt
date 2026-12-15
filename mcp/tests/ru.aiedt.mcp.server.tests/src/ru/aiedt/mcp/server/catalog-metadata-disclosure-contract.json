@@ -591,7 +591,7 @@
     "childKind": "Child kind for adopt_child: Form / Attribute / TabularSection / Template / Command / Dimension / Resource.",
     "containerFqn": "remove_item, move_item: the form, alias of formFqn.",
     "parentPath": "add_settings_group: the group to nest the new one inside, as dot-separated group names.",
-    "variantName": "set_settings_parameter: variant (default the first).",
+    "variantName": "Settings variant to change; with several, name one.",
     "userSettingID": "set_settings_parameter: user-setting identifier.",
     "reportAffectedSettings": "remove_data_set / remove_data_set_field / remove_schema_parameter / remove_calculated_field / remove_total_field: list settings still referencing the removed element (default true); false omits the list. Settings are left unchanged.",
     "parentFqn": "add_metadata_attribute: the object the attribute is added to.",

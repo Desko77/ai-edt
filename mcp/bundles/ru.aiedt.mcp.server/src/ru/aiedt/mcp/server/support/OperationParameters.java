@@ -50,6 +50,9 @@ public final class OperationParameters
     /** Filled by the same read as {@link #loaded}, and only under its lock. */
     private static final Map<String, List<String>> establishedByKey = new LinkedHashMap<>();
 
+    /** The facade classes one of whose operations the map holds, filled by the same read. */
+    private static final Set<String> facades = new TreeSet<>();
+
     private OperationParameters()
     {
     }
@@ -145,6 +148,34 @@ public final class OperationParameters
         return !map().isEmpty();
     }
 
+    /**
+     * Whether the map records any operation of this facade class.
+     * <p>
+     * The question a caller has when a call names an operation the map does not know: is this a
+     * facade the map covers and simply missed this operation, or a tool that has no operations at
+     * all? The two call for opposite answers - silence for the first, the tool's own schema for the
+     * second - and the class name is what tells them apart.
+     * </p>
+     *
+     * @param facadeClass the simple name of the class; may be <code>null</code>
+     * @return {@code true} when at least one operation of that class is recorded
+     */
+    public static boolean recordsFacade(String facadeClass)
+    {
+        return facadeClass != null && facades().contains(facadeClass);
+    }
+
+    /**
+     * The facade classes the map records, kept beside it under the same lock.
+     *
+     * @return the class names, unmodifiable
+     */
+    private static Set<String> facades()
+    {
+        map();
+        return Collections.unmodifiableSet(facades);
+    }
+
     private static Map<String, List<String>> map()
     {
         Map<String, List<String>> current = loaded;
@@ -205,6 +236,7 @@ public final class OperationParameters
     private static Map<String, List<String>> read()
     {
         establishedByKey.clear();
+        facades.clear();
         Map<String, List<String>> map = new LinkedHashMap<>();
         Bundle bundle = FrameworkUtil.getBundle(OperationParameters.class);
         if (bundle == null)
@@ -245,6 +277,7 @@ public final class OperationParameters
                 together.addAll(wide);
                 map.put(key, Collections.unmodifiableList(new ArrayList<>(together)));
                 establishedByKey.put(key, Collections.unmodifiableList(established));
+                facades.add(cells[0]);
             }
         }
         catch (Exception cannotRead)

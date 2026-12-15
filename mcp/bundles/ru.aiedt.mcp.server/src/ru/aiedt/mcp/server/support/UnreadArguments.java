@@ -7,8 +7,6 @@
 package ru.aiedt.mcp.server.support;
 
 import java.util.ArrayList;
-import java.util.Arrays;
-import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -30,18 +28,14 @@ import java.util.TreeSet;
  * the map states its own gaps - five tools dispatch without a switch and are not in it - and a check
  * that guessed at those would reject calls that work.
  * </p>
+ * <p>
+ * The keys that belong to the call rather than to the operation, and the spellings a shared reader
+ * accepts beside the declared one, are not listed here: {@link ArgumentVocabulary} is the one place
+ * that knows them, and this asks it. A second list would be a second answer to the same question.
+ * </p>
  */
 public final class UnreadArguments
 {
-    /**
-     * Keys that belong to the call rather than to the operation, so no operation has to declare
-     * them. They steer dispatch, preview, batching and the search inside help; the map records
-     * only what a handler reads.
-     */
-    private static final Set<String> SERVICE_KEYS = Collections.unmodifiableSet(
-        new HashSet<>(Arrays.asList("operation", "dryRun", "batch", "operations", "stopOnError", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
-            "runKey", "timeoutSeconds", "topic", "confirm", "projectName", "find"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$
-
     private UnreadArguments()
     {
     }
@@ -72,7 +66,7 @@ public final class UnreadArguments
         Set<String> known = new HashSet<>(read);
         for (String name : new TreeSet<>(supplied.keySet()))
         {
-            if (!known.contains(name) && !SERVICE_KEYS.contains(name))
+            if (!known.contains(name) && !ArgumentVocabulary.isCallLevel(name))
             {
                 unread.add(name);
             }

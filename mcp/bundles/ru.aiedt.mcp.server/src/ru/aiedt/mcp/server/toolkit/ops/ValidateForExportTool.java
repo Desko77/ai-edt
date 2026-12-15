@@ -130,6 +130,65 @@ public class ValidateForExportTool implements IMcpTool
     private static final Pattern FORM_VALUE_TYPE_BLOCK =
         Pattern.compile("<valueType>(.*?)</valueType>", Pattern.DOTALL); //$NON-NLS-1$
 
+    /**
+     * Every check id this scan can report, in the order a caller reads them.
+     * <p>
+     * A pre-update guard lets a caller bypass a finding by its check id, so the set of ids a
+     * caller may name is part of that guard's contract: an id outside this list must be refused
+     * rather than accepted and left unused, or a caller would believe it bypassed something the
+     * scan never produced. The list is kept here, beside the scanners, rather than in the caller,
+     * because the scanners are what decides it. A new check belongs in both places in the same
+     * change; a check id missing here makes the new check impossible to bypass, which is a
+     * refusal a caller can see, not a gate that silently opened.
+     * </p>
+     */
+    private static final List<String> KNOWN_CHECK_IDS = List.of(
+        "form-command-handler-type", //$NON-NLS-1$
+        "form-empty-action", //$NON-NLS-1$
+        "form-attribute-column-no-id", //$NON-NLS-1$
+        "form-handler-no-event", //$NON-NLS-1$
+        "form-auto-value-rejected-by-infobase", //$NON-NLS-1$
+        "form-checkbox-nonboolean-attribute", //$NON-NLS-1$
+        "mdo-duplicate-xmlns", //$NON-NLS-1$
+        "mdo-configuration-no-contained-objects", //$NON-NLS-1$
+        "mdo-dangling-default-form", //$NON-NLS-1$
+        "mdo-empty-numbervalue-fillvalue", //$NON-NLS-1$
+        "mdo-empty-datevalue-fillvalue", //$NON-NLS-1$
+        "mdo-help-page-missing-html", //$NON-NLS-1$
+        "mdo-adopted-child-without-base", //$NON-NLS-1$
+        "mdo-composite-string-without-length", //$NON-NLS-1$
+        "dcs-query-unescaped", //$NON-NLS-1$
+        "dcs-use-element", //$NON-NLS-1$
+        "dcs-role-resource", //$NON-NLS-1$
+        "dcs-cfg-prefix-type", //$NON-NLS-1$
+        "dcs-abstract-setting-item", //$NON-NLS-1$
+        "mxlx-bare-fontstyle", //$NON-NLS-1$
+        "mxlx-empty-picture-ref", //$NON-NLS-1$
+        // A file the scan could not read is reported, not skipped: naming this id is how a
+        // caller knowingly accepts an incomplete scan of an unreadable file.
+        "scan-error"); //$NON-NLS-1$
+
+    /**
+     * The check ids a caller may name when it wants a finding let through.
+     *
+     * @return the ids, unmodifiable and in a stable order
+     */
+    public static List<String> knownCheckIds()
+    {
+        return KNOWN_CHECK_IDS;
+    }
+
+    /**
+     * Whether this scan can report the named check id.
+     *
+     * @param checkId the id a caller named; may be <code>null</code>
+     * @return {@code true} for an id in {@link #knownCheckIds()}
+     */
+    public static boolean knowsCheckId(String checkId)
+    {
+        return checkId != null && KNOWN_CHECK_IDS.contains(checkId);
+    }
+
     /** A {@code <types>TOKEN</types>} entry. */
     private static final Pattern FORM_TYPES_TOKEN =
         Pattern.compile("<types>([^<]+)</types>"); //$NON-NLS-1$
@@ -544,6 +603,16 @@ public class ValidateForExportTool implements IMcpTool
         Matcher hm = FORM_HANDLERS_BLOCK.matcher(content);
         while (hm.find())
         {
+            // The same <handlers> element also carries a form extension's COMMAND handler list:
+            // FormExtensionCommandHandlerContainer.handlers is a list of CommandHandlerExtension,
+            // whose only members are <name> and <callType> - no <event>, by design. Such a block
+            // sits inside the command's <action> element, which never holds an event binding, so
+            // the enclosing element is what tells the two apart. Read as an event handler, every
+            // accepted command handler of an extension form was reported as an export-breaker.
+            if (insideAnAction(content, hm.start()))
+            {
+                continue;
+            }
             if (!hm.group(1).contains("<event>")) //$NON-NLS-1$
             {
                 add(findings, checkFilterLower, relPath, fqn,
@@ -1456,6 +1525,22 @@ public class ValidateForExportTool implements IMcpTool
         return findings;
     }
 
+    /**
+     * The .form findings {@link #scanForm} reports for one file. Tests and the export scan share
+     * this scan.
+     *
+     * @param content the Form.form text
+     * @param relPath the file path the finding names
+     * @param fqn the form FQN, or <code>null</code>
+     * @return the findings, in scan order
+     */
+    static List<Map<String, Object>> formFindings(String content, String relPath, String fqn)
+    {
+        List<Map<String, Object>> findings = new ArrayList<>();
+        new ValidateForExportTool().scanForm(content, relPath, fqn, null, findings);
+        return findings;
+    }
+
     // ---- helpers --------------------------------------------------------
 
     /**
@@ -1497,6 +1582,45 @@ public class ValidateForExportTool implements IMcpTool
             }
         }
         return line;
+    }
+
+    /**
+     * Whether the offset lies inside an {@code <action>} element.
+     * <p>
+     * A command's action is the one container in a {@code .form} that carries a {@code <handlers>}
+     * block which is not an event-handler binding: a form extension serializes its command
+     * handlers there as {@code CommandHandlerExtension} entries, which have a name and a call type
+     * and no event. An event-handler binding belongs to the form or to a form item and never sits
+     * inside an action, so this is what separates the two shapes.
+     * </p>
+     * <p>
+     * Actions do not nest. The nearest {@code <action} before the offset is therefore the
+     * candidate, and the element is closed when a {@code </action>} follows it before the offset,
+     * or when its own start tag ends in {@code />}.
+     * </p>
+     *
+     * @param content the {@code .form} text
+     * @param offset the offset of the block's opening {@code <handlers>}
+     * @return {@code true} when the nearest action element still encloses the offset
+     */
+    private static boolean insideAnAction(String content, int offset)
+    {
+        int opened = content.lastIndexOf("<action", offset); //$NON-NLS-1$
+        if (opened < 0 || content.lastIndexOf("</action>", offset) > opened) //$NON-NLS-1$
+        {
+            return false;
+        }
+        int tagEnd = content.indexOf('>', opened);
+        if (tagEnd < 0 || tagEnd > offset)
+        {
+            return false;
+        }
+        int last = tagEnd - 1;
+        while (last > opened && Character.isWhitespace(content.charAt(last)))
+        {
+            last--;
+        }
+        return content.charAt(last) != '/';
     }
 
     /**

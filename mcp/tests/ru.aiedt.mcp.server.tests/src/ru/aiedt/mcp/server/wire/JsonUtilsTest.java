@@ -10,6 +10,7 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.fail;
 
 import java.util.HashMap;
 import java.util.List;
@@ -107,17 +108,92 @@ public class JsonUtilsTest
         assertEquals(100, JsonUtils.extractIntArgument(params, "limit", 0));
     }
 
+    /**
+     * Every spelling that read as a value before still reads as the same value. The refusal is for
+     * what could not be read, and nothing else: a padded number, an exponent and a signed number all
+     * go through the same {@code double} door they always did.
+     */
     @Test
-    public void intArgumentRejectsFractionalGarbledAndEmptyValues()
+    public void intArgumentAcceptsEveryWholeSpellingItAcceptedBefore()
     {
         Map<String, String> params = new HashMap<>();
-        params.put("frac", "1.5");
-        params.put("word", "abc");
-        params.put("blank", "");
-        assertEquals(7, JsonUtils.extractIntArgument(params, "frac", 7));
-        assertEquals(7, JsonUtils.extractIntArgument(params, "word", 7));
-        assertEquals(7, JsonUtils.extractIntArgument(params, "blank", 7));
-        assertEquals(7, JsonUtils.extractIntArgument(null, "limit", 7));
+        params.put("plain", "100"); //$NON-NLS-1$ //$NON-NLS-2$
+        params.put("padded", " 100 "); //$NON-NLS-1$ //$NON-NLS-2$
+        params.put("exponent", "1e2"); //$NON-NLS-1$ //$NON-NLS-2$
+        params.put("signed", "+100"); //$NON-NLS-1$ //$NON-NLS-2$
+        params.put("negative", "-100"); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals(100, JsonUtils.extractIntArgument(params, "plain", 0)); //$NON-NLS-1$
+        assertEquals(100, JsonUtils.extractIntArgument(params, "padded", 0)); //$NON-NLS-1$
+        assertEquals(100, JsonUtils.extractIntArgument(params, "exponent", 0)); //$NON-NLS-1$
+        assertEquals(100, JsonUtils.extractIntArgument(params, "signed", 0)); //$NON-NLS-1$
+        assertEquals(-100, JsonUtils.extractIntArgument(params, "negative", 0)); //$NON-NLS-1$
+    }
+
+    /**
+     * A fractional value is refused rather than read as the default. Reading the default told the
+     * caller its own limit had been applied when the server had quietly used another one.
+     */
+    @Test
+    public void intArgumentRefusesAFractionalValue()
+    {
+        Map<String, String> params = new HashMap<>();
+        params.put("limit", "2.7"); //$NON-NLS-1$ //$NON-NLS-2$
+
+        ArgumentValueRefusedException refused =
+            refused(() -> JsonUtils.extractIntArgument(params, "limit", 7)); //$NON-NLS-1$
+
+        assertTrue(refused.getMessage(), refused.getMessage().contains("'limit'")); //$NON-NLS-1$
+        assertTrue(refused.getMessage(), refused.getMessage().contains("'2.7'")); //$NON-NLS-1$
+        assertTrue(refused.getMessage(), refused.getMessage().contains("Nothing was executed")); //$NON-NLS-1$
+        assertEquals("2.7", refused.suppliedValue()); //$NON-NLS-1$
+    }
+
+    @Test
+    public void intArgumentRefusesAValueOutsideItsRange()
+    {
+        Map<String, String> params = new HashMap<>();
+        params.put("above", "99999999999"); //$NON-NLS-1$ //$NON-NLS-2$
+        params.put("below", "-99999999999"); //$NON-NLS-1$ //$NON-NLS-2$
+
+        ArgumentValueRefusedException above =
+            refused(() -> JsonUtils.extractIntArgument(params, "above", 7)); //$NON-NLS-1$
+        ArgumentValueRefusedException below =
+            refused(() -> JsonUtils.extractIntArgument(params, "below", 7)); //$NON-NLS-1$
+
+        assertTrue(above.getMessage(), above.getMessage().contains("'99999999999'")); //$NON-NLS-1$
+        assertTrue(above.getMessage(), above.getMessage().contains("-2147483648 to 2147483647")); //$NON-NLS-1$
+        assertTrue(below.getMessage(), below.getMessage().contains("'-99999999999'")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void intArgumentRefusesANonNumericValue()
+    {
+        Map<String, String> params = new HashMap<>();
+        params.put("limit", "abc"); //$NON-NLS-1$ //$NON-NLS-2$
+
+        ArgumentValueRefusedException refused =
+            refused(() -> JsonUtils.extractIntArgument(params, "limit", 7)); //$NON-NLS-1$
+
+        assertTrue(refused.getMessage(), refused.getMessage().contains("'limit'")); //$NON-NLS-1$
+        assertTrue(refused.getMessage(), refused.getMessage().contains("'abc'")); //$NON-NLS-1$
+        assertEquals("is not a number", refused.reason()); //$NON-NLS-1$
+    }
+
+    /**
+     * Absent and blank are not invalid. An optional field a client left alone arrives as an empty
+     * string, and the argument it did not send is missing from the map, so both answer the default
+     * exactly as before.
+     */
+    @Test
+    public void anAbsentOrBlankIntArgumentStillAnswersTheDefault()
+    {
+        assertEquals(7, JsonUtils.extractIntArgument(new HashMap<>(), "limit", 7)); //$NON-NLS-1$
+        Map<String, String> params = new HashMap<>();
+        params.put("blank", ""); //$NON-NLS-1$ //$NON-NLS-2$
+        params.put("spaces", "   "); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals(7, JsonUtils.extractIntArgument(params, "blank", 7)); //$NON-NLS-1$
+        assertEquals(7, JsonUtils.extractIntArgument(params, "spaces", 7)); //$NON-NLS-1$
+        assertEquals(7, JsonUtils.extractIntArgument(null, "limit", 7)); //$NON-NLS-1$
     }
 
     @Test
@@ -128,6 +204,43 @@ public class JsonUtilsTest
         assertEquals(Integer.valueOf(0), JsonUtils.extractIntegerArgument(params, "zero"));
         assertNull(JsonUtils.extractIntegerArgument(params, "missing"));
         assertNull(JsonUtils.extractIntegerArgument(null, "zero"));
+    }
+
+    /**
+     * The nullable reader takes the same spellings as the defaulting one: it is the implementation
+     * behind {@code extractIntArgument}, and a form accepted by one must not be refused by the
+     * other.
+     */
+    @Test
+    public void integerArgumentAcceptsTheFormsTheIntReaderAccepts()
+    {
+        Map<String, String> params = new HashMap<>();
+        params.put("trailingZero", "100.0"); //$NON-NLS-1$ //$NON-NLS-2$
+        params.put("exponent", "1e2"); //$NON-NLS-1$ //$NON-NLS-2$
+        params.put("padded", " 100 "); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals(Integer.valueOf(100), JsonUtils.extractIntegerArgument(params, "trailingZero")); //$NON-NLS-1$
+        assertEquals(Integer.valueOf(100), JsonUtils.extractIntegerArgument(params, "exponent")); //$NON-NLS-1$
+        assertEquals(Integer.valueOf(100), JsonUtils.extractIntegerArgument(params, "padded")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void integerArgumentRefusesASuppliedValueItCannotUse()
+    {
+        Map<String, String> params = new HashMap<>();
+        params.put("frac", "1.5"); //$NON-NLS-1$ //$NON-NLS-2$
+        params.put("word", "abc"); //$NON-NLS-1$ //$NON-NLS-2$
+        params.put("huge", "99999999999"); //$NON-NLS-1$ //$NON-NLS-2$
+
+        ArgumentValueRefusedException fractional =
+            refused(() -> JsonUtils.extractIntegerArgument(params, "frac")); //$NON-NLS-1$
+        ArgumentValueRefusedException textual =
+            refused(() -> JsonUtils.extractIntegerArgument(params, "word")); //$NON-NLS-1$
+        ArgumentValueRefusedException huge =
+            refused(() -> JsonUtils.extractIntegerArgument(params, "huge")); //$NON-NLS-1$
+
+        assertTrue(fractional.getMessage(), fractional.getMessage().contains("'1.5'")); //$NON-NLS-1$
+        assertTrue(textual.getMessage(), textual.getMessage().contains("'abc'")); //$NON-NLS-1$
+        assertTrue(huge.getMessage(), huge.getMessage().contains("'99999999999'")); //$NON-NLS-1$
     }
 
     // ---- long argument ----
@@ -144,11 +257,60 @@ public class JsonUtilsTest
     }
 
     @Test
-    public void longArgumentFallsBackWhenFractional()
+    public void longArgumentAcceptsTheTrailingZeroFormAsBefore()
     {
         Map<String, String> params = new HashMap<>();
-        params.put("offset", "3.14");
-        assertEquals(-1L, JsonUtils.extractLongArgument(params, "offset", -1L));
+        params.put("offset", "10.0"); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals(10L, JsonUtils.extractLongArgument(params, "offset", -1L)); //$NON-NLS-1$
+    }
+
+    @Test
+    public void longArgumentRefusesAFractionalValue()
+    {
+        Map<String, String> params = new HashMap<>();
+        params.put("offset", "3.14"); //$NON-NLS-1$ //$NON-NLS-2$
+
+        ArgumentValueRefusedException refused =
+            refused(() -> JsonUtils.extractLongArgument(params, "offset", -1L)); //$NON-NLS-1$
+
+        assertTrue(refused.getMessage(), refused.getMessage().contains("'offset'")); //$NON-NLS-1$
+        assertTrue(refused.getMessage(), refused.getMessage().contains("'3.14'")); //$NON-NLS-1$
+        assertEquals("is not a whole number", refused.reason()); //$NON-NLS-1$
+    }
+
+    @Test
+    public void longArgumentRefusesANonNumericValue()
+    {
+        Map<String, String> params = new HashMap<>();
+        params.put("offset", "soon"); //$NON-NLS-1$ //$NON-NLS-2$
+
+        ArgumentValueRefusedException refused =
+            refused(() -> JsonUtils.extractLongArgument(params, "offset", -1L)); //$NON-NLS-1$
+
+        assertTrue(refused.getMessage(), refused.getMessage().contains("'soon'")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void longArgumentRefusesAValueOutsideItsRange()
+    {
+        Map<String, String> params = new HashMap<>();
+        params.put("offset", "99999999999999999999"); //$NON-NLS-1$ //$NON-NLS-2$
+
+        ArgumentValueRefusedException refused =
+            refused(() -> JsonUtils.extractLongArgument(params, "offset", -1L)); //$NON-NLS-1$
+
+        assertTrue(refused.getMessage(), refused.getMessage().contains("'99999999999999999999'")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("is outside the range this argument accepts", refused.reason()); //$NON-NLS-1$
+    }
+
+    @Test
+    public void anAbsentLongArgumentStillAnswersTheDefault()
+    {
+        assertEquals(-1L, JsonUtils.extractLongArgument(new HashMap<>(), "offset", -1L)); //$NON-NLS-1$
+        Map<String, String> params = new HashMap<>();
+        params.put("blank", ""); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals(-1L, JsonUtils.extractLongArgument(params, "blank", -1L)); //$NON-NLS-1$
+        assertEquals(-1L, JsonUtils.extractLongArgument(null, "offset", -1L)); //$NON-NLS-1$
     }
 
     // ---- array argument ----
@@ -197,6 +359,31 @@ public class JsonUtilsTest
         List<String> values = JsonUtils.extractArrayArgument(params, "targets");
         assertEquals(1, values.size());
         assertEquals("keep", values.get(0));
+    }
+
+    /**
+     * Runs one extraction and hands back the refusal it threw.
+     * <p>
+     * Written out rather than declared on the test, because the assertions that call it are about
+     * the refusal text as much as about the fact that one was thrown: a default that was answered
+     * instead must fail here, not pass silently.
+     * </p>
+     *
+     * @param extraction the extraction that must refuse
+     * @return the refusal
+     */
+    private static ArgumentValueRefusedException refused(Runnable extraction)
+    {
+        try
+        {
+            extraction.run();
+        }
+        catch (ArgumentValueRefusedException refused)
+        {
+            return refused;
+        }
+        fail("the extraction answered a value instead of refusing one"); //$NON-NLS-1$
+        return null;
     }
 
     // ---- operation token normalization ----

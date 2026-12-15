@@ -10,12 +10,14 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 
 import org.eclipse.core.resources.IProject;
 import org.eclipse.emf.ecore.EObject;
 
 import com._1c.g5.v8.dt.metadata.mdclass.Configuration;
 import com._1c.g5.v8.dt.metadata.mdclass.MdObject;
+import com._1c.g5.v8.dt.metadata.mdclass.ObjectBelonging;
 
 import ru.aiedt.mcp.server.Activator;
 
@@ -40,6 +42,16 @@ public final class ExtensionFitness
 {
     /** How many findings one answer carries before it stops being readable. */
     private static final int MAX_FINDINGS = 500;
+
+    /**
+     * How many addresses without an adoption link the one summary finding names.
+     * <p>
+     * A few, so the caller can start looking, and not the whole list: the summary exists because
+     * the list is what made the answer unreadable in the first place. The full list is one
+     * {@code update_borrowed} call away and is named in the finding.
+     * </p>
+     */
+    private static final int SUMMARY_EXAMPLES = 5;
 
     /** One thing the new release broke. */
     public static final class Finding
@@ -76,6 +88,21 @@ public final class ExtensionFitness
 
         /** How many objects the extension adopts from the configuration. */
         public int adoptedObjects;
+
+        /**
+         * How many adopted objects carry no link to the object they were adopted from.
+         * <p>
+         * Not a finding each: this is one condition of the project, counted once. See
+         * {@link #addUnlinkedSummary}.
+         * </p>
+         */
+        public int unlinkedObjects;
+
+        /** How many adopted attributes carry no link to the attribute they borrow. */
+        public int unlinkedAttributes;
+
+        /** The first few addresses without a link, named by the one summary finding. */
+        public final List<String> unlinkedExamples = new ArrayList<>();
 
         /** What the release broke. */
         public final List<Finding> findings = new ArrayList<>();
@@ -140,7 +167,7 @@ public final class ExtensionFitness
      * @param baseConfig the delivery's configuration.
      * @param verdict the answer being built.
      */
-    private static void walk(Configuration extConfig, Configuration baseConfig, Verdict verdict)
+    static void walk(Configuration extConfig, Configuration baseConfig, Verdict verdict)
     {
         for (String type : MetadataTypeCatalog.getAllEnglishSingularNames())
         {
@@ -167,6 +194,7 @@ public final class ExtensionFitness
                 checkOne(type, object, baseConfig, verdict);
             }
         }
+        addUnlinkedSummary(verdict);
     }
 
     /**
@@ -214,7 +242,187 @@ public final class ExtensionFitness
                     + "it exists")); //$NON-NLS-1$
             return;
         }
+        compareSourceUuid(fqn, "object", adopted, inBase, verdict); //$NON-NLS-1$
         compareFields(fqn, adopted, inBase, verdict);
+    }
+
+    /**
+     * Checks whether a same-named delivery object is the one the extension adopted.
+     * The extension copy has its own UUID; the separate adoption link names the base UUID.
+     * <p>
+     * <b>A missing adoption link is one condition of the project, not one finding per object.</b>
+     * An extension built by an older build or edited outside {@code borrow_object} can hold an
+     * object with {@code objectBelonging=Adopted} and no {@code extendedConfigurationObject} at
+     * all. Measured on a stand: 52 of the 53 findings on 46 adopted objects each said the UUID
+     * could not be read, and the one real finding was buried among them. Such an object has no
+     * base to be compared with, so it is counted here and reported once by
+     * {@link #addUnlinkedSummary}.
+     * </p>
+     * <p>
+     * <b>An object with a link keeps the per-object finding.</b> A UUID that differs is a
+     * replacement, and a UUID the delivery side would not read is said so on the delivery's side:
+     * both are about that object alone and are what this check exists for.
+     * </p>
+     */
+    private static void compareSourceUuid(String fqn, String subject, EObject extension,
+        EObject delivery, Verdict verdict)
+    {
+        UUID sourceUuid = null;
+        boolean sourceUnreadable = false;
+        if (extension instanceof MdObject mdExtension)
+        {
+            try
+            {
+                sourceUuid = mdExtension.getExtendedConfigurationObject();
+            }
+            catch (RuntimeException | LinkageError unreadable)
+            {
+                // Reported below as unreadable instead of treated as agreement.
+                sourceUnreadable = true;
+            }
+            if (!sourceUnreadable && sourceUuid == null)
+            {
+                ObjectBelonging belonging = belongingOf(mdExtension);
+                if (belonging == ObjectBelonging.NATIVE)
+                {
+                    // An object the extension invented has no source to check.
+                    return;
+                }
+                if (belonging == ObjectBelonging.ADOPTED)
+                {
+                    countWithoutLink(verdict, fqn, subject);
+                    return;
+                }
+            }
+        }
+        UUID deliveryUuid = null;
+        if (delivery instanceof MdObject mdDelivery)
+        {
+            try
+            {
+                deliveryUuid = mdDelivery.getUuid();
+            }
+            catch (RuntimeException | LinkageError unreadable)
+            {
+                // Report an unreadable UUID below instead of treating it as agreement.
+            }
+        }
+        String kind = subject + " UUID"; //$NON-NLS-1$
+        if (sourceUuid == null || deliveryUuid == null)
+        {
+            add(verdict, new Finding(fqn, kind, "the UUID could not be read on " //$NON-NLS-1$
+                + (sourceUuid == null && deliveryUuid == null ? "either side" //$NON-NLS-1$
+                    : sourceUuid == null ? "the extension's side" : "the delivery's side") //$NON-NLS-1$ //$NON-NLS-2$
+                + ", so nothing was compared")); //$NON-NLS-1$
+        }
+        else if (!sourceUuid.equals(deliveryUuid))
+        {
+            add(verdict, new Finding(fqn, kind, "the delivery has a different " + subject //$NON-NLS-1$
+                + " under this name (UUID mismatch)")); //$NON-NLS-1$
+        }
+    }
+
+    /**
+     * Reads an object's belonging, or nothing when this runtime cannot answer.
+     *
+     * @param object the object.
+     * @return the belonging, or <code>null</code> when it could not be read
+     */
+    private static ObjectBelonging belongingOf(MdObject object)
+    {
+        try
+        {
+            return object.getObjectBelonging();
+        }
+        catch (RuntimeException | LinkageError unreadable)
+        {
+            return null;
+        }
+    }
+
+    /**
+     * Counts one adopted address that carries no link to the base it was adopted from.
+     * <p>
+     * Counted rather than reported: the answer gets one summary finding for all of them. The
+     * address is kept only while the examples are fewer than {@link #SUMMARY_EXAMPLES}, so a
+     * project with hundreds of them does not put hundreds of names into one sentence.
+     * </p>
+     *
+     * @param verdict the answer being built.
+     * @param fqn the address in the extension.
+     * @param subject {@code object} or {@code attribute}.
+     */
+    private static void countWithoutLink(Verdict verdict, String fqn, String subject)
+    {
+        if ("attribute".equals(subject)) //$NON-NLS-1$
+        {
+            verdict.unlinkedAttributes++;
+        }
+        else
+        {
+            verdict.unlinkedObjects++;
+        }
+        if (verdict.unlinkedExamples.size() < SUMMARY_EXAMPLES)
+        {
+            verdict.unlinkedExamples.add(fqn);
+        }
+    }
+
+    /**
+     * Adds the one finding that stands for every adopted address with no adoption link.
+     * <p>
+     * <b>Added after every real finding on purpose.</b> The point of the summary is that the
+     * lines it replaces were all saying the same thing about nothing being compared, and that
+     * they made the answer unreadable: a caller who stops at the first finding must meet a real
+     * one, and a caller who reads to the end learns how many addresses were not compared and how
+     * to link them. It is not added through {@link #add}, because the finding cap would then be
+     * able to drop exactly the finding that keeps the noise out of the answer.
+     * </p>
+     *
+     * @param verdict the answer being built.
+     */
+    private static void addUnlinkedSummary(Verdict verdict)
+    {
+        int objects = verdict.unlinkedObjects;
+        int attributes = verdict.unlinkedAttributes;
+        if (objects == 0 && attributes == 0)
+        {
+            return;
+        }
+        StringBuilder what = new StringBuilder("they carry no extendedConfigurationObject, so "); //$NON-NLS-1$
+        what.append("there is no base object to compare them with and their UUIDs were not "); //$NON-NLS-1$
+        what.append("checked. Examples: ").append(String.join(", ", verdict.unlinkedExamples)); //$NON-NLS-1$ //$NON-NLS-2$
+        int named = verdict.unlinkedExamples.size();
+        if (objects + attributes > named)
+        {
+            what.append(", and ").append(objects + attributes - named).append(" more"); //$NON-NLS-1$ //$NON-NLS-2$
+        }
+        // Named, not promised. update_borrowed reviews drift: it lists each of these under
+        // notChecked and writes only type conflicts and borrowed forms, so it cannot put the link
+        // back. borrow_object can, which is the whole way forward.
+        what.append(". update_borrowed lists every one of them under notChecked and writes no "); //$NON-NLS-1$
+        what.append("link; borrow_object (borrow_child for a borrowed attribute) writes it."); //$NON-NLS-1$
+        verdict.findings.add(new Finding(describeAffected(objects, attributes), "adoption link", //$NON-NLS-1$
+            what.toString()));
+    }
+
+    /**
+     * Counts the addresses without a link, in words.
+     * <p>
+     * The affected set is what the one summary finding is about, so it is written where a caller
+     * looks for the subject of a finding. Both halves are named even when one is zero, because a
+     * reader who sees only "objects" has to guess whether attributes were looked at.
+     * </p>
+     *
+     * @param objects how many adopted objects have no link
+     * @param attributes how many adopted attributes have no link
+     * @return the phrase, for example {@code 3 adopted objects and 1 adopted attribute}
+     */
+    static String describeAffected(int objects, int attributes)
+    {
+        return objects + " adopted " + (objects == 1 ? "object" : "objects") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            + " and " + attributes + " adopted " //$NON-NLS-1$ //$NON-NLS-2$
+            + (attributes == 1 ? "attribute" : "attributes"); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     /**
@@ -238,6 +446,8 @@ public final class ExtensionFitness
                     "the delivery no longer has this attribute")); //$NON-NLS-1$
                 continue;
             }
+            compareSourceUuid(fqn + "." + field.getKey(), "attribute", field.getValue(), other, //$NON-NLS-1$ //$NON-NLS-2$
+                verdict);
             String was = MdChildren.borrowedTypeOf(field.getValue());
             String now = MdChildren.typeOf(other);
             if (MdChildren.NO_OPINION.equals(was))

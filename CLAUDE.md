@@ -10,11 +10,12 @@ AI-EDT is an Eclipse RCP plugin for 1C:EDT that implements the Model Context Pro
 assistants can work against the live EDT model instead of scraping project files. Java 17, OSGi.
 
 - **Plugin ID:** `ru.aiedt.mcp.server`
-- **Version:** poms carry the next release as a snapshot - one micro above the newest tag, so a tree
-  at `0.2.36-SNAPSHOT` sits on top of `v0.2.35`. The shipped version comes from the release tag
-  (tycho-versions rewrites every pom during the release run), so what the tree carries never reaches
-  a release; it exists so a local build outranks the release it will replace. Bump it once, right
-  after a release. Between releases only the timestamp qualifier moves.
+- **Version:** after a release, bump the development POMs to the next patch snapshot once
+  (for example, `v1.1.0` → `1.1.1-SNAPSHOT`). This is the local development version, not a
+  promise about the next release number. The release workflow takes the shipped version from
+  the tag and applies it with `tycho-versions`. Between releases, keep the snapshot version
+  unchanged and let only the timestamp qualifier vary across local builds. Check the intended
+  worktree's `mcp/pom.xml` and the release tag rather than treating the example as current.
 - **Target platform:** EDT 2026.1 (pulled from `edt.1c.ru` by `mcp/targets/default/default.target`)
 - **License:** AGPL-3.0-or-later. See `LICENSE`, the per-file headers, and `docs/PROVENANCE.md`.
 - **Origin:** the project began as a fork of `DitriXNew/EDT-MCP` and has since been fully
@@ -28,8 +29,9 @@ assistants can work against the live EDT model instead of scraping project files
 - Before committing, verify `git diff --cached` carries no private data: real project or customer
   names, absolute local paths, IP addresses, credentials, non-default dev ports.
 - **A CHANGE IS NOT DELIVERED UNTIL IT IS DESCRIBED AND RELEASED.** When work lands on `main`,
-  five things follow before the task is done: the tree version is bumped one micro above the
-  newest tag; `README.md` and `README.en.md` say what the user can now do, both or neither;
+  five things follow before the task is done: after tagging the release, the development POMs
+  on `main` are bumped to the next patch snapshot; `README.md` and `README.en.md` say what the user
+  can now do, both or neither;
   `CHANGELOG.md` gains a row for the release, and `docs/tools/README.ru.md` gains the arguments
   a caller has to know; the new tool names, operations and arguments reach **all four** places the
   agent reads them from - the skill under `skills/ai-edt/` in this repository, the skill
@@ -164,12 +166,13 @@ Supporting scripts:
 - **McpToolCatalog** (`toolkit/McpToolCatalog.java`) - thread-safe registry singleton. Registration
   and enablement are separate questions: a tool is registered at startup and may still be switched
   off by preferences. Each tool owns a capability id; a duplicate capability is a programming error.
-- **Tool implementations** live in `toolkit/ops/`. There are 129 callable tool names (the count
-  `scripts/check-tool-catalog.py` reconciles between `ToolCategory` and the catalog). Under the
-  default Canonical preset `tools/list` advertises 46 of them: the facades plus the tools no facade
-  covers. The rest stay hidden but callable as backward-compatible aliases. These three numbers go
-  stale on every tool added - read them off the script and a live `tools/list` rather than trusting
-  what is written here.
+- **Tool implementations** live in `toolkit/ops/`. `python scripts/check-tool-catalog.py` prints the
+  callable tool count it reconciles between `ToolCategory` and the catalog - 156 when this was
+  written. `python scripts/check-skill-coverage.py --place skills/ai-edt` prints, as "Advertised
+  under Canonical", the number the default Canonical preset's `tools/list` offers - 53 when this was
+  written: the facades plus the tools no facade covers. The rest stay hidden but callable as
+  backward-compatible aliases. Both numbers go stale on every tool added - read them off the scripts
+  and a live `tools/list` rather than trusting what is written here.
 - **Facades** - `code_search`, `launch_debugger`, `edit_metadata`, `diagnostics`, `project_admin`,
   `infobase_admin`, `config_io`, `insights`, `security_audit`, `docs_lookup`, `workspace_marks`,
   `extension_workshop`, `yaxunit_tests` and others expose many operations behind one tool name.

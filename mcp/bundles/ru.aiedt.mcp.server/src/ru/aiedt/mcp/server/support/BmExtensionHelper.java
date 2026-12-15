@@ -2093,6 +2093,100 @@ public final class BmExtensionHelper
     }
 
     /**
+     * What the platform says about carrying one base object into an extension.
+     */
+    public enum Adoptability
+    {
+        /** The platform lets this object into an extension. */
+        ADOPTABLE,
+
+        /** The platform refuses this object - the kind is not one an extension may carry. */
+        NOT_ADOPTABLE,
+
+        /** The question could not be asked: the adopt service, the model, or the call was not there. */
+        UNKNOWN
+    }
+
+    /**
+     * Whether the platform lets the base object at an address into an extension.
+     * <p>
+     * Asked of the adopt service itself, which is the only place that knows. The per-platform
+     * answer is a delegate of that service: the platform-support bundle of each supported version
+     * carries the list of object kinds an extension may hold, and those lists differ - the palette
+     * colour, for one, is on the 8.5.1 list and not on the 8.3.27 one. Asking the service is
+     * therefore the same question with the right answer for whatever platform the project runs on,
+     * rather than a copy of one list kept here.
+     * </p>
+     * <p>
+     * A question that could not be asked is {@link Adoptability#UNKNOWN}, never
+     * {@link Adoptability#NOT_ADOPTABLE}: nothing was learned, and a caller that treats the unknown
+     * as a refusal would stop borrowing objects the platform accepts.
+     * </p>
+     *
+     * @param extension the extension project the object would be carried into
+     * @param baseProjectName the base configuration, or empty to derive it from the extension
+     * @param fqn the base object's address
+     * @return the platform's answer, never <code>null</code>
+     */
+    public static Adoptability adoptability(IProject extension, String baseProjectName, String fqn)
+    {
+        if (extension == null || fqn == null || fqn.isEmpty())
+        {
+            return Adoptability.UNKNOWN;
+        }
+        try
+        {
+            Object adopter = resolveModelObjectAdopter();
+            if (adopter == null)
+            {
+                return Adoptability.UNKNOWN;
+            }
+            EObject source = sourceObject(extension, baseProjectName, fqn);
+            if (source == null)
+            {
+                return Adoptability.UNKNOWN;
+            }
+            Method isAdoptable = adopter.getClass().getMethod("isAdoptable", //$NON-NLS-1$
+                org.eclipse.emf.ecore.EObject.class);
+            Object answer = isAdoptable.invoke(adopter, source);
+            return Boolean.TRUE.equals(answer) ? Adoptability.ADOPTABLE : Adoptability.NOT_ADOPTABLE;
+        }
+        catch (ReflectiveOperationException | RuntimeException | LinkageError cannotAsk)
+        {
+            Activator.logDebug("adoptability(" + fqn + ") could not be asked: " //$NON-NLS-1$ //$NON-NLS-2$
+                + cannotAsk.getClass().getSimpleName() + ": " + cannotAsk.getMessage()); //$NON-NLS-1$
+            return Adoptability.UNKNOWN;
+        }
+    }
+
+    /**
+     * The platform version a project runs on.
+     *
+     * @param project the project, or <code>null</code>
+     * @return the version, or <code>null</code> when the runtime did not answer
+     */
+    public static com._1c.g5.v8.dt.platform.version.Version runtimeVersion(IProject project)
+    {
+        if (project == null)
+        {
+            return null;
+        }
+        try
+        {
+            Activator activator = Activator.getDefault();
+            com._1c.g5.v8.dt.platform.version.IRuntimeVersionSupport support =
+                activator == null ? null : activator.getRuntimeVersionSupport();
+            return support == null ? null : support.getRuntimeVersion(project);
+        }
+        catch (RuntimeException | LinkageError unread)
+        {
+            Activator.logDebug("runtimeVersion(" + project.getName() + ") failed: " //$NON-NLS-1$ //$NON-NLS-2$
+                + unread.getMessage());
+            return null;
+        }
+    }
+
+    /**
      * 1.43.x: common handling for "already" exceptions thrown by the EDT
      * adopt service. Verifies the target is genuinely attached in the
      * extension model before claiming idempotent success - falls back to a

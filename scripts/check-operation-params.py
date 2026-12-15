@@ -148,6 +148,9 @@ CALLS = re.compile(r"\b([a-z]\w+)\s*\(")
 # shape of answer as "could not tell" and only one of them is knowledge.
 KNOWN_EMPTY: dict[str, str] = {
     "help": "answers from the catalog itself; topic is read by the facade before the dispatch",
+    "model_availability": "reads the live transaction state and takes no caller argument - the "
+                          "hold threshold is the stated default the answer prints beside the "
+                          "verdict, so nothing the caller sends narrows the reading",
     "draw_template": "the handler refuses before reading anything - the MXL cell API is absent on "
                      "this runtime, which is an incompatibility rather than a defect",
     "set_template_cell": "same guard as draw_template",

@@ -527,13 +527,15 @@ public class ADryRunReadsOnlyWhatCannotStartAnUpdateTest
     public void aProbeDoesNotScanTheProjectForExport()
     {
         int[] scans = {0};
-        java.util.function.BiFunction<String, Boolean, String> scan = (name, skip) -> {
+        DatabaseUpdater.ExportScanRunner scan = (name, bypassed) -> {
             scans[0]++;
-            return null;
+            return DatabaseUpdater.ExportScanOutcome.proceed();
         };
-        assertNull(DatabaseUpdater.exportScanBefore("P", false, true, scan)); //$NON-NLS-1$
+        assertNull(DatabaseUpdater.exportScanBefore("P", false, true, //$NON-NLS-1$
+            java.util.List.of(), scan).refusal);
         assertEquals("a dry run runs no export scan", 0, scans[0]); //$NON-NLS-1$
-        DatabaseUpdater.exportScanBefore("P", false, false, scan); //$NON-NLS-1$
+        DatabaseUpdater.exportScanBefore("P", false, false, //$NON-NLS-1$
+            java.util.List.of(), scan);
         assertEquals("an update still scans first", 1, scans[0]); //$NON-NLS-1$
     }
 

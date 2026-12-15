@@ -31,7 +31,7 @@ import org.junit.Test;
 public class ErrorTagsContractTest
 {
     /** Total number of {@link ErrorTags} constants this test covers. */
-    private static final int EXPECTED_CONSTANT_COUNT = 65;
+    private static final int EXPECTED_CONSTANT_COUNT = 66;
 
     private static Map<String, String> goldenWireStrings()
     {
@@ -67,6 +67,7 @@ public class ErrorTagsContractTest
         golden.put("FONT_COLOR_GUARD", "fontColorGuard"); //$NON-NLS-1$ //$NON-NLS-2$
         golden.put("MULTI_STATEMENT_UNSUPPORTED", "multiStatementUnsupported"); //$NON-NLS-1$ //$NON-NLS-2$
         golden.put("DCS_FACTORY_METHOD_NOT_FOUND", "dcsFactoryMethodNotFound"); //$NON-NLS-1$ //$NON-NLS-2$
+        golden.put("SETTINGS_VARIANT_REQUIRED", "settingsVariantRequired"); //$NON-NLS-1$ //$NON-NLS-2$
 
         // -- Folded set: *ApiNotFound family (bare literal keys only) --
         golden.put("FORM_API_NOT_FOUND", "formApiNotFound"); //$NON-NLS-1$ //$NON-NLS-2$
