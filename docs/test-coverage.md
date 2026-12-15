@@ -6,19 +6,19 @@ other than the server are named with the bundle in front (`oform:ops`).
 
 | Bucket | Classes | Meaning |
 |---|---:|---|
-| direct | 187 | a test class named after it |
-| exercised | 335 | reached by some other test |
-| tool-sweep | 26 | declaration checked by the registry-wide contract sweep |
+| direct | 195 | a test class named after it |
+| exercised | 336 | reached by some other test |
+| tool-sweep | 25 | declaration checked by the registry-wide contract sweep |
 | ui-bound | 39 | needs a display or an extension point |
-| workspace-bound | 19 | drives a live EDT project or debug session |
+| workspace-bound | 20 | drives a live EDT project or debug session |
 | untested | 0 | plain logic nothing touches |
-| **total** | **606** | across 1023 test classes |
+| **total** | **615** | across 1049 test classes |
 
 ## untested (0)
 
 _none_
 
-## workspace-bound (19)
+## workspace-bound (20)
 
 **labels**
 - MarkerHelpers
@@ -42,6 +42,7 @@ _none_
 - BslSignatureReader
 - BuildTaskHelper
 - ExternalProjectResolver
+- ModelHoldProbe
 - ProjectReadinessGate
 
 **toolkit/mdreport**
@@ -116,7 +117,7 @@ _none_
 - OperatorSignalDialog
 - UpdateNoticePopup
 
-## tool-sweep (26)
+## tool-sweep (25)
 
 **toolkit/ops**
 - AttributeAdder
@@ -130,7 +131,6 @@ _none_
 - EdtVersionReader
 - ExportExtensionTool
 - ExportObjectTool
-- FormScreenshotGrabber
 - GenerateHealthSnapshotTool
 - GetObjectHelpTool
 - GetSubsystemsTool
@@ -146,7 +146,7 @@ _none_
 - SelfStatusTool
 - UninstallExtensionTool
 
-## exercised (335)
+## exercised (336)
 
 **(root)**
 - Activator
@@ -447,6 +447,7 @@ _none_
 - FormCommandInterfaceOps
 - FormCreateOps
 - FormItemsOps
+- FormScreenshotGrabber
 - GenerateEventHandlersTool
 - GetCommandInterfaceTool
 - GetFormStructureTool
@@ -533,7 +534,7 @@ _none_
 **workbench**
 - McpStatusBarItem
 
-## direct (187)
+## direct (195)
 
 **(root)**
 - BrowserOrigin
@@ -581,6 +582,7 @@ _none_
 
 **support**
 - ApplicableRightsResolver
+- ArgumentVocabulary
 - AtomicFileReplace
 - AttributionRule
 - BmBinaryImportHelper
@@ -614,6 +616,9 @@ _none_
 - FormBaseSetup
 - FormEventRegistry
 - FormExtensionDataPathGuard
+- FormResourceBorrow
+- FormResourceReader
+- FormWindowCapture
 - GateCheck
 - GenericPending
 - GitBranch
@@ -641,6 +646,8 @@ _none_
 - MethodSignature
 - ModalDialogWatch
 - ModelEditabilityGuard
+- ModelHoldObservations
+- ModelHoldReport
 - MonopolyLock
 - MutatorIdempotency
 - MutatorIdempotencyStore
@@ -656,6 +663,7 @@ _none_
 - QueryResultSchema
 - ReflectionAccess
 - ResponseCap
+- ResponseDeadline
 - ResultArgumentProfile
 - ResultRefusal
 - ResultUnit
@@ -740,6 +748,7 @@ _none_
 - UpkeepPolicy
 
 **wire**
+- ArgumentValueRefusedException
 - CacheableResult
 - GsonHolder
 - JsonUtils
@@ -769,14 +778,14 @@ closes.
 |---:|---:|
 | 1 | 0 |
 | 2 | 3 |
-| 3-4 | 23 |
-| 5-8 | 52 |
-| 9-16 | 69 |
-| 17+ | 40 |
+| 3-4 | 25 |
+| 5-8 | 53 |
+| 9-16 | 71 |
+| 17+ | 43 |
 
-7448 test methods across 1023 test classes; 187 classes have a test of their own, median 10 methods each.
+7629 test methods across 1049 test classes; 195 classes have a test of their own, median 10 methods each.
 
-Read the total against the width table, not on its own. Where a class has a named test it is not thin, but only 187 of 606 classes have one: 26 are covered by the registry-wide contract sweep and 19 need a live EDT project, so their assurance comes from live verification rather than from this number. Comparing the total with another suite compares how much is unit-testable as much as how much is tested.
+Read the total against the width table, not on its own. Where a class has a named test it is not thin, but only 195 of 615 classes have one: 25 are covered by the registry-wide contract sweep and 20 need a live EDT project, so their assurance comes from live verification rather than from this number. Comparing the total with another suite compares how much is unit-testable as much as how much is tested.
 
 ### Resting on 2 test method(s) or fewer (3)
 
