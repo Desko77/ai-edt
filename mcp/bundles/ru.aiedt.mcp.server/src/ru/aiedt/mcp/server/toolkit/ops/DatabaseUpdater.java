@@ -479,6 +479,9 @@ public class DatabaseUpdater implements IMcpTool
             return ToolResult.error(bypassProblem).toJson();
         }
         boolean checkOnly = JsonUtils.extractBooleanArgument(params, "dryRun", false); //$NON-NLS-1$
+        // Read here as well as in the update body: a value the argument cannot take must be
+        // refused before an update is queued, not reported from inside the background run.
+        JsonUtils.extractBooleanArgument(params, "refreshWorkspace", true); //$NON-NLS-1$
 
         boolean hasName = configName != null && !configName.isEmpty();
         if (!hasName)

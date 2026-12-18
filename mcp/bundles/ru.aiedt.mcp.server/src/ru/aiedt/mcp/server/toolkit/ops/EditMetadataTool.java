@@ -39,6 +39,7 @@ import com._1c.g5.v8.dt.metadata.mdclass.MdObject;
 import com._1c.g5.v8.dt.metadata.mdclass.MdClassPackage;
 
 import ru.aiedt.mcp.server.Activator;
+import ru.aiedt.mcp.server.wire.ArgumentValueRefusedException;
 import ru.aiedt.mcp.server.wire.GsonHolder;
 import ru.aiedt.mcp.server.wire.SchemaComposer;
 import ru.aiedt.mcp.server.wire.JsonUtils;
@@ -810,6 +811,7 @@ public class EditMetadataTool implements IMcpTool
      */
     private String executeSinglePending(String op, Map<String, String> params)
     {
+        refuseBadBooleansBeforeBackground(params);
         long softTimeoutMs = TimeoutArgs.readSeconds(params, 25, 5, 120) * 1000L;
         String providedRunKey = JsonUtils.extractStringArgument(params, "runKey"); //$NON-NLS-1$
         PendingWorkRegistry reg = PendingWorkRegistry.UPDATE;
@@ -1034,6 +1036,60 @@ public class EditMetadataTool implements IMcpTool
 
     /** The class name the operation-parameter map keys this facade by. */
     private static final String FACADE_CLASS = "EditMetadataTool"; //$NON-NLS-1$
+
+    /**
+     * Refuses a schema-declared boolean argument with an unusable value before the operation is
+     * handed to the worker pool.
+     * <p>
+     * The operation handlers run in the background, where the shared extractor's refusal would be
+     * caught by the per-operation error handler instead of reaching the caller as the call's own
+     * refusal. {@code value} is left out on purpose: the same facade declares it boolean for one
+     * operation and accepts it as a free-form property value for the object operations.
+     * </p>
+     *
+     * @param params the operation's arguments
+     */
+    private void refuseBadBooleansBeforeBackground(Map<String, String> params)
+    {
+        if (params == null || params.isEmpty())
+        {
+            return;
+        }
+        Map<String, String> checked = new LinkedHashMap<>(params);
+        checked.remove("value"); //$NON-NLS-1$
+        JsonUtils.validateDeclaredBooleanArguments(getInputSchema(), checked);
+    }
+
+    /**
+     * Refuses the boolean arguments of every batch entry before the batch is handed to the worker
+     * pool. A batch that cannot be parsed is left to the batch body, which reports it as before.
+     *
+     * @param operationsRaw the batch entries as supplied
+     * @param outer the outer call arguments
+     */
+    private void refuseBadBatchBooleansBeforeBackground(String operationsRaw,
+        Map<String, String> outer)
+    {
+        List<Map<String, String>> ops;
+        try
+        {
+            ops = parseBatchOperations(operationsRaw, outer);
+        }
+        catch (ArgumentValueRefusedException refused)
+        {
+            throw refused;
+        }
+        catch (RuntimeException unreadable)
+        {
+            // The batch body reports an unreadable batch as before; this pass only validates
+            // boolean values and does not replace the parser's own answer.
+            return;
+        }
+        for (Map<String, String> opParams : ops)
+        {
+            refuseBadBooleansBeforeBackground(opParams);
+        }
+    }
 
     /**
      * Every argument name this facade declares in its own schema.
@@ -1364,6 +1420,7 @@ public class EditMetadataTool implements IMcpTool
         }
         else
         {
+            refuseBadBatchBooleansBeforeBackground(operationsRaw, params);
             // A fresh (non-runKey) resubmit of an identical batch that already completed but was
             // never retrieved must RE-RUN (project state may have moved on), not replay the stale
             // cached result - mirrors update_database's evict-then-dispatch.

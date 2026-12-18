@@ -10,6 +10,7 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.fail;
 
 import java.util.HashMap;
 import java.util.Map;
@@ -23,6 +24,7 @@ import ru.aiedt.mcp.server.settings.PrefKeys;
 import ru.aiedt.mcp.server.settings.ToolSettingsStore;
 import ru.aiedt.mcp.server.toolkit.IMcpTool;
 import ru.aiedt.mcp.server.upkeep.ReleaseOffer;
+import ru.aiedt.mcp.server.wire.ArgumentValueRefusedException;
 
 /**
  * Covers what this tool answers when nothing is configured - which is every fresh installation -
@@ -97,13 +99,25 @@ public class SelfUpkeepToolTest
     {
         // Missing, false, and a string that is not a boolean at all must all refuse. Treating any
         // non-empty value as consent is how a caller ends up replacing the IDE's code by accident.
-        for (String value : new String[] {"false", "banana", "", "0"}) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        for (String value : new String[] {"false", "", "0"}) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         {
             Map<String, String> params = params("install"); //$NON-NLS-1$
             params.put("confirm", value); //$NON-NLS-1$
             String json = new SelfUpkeepTool().execute(params);
             assertTrue(value + " was accepted as confirmation: " + json, //$NON-NLS-1$
                 json.contains("needs confirm")); //$NON-NLS-1$
+        }
+        Map<String, String> params = params("install"); //$NON-NLS-1$
+        params.put("confirm", "banana"); //$NON-NLS-1$ //$NON-NLS-2$
+        try
+        {
+            new SelfUpkeepTool().execute(params);
+            fail("a confirm value outside the boolean spellings must be refused");
+        }
+        catch (ArgumentValueRefusedException refused)
+        {
+            assertTrue(refused.getMessage(), refused.getMessage().contains("confirm")); //$NON-NLS-1$
+            assertTrue(refused.getMessage(), refused.getMessage().contains("Allowed form:")); //$NON-NLS-1$
         }
     }
 

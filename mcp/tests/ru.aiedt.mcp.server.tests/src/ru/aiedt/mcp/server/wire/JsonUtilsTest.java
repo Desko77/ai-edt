@@ -69,25 +69,130 @@ public class JsonUtilsTest
     }
 
     @Test
-    public void booleanArgumentFallsBackToDefaultForMissingOrUnrecognized()
+    public void booleanArgumentFallsBackToDefaultForMissingOrBlank()
     {
-        Map<String, String> params = new HashMap<>();
-        params.put("garbage", "maybe");
-        assertTrue(JsonUtils.extractBooleanArgument(params, "garbage", true));
-        assertFalse(JsonUtils.extractBooleanArgument(params, "missing", false));
+        assertTrue(JsonUtils.extractBooleanArgument(new HashMap<>(), "missing", true));
+        assertFalse(JsonUtils.extractBooleanArgument(new HashMap<>(), "missing", false));
         assertTrue(JsonUtils.extractBooleanArgument(null, "flag", true));
+        Map<String, String> params = new HashMap<>();
+        params.put("empty", ""); //$NON-NLS-1$ //$NON-NLS-2$
+        params.put("spaces", "   "); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(JsonUtils.extractBooleanArgument(params, "empty", true)); //$NON-NLS-1$
+        assertFalse(JsonUtils.extractBooleanArgument(params, "spaces", false)); //$NON-NLS-1$
     }
 
+    /**
+     * Every spelling that read as a value before still reads as the same value, in any case and
+     * with surrounding spaces. The refusal is for what could not be read, and nothing else.
+     */
     @Test
-    public void nullableBooleanKeepsAbsentDistinctFromFalse()
+    public void booleanArgumentAcceptsEverySpellingInAnyCaseAndWithSpaces()
     {
-        assertNull(JsonUtils.extractBooleanArgumentNullable(null, "flag"));
-        assertNull(JsonUtils.extractBooleanArgumentNullable(new HashMap<>(), "flag"));
         Map<String, String> params = new HashMap<>();
-        params.put("on", "TRUE");
-        params.put("off", "No");
-        assertEquals(Boolean.TRUE, JsonUtils.extractBooleanArgumentNullable(params, "on"));
-        assertEquals(Boolean.FALSE, JsonUtils.extractBooleanArgumentNullable(params, "off"));
+        for (String truth : new String[] {"true", "TRUE", "True", " tRuE ", "1", " 1 ", "yes", "YeS", " YES "}) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$ //$NON-NLS-7$ //$NON-NLS-8$ //$NON-NLS-9$
+        {
+            params.put("flag", truth); //$NON-NLS-1$
+            assertTrue("expected true for '" + truth + "'", //$NON-NLS-1$ //$NON-NLS-2$
+                JsonUtils.extractBooleanArgument(params, "flag", false)); //$NON-NLS-1$
+            assertEquals("expected true for '" + truth + "'", Boolean.TRUE, //$NON-NLS-1$ //$NON-NLS-2$
+                JsonUtils.extractBooleanArgumentNullable(params, "flag")); //$NON-NLS-1$
+        }
+        for (String lie : new String[] {"false", "FALSE", "False", " fAlSe ", "0", " 0 ", "no", "No", " NO "}) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$ //$NON-NLS-7$ //$NON-NLS-8$ //$NON-NLS-9$
+        {
+            params.put("flag", lie); //$NON-NLS-1$
+            assertFalse("expected false for '" + lie + "'", //$NON-NLS-1$ //$NON-NLS-2$
+                JsonUtils.extractBooleanArgument(params, "flag", true)); //$NON-NLS-1$
+            assertEquals("expected false for '" + lie + "'", Boolean.FALSE, //$NON-NLS-1$ //$NON-NLS-2$
+                JsonUtils.extractBooleanArgumentNullable(params, "flag")); //$NON-NLS-1$
+        }
+    }
+
+    /**
+     * A supplied value that is none of the accepted boolean spellings is refused, naming the
+     * argument, the value as supplied and the form the argument takes.
+     */
+    @Test
+    public void booleanArgumentRefusesUnrecognizedSuppliedValues()
+    {
+        Map<String, String> params = new HashMap<>();
+        for (String unusable : new String[] {"maybe", "2", "on"}) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        {
+            params.put("flag", unusable); //$NON-NLS-1$
+
+            ArgumentValueRefusedException refused =
+                refused(() -> JsonUtils.extractBooleanArgument(params, "flag", true)); //$NON-NLS-1$
+
+            assertTrue(refused.getMessage(), refused.getMessage().contains("'flag'")); //$NON-NLS-1$
+            assertTrue(refused.getMessage(), refused.getMessage().contains("'" + unusable + "'")); //$NON-NLS-1$ //$NON-NLS-2$
+            assertTrue(refused.getMessage(), refused.getMessage().contains("Nothing was executed")); //$NON-NLS-1$
+            assertTrue(refused.getMessage(), refused.getMessage().contains("Allowed form:")); //$NON-NLS-1$
+            assertTrue(refused.getMessage(), refused.getMessage().contains("true")); //$NON-NLS-1$
+            assertTrue(refused.getMessage(), refused.getMessage().contains("false")); //$NON-NLS-1$
+            assertTrue(refused.getMessage(), refused.getMessage().contains("yes")); //$NON-NLS-1$
+            assertTrue(refused.getMessage(), refused.getMessage().contains("no")); //$NON-NLS-1$
+            assertEquals(unusable, refused.suppliedValue());
+        }
+    }
+
+    /**
+     * The nullable reader refuses the same unusable value, and absent or blank still reads as
+     * "not supplied" rather than as a refusal.
+     */
+    @Test
+    public void nullableBooleanRefusesUnrecognizedValueAndKeepsAbsentDistinctFromFalse()
+    {
+        Map<String, String> params = new HashMap<>();
+        params.put("on", "TRUE"); //$NON-NLS-1$ //$NON-NLS-2$
+        params.put("off", "No"); //$NON-NLS-1$ //$NON-NLS-2$
+        params.put("empty", ""); //$NON-NLS-1$ //$NON-NLS-2$
+        params.put("spaces", "   "); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals(Boolean.TRUE, JsonUtils.extractBooleanArgumentNullable(params, "on")); //$NON-NLS-1$
+        assertEquals(Boolean.FALSE, JsonUtils.extractBooleanArgumentNullable(params, "off")); //$NON-NLS-1$
+        assertNull(JsonUtils.extractBooleanArgumentNullable(params, "empty")); //$NON-NLS-1$
+        assertNull(JsonUtils.extractBooleanArgumentNullable(params, "spaces")); //$NON-NLS-1$
+        assertNull(JsonUtils.extractBooleanArgumentNullable(null, "flag")); //$NON-NLS-1$
+        assertNull(JsonUtils.extractBooleanArgumentNullable(new HashMap<>(), "flag")); //$NON-NLS-1$
+
+        params.put("flag", "maybe"); //$NON-NLS-1$ //$NON-NLS-2$
+        ArgumentValueRefusedException refused =
+            refused(() -> JsonUtils.extractBooleanArgumentNullable(params, "flag")); //$NON-NLS-1$
+        assertTrue(refused.getMessage(), refused.getMessage().contains("'flag'")); //$NON-NLS-1$
+        assertTrue(refused.getMessage(), refused.getMessage().contains("'maybe'")); //$NON-NLS-1$
+        assertTrue(refused.getMessage(), refused.getMessage().contains("Allowed form:")); //$NON-NLS-1$
+    }
+
+    /**
+     * The schema-driven pass used before background work refuses only arguments the tool declares
+     * as boolean; values of other argument types are left to the tool's own reader.
+     */
+    @Test
+    public void declaredBooleanArgumentsAreValidatedWithoutTouchingOtherTypes()
+    {
+        String schema = "{\"type\":\"object\",\"properties\":{" //$NON-NLS-1$
+            + "\"flag\":{\"type\":\"boolean\"}," //$NON-NLS-1$
+            + "\"label\":{\"type\":\"string\"}," //$NON-NLS-1$
+            + "\"count\":{\"type\":\"integer\"}}}"; //$NON-NLS-1$
+        Map<String, String> params = new HashMap<>();
+        params.put("flag", "maybe"); //$NON-NLS-1$ //$NON-NLS-2$
+        params.put("label", "maybe"); //$NON-NLS-1$ //$NON-NLS-2$
+        params.put("count", "not a number"); //$NON-NLS-1$ //$NON-NLS-2$
+
+        ArgumentValueRefusedException refused =
+            refused(() -> JsonUtils.validateDeclaredBooleanArguments(schema, params));
+
+        assertTrue(refused.getMessage(), refused.getMessage().contains("'flag'")); //$NON-NLS-1$
+        assertTrue(refused.getMessage(), refused.getMessage().contains("'maybe'")); //$NON-NLS-1$
+        assertTrue(refused.getMessage(), refused.getMessage().contains("Allowed form:")); //$NON-NLS-1$
+
+        Map<String, String> valid = new HashMap<>();
+        valid.put("flag", " YES "); //$NON-NLS-1$ //$NON-NLS-2$
+        valid.put("label", "anything"); //$NON-NLS-1$ //$NON-NLS-2$
+        valid.put("count", "not a number"); //$NON-NLS-1$ //$NON-NLS-2$
+        JsonUtils.validateDeclaredBooleanArguments(schema, valid);
+
+        Map<String, String> blank = new HashMap<>();
+        blank.put("flag", "   "); //$NON-NLS-1$ //$NON-NLS-2$
+        JsonUtils.validateDeclaredBooleanArguments(schema, blank);
     }
 
     // ---- int argument ----

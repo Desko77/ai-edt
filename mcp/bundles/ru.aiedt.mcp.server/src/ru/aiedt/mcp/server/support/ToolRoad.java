@@ -29,6 +29,7 @@ import ru.aiedt.mcp.server.toolkit.IMcpTool;
 import ru.aiedt.mcp.server.toolkit.IToolRoad;
 import ru.aiedt.mcp.server.toolkit.McpToolCatalog;
 import ru.aiedt.mcp.server.toolkit.ToolRoadOutcome;
+import ru.aiedt.mcp.server.wire.JsonUtils;
 
 /**
  * The one road a tool call takes: what runs, whether it may run now, and for how long its heavy
@@ -365,6 +366,11 @@ public final class ToolRoad
             spend(ticket, result);
             return result;
         }
+        // The generic flow runs the whole tool body on the worker pool, so an argument refused by
+        // the shared extractor there would surface as a failure of the job instead of the call's
+        // own refusal. Check the booleans the schema declares before dispatching; their absence or
+        // blank value is not an error, and values of other argument types are left to the tool.
+        JsonUtils.validateDeclaredBooleanArguments(tool.getInputSchema(), arguments);
         // Keyed and reported under the subject, not the called name: the entry a facade's call
         // starts is the entry a direct call to the tool underneath polls, and the name the work is
         // stamped with is the one both doors resume by.

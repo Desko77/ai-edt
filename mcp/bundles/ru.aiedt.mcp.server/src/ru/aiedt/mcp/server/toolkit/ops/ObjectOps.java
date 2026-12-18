@@ -28,6 +28,7 @@ import com._1c.g5.v8.dt.metadata.mdclass.Configuration;
 import com._1c.g5.v8.dt.metadata.mdclass.MdObject;
 
 import ru.aiedt.mcp.server.Activator;
+import ru.aiedt.mcp.server.wire.ArgumentValueRefusedException;
 import ru.aiedt.mcp.server.wire.JsonUtils;
 import ru.aiedt.mcp.server.wire.ToolResult;
 import ru.aiedt.mcp.server.support.BmCommonFormPostCreate;
@@ -282,8 +283,19 @@ final class ObjectOps
             {
                 continue;
             }
-            if (JsonUtils.extractBooleanArgumentNullable(
-                Collections.singletonMap(given.getKey(), given.getValue()), given.getKey()) == null)
+            Boolean value;
+            try
+            {
+                value = JsonUtils.extractBooleanArgumentNullable(
+                    Collections.singletonMap(given.getKey(), given.getValue()), given.getKey());
+            }
+            catch (ArgumentValueRefusedException refused)
+            {
+                // The extractor now refuses an unusable spelling itself; this helper keeps the
+                // refusal text its caller has always reported for a folded flag.
+                value = null;
+            }
+            if (value == null)
             {
                 return "'" + given.getKey() + "' takes true or false, and '" + given.getValue() //$NON-NLS-1$ //$NON-NLS-2$
                     + "' is neither. Nothing was created."; //$NON-NLS-1$

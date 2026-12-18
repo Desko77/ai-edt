@@ -25,6 +25,7 @@ import java.util.function.Function;
 import java.util.function.Supplier;
 
 import ru.aiedt.mcp.server.Activator;
+import ru.aiedt.mcp.server.wire.ArgumentValueRefusedException;
 
 /**
  * Generic async work registry that backs the soft-timeout / {@code runKey}
@@ -549,6 +550,14 @@ public final class PendingWorkRegistry
                 }
                 catch (Throwable t)
                 {
+                    ArgumentValueRefusedException refused = argumentRefusal(t);
+                    if (refused != null)
+                    {
+                        // The extractor refused a supplied argument. Keep the refusal so the
+                        // caller that awaited this run receives the call's own refusal instead of
+                        // a failure of the job naming the exception class.
+                        entry.argumentRefusal = refused;
+                    }
                     Activator.logError(domainLabel + " async work failed for runKey=" + k, t); //$NON-NLS-1$
                     return failed(t, k);
                 }
@@ -1430,6 +1439,26 @@ public final class PendingWorkRegistry
     }
 
     /**
+     * Finds the typed argument refusal in what a worker threw, unwrapping the completion wrapper.
+     *
+     * @param t what was thrown; may be <code>null</code>
+     * @return the refusal, or <code>null</code> when the failure is of another kind
+     */
+    private static ArgumentValueRefusedException argumentRefusal(Throwable t)
+    {
+        Throwable cause = t;
+        while (cause != null)
+        {
+            if (cause instanceof ArgumentValueRefusedException)
+            {
+                return (ArgumentValueRefusedException)cause;
+            }
+            cause = cause.getCause();
+        }
+        return null;
+    }
+
+    /**
      * Per-runKey state for the registry.
      */
     public static final class PendingEntry
@@ -1460,6 +1489,12 @@ public final class PendingWorkRegistry
         public CompletableFuture<String> future;
         /** Cached result once the future completes. */
         public volatile String cachedResult;
+
+        /**
+         * The typed argument refusal the work threw, kept so an awaiting caller meets the call's
+         * own refusal - not a {@code failedInBackground} result naming the exception class.
+         */
+        private volatile ArgumentValueRefusedException argumentRefusal;
         /** Set when the cached result exceeds the oversized threshold (short TTL). */
         public volatile boolean oversized;
         public volatile long completedAt;
@@ -1572,13 +1607,24 @@ public final class PendingWorkRegistry
          */
         public String await(long timeoutMs)
         {
+            ArgumentValueRefusedException refused = argumentRefusal;
+            if (refused != null)
+            {
+                throw refused;
+            }
             if (cachedResult != null)
             {
                 return cachedResult;
             }
             try
             {
-                return future.get(timeoutMs, java.util.concurrent.TimeUnit.MILLISECONDS);
+                String result = future.get(timeoutMs, java.util.concurrent.TimeUnit.MILLISECONDS);
+                refused = argumentRefusal;
+                if (refused != null)
+                {
+                    throw refused;
+                }
+                return result;
             }
             catch (java.util.concurrent.TimeoutException timeout)
             {
@@ -1586,6 +1632,12 @@ public final class PendingWorkRegistry
             }
             catch (Exception e)
             {
+                refused = argumentRefusal(e);
+                if (refused != null)
+                {
+                    argumentRefusal = refused;
+                    throw refused;
+                }
                 // Same shape as a failure raised inside the work. Waiting for it and running it
                 // are two ways to meet the same exception, and answering them differently made
                 // the caller's handling depend on which one happened to reach it first.
