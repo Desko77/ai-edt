@@ -409,7 +409,8 @@ public final class ReleaseSweep
      */
     static boolean recordsAnswer(ReleaseOffer.State state)
     {
-        return state != ReleaseOffer.State.CHECK_FAILED && state != ReleaseOffer.State.CANCELLED;
+        return state != ReleaseOffer.State.CHECK_FAILED && state != ReleaseOffer.State.CANCELLED
+            && state != ReleaseOffer.State.TIMED_OUT;
     }
 
     private void settingChanged(PropertyChangeEvent event)
@@ -505,10 +506,11 @@ public final class ReleaseSweep
         // never runs, and the first claim is never released - a watcher permanently busy with
         // nothing.
         int generation = ledger.generation();
+        UpdateDeadline deadline = UpdateDeadline.wrapIfNeeded(monitor, CHECK_TIMEOUT_MILLIS);
         ReleaseOffer result;
         try
         {
-            result = performCheck(schedule, monitor);
+            result = performCheck(schedule, deadline, true);
         }
         catch (OperationCanceledException e)
         {
@@ -520,6 +522,12 @@ public final class ReleaseSweep
 
         if (result == null)
         {
+            if (deadline.isCanceled() && !deadline.timedOut())
+            {
+                // The watcher was cancelled by our own reschedule or shutdown. The new schedule
+                // and the previous offer stand; this run publishes nothing and plans nothing.
+                return Status.CANCEL_STATUS;
+            }
             if (ledger.generation() == generation)
             {
                 // Something else holds the slot - an install, most likely. Come back for it.
@@ -552,11 +560,14 @@ public final class ReleaseSweep
      *
      * @param schedule the settings this check works from
      * @param monitor progress monitor, may be <code>null</code>
-     * @return the answer, or <code>null</code> when the work slot was already taken
+     * @param background whether this is the watcher's own pass rather than a user-started check
+     * @return the answer, or <code>null</code> when the work slot was already taken or a background
+     *         pass was cancelled by its own reschedule
      */
-    private ReleaseOffer performCheck(Schedule schedule, IProgressMonitor monitor)
+    private ReleaseOffer performCheck(Schedule schedule, IProgressMonitor monitor, boolean background)
     {
         monitor = UpdateDeadline.wrapIfNeeded(monitor, CHECK_TIMEOUT_MILLIS);
+        ReleaseOffer before = ledger.current();
         Optional<UpkeepLedger.Lease> claim = ledger.begin(UpkeepLedger.Work.CHECK);
         if (claim.isEmpty())
         {
@@ -570,15 +581,13 @@ public final class ReleaseSweep
             {
                 // Cancelled between taking the slot and using it. Bailing out here saves a request
                 // whose answer would be discarded anyway.
-                return completeCancelled(lease, site, monitor, "The update check", //$NON-NLS-1$
-                    "nothing was changed"); //$NON-NLS-1$
+                return stopCheck(lease, site, monitor, background, before);
             }
             ReleaseOffer result = ReleaseFeed.inspect(site, monitor);
             if (monitor != null && monitor.isCanceled())
             {
                 // A result returned after the deadline or a cancel is not an answer to publish.
-                return completeCancelled(lease, site, monitor, "The update check", //$NON-NLS-1$
-                    "nothing was changed"); //$NON-NLS-1$
+                return stopCheck(lease, site, monitor, background, before);
             }
             if (!ledger.complete(lease, result))
             {
@@ -596,8 +605,7 @@ public final class ReleaseSweep
         }
         catch (OperationCanceledException e)
         {
-            return completeCancelled(lease, site, monitor, "The update check", //$NON-NLS-1$
-                "nothing was changed"); //$NON-NLS-1$
+            return stopCheck(lease, site, monitor, background, before);
         }
         finally
         {
@@ -608,29 +616,49 @@ public final class ReleaseSweep
     }
 
     /**
-     * Publishes a cancelled check or install while the lease is still held, so an abandoned task
-     * that finishes later cannot overwrite a successor's state.
+     * Ends a check that was cancelled or ran out of time. A background pass cancelled by our own
+     * reschedule restores the snapshot it found and publishes nothing; the listener already owns
+     * the next wake-up. A timeout and a user-started cancellation are published as their own
+     * states, with distinct notes.
      *
      * @param lease the active lease
-     * @param site the site the work was for
+     * @param site the site the check was for
      * @param monitor the monitor that was cancelled or expired
-     * @param subject what was interrupted, for the note
-     * @param unchanged what the cancellation left alone, for the note
-     * @return the published snapshot, or <code>null</code> when the result was overtaken
+     * @param background whether this was the watcher's own pass
+     * @param before the snapshot visible before the check took the slot
+     * @return the published snapshot, or <code>null</code> when nothing was published
      */
-    private ReleaseOffer completeCancelled(UpkeepLedger.Lease lease, URI site,
-        IProgressMonitor monitor, String subject, String unchanged)
+    private ReleaseOffer stopCheck(UpkeepLedger.Lease lease, URI site, IProgressMonitor monitor,
+        boolean background, ReleaseOffer before)
     {
+        if (background && !timedOut(monitor))
+        {
+            ledger.restore(lease, before);
+            return null;
+        }
         ReleaseOffer current = ledger.current();
-        ReleaseOffer cancelled = ReleaseOffer.cancelled(site, current.installed(), current.offered(),
-            cancelledNote(subject, monitor, unchanged), System.currentTimeMillis());
-        return ledger.complete(lease, cancelled) ? cancelled : null;
+        ReleaseOffer stopped = stoppedOffer(site, current.installed(), current.offered(), monitor,
+            "The update check", "nothing was changed"); //$NON-NLS-1$ //$NON-NLS-2$
+        return ledger.complete(lease, stopped) ? stopped : null;
     }
 
-    private static String cancelledNote(String subject, IProgressMonitor monitor, String unchanged)
+    private static boolean timedOut(IProgressMonitor monitor)
     {
-        boolean timedOut = monitor instanceof UpdateDeadline && ((UpdateDeadline) monitor).timedOut();
-        return subject + (timedOut ? " timed out; " : " was cancelled; ") + unchanged + "."; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        return monitor instanceof UpdateDeadline && ((UpdateDeadline) monitor).timedOut();
+    }
+
+    private static ReleaseOffer stoppedOffer(URI site, Version installed, Version offered,
+        IProgressMonitor monitor, String subject, String unchanged)
+    {
+        String note = stoppedNote(subject, monitor, unchanged);
+        long now = System.currentTimeMillis();
+        return timedOut(monitor) ? ReleaseOffer.timedOut(site, installed, offered, note, now)
+            : ReleaseOffer.cancelled(site, installed, offered, note, now);
+    }
+
+    private static String stoppedNote(String subject, IProgressMonitor monitor, String unchanged)
+    {
+        return subject + (timedOut(monitor) ? " timed out; " : " was cancelled; ") + unchanged + "."; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
     }
 
     /**
@@ -675,13 +703,14 @@ public final class ReleaseSweep
         ReleaseOffer result;
         try
         {
-            result = performCheck(schedule, deadline);
+            result = performCheck(schedule, deadline, false);
         }
         catch (OperationCanceledException e)
         {
             return ledger.current();
         }
-        if (result == null || result.state() == ReleaseOffer.State.CANCELLED || !result.managed())
+        if (result == null || result.state() == ReleaseOffer.State.CANCELLED
+            || result.state() == ReleaseOffer.State.TIMED_OUT || !result.managed())
         {
             return ledger.current();
         }
@@ -735,6 +764,9 @@ public final class ReleaseSweep
         URI site = active.site();
         Version installed = active.installed();
         Version offered = active.offered();
+        // One deadline object for the whole attempt: the catch below must inspect the same wrapper
+        // whose expiry stopped the work, not a fresh one with an untouched budget.
+        UpdateDeadline deadline = UpdateDeadline.wrapIfNeeded(monitor, timeoutMillis);
         try
         {
             if (approved == null || offered == null || !offered.equals(approved))
@@ -753,7 +785,6 @@ public final class ReleaseSweep
                     System.currentTimeMillis()));
                 return ledger.current();
             }
-            UpdateDeadline deadline = UpdateDeadline.wrapIfNeeded(monitor, timeoutMillis);
             if (deadline.isCanceled())
             {
                 throw new OperationCanceledException();
@@ -761,10 +792,8 @@ public final class ReleaseSweep
             ReleaseAdoption.Outcome outcome = ReleaseAdoption.install(site, approved, deadline);
             if (outcome.cancelled())
             {
-                ledger.complete(lease, ReleaseOffer.cancelled(site, installed, offered,
-                    cancelledNote("The update installation", deadline, //$NON-NLS-1$
-                        "nothing was installed"), //$NON-NLS-1$
-                    System.currentTimeMillis()));
+                ledger.complete(lease, stoppedOffer(site, installed, offered, deadline,
+                    "The update installation", "nothing was installed")); //$NON-NLS-1$ //$NON-NLS-2$
                 return ledger.current();
             }
             if (!outcome.applied())
@@ -781,10 +810,8 @@ public final class ReleaseSweep
         }
         catch (OperationCanceledException e)
         {
-            ledger.complete(lease, ReleaseOffer.cancelled(site, installed, offered,
-                cancelledNote("The update installation", //$NON-NLS-1$
-                    UpdateDeadline.wrapIfNeeded(monitor, timeoutMillis), "nothing was installed"), //$NON-NLS-1$
-                System.currentTimeMillis()));
+            ledger.complete(lease, stoppedOffer(site, installed, offered, deadline,
+                "The update installation", "nothing was installed")); //$NON-NLS-1$ //$NON-NLS-2$
             return ledger.current();
         }
         finally

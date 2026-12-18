@@ -109,6 +109,18 @@ public class UpdateStatusTest
     }
 
     @Test
+    public void installTimeoutIsNamedAsTimeoutAndNotAsCancel()
+    {
+        ReleaseOffer timedOut = ReleaseOffer.timedOut(SITE_URI, INSTALLED, OFFERED,
+            "The update installation timed out; nothing was installed.", NOW); //$NON-NLS-1$
+        String text = UpdateStatus.describe(timedOut, SITE, false, null);
+
+        assertTrue(text, text.contains("timed out")); //$NON-NLS-1$
+        assertFalse(text, text.contains("was cancelled")); //$NON-NLS-1$
+        assertFalse(UpdateStatus.canInstall(timedOut, SITE, false, false));
+    }
+
+    @Test
     public void restartPendingIsNamedWithTheVersionWaitingForTheRestart()
     {
         ReleaseOffer pending = ReleaseOffer.restartPending(SITE_URI, INSTALLED, OFFERED, NOW);
@@ -118,6 +130,18 @@ public class UpdateStatusTest
         assertTrue(text, text.contains(OFFERED.toString()));
         assertFalse(UpdateStatus.canCheck(pending, SITE, false, false));
         assertFalse(UpdateStatus.canInstall(pending, SITE, false, false));
+    }
+
+    @Test
+    public void aJobThatDidNotStartGetsItsOwnReason()
+    {
+        String busy = UpdateStatus.launchProblem(ReleaseJobs.Launch.BUSY);
+        String unavailable = UpdateStatus.launchProblem(ReleaseJobs.Launch.UNAVAILABLE);
+        assertNotNull(busy);
+        assertTrue(busy.toLowerCase().contains("running")); //$NON-NLS-1$
+        assertNotNull(unavailable);
+        assertTrue(unavailable.toLowerCase().contains("not started")); //$NON-NLS-1$
+        assertNull(UpdateStatus.launchProblem(ReleaseJobs.Launch.STARTED));
     }
 
     @Test

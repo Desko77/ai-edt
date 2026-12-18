@@ -126,4 +126,79 @@ public class ReleaseJobsTest
         assertEquals(State.RESTART_PENDING, resultSeen.get().state());
         assertFalse(jobs.isBusy());
     }
+
+    @Test
+    public void installingWithoutAnUpdateOrDuringARestartIsUnavailable()
+    {
+        ReleaseSweep sweep = new ReleaseSweep(() -> new PreferenceStore());
+        ReleaseJobs jobs = new ReleaseJobs(sweep, null);
+        AtomicInteger calls = new AtomicInteger();
+
+        assertEquals(ReleaseJobs.Launch.UNAVAILABLE,
+            jobs.install(OFFERED, result -> calls.incrementAndGet()));
+        assertFalse(jobs.isBusy());
+
+        sweep.ledger().publish(ReleaseOffer.restartPending(SITE, INSTALLED, OFFERED, NOW));
+        assertEquals(ReleaseJobs.Launch.UNAVAILABLE,
+            jobs.install(OFFERED, result -> calls.incrementAndGet()));
+        assertEquals(ReleaseJobs.Launch.UNAVAILABLE,
+            jobs.check(result -> calls.incrementAndGet()));
+        assertEquals(0, calls.get());
+        assertFalse(jobs.isBusy());
+    }
+
+    @Test
+    public void aSlotHeldByTheBackgroundWatcherMakesAManualRequestBusy()
+    {
+        ReleaseSweep sweep = new ReleaseSweep(() -> new PreferenceStore());
+        UpkeepLedger.Lease held = sweep.ledger().begin(UpkeepLedger.Work.CHECK).orElseThrow();
+        AtomicInteger calls = new AtomicInteger();
+        ReleaseJobs jobs = new ReleaseJobs(sweep, null);
+        try
+        {
+            assertEquals(ReleaseJobs.Launch.BUSY, jobs.check(result -> calls.incrementAndGet()));
+            assertEquals(ReleaseJobs.Launch.BUSY,
+                jobs.install(OFFERED, result -> calls.incrementAndGet()));
+            assertEquals(0, calls.get());
+            assertFalse(jobs.isBusy());
+        }
+        finally
+        {
+            sweep.ledger().release(held);
+        }
+    }
+
+    @Test
+    public void aCancelledJobMonitorStillFinishesAndReleasesTheSlot() throws Exception
+    {
+        ReleaseSweep sweep = new ReleaseSweep(() -> new PreferenceStore());
+        CountDownLatch finished = new CountDownLatch(1);
+        AtomicReference<ReleaseOffer> seen = new AtomicReference<>();
+        ReleaseJobs.Operations operations = new ReleaseJobs.Operations()
+        {
+            @Override
+            public ReleaseOffer check(ReleaseSweep ignored, IProgressMonitor monitor)
+            {
+                monitor.setCanceled(true);
+                return ignored.ledger().current();
+            }
+
+            @Override
+            public ReleaseOffer install(ReleaseSweep ignored, Version approved,
+                IProgressMonitor monitor)
+            {
+                return ignored.ledger().current();
+            }
+        };
+        ReleaseJobs jobs = new ReleaseJobs(sweep, operations);
+
+        assertEquals(ReleaseJobs.Launch.STARTED, jobs.check(result -> {
+            seen.set(result);
+            finished.countDown();
+        }));
+        assertTrue(finished.await(10, TimeUnit.SECONDS));
+
+        assertNotNull(seen.get());
+        assertFalse(jobs.isBusy());
+    }
 }

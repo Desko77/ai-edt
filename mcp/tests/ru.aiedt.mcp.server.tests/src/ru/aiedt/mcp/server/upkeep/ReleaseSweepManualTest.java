@@ -46,9 +46,10 @@ public class ReleaseSweepManualTest
         // reached the claim and cancellation path rather than turning back at the opt-in switch.
         ReleaseOffer result = sweep.checkNow(null, 0L);
 
-        assertEquals(State.CANCELLED, result.state());
+        assertEquals(State.TIMED_OUT, result.state());
         assertNotNull(result.note());
         assertTrue(result.note(), result.note().contains("timed out")); //$NON-NLS-1$
+        assertFalse(result.note(), result.note().contains("was cancelled")); //$NON-NLS-1$
         assertFalse(sweep.ledger().busy());
     }
 
@@ -87,6 +88,24 @@ public class ReleaseSweepManualTest
     }
 
     @Test
+    public void aTimedOutInstallIsReportedAsATimeoutNotAUserCancel()
+    {
+        PreferenceStore store = new PreferenceStore();
+        store.setValue(PrefKeys.PREF_UPKEEP_SITE_URL, SITE);
+        ReleaseSweep sweep = new ReleaseSweep(() -> store);
+        sweep.ledger().publish(ReleaseOffer.available(SITE_URI, INSTALLED, OFFERED, NOW));
+
+        ReleaseOffer after = sweep.installNow(OFFERED, null, 0L);
+
+        assertEquals(State.TIMED_OUT, after.state());
+        assertNotNull(after.note());
+        assertTrue(after.note(), after.note().contains("timed out")); //$NON-NLS-1$
+        assertFalse(after.note(), after.note().contains("was cancelled")); //$NON-NLS-1$
+        assertEquals(State.TIMED_OUT, sweep.ledger().current().state());
+        assertFalse(sweep.ledger().busy());
+    }
+
+    @Test
     public void aCancelledInstallChangesNothingAndSaysSo()
     {
         PreferenceStore store = new PreferenceStore();
@@ -101,6 +120,7 @@ public class ReleaseSweepManualTest
         assertEquals(State.CANCELLED, after.state());
         assertNotNull(after.note());
         assertTrue(after.note(), after.note().contains("cancelled")); //$NON-NLS-1$
+        assertFalse(after.note(), after.note().contains("timed out")); //$NON-NLS-1$
         assertTrue(after.note(), after.note().contains("nothing was installed")); //$NON-NLS-1$
         assertEquals(State.CANCELLED, sweep.ledger().current().state());
         assertFalse(sweep.ledger().busy());

@@ -69,9 +69,11 @@ public class SelfUpkeepTool
             + "configured in EDT Preferences > AI-EDT > General > Updates. " //$NON-NLS-1$
             + "action=status (default) reports what is already known without touching the network; " //$NON-NLS-1$
             + "action=check asks the site now, ignoring the daily throttle and the background " //$NON-NLS-1$
-            + "lookup switch, and BLOCKS until it answers or its network deadline expires; " //$NON-NLS-1$
-            + "action=install applies the version already reported (needs confirm=true) " //$NON-NLS-1$
-            + "and restarts EDT unless restart=false; action=help explains the settings. " //$NON-NLS-1$
+            + "lookup switch, and BLOCKS until it answers or its 60-second network deadline expires; " //$NON-NLS-1$
+            + "action=install applies the version already reported (needs confirm=true) under a " //$NON-NLS-1$
+            + "15-minute deadline that also includes any wait on EDT's own trust prompt, and restarts " //$NON-NLS-1$
+            + "EDT unless restart=false; a deadline expiry ends in state timed_out, while a user " //$NON-NLS-1$
+            + "cancel ends in state cancelled; action=help explains the settings. " //$NON-NLS-1$
             + "Until releases are signed, an install may wait on EDT's own trust prompt, which " //$NON-NLS-1$
             + "only a person at the keyboard can answer. " //$NON-NLS-1$
             + "The feature ships switched off with no site set: until someone configures one, " //$NON-NLS-1$
@@ -197,6 +199,7 @@ public class SelfUpkeepTool
     {
         ToolResult result = offer.state() == ReleaseOffer.State.CHECK_FAILED
             || offer.state() == ReleaseOffer.State.CANCELLED
+            || offer.state() == ReleaseOffer.State.TIMED_OUT
             ? ToolResult.error(offer.note() != null ? offer.note()
                 : "The last attempt did not produce an answer.") //$NON-NLS-1$
             : ToolResult.success();
@@ -276,8 +279,12 @@ public class SelfUpkeepTool
                 return "The last attempt did not produce an answer - see note. A failure is " //$NON-NLS-1$
                     + "retried sooner than the configured interval."; //$NON-NLS-1$
             case CANCELLED:
-                return "The last attempt was cancelled or reached its network deadline - see note. " //$NON-NLS-1$
-                    + "Nothing was changed; run action=check or action=install again if needed."; //$NON-NLS-1$
+                return "The last attempt was cancelled by the user - see note. Nothing was changed; " //$NON-NLS-1$
+                    + "run action=check or action=install again if needed."; //$NON-NLS-1$
+            case TIMED_OUT:
+                return "The last attempt reached its network deadline - see note. Nothing was " //$NON-NLS-1$
+                    + "changed; run action=check or action=install again when the site or the " //$NON-NLS-1$
+                    + "person answering a trust prompt is ready."; //$NON-NLS-1$
             default:
                 return "No action defined for this state."; //$NON-NLS-1$
         }
@@ -306,11 +313,17 @@ public class SelfUpkeepTool
             + "## Installing\n\n" //$NON-NLS-1$
             + "`action=install` needs `confirm=true` and applies the version already reported, " //$NON-NLS-1$
             + "not whatever the site holds at that moment. EDT restarts afterwards unless " //$NON-NLS-1$
-            + "`restart=false`. Until releases are signed, p2 cannot verify what it downloads " //$NON-NLS-1$
-            + "and asks through EDT's own trust prompt, so an install may wait for a person.\n\n" //$NON-NLS-1$
-            + "That prompt is why installing from the status bar - where somebody is looking - is " //$NON-NLS-1$
-            + "the reliable route today, and why an install requested through this tool can sit " //$NON-NLS-1$
-            + "waiting if nobody is at the keyboard.\n\n" //$NON-NLS-1$
+            + "`restart=false`. A check has a 60-second network deadline and an install has a " //$NON-NLS-1$
+            + "15-minute deadline that also covers waiting on EDT's trust prompt. Until releases " //$NON-NLS-1$
+            + "are signed, p2 cannot verify what it downloads and asks through EDT's own trust " //$NON-NLS-1$
+            + "prompt, so an install may wait for a person.\n\n" //$NON-NLS-1$
+            + "The General > Updates page has the same manual route: **Check for Updates** asks " //$NON-NLS-1$
+            + "the saved site without the background switch, and **Update Now** confirms the " //$NON-NLS-1$
+            + "reported version and installs it with the same deadline. A timeout ends in state " //$NON-NLS-1$
+            + "`timed_out`; only a user cancel ends in `cancelled`. That prompt is why installing " //$NON-NLS-1$
+            + "where somebody is looking - the status bar or Update Now - is the reliable route " //$NON-NLS-1$
+            + "today, and why an install requested through this tool can sit waiting if nobody is " //$NON-NLS-1$
+            + "at the keyboard.\n\n" //$NON-NLS-1$
             + "An IDE owner who wants installs to proceed unattended can add " //$NON-NLS-1$
             + "`-Declipse.p2.unsignedPolicy=allow` to `eclipse.ini`. Note what that costs: it " //$NON-NLS-1$
             + "stops that EDT installation checking signatures on ANY provisioning operation, not " //$NON-NLS-1$

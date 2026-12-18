@@ -98,6 +98,31 @@ public final class UpdateStatus
     }
 
     /**
+     * Explains why a manual operation could not be started, or <code>null</code> when it started.
+     *
+     * @param launch outcome of {@link ReleaseJobs#check} or {@link ReleaseJobs#install}
+     * @return the reason to show, or <code>null</code> for a started job
+     */
+    public static String launchProblem(ReleaseJobs.Launch launch)
+    {
+        if (launch == null)
+        {
+            return null;
+        }
+        if (launch == ReleaseJobs.Launch.BUSY)
+        {
+            return "Another AI-EDT update operation is already running. Nothing was started; " //$NON-NLS-1$
+                + "wait for it to finish and try again."; //$NON-NLS-1$
+        }
+        if (launch == ReleaseJobs.Launch.UNAVAILABLE)
+        {
+            return "The AI-EDT update operation was not started: no installable update is " //$NON-NLS-1$
+                + "available now or a restart is pending. Check the status above and try again."; //$NON-NLS-1$
+        }
+        return null;
+    }
+
+    /**
      * Describes the state of the Updates section in one line.
      *
      * @param offer current snapshot
@@ -156,6 +181,9 @@ public final class UpdateStatus
                     : "Version " + current.offered() + " is available."; //$NON-NLS-1$ //$NON-NLS-2$
             case CANCELLED:
                 return current.note() != null ? current.note() : "The update was cancelled."; //$NON-NLS-1$
+            case TIMED_OUT:
+                return current.note() != null ? current.note()
+                    : "The update timed out."; //$NON-NLS-1$
             case CHECK_FAILED:
                 return "Update failed: " //$NON-NLS-1$
                     + (current.note() != null ? current.note()

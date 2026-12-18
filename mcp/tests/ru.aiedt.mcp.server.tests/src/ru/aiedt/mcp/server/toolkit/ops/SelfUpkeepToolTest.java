@@ -160,6 +160,16 @@ public class SelfUpkeepToolTest
         // The one thing that must never be dropped from this text: the address is the whole
         // security boundary, and whoever controls it decides what the IDE would install.
         assertTrue(json, json.contains("Trust")); //$NON-NLS-1$
+        assertTrue("the page's install button is named", json.contains("Update Now")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void theDescriptionNamesTheDeadlinesAndTheTimedOutState()
+    {
+        String description = new SelfUpkeepTool().getDescription();
+        assertTrue(description, description.contains("60")); //$NON-NLS-1$
+        assertTrue(description, description.contains("15")); //$NON-NLS-1$
+        assertTrue(description, description.contains("timed_out")); //$NON-NLS-1$
     }
 
     @Test

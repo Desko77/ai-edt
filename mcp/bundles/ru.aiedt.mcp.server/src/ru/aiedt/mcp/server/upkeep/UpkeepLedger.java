@@ -238,6 +238,41 @@ public final class UpkeepLedger
     }
 
     /**
+     * Gives the slot back and restores the snapshot that was visible before the work began, for an
+     * operation cancelled only so the watcher can be rescheduled. Nothing was learned and nothing
+     * failed, so the previous offer has to stand.
+     * <p>
+     * A configuration change that overtook the operation keeps its newer snapshot: the generation
+     * differs and nothing is restored. The lease is still spent either way.
+     * </p>
+     *
+     * @param lease the lease to give back
+     * @param previous the snapshot captured before {@link #begin(Work)}
+     * @return <code>true</code> when the previous snapshot was restored
+     */
+    public boolean restore(Lease lease, ReleaseOffer previous)
+    {
+        if (lease == null || previous == null)
+        {
+            return false;
+        }
+        synchronized (monitor)
+        {
+            if (active != lease)
+            {
+                return false;
+            }
+            active = null;
+            if (lease.generation != generation)
+            {
+                return false;
+            }
+            current = previous;
+            return true;
+        }
+    }
+
+    /**
      * Publishes a fact established outside any lease - at startup, for instance, where comparing
      * the running bundle against the profile establishes a pending restart with no network and no
      * task involved.

@@ -15,6 +15,7 @@ import org.eclipse.jface.resource.ImageDescriptor;
 import org.eclipse.jface.dialogs.MessageDialog;
 import org.eclipse.equinox.p2.metadata.Version;
 import org.eclipse.swt.SWT;
+import org.eclipse.swt.SWTException;
 import org.eclipse.swt.events.SelectionListener;
 import org.eclipse.swt.graphics.Color;
 import org.eclipse.swt.graphics.Font;
@@ -81,6 +82,9 @@ public class GeneralPrefTab
         PrefKeys.MARKERS_STYLE_FIRST_MARKER, PrefKeys.MARKERS_STYLE_COUNT};
 
     private final IPreferenceStore store;
+
+    /** The display this tab was built on, kept for marshalling background results back to it. */
+    private final Display display;
 
     /** Told when a button of this tab starts (true) or stops (false) the server. */
     private java.util.function.Consumer<Boolean> serverActedOnByHand = started -> { };
@@ -194,6 +198,7 @@ public class GeneralPrefTab
     public GeneralPrefTab(Composite parent)
     {
         this.store = Activator.getDefault().getPreferenceStore();
+        this.display = parent.getDisplay();
 
         GridLayout layout = new GridLayout(1, false);
         layout.marginWidth = 5;
@@ -757,8 +762,9 @@ public class GeneralPrefTab
      */
     private void checkForUpdates()
     {
-        ReleaseJobs.get().check(this::afterCheck);
+        ReleaseJobs.Launch launch = ReleaseJobs.get().check(this::afterCheck);
         refreshUpkeepStatus();
+        reportLaunchRefusal("Check for Updates", launch); //$NON-NLS-1$
     }
 
     private void afterCheck(ReleaseOffer result)
@@ -796,8 +802,22 @@ public class GeneralPrefTab
             refreshUpkeepStatus();
             return;
         }
-        ReleaseJobs.get().install(approved, this::afterInstall);
+        ReleaseJobs.Launch launch = ReleaseJobs.get().install(approved, this::afterInstall);
         refreshUpkeepStatus();
+        reportLaunchRefusal("AI-EDT update not started", launch); //$NON-NLS-1$
+    }
+
+    private void reportLaunchRefusal(String title, ReleaseJobs.Launch launch)
+    {
+        String reason = UpdateStatus.launchProblem(launch);
+        if (reason == null)
+        {
+            return;
+        }
+        if (display != null && !display.isDisposed())
+        {
+            MessageDialog.openWarning(controlWorkbench.getShell(), title, reason);
+        }
     }
 
     private void afterInstall(ReleaseOffer result)
@@ -813,21 +833,24 @@ public class GeneralPrefTab
 
     private void runOnUi(Runnable action)
     {
-        if (controlWorkbench == null || controlWorkbench.isDisposed())
+        if (display == null)
         {
             return;
         }
-        Display display = controlWorkbench.getDisplay();
-        if (display == null || display.isDisposed())
+        try
         {
-            return;
+            display.asyncExec(() -> {
+                if (controlWorkbench != null && !controlWorkbench.isDisposed())
+                {
+                    action.run();
+                }
+            });
         }
-        display.asyncExec(() -> {
-            if (!controlWorkbench.isDisposed())
-            {
-                action.run();
-            }
-        });
+        catch (SWTException e)
+        {
+            // The page's display went away between the job finishing and this dispatch.
+            Activator.logDebug("upkeep: result could not be delivered because the display is gone"); //$NON-NLS-1$
+        }
     }
 
     /**
@@ -860,12 +883,8 @@ public class GeneralPrefTab
 
     private void scheduleUpkeepRefresh()
     {
-        if (controlWorkbench == null || controlWorkbench.isDisposed())
-        {
-            return;
-        }
-        Display display = controlWorkbench.getDisplay();
-        if (display == null || display.isDisposed())
+        if (controlWorkbench == null || controlWorkbench.isDisposed() || display == null
+            || display.isDisposed())
         {
             return;
         }

@@ -53,8 +53,10 @@ public final class ReleaseOffer
         RESTART_PENDING,
         /** The last check could not be completed. {@link ReleaseOffer#note()} says why. */
         CHECK_FAILED,
-        /** A check or install was stopped by cancellation or its deadline before applying anything. */
-        CANCELLED
+        /** A check or install was stopped by the user's cancellation before applying anything. */
+        CANCELLED,
+        /** A check or install ran out of its network deadline before applying anything. */
+        TIMED_OUT
     }
 
     private final State state;
@@ -176,6 +178,22 @@ public final class ReleaseOffer
         long atMillis)
     {
         return new ReleaseOffer(State.CANCELLED, site, installed, offered, atMillis, note, true);
+    }
+
+    /**
+     * A check or install ran out of its network deadline before applying anything.
+     *
+     * @param site normalized site URI, may be <code>null</code>
+     * @param installed version recorded in the profile before the attempt, may be <code>null</code>
+     * @param offered version the site offered before the attempt, may be <code>null</code>
+     * @param note human-readable explanation that the deadline expired
+     * @param atMillis wall-clock time the timeout was established
+     * @return a timed-out snapshot
+     */
+    public static ReleaseOffer timedOut(URI site, Version installed, Version offered, String note,
+        long atMillis)
+    {
+        return new ReleaseOffer(State.TIMED_OUT, site, installed, offered, atMillis, note, true);
     }
 
     /**
