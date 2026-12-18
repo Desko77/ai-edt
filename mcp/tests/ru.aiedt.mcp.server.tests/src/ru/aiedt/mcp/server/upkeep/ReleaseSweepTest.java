@@ -15,6 +15,8 @@ import static org.junit.Assert.assertTrue;
 
 import java.net.URI;
 
+import org.eclipse.core.runtime.IStatus;
+import org.eclipse.core.runtime.NullProgressMonitor;
 import org.eclipse.equinox.p2.metadata.Version;
 import org.eclipse.jface.preference.PreferenceStore;
 import org.junit.Test;
@@ -208,6 +210,10 @@ public class ReleaseSweepTest
         // failure there would read back next session as a completed check, and the short retry the
         // failure earned would silently become the full interval.
         assertFalse(ReleaseSweep.recordsAnswer(State.CHECK_FAILED));
+        assertFalse("a cancelled attempt is not an answer either", //$NON-NLS-1$
+            ReleaseSweep.recordsAnswer(State.CANCELLED));
+        assertFalse("a timed out attempt is not an answer either", //$NON-NLS-1$
+            ReleaseSweep.recordsAnswer(State.TIMED_OUT));
         assertTrue(ReleaseSweep.recordsAnswer(State.UP_TO_DATE));
         assertTrue(ReleaseSweep.recordsAnswer(State.UPDATE_AVAILABLE));
     }
@@ -324,6 +330,62 @@ public class ReleaseSweepTest
             // hour to be refused again would be a loop that can never do anything.
             assertFalse(sweep.pending());
             assertEquals(State.RESTART_PENDING, sweep.ledger().current().state());
+        }
+        finally
+        {
+            sweep.shutdown();
+        }
+    }
+
+    @Test
+    public void anInternalRescheduleCancellationKeepsTheOfferAndSchedulesNothing()
+    {
+        quietWorkspace();
+        PreferenceStore source = new PreferenceStore();
+        source.setValue(PrefKeys.PREF_UPKEEP_SITE_URL, SITE);
+        source.setValue(PrefKeys.PREF_UPKEEP_ENABLED, false);
+        ReleaseSweep sweep = new ReleaseSweep(() -> source);
+        try
+        {
+            sweep.start();
+            assertFalse(sweep.pending());
+            sweep.ledger().publish(ReleaseOffer.available(URI.create(SITE), //$NON-NLS-1$
+                Version.create("3.1.0.202608011200"), Version.create("3.2.0.202609011200"), NOW)); //$NON-NLS-1$ //$NON-NLS-2$
+            Schedule runnable = configured(store(SITE, 24, 5));
+            NullProgressMonitor canceled = new NullProgressMonitor();
+            canceled.setCanceled(true);
+
+            IStatus status = sweep.sweep(runnable, canceled);
+
+            assertEquals(IStatus.CANCEL, status.getSeverity());
+            assertEquals("an internal reschedule must not erase the offer", State.UPDATE_AVAILABLE, //$NON-NLS-1$
+                sweep.ledger().current().state());
+            assertTrue(sweep.ledger().current().hasUpdate());
+            assertFalse(sweep.ledger().busy());
+            assertFalse("the reschedule already owns the next wake-up", sweep.pending()); //$NON-NLS-1$
+        }
+        finally
+        {
+            sweep.shutdown();
+        }
+    }
+
+    @Test
+    public void aManualCheckWithTheBackgroundOptInOffLeavesNoWakeUp()
+    {
+        PreferenceStore source = new PreferenceStore();
+        source.setValue(PrefKeys.PREF_UPKEEP_SITE_URL, SITE);
+        source.setValue(PrefKeys.PREF_UPKEEP_ENABLED, false);
+        ReleaseSweep sweep = new ReleaseSweep(() -> source);
+        try
+        {
+            sweep.start();
+            assertFalse(sweep.pending());
+
+            ReleaseOffer result = sweep.checkNow(null, 0L);
+
+            assertEquals(State.TIMED_OUT, result.state());
+            assertFalse("a manual check must not schedule the disabled watcher", sweep.pending()); //$NON-NLS-1$
         }
         finally
         {

@@ -8,11 +8,6 @@ package ru.aiedt.mcp.server.workbench;
 
 import java.io.IOException;
 
-import org.eclipse.core.runtime.IProgressMonitor;
-import org.eclipse.core.runtime.IStatus;
-import org.eclipse.core.runtime.OperationCanceledException;
-import org.eclipse.core.runtime.Status;
-import org.eclipse.core.runtime.jobs.Job;
 import org.eclipse.jface.preference.IPreferenceStore;
 import org.eclipse.jface.dialogs.MessageDialog;
 import org.eclipse.jface.window.Window;
@@ -39,7 +34,7 @@ import org.eclipse.swt.widgets.Display;
 import org.eclipse.swt.widgets.Label;
 import org.eclipse.swt.widgets.Menu;
 import org.eclipse.swt.widgets.MenuItem;
-import org.eclipse.ui.PlatformUI;
+import org.eclipse.swt.widgets.Shell;
 import org.eclipse.ui.menus.WorkbenchWindowControlContribution;
 
 import ru.aiedt.mcp.server.Activator;
@@ -48,8 +43,10 @@ import ru.aiedt.mcp.server.McpHttpEndpoint;
 import ru.aiedt.mcp.server.OperatorSignal;
 import ru.aiedt.mcp.server.RunningToolCall;
 import ru.aiedt.mcp.server.settings.PrefKeys;
+import ru.aiedt.mcp.server.upkeep.ReleaseJobs;
 import ru.aiedt.mcp.server.upkeep.ReleaseOffer;
 import ru.aiedt.mcp.server.upkeep.ReleaseSweep;
+import ru.aiedt.mcp.server.upkeep.UpdateStatus;
 import ru.aiedt.mcp.server.upkeep.UpkeepPolicy;
 import ru.aiedt.mcp.server.wire.McpServerMeta;
 
@@ -480,14 +477,15 @@ public class McpStatusBarItem
         {
             return;
         }
-        boolean shown = UpdateNoticePopup.show(offer,
-            () -> runUpkeep("Installing the AI-EDT update", monitor -> { //$NON-NLS-1$
-                ReleaseOffer after = ReleaseSweep.get().installNow(monitor);
+        boolean shown = UpdateNoticePopup.show(offer, () -> {
+            ReleaseJobs.Launch launch = ReleaseJobs.get().install(offer.offered(), after -> {
                 if (after.state() == ReleaseOffer.State.RESTART_PENDING)
                 {
-                    restartWorkbench();
+                    UpdateRestart.requestRestart();
                 }
-            }));
+            });
+            reportLaunchRefusal(launch);
+        });
         if (shown)
         {
             store.setValue(PrefKeys.PREF_UPKEEP_NOTIFIED_VERSION, offer.offered().toString());
@@ -539,11 +537,14 @@ public class McpStatusBarItem
         {
             return "\nRestart to finish an update already in the profile"; //$NON-NLS-1$
         }
-        if (offer.state() == ReleaseOffer.State.CHECK_FAILED && offer.note() != null)
+        if ((offer.state() == ReleaseOffer.State.CHECK_FAILED
+            || offer.state() == ReleaseOffer.State.CANCELLED
+            || offer.state() == ReleaseOffer.State.TIMED_OUT) && offer.note() != null)
         {
             // A check or install the user started reports its outcome nowhere else: the job is
             // silent by design, so without this line a failure they asked for looks like nothing
-            // happening at all.
+            // happening at all. The neutral prefix leaves the note to say whether it timed out or
+            // was cancelled.
             return "\nLast update attempt did not finish: " + offer.note(); //$NON-NLS-1$
         }
         return ""; //$NON-NLS-1$
@@ -776,31 +777,33 @@ public class McpStatusBarItem
      */
     private void addUpkeepItems(Menu menu)
     {
-        ReleaseSweep sweep = ReleaseSweep.get();
-        ReleaseOffer offer = sweep.ledger().current();
+        ReleaseOffer offer = ReleaseSweep.get().ledger().current();
         boolean anything = false;
 
         if (offer.state() == ReleaseOffer.State.UPDATE_AVAILABLE && offer.offered() != null)
         {
             addPushItem(menu, "Install update " + offer.offered() + " and restart", //$NON-NLS-1$ //$NON-NLS-2$
-                e -> runUpkeep("Installing the AI-EDT update", monitor -> { //$NON-NLS-1$
-                    ReleaseOffer after = sweep.installNow(monitor);
-                    if (after.state() == ReleaseOffer.State.RESTART_PENDING)
-                    {
-                        restartWorkbench();
-                    }
-                }));
+                e -> {
+                    ReleaseJobs.Launch launch = ReleaseJobs.get().install(offer.offered(), after -> {
+                        if (after.state() == ReleaseOffer.State.RESTART_PENDING)
+                        {
+                            UpdateRestart.requestRestart();
+                        }
+                    });
+                    reportLaunchRefusal(launch);
+                });
             anything = true;
         }
         else if (offer.state() == ReleaseOffer.State.RESTART_PENDING)
         {
-            addPushItem(menu, "Restart to finish the update", e -> restartWorkbench()); //$NON-NLS-1$
+            addPushItem(menu, "Restart to finish the update", //$NON-NLS-1$
+                e -> UpdateRestart.requestRestart());
             anything = true;
         }
-        if (offer.state() != ReleaseOffer.State.DORMANT)
+        if (ReleaseJobs.get().canCheck())
         {
-            addPushItem(menu, "Check for updates now", //$NON-NLS-1$
-                e -> runUpkeep("Checking for an AI-EDT update", sweep::checkNow)); //$NON-NLS-1$
+            addPushItem(menu, "Check for updates now",
+                e -> reportLaunchRefusal(ReleaseJobs.get().check(null)));
             anything = true;
         }
         if (anything)
@@ -810,59 +813,33 @@ public class McpStatusBarItem
     }
 
     /**
-     * Runs an update chore off the UI thread, as something the user started and can watch.
+     * Tells the user why a manual check or install from the strip did not start, instead of leaving
+     * the click without an answer.
      *
-     * @param title what to call it in the progress view
-     * @param work what to do
+     * @param launch the result of asking {@link ReleaseJobs} to start the work
      */
-    private static void runUpkeep(String title, java.util.function.Consumer<IProgressMonitor> work)
+    private static void reportLaunchRefusal(ReleaseJobs.Launch launch)
     {
-        Job job = new Job(title)
+        String reason = UpdateStatus.launchProblem(launch);
+        if (reason == null)
         {
-            @Override
-            protected IStatus run(IProgressMonitor monitor)
+            return;
+        }
+        Display display = Display.getDefault();
+        if (display == null || display.isDisposed())
+        {
+            Activator.logWarning("AI-EDT update not started: " + reason); //$NON-NLS-1$
+            return;
+        }
+        display.asyncExec(() -> {
+            Shell shell = display.getActiveShell();
+            if (shell != null && !shell.isDisposed())
             {
-                try
-                {
-                    work.accept(monitor);
-                }
-                catch (OperationCanceledException e)
-                {
-                    return Status.CANCEL_STATUS;
-                }
-                catch (RuntimeException e)
-                {
-                    // The outcome is reported through the strip and the tooltip, which is where the
-                    // user is already looking; the log carries the detail.
-                    Activator.logError(title + " failed", e); //$NON-NLS-1$
-                }
-                return Status.OK_STATUS;
+                MessageDialog.openWarning(shell, "AI-EDT update not started", reason); //$NON-NLS-1$
             }
-        };
-        // Not a system job: the user asked for this one, so it belongs in the progress view.
-        job.setUser(true);
-        job.schedule();
-    }
-
-    /**
-     * Restarts the workbench, on the UI thread and without waiting for it.
-     */
-    private static void restartWorkbench()
-    {
-        Display.getDefault().asyncExec(() -> {
-            try
+            else
             {
-                if (PlatformUI.isWorkbenchRunning() && !PlatformUI.getWorkbench().restart())
-                {
-                    // Vetoed - an unsaved editor, most likely. The profile is already updated, so
-                    // the strip keeps saying a restart is outstanding until one happens.
-                    Activator.logWarning(
-                        "The restart that would finish the AI-EDT update was refused"); //$NON-NLS-1$
-                }
-            }
-            catch (RuntimeException e)
-            {
-                Activator.logError("The AI-EDT update could not restart the workbench", e); //$NON-NLS-1$
+                Activator.logWarning("AI-EDT update not started: " + reason); //$NON-NLS-1$
             }
         });
     }

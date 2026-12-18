@@ -6,6 +6,7 @@
 
 package ru.aiedt.mcp.server.upkeep;
 
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
@@ -39,17 +40,19 @@ public class ReleaseAdoptionTest
     private static final Version VERSION = Version.create("3.2.0.202609011200"); //$NON-NLS-1$
 
     @Test
-    public void anUpdateMayTouchTheFeatureItsJarAndBothBundles()
+    public void anUpdateMayTouchTheFeatureItsJarAndAllThreeBundles()
     {
-        // Four, not one. Naming only the feature group would refuse the ordinary shape of our own
-        // update, because the group requires its jar and both bring their bundle.
+        // Five, not one. Naming only the feature group would refuse the ordinary shape of our own
+        // update, because the group requires its jar and all three bundles the feature includes.
         assertTrue(ReleaseAdoption.ALLOWED_UNITS.contains("ru.aiedt.mcp.server.feature.feature.group")); //$NON-NLS-1$
         assertTrue(ReleaseAdoption.ALLOWED_UNITS.contains("ru.aiedt.mcp.server.feature.feature.jar")); //$NON-NLS-1$
         assertTrue(ReleaseAdoption.ALLOWED_UNITS.contains("ru.aiedt.mcp.server")); //$NON-NLS-1$
         assertTrue("the ordinary-forms bundle is listed by its exact id", //$NON-NLS-1$
             ReleaseAdoption.ALLOWED_UNITS.contains("ru.aiedt.mcp.oform")); //$NON-NLS-1$
+        assertTrue("the ordinary-forms editor bundle is listed by its exact id", //$NON-NLS-1$
+            ReleaseAdoption.ALLOWED_UNITS.contains("ru.aiedt.mcp.oform.editor")); //$NON-NLS-1$
         assertFalse("the allow-list must not grow silently", //$NON-NLS-1$
-            ReleaseAdoption.ALLOWED_UNITS.size() != 4);
+            ReleaseAdoption.ALLOWED_UNITS.size() != 5);
     }
 
     @Test
@@ -60,11 +63,27 @@ public class ReleaseAdoptionTest
             queryableOf(unit("ru.aiedt.mcp.server.feature.feature.group", "3.2.0"), //$NON-NLS-1$ //$NON-NLS-2$
                 unit("ru.aiedt.mcp.server.feature.feature.jar", "3.2.0"), //$NON-NLS-1$ //$NON-NLS-2$
                 unit("ru.aiedt.mcp.server", "3.2.0"), //$NON-NLS-1$ //$NON-NLS-2$
-                unit("ru.aiedt.mcp.oform", "3.2.0")), //$NON-NLS-1$ //$NON-NLS-2$
+                unit("ru.aiedt.mcp.oform", "3.2.0"), //$NON-NLS-1$ //$NON-NLS-2$
+                unit("ru.aiedt.mcp.oform.editor", "3.2.0")), //$NON-NLS-1$ //$NON-NLS-2$
             strays);
         assertTrue(strays.toString(), strays.isEmpty());
-        assertNull("a plan of exactly the four allowed units is not a refusal", //$NON-NLS-1$
+        assertNull("a plan of exactly the five allowed units is not a refusal", //$NON-NLS-1$
             ReleaseAdoption.refusalOf(strays));
+    }
+
+    @Test
+    public void theEditorBundleIsAdoptedOnlyUnderItsExactId()
+    {
+        Set<String> strays = new LinkedHashSet<>();
+        ReleaseAdoption.collectStrays(
+            queryableOf(unit("ru.aiedt.mcp.oform.editor", "3.2.0")), strays); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(strays.toString(), strays.isEmpty());
+
+        Set<String> lookAlike = new LinkedHashSet<>();
+        ReleaseAdoption.collectStrays(
+            queryableOf(unit("ru.aiedt.mcp.oform.editor.evil", "3.2.0")), lookAlike); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals(1, lookAlike.size());
+        assertTrue(lookAlike.iterator().next().contains("ru.aiedt.mcp.oform.editor.evil")); //$NON-NLS-1$
     }
 
     @Test

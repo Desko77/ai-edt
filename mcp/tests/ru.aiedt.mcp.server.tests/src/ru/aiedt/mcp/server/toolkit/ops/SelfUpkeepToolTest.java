@@ -66,12 +66,22 @@ public class SelfUpkeepToolTest
     }
 
     @Test
-    public void checkingADormantInstallationStillTouchesNothing()
+    public void checkingWithoutASavedSiteTouchesNothing()
     {
-        // The manual check bypasses the throttle, not the switch: with the feature off there is
-        // nothing to ask and no address to ask it of.
-        String json = new SelfUpkeepTool().execute(params("check")); //$NON-NLS-1$
-        assertTrue(json, json.contains("dormant")); //$NON-NLS-1$
+        // A manual check does not depend on the background switch, but with no saved address there
+        // is still nothing to ask and no address to ask it of.
+        IPreferenceStore store = Activator.getDefault().getPreferenceStore();
+        String before = store.getString(PrefKeys.PREF_UPKEEP_SITE_URL);
+        store.setValue(PrefKeys.PREF_UPKEEP_SITE_URL, ""); //$NON-NLS-1$
+        try
+        {
+            String json = new SelfUpkeepTool().execute(params("check")); //$NON-NLS-1$
+            assertTrue(json, json.contains("dormant")); //$NON-NLS-1$
+        }
+        finally
+        {
+            store.setValue(PrefKeys.PREF_UPKEEP_SITE_URL, before);
+        }
     }
 
     @Test
@@ -150,6 +160,16 @@ public class SelfUpkeepToolTest
         // The one thing that must never be dropped from this text: the address is the whole
         // security boundary, and whoever controls it decides what the IDE would install.
         assertTrue(json, json.contains("Trust")); //$NON-NLS-1$
+        assertTrue("the page's install button is named", json.contains("Update Now")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void theDescriptionNamesTheDeadlinesAndTheTimedOutState()
+    {
+        String description = new SelfUpkeepTool().getDescription();
+        assertTrue(description, description.contains("60")); //$NON-NLS-1$
+        assertTrue(description, description.contains("15")); //$NON-NLS-1$
+        assertTrue(description, description.contains("timed_out")); //$NON-NLS-1$
     }
 
     @Test

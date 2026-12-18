@@ -81,16 +81,16 @@ public final class ReleaseAdoption
     /**
      * The units an update of this plugin may add or remove.
      * <p>
-     * Four, not one: naming only the feature group would refuse the ordinary shape of our own
-     * update, because the group requires its jar and both bring the bundle. The ordinary-forms
-     * bundle is listed by its own id and nothing wider - a namespace or a wildcard here would
-     * adopt any bundle that ever chose to spell itself alike.
+     * Five, not one: naming only the feature group would refuse the ordinary shape of our own
+     * update, because the group requires its jar and all three bundles the feature includes. The
+     * ordinary-forms bundles are listed by their own exact ids and nothing wider - a namespace or
+     * a wildcard here would adopt any bundle that ever chose to spell itself alike.
      * </p>
      */
     static final Set<String> ALLOWED_UNITS = Collections.unmodifiableSet(new HashSet<>(Arrays.asList(
         ReleaseFeed.FEATURE_IU, "ru.aiedt.mcp.server.feature.feature.jar", //$NON-NLS-1$
         "ru.aiedt.mcp.server", //$NON-NLS-1$
-        "ru.aiedt.mcp.oform"))); //$NON-NLS-1$
+        "ru.aiedt.mcp.oform", "ru.aiedt.mcp.oform.editor"))); //$NON-NLS-1$ //$NON-NLS-2$
 
     /**
      * The units of the private ordinary-forms feature, which a profile installed from before the
@@ -124,25 +124,33 @@ public final class ReleaseAdoption
     {
         private final boolean applied;
 
+        private final boolean cancelled;
+
         private final String problem;
 
         private final Version version;
 
-        private Outcome(boolean applied, String problem, Version version)
+        private Outcome(boolean applied, boolean cancelled, String problem, Version version)
         {
             this.applied = applied;
+            this.cancelled = cancelled;
             this.problem = problem;
             this.version = version;
         }
 
         static Outcome applied(Version version)
         {
-            return new Outcome(true, null, version);
+            return new Outcome(true, false, null, version);
         }
 
         static Outcome refused(String problem)
         {
-            return new Outcome(false, problem, null);
+            return new Outcome(false, false, problem, null);
+        }
+
+        static Outcome cancelled(String problem)
+        {
+            return new Outcome(false, true, problem, null);
         }
 
         /**
@@ -151,6 +159,14 @@ public final class ReleaseAdoption
         public boolean applied()
         {
             return applied;
+        }
+
+        /**
+         * @return <code>true</code> when the attempt stopped before changing the profile
+         */
+        public boolean cancelled()
+        {
+            return cancelled;
         }
 
         /**
@@ -185,6 +201,10 @@ public final class ReleaseAdoption
         {
             return Outcome.refused("no site or no version to install"); //$NON-NLS-1$
         }
+        if (isCancelled(monitor))
+        {
+            throw new OperationCanceledException();
+        }
         IProvisioningAgent agent = ReleaseFeed.currentAgent();
         IInstallableUnit installed = ReleaseFeed.installedUnit();
         if (agent == null || installed == null)
@@ -210,12 +230,25 @@ public final class ReleaseAdoption
             // to do.
             metadata.refreshRepository(site, monitor);
             artifacts.refreshRepository(site, monitor);
+            if (isCancelled(monitor))
+            {
+                throw new OperationCanceledException();
+            }
 
             UpdateOperation operation =
                 new UpdateOperation(new ProvisioningSession(agent), List.of(installed));
             operation.setProvisioningContext(pinnedContext(agent, site));
 
             IStatus resolution = operation.resolveModal(monitor);
+            if (resolution != null && resolution.getSeverity() == IStatus.CANCEL)
+            {
+                return Outcome.cancelled("the update was cancelled; nothing was installed"); //$NON-NLS-1$
+            }
+            if (isCancelled(monitor))
+            {
+                // Cancel before the plan is carried out: the profile has not been touched.
+                throw new OperationCanceledException();
+            }
             if (resolution == null || resolution.getSeverity() == IStatus.ERROR)
             {
                 // Verbatim: this text is the only thing that tells the user which of the many
@@ -248,10 +281,19 @@ public final class ReleaseAdoption
                     + expected + " that was approved; nothing was installed"); //$NON-NLS-1$
             }
 
+            if (isCancelled(monitor))
+            {
+                // Last point at which cancelling still guarantees nothing is applied.
+                throw new OperationCanceledException();
+            }
             ProvisioningJob job = operation.getProvisioningJob(monitor);
             if (job == null)
             {
                 return Outcome.refused("the update could not be turned into work to carry out"); //$NON-NLS-1$
+            }
+            if (isCancelled(monitor))
+            {
+                throw new OperationCanceledException();
             }
             // Modally, on this thread, rather than scheduled: a job of p2's own making belongs to no
             // family of ours and could outlive the bundle with nothing able to cancel it.
@@ -265,7 +307,7 @@ public final class ReleaseAdoption
                 // Cancelled is not applied, and the difference matters more here than anywhere
                 // else: reporting it as done publishes a pending restart and restarts the IDE for
                 // an update that may never have reached the profile.
-                return Outcome.refused("the update was cancelled; nothing was installed"); //$NON-NLS-1$
+                return Outcome.cancelled("the update was cancelled; nothing was installed"); //$NON-NLS-1$
             }
             // A warning is left to stand. Provisioning routinely reports one for things that did
             // not stop the work, and refusing on them would fail installs that actually succeeded.
@@ -480,6 +522,11 @@ public final class ReleaseAdoption
                     + ": " + e); //$NON-NLS-1$
             }
         }
+    }
+
+    private static boolean isCancelled(IProgressMonitor monitor)
+    {
+        return monitor != null && monitor.isCanceled();
     }
 
     private static String describe(Throwable e)
