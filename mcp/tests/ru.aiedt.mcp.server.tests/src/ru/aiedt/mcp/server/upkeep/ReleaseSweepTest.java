@@ -208,6 +208,8 @@ public class ReleaseSweepTest
         // failure there would read back next session as a completed check, and the short retry the
         // failure earned would silently become the full interval.
         assertFalse(ReleaseSweep.recordsAnswer(State.CHECK_FAILED));
+        assertFalse("a cancelled attempt is not an answer either", //$NON-NLS-1$
+            ReleaseSweep.recordsAnswer(State.CANCELLED));
         assertTrue(ReleaseSweep.recordsAnswer(State.UP_TO_DATE));
         assertTrue(ReleaseSweep.recordsAnswer(State.UPDATE_AVAILABLE));
     }

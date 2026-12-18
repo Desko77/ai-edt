@@ -66,12 +66,22 @@ public class SelfUpkeepToolTest
     }
 
     @Test
-    public void checkingADormantInstallationStillTouchesNothing()
+    public void checkingWithoutASavedSiteTouchesNothing()
     {
-        // The manual check bypasses the throttle, not the switch: with the feature off there is
-        // nothing to ask and no address to ask it of.
-        String json = new SelfUpkeepTool().execute(params("check")); //$NON-NLS-1$
-        assertTrue(json, json.contains("dormant")); //$NON-NLS-1$
+        // A manual check does not depend on the background switch, but with no saved address there
+        // is still nothing to ask and no address to ask it of.
+        IPreferenceStore store = Activator.getDefault().getPreferenceStore();
+        String before = store.getString(PrefKeys.PREF_UPKEEP_SITE_URL);
+        store.setValue(PrefKeys.PREF_UPKEEP_SITE_URL, ""); //$NON-NLS-1$
+        try
+        {
+            String json = new SelfUpkeepTool().execute(params("check")); //$NON-NLS-1$
+            assertTrue(json, json.contains("dormant")); //$NON-NLS-1$
+        }
+        finally
+        {
+            store.setValue(PrefKeys.PREF_UPKEEP_SITE_URL, before);
+        }
     }
 
     @Test

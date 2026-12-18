@@ -13,6 +13,7 @@ import java.util.List;
 import org.eclipse.jface.preference.IPreferenceStore;
 import org.eclipse.jface.resource.ImageDescriptor;
 import org.eclipse.jface.dialogs.MessageDialog;
+import org.eclipse.equinox.p2.metadata.Version;
 import org.eclipse.swt.SWT;
 import org.eclipse.swt.events.SelectionListener;
 import org.eclipse.swt.graphics.Color;
@@ -25,6 +26,7 @@ import org.eclipse.swt.widgets.Button;
 import org.eclipse.swt.widgets.Combo;
 import org.eclipse.swt.widgets.Composite;
 import org.eclipse.swt.widgets.DirectoryDialog;
+import org.eclipse.swt.widgets.Display;
 import org.eclipse.swt.widgets.FileDialog;
 import org.eclipse.swt.widgets.Label;
 import org.eclipse.swt.widgets.Spinner;
@@ -33,7 +35,12 @@ import org.eclipse.ui.plugin.AbstractUIPlugin;
 
 import ru.aiedt.mcp.server.Activator;
 import ru.aiedt.mcp.server.McpHttpEndpoint;
+import ru.aiedt.mcp.server.upkeep.ReleaseJobs;
+import ru.aiedt.mcp.server.upkeep.ReleaseOffer;
+import ru.aiedt.mcp.server.upkeep.ReleaseSweep;
+import ru.aiedt.mcp.server.upkeep.UpdateStatus;
 import ru.aiedt.mcp.server.upkeep.UpkeepPolicy;
+import ru.aiedt.mcp.server.workbench.UpdateRestart;
 
 /**
  * The General tab: the port, what starts the server, where the auxiliary tools live, who may reach
@@ -63,6 +70,9 @@ public class GeneralPrefTab
      * that belong to something else entirely.
      */
     private static final int MAX_PORT_SPAN = 50;
+
+    /** How often the Updates section rereads the shared state while its page is open. */
+    private static final int UPKEEP_REFRESH_MILLIS = 500;
 
     private static final String[] MARKER_STYLE_LABELS =
         {"All (suffix)", "First only", "Count"}; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
@@ -152,6 +162,14 @@ public class GeneralPrefTab
 
     private Button upkeepAllowLocalCheck;
 
+    private Label upkeepStatusLabel;
+
+    private Label upkeepSiteNoticeLabel;
+
+    private Button checkUpdatesButton;
+
+    private Button updateNowButton;
+
     private Runnable validationListener;
 
     private Label statusLabel;
@@ -204,6 +222,8 @@ public class GeneralPrefTab
         createUpdatesSection(controlWorkbench);
 
         refreshServerStatus();
+        refreshUpkeepStatus();
+        scheduleUpkeepRefresh();
     }
 
     /**
@@ -344,6 +364,7 @@ public class GeneralPrefTab
             MarkerSettingsMigration.mirrorToLegacyKey(PrefKeys.PREF_MARKERS_DECORATION_STYLE,
                 MARKER_STYLE_VALUES[styleIndex]);
         }
+        refreshUpkeepStatus();
         return null;
     }
 
@@ -417,6 +438,7 @@ public class GeneralPrefTab
         showMarkersCheck.setSelection(
             store.getDefaultBoolean(PrefKeys.PREF_MARKERS_SHOW_IN_NAVIGATOR));
         selectMarkerStyle(store.getDefaultString(PrefKeys.PREF_MARKERS_DECORATION_STYLE));
+        refreshUpkeepStatus();
     }
 
     /**
@@ -666,7 +688,10 @@ public class GeneralPrefTab
                 + "Software. Empty = the whole feature is off. Whoever controls this address runs " //$NON-NLS-1$
                 + "code in your IDE, so only https is accepted.", //$NON-NLS-1$
             PrefKeys.PREF_UPKEEP_SITE_URL);
-        upkeepSiteText.addModifyListener(e -> fireValidation());
+        upkeepSiteText.addModifyListener(e -> {
+            fireValidation();
+            refreshUpkeepStatus();
+        });
         spacer(section);
 
         Label intervalLabel = new Label(section, SWT.NONE);
@@ -691,8 +716,167 @@ public class GeneralPrefTab
         upkeepAllowLocalCheck.setToolTipText("For testing against a locally built repository. A file " //$NON-NLS-1$
             + "URL naming a host is a network share, not a local directory, and stays refused."); //$NON-NLS-1$
         upkeepAllowLocalCheck.setSelection(store.getBoolean(PrefKeys.PREF_UPKEEP_ALLOW_LOCAL_SITE));
-        upkeepAllowLocalCheck.addSelectionListener(
-            SelectionListener.widgetSelectedAdapter(e -> fireValidation()));
+        upkeepAllowLocalCheck.addSelectionListener(SelectionListener.widgetSelectedAdapter(e -> {
+            fireValidation();
+            refreshUpkeepStatus();
+        }));
+
+        upkeepSiteNoticeLabel = new Label(section, SWT.WRAP);
+        upkeepSiteNoticeLabel.setLayoutData(span(section, 3));
+        upkeepSiteNoticeLabel.setText(""); //$NON-NLS-1$
+
+        upkeepStatusLabel = new Label(section, SWT.WRAP);
+        upkeepStatusLabel.setLayoutData(span(section, 3));
+        upkeepStatusLabel.setText(""); //$NON-NLS-1$
+
+        Composite upkeepButtons = new Composite(section, SWT.NONE);
+        GridLayout upkeepButtonsLayout = new GridLayout(2, false);
+        upkeepButtonsLayout.marginWidth = 0;
+        upkeepButtonsLayout.marginHeight = 0;
+        upkeepButtons.setLayout(upkeepButtonsLayout);
+        upkeepButtons.setLayoutData(span(section, 3));
+
+        checkUpdatesButton = new Button(upkeepButtons, SWT.PUSH);
+        checkUpdatesButton.setText("Check for Updates"); //$NON-NLS-1$
+        checkUpdatesButton.setToolTipText("Ask the saved update site now. This works whether or " //$NON-NLS-1$
+            + "not the background lookup above is on. Uses the saved address, not text typed in " //$NON-NLS-1$
+            + "the field until Apply."); //$NON-NLS-1$
+        checkUpdatesButton.addSelectionListener(
+            SelectionListener.widgetSelectedAdapter(e -> checkForUpdates()));
+
+        updateNowButton = new Button(upkeepButtons, SWT.PUSH);
+        updateNowButton.setText("Update Now"); //$NON-NLS-1$
+        updateNowButton.setToolTipText("Install the version the last check found, after you " //$NON-NLS-1$
+            + "confirm its exact version. Uses the saved update site."); //$NON-NLS-1$
+        updateNowButton.addSelectionListener(SelectionListener.widgetSelectedAdapter(e -> updateNow()));
+    }
+
+    /**
+     * Starts a manual check as a background job. The saved address is used, never the possibly
+     * unsaved text in the field; the notice line says so when they differ.
+     */
+    private void checkForUpdates()
+    {
+        ReleaseJobs.get().check(this::afterCheck);
+        refreshUpkeepStatus();
+    }
+
+    private void afterCheck(ReleaseOffer result)
+    {
+        runOnUi(this::refreshUpkeepStatus);
+    }
+
+    /**
+     * Confirms the exact version with the user, then installs it as a background job.
+     */
+    private void updateNow()
+    {
+        ReleaseOffer offer = ReleaseSweep.get().ledger().current();
+        if (offer == null || !offer.hasUpdate() || offer.offered() == null)
+        {
+            refreshUpkeepStatus();
+            return;
+        }
+        final Version approved = offer.offered();
+        String savedSite = store.getString(PrefKeys.PREF_UPKEEP_SITE_URL);
+        String site = offer.site() != null ? offer.site().toString() : savedSite;
+        String message = "Install AI-EDT " + approved + " from " + site + "?\n\n" //$NON-NLS-1$ //$NON-NLS-2$
+            + "This replaces the plugin code in the current EDT profile. EDT may ask you to " //$NON-NLS-1$
+            + "trust the update. You will be offered a restart afterwards."; //$NON-NLS-1$
+        String notice = UpdateStatus.unsavedSiteNotice(upkeepSiteText.getText(), savedSite);
+        if (notice != null)
+        {
+            message += "\n\n" + notice; //$NON-NLS-1$
+        }
+        boolean confirmed = MessageDialog.openConfirm(controlWorkbench.getShell(),
+            "Install AI-EDT " + approved, message); //$NON-NLS-1$
+        if (!confirmed)
+        {
+            // Nothing was started and nothing changes; the offer stays on the table.
+            refreshUpkeepStatus();
+            return;
+        }
+        ReleaseJobs.get().install(approved, this::afterInstall);
+        refreshUpkeepStatus();
+    }
+
+    private void afterInstall(ReleaseOffer result)
+    {
+        runOnUi(() -> {
+            refreshUpkeepStatus();
+            if (result != null && result.state() == ReleaseOffer.State.RESTART_PENDING)
+            {
+                UpdateRestart.offerRestart(controlWorkbench.getShell(), result);
+            }
+        });
+    }
+
+    private void runOnUi(Runnable action)
+    {
+        if (controlWorkbench == null || controlWorkbench.isDisposed())
+        {
+            return;
+        }
+        Display display = controlWorkbench.getDisplay();
+        if (display == null || display.isDisposed())
+        {
+            return;
+        }
+        display.asyncExec(() -> {
+            if (!controlWorkbench.isDisposed())
+            {
+                action.run();
+            }
+        });
+    }
+
+    /**
+     * Repaints the Updates status line, unsaved-address notice and button enablement from the
+     * shared ledger.
+     */
+    private void refreshUpkeepStatus()
+    {
+        if (upkeepStatusLabel == null || upkeepStatusLabel.isDisposed()
+            || upkeepSiteNoticeLabel == null || upkeepSiteNoticeLabel.isDisposed()
+            || checkUpdatesButton == null || checkUpdatesButton.isDisposed()
+            || updateNowButton == null || updateNowButton.isDisposed())
+        {
+            return;
+        }
+        String savedSite = store.getString(PrefKeys.PREF_UPKEEP_SITE_URL);
+        boolean allowLocal = store.getBoolean(PrefKeys.PREF_UPKEEP_ALLOW_LOCAL_SITE);
+        ReleaseOffer offer = ReleaseSweep.get().ledger().current();
+        boolean busy = ReleaseJobs.get().isBusy() || ReleaseSweep.get().ledger().busy();
+        upkeepStatusLabel.setText(UpdateStatus.describe(offer, savedSite, allowLocal,
+            ReleaseJobs.get().activeKind()));
+        String notice = UpdateStatus.unsavedSiteNotice(upkeepSiteText.getText(), savedSite);
+        upkeepSiteNoticeLabel.setText(notice == null ? "" : notice); //$NON-NLS-1$
+        upkeepSiteNoticeLabel.setVisible(notice != null);
+        checkUpdatesButton.setEnabled(
+            UpdateStatus.canCheck(offer, savedSite, allowLocal, busy));
+        updateNowButton.setEnabled(
+            UpdateStatus.canInstall(offer, savedSite, allowLocal, busy));
+    }
+
+    private void scheduleUpkeepRefresh()
+    {
+        if (controlWorkbench == null || controlWorkbench.isDisposed())
+        {
+            return;
+        }
+        Display display = controlWorkbench.getDisplay();
+        if (display == null || display.isDisposed())
+        {
+            return;
+        }
+        display.timerExec(UPKEEP_REFRESH_MILLIS, () -> {
+            if (controlWorkbench == null || controlWorkbench.isDisposed())
+            {
+                return;
+            }
+            refreshUpkeepStatus();
+            scheduleUpkeepRefresh();
+        });
     }
 
     private void fireValidation()

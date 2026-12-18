@@ -68,8 +68,9 @@ public class SelfUpkeepTool
         return "Whether a newer build of the AI-EDT plugin is published on the update site " //$NON-NLS-1$
             + "configured in EDT Preferences > AI-EDT > General > Updates. " //$NON-NLS-1$
             + "action=status (default) reports what is already known without touching the network; " //$NON-NLS-1$
-            + "action=check asks the site now, ignoring the daily throttle, and BLOCKS until it " //$NON-NLS-1$
-            + "answers; action=install applies the version already reported (needs confirm=true) " //$NON-NLS-1$
+            + "action=check asks the site now, ignoring the daily throttle and the background " //$NON-NLS-1$
+            + "lookup switch, and BLOCKS until it answers or its network deadline expires; " //$NON-NLS-1$
+            + "action=install applies the version already reported (needs confirm=true) " //$NON-NLS-1$
             + "and restarts EDT unless restart=false; action=help explains the settings. " //$NON-NLS-1$
             + "Until releases are signed, an install may wait on EDT's own trust prompt, which " //$NON-NLS-1$
             + "only a person at the keyboard can answer. " //$NON-NLS-1$
@@ -158,7 +159,7 @@ public class SelfUpkeepTool
                 + ". Use action=check first.").toJson(); //$NON-NLS-1$
         }
 
-        ReleaseOffer after = sweep.installNow(null);
+        ReleaseOffer after = sweep.installNow(before.offered(), null);
         if (after.state() != ReleaseOffer.State.RESTART_PENDING)
         {
             return report(ACTION_INSTALL, after);
@@ -195,6 +196,7 @@ public class SelfUpkeepTool
     static String report(String action, ReleaseOffer offer)
     {
         ToolResult result = offer.state() == ReleaseOffer.State.CHECK_FAILED
+            || offer.state() == ReleaseOffer.State.CANCELLED
             ? ToolResult.error(offer.note() != null ? offer.note()
                 : "The last attempt did not produce an answer.") //$NON-NLS-1$
             : ToolResult.success();
@@ -251,10 +253,10 @@ public class SelfUpkeepTool
         switch (state)
         {
             case DORMANT:
-                return "Set an update site in EDT Preferences > AI-EDT > General > Updates and " //$NON-NLS-1$
-                    + "tick the checkbox. Nothing is looked up until then. Whoever controls that " //$NON-NLS-1$
-                    + "address controls what the IDE would install, so it should be one the user " //$NON-NLS-1$
-                    + "chose deliberately."; //$NON-NLS-1$
+                return "Set an update site in EDT Preferences > AI-EDT > General > Updates. The " //$NON-NLS-1$
+                    + "background lookup is optional: Check for Updates on that page, or action=check, " //$NON-NLS-1$
+                    + "asks the saved site without it. Whoever controls that address controls what the " //$NON-NLS-1$
+                    + "IDE would install, so it should be one the user chose deliberately."; //$NON-NLS-1$
             case NO_DATA:
                 return "The site has not been asked yet. Use action=check."; //$NON-NLS-1$
             case CHECKING:
@@ -273,6 +275,9 @@ public class SelfUpkeepTool
             case CHECK_FAILED:
                 return "The last attempt did not produce an answer - see note. A failure is " //$NON-NLS-1$
                     + "retried sooner than the configured interval."; //$NON-NLS-1$
+            case CANCELLED:
+                return "The last attempt was cancelled or reached its network deadline - see note. " //$NON-NLS-1$
+                    + "Nothing was changed; run action=check or action=install again if needed."; //$NON-NLS-1$
             default:
                 return "No action defined for this state."; //$NON-NLS-1$
         }
@@ -285,8 +290,9 @@ public class SelfUpkeepTool
             + "network), `check` (ask the site now, blocking), `help`.\n\n" //$NON-NLS-1$
             + "## Settings\n\n" //$NON-NLS-1$
             + "EDT Preferences > AI-EDT > General > Updates.\n\n" //$NON-NLS-1$
-            + "- **Check for updates** - off when shipped. While off, nothing is scheduled and " //$NON-NLS-1$
-            + "nothing goes to the network.\n" //$NON-NLS-1$
+            + "- **Check for updates** - off when shipped. While off, nothing is scheduled in the " //$NON-NLS-1$
+            + "background; the Check for Updates button on that page, or action=check, still asks " //$NON-NLS-1$
+            + "the saved site.\n" //$NON-NLS-1$
             + "- **Update site** - empty when shipped. Must be `https`; plain `http` is refused " //$NON-NLS-1$
             + "because the payload is executable code.\n" //$NON-NLS-1$
             + "- **Check every N hours** - the wait counts from the last answer, not from IDE " //$NON-NLS-1$

@@ -12,6 +12,7 @@ import java.util.Collections;
 import java.util.HashSet;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.Supplier;
 
 import org.eclipse.core.runtime.IProgressMonitor;
 import org.eclipse.core.runtime.IStatus;
@@ -19,6 +20,7 @@ import org.eclipse.core.runtime.OperationCanceledException;
 import org.eclipse.core.runtime.Status;
 import org.eclipse.core.runtime.jobs.Job;
 import org.eclipse.core.runtime.preferences.InstanceScope;
+import org.eclipse.equinox.p2.metadata.Version;
 import org.eclipse.jface.preference.IPreferenceStore;
 import org.eclipse.jface.util.IPropertyChangeListener;
 import org.eclipse.jface.util.PropertyChangeEvent;
@@ -63,6 +65,12 @@ public final class ReleaseSweep
     /** How long the bundle waits for an unfinished check before giving up on it and moving on. */
     private static final long SHUTDOWN_WAIT_MILLIS = 5L * 1000L;
 
+    /** Network budget for one manual check. */
+    public static final long CHECK_TIMEOUT_MILLIS = 60L * 1000L;
+
+    /** Network budget for one install, including the artifact download. */
+    public static final long INSTALL_TIMEOUT_MILLIS = 15L * 60L * 1000L;
+
     /** Settings that change when or whether the watcher runs. */
     private static final Set<String> AFFECTS_SCHEDULE = Collections.unmodifiableSet(new HashSet<>(
         Arrays.asList(PrefKeys.PREF_UPKEEP_ENABLED, PrefKeys.PREF_UPKEEP_SITE_URL,
@@ -82,6 +90,8 @@ public final class ReleaseSweep
 
     private final UpkeepLedger ledger = new UpkeepLedger();
 
+    private final Supplier<IPreferenceStore> storeSource;
+
     private final IPropertyChangeListener settingsListener = this::settingChanged;
 
     private boolean started;
@@ -99,6 +109,18 @@ public final class ReleaseSweep
      */
     ReleaseSweep()
     {
+        this(ReleaseSweep::pluginStore);
+    }
+
+    /**
+     * Package-private seam so tests can drive a watcher against their own preference store without
+     * touching the shared one.
+     *
+     * @param storeSource supplies the preference store, never <code>null</code>
+     */
+    ReleaseSweep(Supplier<IPreferenceStore> storeSource)
+    {
+        this.storeSource = storeSource == null ? ReleaseSweep::pluginStore : storeSource;
     }
 
     /**
@@ -259,6 +281,18 @@ public final class ReleaseSweep
         }
 
         /**
+         * Whether a check the user asked for may run. The background opt-in is deliberately not
+         * consulted: a manual check works from the saved address whether the lookup switch is on or
+         * off.
+         *
+         * @return <code>true</code> when an address is saved and accepted
+         */
+        boolean manualRunnable()
+        {
+            return site.accepted();
+        }
+
+        /**
          * How long to wait before the next check.
          *
          * @param now current wall-clock time
@@ -375,7 +409,7 @@ public final class ReleaseSweep
      */
     static boolean recordsAnswer(ReleaseOffer.State state)
     {
-        return state != ReleaseOffer.State.CHECK_FAILED;
+        return state != ReleaseOffer.State.CHECK_FAILED && state != ReleaseOffer.State.CANCELLED;
     }
 
     private void settingChanged(PropertyChangeEvent event)
@@ -410,7 +444,7 @@ public final class ReleaseSweep
             ledger.reconfigured(schedule.startingPoint());
             // The record of what has already been announced belongs to the old address. Keeping it
             // would silence the notice for a version number that happens to match on the new one.
-            forgetAnnouncedVersion();
+            forgetAnnouncedVersion(store());
         }
         planNow(schedule.delayFrom(System.currentTimeMillis()));
     }
@@ -483,6 +517,7 @@ public final class ReleaseSweep
             // answer, no mark, and deliberately no rescheduling from here.
             return Status.CANCEL_STATUS;
         }
+
         if (result == null)
         {
             if (ledger.generation() == generation)
@@ -521,22 +556,30 @@ public final class ReleaseSweep
      */
     private ReleaseOffer performCheck(Schedule schedule, IProgressMonitor monitor)
     {
+        monitor = UpdateDeadline.wrapIfNeeded(monitor, CHECK_TIMEOUT_MILLIS);
         Optional<UpkeepLedger.Lease> claim = ledger.begin(UpkeepLedger.Work.CHECK);
         if (claim.isEmpty())
         {
             return null;
         }
         UpkeepLedger.Lease lease = claim.get();
+        URI site = schedule.site().uri();
         try
         {
             if (monitor != null && monitor.isCanceled())
             {
                 // Cancelled between taking the slot and using it. Bailing out here saves a request
                 // whose answer would be discarded anyway.
-                throw new OperationCanceledException();
+                return completeCancelled(lease, site, monitor, "The update check", //$NON-NLS-1$
+                    "nothing was changed"); //$NON-NLS-1$
             }
-            URI site = schedule.site().uri();
             ReleaseOffer result = ReleaseFeed.inspect(site, monitor);
+            if (monitor != null && monitor.isCanceled())
+            {
+                // A result returned after the deadline or a cancel is not an answer to publish.
+                return completeCancelled(lease, site, monitor, "The update check", //$NON-NLS-1$
+                    "nothing was changed"); //$NON-NLS-1$
+            }
             if (!ledger.complete(lease, result))
             {
                 // The configuration moved on while this ran, so the answer describes a site nobody
@@ -547,9 +590,14 @@ public final class ReleaseSweep
             }
             if (result.managed() && recordsAnswer(result.state()))
             {
-                markChecked(site, System.currentTimeMillis());
+                markChecked(store(), site, System.currentTimeMillis());
             }
             return result;
+        }
+        catch (OperationCanceledException e)
+        {
+            return completeCancelled(lease, site, monitor, "The update check", //$NON-NLS-1$
+                "nothing was changed"); //$NON-NLS-1$
         }
         finally
         {
@@ -560,44 +608,89 @@ public final class ReleaseSweep
     }
 
     /**
+     * Publishes a cancelled check or install while the lease is still held, so an abandoned task
+     * that finishes later cannot overwrite a successor's state.
+     *
+     * @param lease the active lease
+     * @param site the site the work was for
+     * @param monitor the monitor that was cancelled or expired
+     * @param subject what was interrupted, for the note
+     * @param unchanged what the cancellation left alone, for the note
+     * @return the published snapshot, or <code>null</code> when the result was overtaken
+     */
+    private ReleaseOffer completeCancelled(UpkeepLedger.Lease lease, URI site,
+        IProgressMonitor monitor, String subject, String unchanged)
+    {
+        ReleaseOffer current = ledger.current();
+        ReleaseOffer cancelled = ReleaseOffer.cancelled(site, current.installed(), current.offered(),
+            cancelledNote(subject, monitor, unchanged), System.currentTimeMillis());
+        return ledger.complete(lease, cancelled) ? cancelled : null;
+    }
+
+    private static String cancelledNote(String subject, IProgressMonitor monitor, String unchanged)
+    {
+        boolean timedOut = monitor instanceof UpdateDeadline && ((UpdateDeadline) monitor).timedOut();
+        return subject + (timedOut ? " timed out; " : " was cancelled; ") + unchanged + "."; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+    }
+
+    /**
+     * Whether a manual check can run now: a usable saved address exists and no restart is pending.
+     *
+     * @return <code>true</code> when the manual check button has something to do
+     */
+    public boolean manualCheckAvailable()
+    {
+        return read(store()).manualRunnable()
+            && UpkeepPolicy.mayStartWork(ledger.current().state());
+    }
+
+    /**
      * Asks the site right now, on the calling thread, and returns what it said.
      * <p>
-     * The throttle is deliberately not consulted: somebody asked. The workspace being busy is
-     * ignored for the same reason - that wait exists to keep an unattended task out of the way, and
-     * this task is not unattended.
+     * The throttle and the background opt-in are deliberately not consulted: somebody asked, and
+     * the check works from the saved address whether the background lookup is switched on or off.
+     * The workspace being busy is ignored for the same reason - that wait exists to keep an
+     * unattended task out of the way, and this task is not unattended.
      * </p>
      * <p>
-     * Synchronous, and honestly so: it returns when the site answers. There is no network deadline
-     * yet - how to impose one without changing the transport for every other p2 operation in the
-     * IDE is still an open question - so a caller that cannot afford to wait indefinitely should
-     * read the state instead of asking for a check.
+     * Synchronous, and honestly so: it returns when the site answers or its network deadline
+     * expires. The caller that cannot wait runs it in a background job and reports the outcome.
      * </p>
      *
      * @return the state in effect afterwards, never <code>null</code>
      */
     public ReleaseOffer checkNow(IProgressMonitor monitor)
     {
+        return checkNow(monitor, CHECK_TIMEOUT_MILLIS);
+    }
+
+    ReleaseOffer checkNow(IProgressMonitor monitor, long timeoutMillis)
+    {
         Schedule schedule = read(store());
-        if (!schedule.runnable() || !UpkeepPolicy.mayStartWork(ledger.current().state()))
+        if (!schedule.manualRunnable() || !UpkeepPolicy.mayStartWork(ledger.current().state()))
         {
             return ledger.current();
         }
+        UpdateDeadline deadline = UpdateDeadline.wrapIfNeeded(monitor, timeoutMillis);
         ReleaseOffer result;
         try
         {
-            result = performCheck(schedule, monitor);
+            result = performCheck(schedule, deadline);
         }
         catch (OperationCanceledException e)
         {
             return ledger.current();
         }
-        if (result == null || !result.managed())
+        if (result == null || result.state() == ReleaseOffer.State.CANCELLED || !result.managed())
         {
             return ledger.current();
         }
-        // Realign the background schedule: the next automatic check is due an interval from this
-        // answer, not from whatever the last one was.
-        planNow(recordsAnswer(result.state()) ? schedule.normalDelay() : schedule.retryDelay());
+        // Realign the background schedule only when the watcher is on: a manual check with the
+        // opt-in off must not leave a wake-up behind.
+        if (read(store()).runnable())
+        {
+            planNow(recordsAnswer(result.state()) ? schedule.normalDelay() : schedule.retryDelay());
+        }
         return result;
     }
 
@@ -605,14 +698,22 @@ public final class ReleaseSweep
      * Installs the offer currently on the table, on the calling thread.
      * <p>
      * The offer is not re-fetched. What gets installed must be what the caller was shown and
-     * approved, and its site is compared against the setting as it stands now: an address edited
-     * between the answer and the confirmation invalidates the approval rather than redirecting it.
+     * approved, exactly: a different version on the table than the approved one is refused before
+     * any provisioning starts, and the site is compared against the saved setting as it stands now.
+     * An address or version edited between the answer and the confirmation invalidates the
+     * approval rather than redirecting it.
      * </p>
      *
+     * @param approved the exact version the user confirmed
      * @param monitor progress monitor, may be <code>null</code>
      * @return the state in effect afterwards, never <code>null</code>
      */
-    public ReleaseOffer installNow(IProgressMonitor monitor)
+    public ReleaseOffer installNow(Version approved, IProgressMonitor monitor)
+    {
+        return installNow(approved, monitor, INSTALL_TIMEOUT_MILLIS);
+    }
+
+    ReleaseOffer installNow(Version approved, IProgressMonitor monitor, long timeoutMillis)
     {
         ReleaseOffer offer = ledger.current();
         if (!offer.hasUpdate())
@@ -620,7 +721,7 @@ public final class ReleaseSweep
             return offer;
         }
         Schedule schedule = read(store());
-        if (!schedule.runnable() || !sameSite(schedule, offer))
+        if (!schedule.manualRunnable() || !sameSite(schedule, offer))
         {
             return ledger.current();
         }
@@ -630,24 +731,60 @@ public final class ReleaseSweep
             return ledger.current();
         }
         UpkeepLedger.Lease lease = claim.get();
+        ReleaseOffer active = ledger.current();
+        URI site = active.site();
+        Version installed = active.installed();
+        Version offered = active.offered();
         try
         {
-            ReleaseAdoption.Outcome outcome =
-                ReleaseAdoption.install(offer.site(), offer.offered(), monitor);
+            if (approved == null || offered == null || !offered.equals(approved))
+            {
+                String note = "The update site now offers " + offered //$NON-NLS-1$
+                    + (approved == null ? "" : " rather than " + approved + " that was approved") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                    + "; nothing was installed."; //$NON-NLS-1$
+                ledger.complete(lease, ReleaseOffer.failed(site, installed, note,
+                    System.currentTimeMillis()));
+                return ledger.current();
+            }
+            if (!sameSite(schedule, active))
+            {
+                ledger.complete(lease, ReleaseOffer.failed(site, installed,
+                    "the saved update site changed before the install started; nothing was installed", //$NON-NLS-1$
+                    System.currentTimeMillis()));
+                return ledger.current();
+            }
+            UpdateDeadline deadline = UpdateDeadline.wrapIfNeeded(monitor, timeoutMillis);
+            if (deadline.isCanceled())
+            {
+                throw new OperationCanceledException();
+            }
+            ReleaseAdoption.Outcome outcome = ReleaseAdoption.install(site, approved, deadline);
+            if (outcome.cancelled())
+            {
+                ledger.complete(lease, ReleaseOffer.cancelled(site, installed, offered,
+                    cancelledNote("The update installation", deadline, //$NON-NLS-1$
+                        "nothing was installed"), //$NON-NLS-1$
+                    System.currentTimeMillis()));
+                return ledger.current();
+            }
             if (!outcome.applied())
             {
-                ledger.complete(lease, ReleaseOffer.failed(offer.site(), offer.installed(),
-                    outcome.problem(), System.currentTimeMillis()));
+                ledger.complete(lease, ReleaseOffer.failed(site, installed, outcome.problem(),
+                    System.currentTimeMillis()));
                 return ledger.current();
             }
             // Published whatever else has changed meanwhile: the profile on disk now differs from
             // the code running, and that is a fact about this process rather than about any site.
-            ledger.complete(lease, ReleaseOffer.restartPending(offer.site(), offer.installed(),
-                outcome.version(), System.currentTimeMillis()));
+            ledger.complete(lease, ReleaseOffer.restartPending(site, installed, outcome.version(),
+                System.currentTimeMillis()));
             return ledger.current();
         }
         catch (OperationCanceledException e)
         {
+            ledger.complete(lease, ReleaseOffer.cancelled(site, installed, offered,
+                cancelledNote("The update installation", //$NON-NLS-1$
+                    UpdateDeadline.wrapIfNeeded(monitor, timeoutMillis), "nothing was installed"), //$NON-NLS-1$
+                System.currentTimeMillis()));
             return ledger.current();
         }
         finally
@@ -802,9 +939,8 @@ public final class ReleaseSweep
      * @param site the address that was checked
      * @param millis when it was checked
      */
-    private static void markChecked(URI site, long millis)
+    private static void markChecked(IPreferenceStore store, URI site, long millis)
     {
-        IPreferenceStore store = store();
         if (store == null || site == null)
         {
             return;
@@ -830,16 +966,20 @@ public final class ReleaseSweep
     /**
      * Drops the note of which version has already been announced, so the next one announces again.
      */
-    private static void forgetAnnouncedVersion()
+    private static void forgetAnnouncedVersion(IPreferenceStore store)
     {
-        IPreferenceStore store = store();
         if (store != null)
         {
             store.setValue(PrefKeys.PREF_UPKEEP_NOTIFIED_VERSION, ""); //$NON-NLS-1$
         }
     }
 
-    private static IPreferenceStore store()
+    private IPreferenceStore store()
+    {
+        return storeSource.get();
+    }
+
+    private static IPreferenceStore pluginStore()
     {
         Activator plugin = Activator.getDefault();
         return plugin == null ? null : plugin.getPreferenceStore();
