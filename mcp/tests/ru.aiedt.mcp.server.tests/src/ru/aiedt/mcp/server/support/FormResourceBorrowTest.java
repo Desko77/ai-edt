@@ -7,6 +7,7 @@
 package ru.aiedt.mcp.server.support;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
@@ -131,6 +132,21 @@ public class FormResourceBorrowTest
         return found;
     }
 
+    /**
+     * The counters agree with the lists and with each other: what was added and what was already
+     * borrowed are one partition of the resources the plan counted.
+     */
+    private static void assertCounts(JsonObject resources, int total, int added, int alreadyBorrowed)
+    {
+        JsonObject counted = resources.getAsJsonObject("counted"); //$NON-NLS-1$
+        assertEquals("counted.resources", total, counted.get("resources").getAsInt()); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("counted.added", added, counted.get("added").getAsInt()); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("counted.alreadyBorrowed", alreadyBorrowed,
+            counted.get("alreadyBorrowed").getAsInt()); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("every counted resource is either added or already borrowed",
+            total, added + alreadyBorrowed); //$NON-NLS-1$
+    }
+
     /** The plan's fresh list and the borrow's added list are the same list, counted once. */
     @Test
     public void thePreviewListsExactlyWhatTheBorrowAdds()
@@ -151,8 +167,7 @@ public class FormResourceBorrowTest
         JsonObject resources = answer.getAsJsonObject("formResources"); //$NON-NLS-1$
         assertEquals(flatten(plan.candidates), flatten(resources.getAsJsonObject("resources"))); //$NON-NLS-1$
         assertEquals(flatten(outcome.added), flatten(resources.getAsJsonObject("added"))); //$NON-NLS-1$
-        assertEquals(3, resources.getAsJsonObject("counted").get("resources").getAsInt()); //$NON-NLS-1$ //$NON-NLS-2$
-        assertEquals(3, resources.getAsJsonObject("counted").get("added").getAsInt()); //$NON-NLS-1$ //$NON-NLS-2$
+        assertCounts(resources, 3, 3, 0);
     }
 
     /** A second borrow finds everything attached and places nothing. */
@@ -176,15 +191,137 @@ public class FormResourceBorrowTest
         assertTrue(plan.candidates.isEmpty());
         assertEquals(Set.of(PICTURE, STYLE, PALETTE), flatten(plan.alreadyAttached));
         assertTrue(outcome.added.isEmpty());
-        assertTrue(outcome.alreadyBorrowed.isEmpty());
 
         JsonObject answer = json(FormResourceBorrow.answer("borrow_form_resources", FORM, borrowed(), //$NON-NLS-1$
             plan, outcome, null));
+        JsonObject resources = answer.getAsJsonObject("formResources"); //$NON-NLS-1$
         assertEquals(Set.of(PICTURE, STYLE, PALETTE),
-            flatten(answer.getAsJsonObject("formResources").getAsJsonObject("alreadyBorrowed"))); //$NON-NLS-1$ //$NON-NLS-2$
+            flatten(resources.getAsJsonObject("alreadyBorrowed"))); //$NON-NLS-1$
         assertTrue("nothing was added, and the answer says so with an empty list rather than by " //$NON-NLS-1$
             + "omitting the field: " + answer, //$NON-NLS-1$
-            answer.getAsJsonObject("formResources").getAsJsonObject("added").entrySet().isEmpty()); //$NON-NLS-1$ //$NON-NLS-2$
+            resources.getAsJsonObject("added").entrySet().isEmpty()); //$NON-NLS-1$
+        assertCounts(resources, 3, 0, 3);
+    }
+
+    /**
+     * A form borrow pulls some of the resources it names into the extension by itself. The plan is
+     * read before that borrow, so those resources are fresh candidates of the plan; the separate
+     * pass finds them already attached and the answer reports them as added - the call attached
+     * them - never as already borrowed.
+     */
+    @Test
+    public void resourcesTheFormPullsInAreAddedNotAlreadyBorrowed()
+    {
+        FormResourceBorrow.Request request = request(PICTURE, STYLE);
+        FakeState state = new FakeState();
+        FormResourceBorrow.Plan plan = FormResourceBorrow.plan(request, state,
+            FormResourceBorrow.Flavour.EIGHT_FIVE, "8.5.1"); //$NON-NLS-1$
+        assertEquals(Set.of(PICTURE, STYLE), flatten(plan.candidates));
+
+        // Adoption of the form attaches the resources it names before the separate pass runs.
+        state.attachments.put(PICTURE, BmExtensionHelper.Attachment.ATTACHED);
+        state.attachments.put(STYLE, BmExtensionHelper.Attachment.ATTACHED);
+        FormResourceBorrow.Outcome outcome = FormResourceBorrow.run(plan,
+            fqn -> ChildBorrow.Attempted.alreadyThere());
+
+        assertEquals(Set.of(PICTURE, STYLE), flatten(outcome.added));
+        JsonObject answer = json(FormResourceBorrow.answer("borrow_object", FORM, borrowed(), //$NON-NLS-1$
+            plan, outcome, null));
+        JsonObject resources = answer.getAsJsonObject("formResources"); //$NON-NLS-1$
+        assertEquals(Set.of(PICTURE, STYLE), flatten(resources.getAsJsonObject("added"))); //$NON-NLS-1$
+        assertFalse("the form's own pull must not be reported as already borrowed", //$NON-NLS-1$
+            resources.has("alreadyBorrowed")); //$NON-NLS-1$
+        assertCounts(resources, 2, 2, 0);
+    }
+
+    /**
+     * A resource attached before the call stays in alreadyBorrowed, while the resources this call
+     * places are added. The counters agree with both lists and cover every resolved resource.
+     */
+    @Test
+    public void earlierResourcesStayAlreadyBorrowedAndNewOnesAreAdded()
+    {
+        FormResourceBorrow.Request request = request(PICTURE, STYLE, JOURNAL);
+        FakeState state = new FakeState();
+        state.attachments.put(PICTURE, BmExtensionHelper.Attachment.ATTACHED);
+        FormResourceBorrow.Plan plan = FormResourceBorrow.plan(request, state,
+            FormResourceBorrow.Flavour.EIGHT_FIVE, "8.5.1"); //$NON-NLS-1$
+        assertEquals(Set.of(STYLE, JOURNAL), flatten(plan.candidates));
+        assertEquals(Set.of(PICTURE), flatten(plan.alreadyAttached));
+
+        FormResourceBorrow.Outcome outcome = FormResourceBorrow.run(plan, fqn -> {
+            state.attachments.put(fqn, BmExtensionHelper.Attachment.ATTACHED);
+            return ChildBorrow.Attempted.placed();
+        });
+        JsonObject answer = json(FormResourceBorrow.answer("borrow_form_resources", FORM, borrowed(), //$NON-NLS-1$
+            plan, outcome, null));
+        JsonObject resources = answer.getAsJsonObject("formResources"); //$NON-NLS-1$
+        assertEquals(Set.of(STYLE, JOURNAL), flatten(resources.getAsJsonObject("added"))); //$NON-NLS-1$
+        assertEquals(Set.of(PICTURE),
+            flatten(resources.getAsJsonObject("alreadyBorrowed"))); //$NON-NLS-1$
+        assertCounts(resources, 3, 2, 1);
+    }
+
+    /**
+     * The borrow_object entry point reads the resource plan before the form's own borrow. The
+     * form's adopt pulls the resources in itself; the answer reports them as added.
+     */
+    @Test
+    public void borrowObjectPlansBeforeTheFormAdoptAndReportsPulledResourcesAsAdded()
+    {
+        FormResourceBorrow.Request request = request(PICTURE, STYLE);
+        FakeState state = new FakeState();
+        String answer = FormResourceBorrow.borrow("borrow_object", FORM, //$NON-NLS-1$
+            () -> FormResourceBorrow.plan(request, state,
+                FormResourceBorrow.Flavour.EIGHT_FIVE, "8.5.1"), //$NON-NLS-1$
+            () -> {
+                // Adopting the form attaches the resources it names.
+                state.attachments.put(PICTURE, BmExtensionHelper.Attachment.ATTACHED);
+                state.attachments.put(STYLE, BmExtensionHelper.Attachment.ATTACHED);
+                return borrowed();
+            },
+            root -> {
+                fail("the form borrow succeeds"); //$NON-NLS-1$
+                return ""; //$NON-NLS-1$
+            },
+            fqn -> ChildBorrow.Attempted.alreadyThere(),
+            null);
+
+        JsonObject resources = json(answer).getAsJsonObject("formResources"); //$NON-NLS-1$
+        assertEquals(Set.of(PICTURE, STYLE), flatten(resources.getAsJsonObject("added"))); //$NON-NLS-1$
+        assertFalse(resources.has("alreadyBorrowed")); //$NON-NLS-1$
+        assertCounts(resources, 2, 2, 0);
+    }
+
+    /**
+     * The borrow_form_resources entry point reads the plan before the form's borrow too: what was
+     * attached earlier stays alreadyBorrowed, and what this call attaches is added.
+     */
+    @Test
+    public void borrowFormResourcesPlansBeforeTheFormBorrowAndKeepsEarlierAndNewApart()
+    {
+        FormResourceBorrow.Request request = request(PICTURE, STYLE);
+        FakeState state = new FakeState();
+        state.attachments.put(PICTURE, BmExtensionHelper.Attachment.ATTACHED);
+        String answer = FormResourceBorrow.borrow("borrow_form_resources", FORM, //$NON-NLS-1$
+            () -> FormResourceBorrow.plan(request, state,
+                FormResourceBorrow.Flavour.EIGHT_FIVE, "8.5.1"), //$NON-NLS-1$
+            () -> {
+                // Borrowing the form attaches the one new resource it names.
+                state.attachments.put(STYLE, BmExtensionHelper.Attachment.ATTACHED);
+                return borrowed();
+            },
+            root -> {
+                fail("the form borrow succeeds"); //$NON-NLS-1$
+                return ""; //$NON-NLS-1$
+            },
+            fqn -> ChildBorrow.Attempted.alreadyThere(),
+            null);
+
+        JsonObject resources = json(answer).getAsJsonObject("formResources"); //$NON-NLS-1$
+        assertEquals(Set.of(STYLE), flatten(resources.getAsJsonObject("added"))); //$NON-NLS-1$
+        assertEquals(Set.of(PICTURE), flatten(resources.getAsJsonObject("alreadyBorrowed"))); //$NON-NLS-1$
+        assertCounts(resources, 2, 1, 1);
     }
 
     /**
@@ -313,9 +450,13 @@ public class FormResourceBorrowTest
             .getAsJsonObject("counted").get("added").getAsInt()); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
-    /** An address that is already there is reported as such even when the plan counted it fresh. */
+    /**
+     * The plan is the state before the call. A candidate the attempt finds already attached was not
+     * attached when the plan was read, so the call is what put it there: it is added, not already
+     * borrowed.
+     */
     @Test
-    public void aFreshCandidateTheAdoptFindsAlreadyThereIsReportedApart()
+    public void aFreshCandidateTheAttemptFindsAlreadyThereIsAddedByThisCall()
     {
         FormResourceBorrow.Request request = request(PICTURE);
         FormResourceBorrow.Plan plan = FormResourceBorrow.plan(request, new FakeState(),
@@ -324,8 +465,12 @@ public class FormResourceBorrowTest
         FormResourceBorrow.Outcome outcome = FormResourceBorrow.run(plan,
             fqn -> ChildBorrow.Attempted.alreadyThere());
 
-        assertTrue(outcome.added.isEmpty());
-        assertEquals(Set.of(PICTURE), flatten(outcome.alreadyBorrowed));
+        assertEquals(Set.of(PICTURE), flatten(outcome.added));
+        JsonObject answer = json(FormResourceBorrow.answer("borrow_form_resources", FORM, borrowed(), //$NON-NLS-1$
+            plan, outcome, null));
+        JsonObject resources = answer.getAsJsonObject("formResources"); //$NON-NLS-1$
+        assertFalse(resources.has("alreadyBorrowed")); //$NON-NLS-1$
+        assertCounts(resources, 1, 1, 0);
     }
 
     private static BmExtensionHelper.BorrowResult borrowed()
