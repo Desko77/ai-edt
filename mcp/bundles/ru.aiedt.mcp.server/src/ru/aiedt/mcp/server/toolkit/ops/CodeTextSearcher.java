@@ -285,23 +285,40 @@ public class CodeTextSearcher
         {
             return "Error: no src/ folder found in project " + projectName; //$NON-NLS-1$
         }
-        try
+        // The caller's regex runs on a worker thread with an explicit 1 MB stack: a repeated group
+        // recurses once per character, and a long line can exhaust the stack in milliseconds,
+        // before the time budget is read. The worker catches that overflow at its boundary, so
+        // the caller's stack stays whole and the call can answer with an ordinary refusal rather
+        // than let a StackOverflowError escape through the visitor.
+        final SearchCollector firstPass = collector;
+        RegexStackGuard.Outcome<Void> scanned = RegexStackGuard.run("aiedt-code-search", () -> //$NON-NLS-1$
         {
             // One collector across every root, so the result ceiling and the time budget mean the
             // same thing whether one project was searched or eight.
             for (IResource src : roots)
             {
-                src.accept(collector);
-                collector.scanProvided(src.getProject());
+                src.accept(firstPass);
+                firstPass.scanProvided(src.getProject());
             }
-        }
-        catch (OperationCanceledException e)
+            return null;
+        });
+        if (scanned.failure instanceof StackOverflowError)
         {
-            // Soft timeout or an operator cancel - the partial results collected so far are kept.
+            return RegexStackGuard.stackOverflowRefusal("query", firstPass.scanningModule, //$NON-NLS-1$
+                "projectName, metadataType or fileMask"); //$NON-NLS-1$
         }
-        catch (CoreException e)
+        if (scanned.failure instanceof CoreException)
         {
-            return "Error: the project search failed: " + e.getMessage(); //$NON-NLS-1$
+            return "Error: the project search failed: " + scanned.failure.getMessage(); //$NON-NLS-1$
+        }
+        if (scanned.failure != null)
+        {
+            // Soft timeout or an operator cancel were already recorded in the collector; anything
+            // else is a failure the caller must see unchanged.
+            if (!(scanned.failure instanceof OperationCanceledException))
+            {
+                throw RegexStackGuard.unchecked(scanned.failure);
+            }
         }
 
         // RSV 5.9 parity: an exact literal search that finds nothing, for a query of
@@ -944,6 +961,12 @@ public class CodeTextSearcher
          */
         String interruptedModule;
 
+        /**
+         * The module whose text the matcher is working on, or the last one it worked on. Named
+         * in the refusal when the caller's regex exhausts the worker's stack.
+         */
+        String scanningModule;
+
         final Map<String, Integer> matchCountByFile = new LinkedHashMap<>();
 
         final Map<String, List<MatchInfo>> matchesByFile = new LinkedHashMap<>();
@@ -1096,6 +1119,7 @@ public class CodeTextSearcher
          */
         private void searchInText(String content, String displayPath)
         {
+            scanningModule = displayPath;
             Matcher matcher = pattern.matcher(new BudgetCheckedText(content, deadline));
             int fileMatches = 0;
             try

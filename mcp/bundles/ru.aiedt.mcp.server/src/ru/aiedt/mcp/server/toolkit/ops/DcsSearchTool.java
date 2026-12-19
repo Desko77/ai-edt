@@ -130,18 +130,32 @@ public class DcsSearchTool implements IMcpTool
         }
 
         Collector collector = new Collector(pattern, pathFilter, maxResults);
-        try
+        IResource srcFolder = project.findMember("src"); //$NON-NLS-1$
+        if (srcFolder == null)
         {
-            IResource srcFolder = project.findMember("src"); //$NON-NLS-1$
-            if (srcFolder == null)
-            {
-                return "Error: no src/ folder found in project " + projectName; //$NON-NLS-1$
-            }
-            srcFolder.accept(collector);
+            return "Error: no src/ folder found in project " + projectName; //$NON-NLS-1$
         }
-        catch (CoreException e)
+        // The caller's regex runs on a worker thread with an explicit 1 MB stack: a repeated group
+        // recurses once per character, and a long schema line can exhaust the stack before any
+        // other limit is reached. The worker catches the overflow at its boundary and the call
+        // answers with its ordinary refusal instead of letting a StackOverflowError escape.
+        RegexStackGuard.Outcome<Void> walked = RegexStackGuard.run("aiedt-dcs-search", () -> //$NON-NLS-1$
         {
-            return "Error searching project: " + TextSuggest.safeMessage(e); //$NON-NLS-1$
+            srcFolder.accept(collector);
+            return null;
+        });
+        if (walked.failure instanceof StackOverflowError)
+        {
+            return RegexStackGuard.stackOverflowRefusal("query", collector.scanningModule, //$NON-NLS-1$
+                "projectName or pathFilter"); //$NON-NLS-1$
+        }
+        if (walked.failure instanceof CoreException)
+        {
+            return "Error searching project: " + TextSuggest.safeMessage(walked.failure); //$NON-NLS-1$
+        }
+        if (walked.failure != null)
+        {
+            throw RegexStackGuard.unchecked(walked.failure);
         }
 
         return format(query, collector);
@@ -285,6 +299,9 @@ public class DcsSearchTool implements IMcpTool
         private final String pathFilter;
         private final int maxResults;
 
+        /** The schema whose text the matcher is working on, or the last one it worked on. */
+        String scanningModule;
+
         final Map<String, List<Hit>> matchesByFile = new LinkedHashMap<>();
         int totalMatches = 0;
         int shownMatches = 0;
@@ -336,14 +353,17 @@ public class DcsSearchTool implements IMcpTool
                 unreadable(displayPath, e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName());
                 return false;
             }
+            scanningModule = displayPath;
             try
             {
                 search(content, displayPath);
                 scannedFiles++;
             }
-            catch (RuntimeException | StackOverflowError e)
+            catch (RuntimeException e)
             {
                 // A pattern that recurses per character can run out of stack over a whole schema.
+                // A StackOverflowError is not caught here: it unwinds to the guarded worker, which
+                // reports the whole call as a refusal instead of one unreadable schema.
                 unreadable(displayPath, "search failed: " + e.getClass().getSimpleName()); //$NON-NLS-1$
             }
             return false;
