@@ -296,6 +296,7 @@
 | `EditMetadataTool` | `set_total_field` | `aggregateFunction:string`, `attributeName:string`, `dryRun:boolean`, `expression:string`, `formFqn:string`, `name:string`, `nestedSchemaName:string`, `objectName:string`, `overwriteModel:boolean`, `projectName:string`, `property:string`, `queryText:string`, `synonym:string`, `templateName:string`, `validate_expression:boolean`, `validate_query:boolean`, `value:boolean` | handler MiscOps.delegateToDcsWorkshop, delegate DcsWorkshopTool, renamed to set_total_field |
 | `EditMetadataTool` | `setup_settings_composer_on_form` | `composerName:?`, `dryRun:boolean`, `formFqn:string`, `projectName:string`, `settingsTableName:?`, `userSettingsTableName:?` | handler FormItemsOps.opSetupSettingsComposerOnForm, read in place |
 | `EditMetadataTool` | `sync_export` | `dryRun:boolean`, `projectName:string` | handler SpecializedOps.opSyncExport, read in place |
+| `ExtensionWorkshopTool` | `apply_cleanup` | `baseProjectName:string`, `expectedPlanDigest:string`, `projectName:string` | read in place |
 | `ExtensionWorkshopTool` | `borrow_child` | `baseProjectName:string`, `childKind:string`, `childName:string`, `formName:string`, `itemName:string`, `name:string`, `objectFqn:string`, `projectName:string` | read in place |
 | `ExtensionWorkshopTool` | `borrow_form_item` | `baseProjectName:string`, `childKind:string`, `childName:string`, `formName:string`, `itemName:string`, `name:string`, `objectFqn:string`, `projectName:string` | read in place |
 | `ExtensionWorkshopTool` | `borrow_form_resources` | `baseProjectName:string`, `objectFqn:string`, `projectName:string` | read in place |
@@ -313,6 +314,7 @@
 | `ExtensionWorkshopTool` | `list_extension` | `applicationId:string`, `projectName:string` | delegate ListExtensionsTool |
 | `ExtensionWorkshopTool` | `list_interceptors` | `baseProjectName:string`, `kind:string`, `limit:integer`, `projectName:string` | delegate ListInterceptorsTool |
 | `ExtensionWorkshopTool` | `preview_borrow` | `baseProjectName:string`, `includeChildren:boolean`, `objectFqn:string`, `projectName:string` | read in place |
+| `ExtensionWorkshopTool` | `preview_cleanup` | `baseProjectName:string`, `projectName:string` | read in place |
 | `ExtensionWorkshopTool` | `uninstall_extension` | `applicationId:string`, `extensionName:string`, `projectName:string` | delegate UninstallExtensionTool |
 | `ExtensionWorkshopTool` | `update_borrowed` | `apply:boolean`, `baseProjectName:string`, `limit:integer`, `objectFqn:string`, `projectName:string` | read in place |
 | `ExternalDataSourceWorkshopTool` | `add_field` | `allowedLength:string`, `dataSourceName:string`, `dateFractions:string`, `dryRun:boolean`, `fractionDigits:integer`, `length:integer`, `name:string`, `nameInDataSource:string`, `nonNegative:boolean`, `ownerFqn:string`, `precision:integer`, `projectName:string`, `synonym:string`, `tableName:string`, `type:string` | read in place |

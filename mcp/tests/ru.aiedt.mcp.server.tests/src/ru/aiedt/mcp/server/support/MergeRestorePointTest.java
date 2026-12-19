@@ -911,6 +911,47 @@ public class MergeRestorePointTest
         }
     }
 
+    /**
+     * A restore without a point id is refused and picks no point, even when points exist.
+     */
+    @Test
+    public void aRestoreWithoutPointIdIsRefusedAndPicksNoPoint() throws Exception
+    {
+        dropEveryRestorePoint();
+        JsonObject created = json(new GitTool().execute(Map.of("operation", "create_merge_restore_point", //$NON-NLS-1$ //$NON-NLS-2$
+            "projectName", COPY_PROJECT))); //$NON-NLS-1$
+        assertTrue(created.toString(), created.get("success").getAsBoolean()); //$NON-NLS-1$
+        Files.writeString(module(copyProject), MERGED, StandardCharsets.UTF_8);
+        JsonObject refused = json(new GitTool().execute(Map.of("operation", "restore_merge_point", //$NON-NLS-1$ //$NON-NLS-2$
+            "projectName", COPY_PROJECT))); //$NON-NLS-1$
+        assertFalse(refused.toString(), refused.get("success").getAsBoolean()); //$NON-NLS-1$
+        assertTrue(refused.toString(), refused.get("error").getAsString().contains("requires pointId")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertArrayEquals(MERGED.getBytes(StandardCharsets.UTF_8), Files.readAllBytes(module(copyProject)));
+    }
+
+    /**
+     * Restoring names the point: an older point returns its own files, not the latest point's.
+     */
+    @Test
+    public void restoringAnOlderPointByNameIgnoresTheLatestPoint() throws Exception
+    {
+        dropEveryRestorePoint();
+        Files.writeString(module(copyProject), PROBE, StandardCharsets.UTF_8);
+        JsonObject first = json(new GitTool().execute(Map.of("operation", "create_merge_restore_point", //$NON-NLS-1$ //$NON-NLS-2$
+            "projectName", COPY_PROJECT))); //$NON-NLS-1$
+        assertTrue(first.toString(), first.get("success").getAsBoolean()); //$NON-NLS-1$
+        Files.writeString(module(copyProject), "// second point\n", StandardCharsets.UTF_8); //$NON-NLS-1$
+        JsonObject second = json(new GitTool().execute(Map.of("operation", "create_merge_restore_point", //$NON-NLS-1$ //$NON-NLS-2$
+            "projectName", COPY_PROJECT))); //$NON-NLS-1$
+        assertTrue(second.toString(), second.get("success").getAsBoolean()); //$NON-NLS-1$
+        Files.writeString(module(copyProject), MERGED, StandardCharsets.UTF_8);
+        JsonObject restored = json(new GitTool().execute(Map.of("operation", "restore_merge_point", //$NON-NLS-1$ //$NON-NLS-2$
+            "projectName", COPY_PROJECT, "pointId", first.get("pointId").getAsString()))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        assertTrue(restored.toString(), restored.get("success").getAsBoolean()); //$NON-NLS-1$
+        assertArrayEquals(PROBE.getBytes(StandardCharsets.UTF_8), Files.readAllBytes(module(copyProject)));
+        assertEquals(first.get("pointId").getAsString(), restored.get("pointId").getAsString()); //$NON-NLS-1$
+    }
+
     private static String compare(String projectName, String intent)
     {
         return new ThreeWayComparisonTool().execute(Map.of("projectName", projectName, //$NON-NLS-1$

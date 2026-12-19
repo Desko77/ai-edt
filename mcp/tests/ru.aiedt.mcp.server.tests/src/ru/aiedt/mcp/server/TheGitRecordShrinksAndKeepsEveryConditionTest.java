@@ -318,7 +318,7 @@ public class TheGitRecordShrinksAndKeepsEveryConditionTest
         rows.add(claim("dryRun", false, "while an editor holds unsaved changes")); //$NON-NLS-1$ //$NON-NLS-2$
         rows.add(claim("dryRun", false, "only the write is refused then")); //$NON-NLS-1$ //$NON-NLS-2$
         rows.add(claim("pointId", false, "point to put back")); //$NON-NLS-1$ //$NON-NLS-2$
-        rows.add(claim("pointId", false, "Omit it to use the latest point for the project")); //$NON-NLS-1$ //$NON-NLS-2$
+        rows.add(claim("pointId", false, "the latest point is not picked for you")); //$NON-NLS-1$ //$NON-NLS-2$
         rows.add(claim("pointId", false, "the point to delete, required")); //$NON-NLS-1$ //$NON-NLS-2$
         rows.add(claim("pointId", true, "records the project files")); //$NON-NLS-1$ //$NON-NLS-2$
         rows.add(claim("pointId", true, "does not move HEAD")); //$NON-NLS-1$ //$NON-NLS-2$

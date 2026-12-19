@@ -75,8 +75,8 @@ public class GitTool
             + "revalidate_objects. " //$NON-NLS-1$
             + "create_merge_restore_point records the project files and does not move HEAD: a commit " //$NON-NLS-1$
             + "and its hash when the project is in git, otherwise a copy of the project directory. " //$NON-NLS-1$
-            + "restore_merge_point puts those files back; a file whose bytes already match the point " //$NON-NLS-1$
-            + "is not rewritten; does not roll back the infobase. " //$NON-NLS-1$
+            + "restore_merge_point puts those files back when pointId names the point; a file whose " //$NON-NLS-1$
+            + "bytes already match the point is not rewritten; does not roll back the infobase. " //$NON-NLS-1$
             + "delete_merge_restore_point drops the ref or the copy, and the index entry; " //$NON-NLS-1$
             + "no project file is touched."; //$NON-NLS-1$
     }
@@ -140,8 +140,8 @@ public class GitTool
                     + "(default false). A preview uses the file on disk while an editor holds unsaved changes " //$NON-NLS-1$
                     + "for it; only the write is refused then.") //$NON-NLS-1$
             .stringProperty("pointId", //$NON-NLS-1$
-                "restore_merge_point: point to put back. Omit it to use the latest point for " //$NON-NLS-1$
-                    + "the project. delete_merge_restore_point: the point to delete, required.") //$NON-NLS-1$
+                "restore_merge_point: the point to put back, required; the latest point is not " //$NON-NLS-1$
+                    + "picked for you. delete_merge_restore_point: the point to delete, required.") //$NON-NLS-1$
             .build();
     }
 

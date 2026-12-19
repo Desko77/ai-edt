@@ -48,11 +48,8 @@ public class TheSearchAndExtensionCatalogCutKeepsBaselineFactsTest
     private static final String EXTENSION_BASELINE =
         "catalog-runtime-baseline-extension-workshop.json"; //$NON-NLS-1$
 
-    /**
-     * Combined compact-Gson ceiling measured after exposing the borrow preview operation, raised
-     * by 273 for the synonym property of extension_workshop.
-     */
-    private static final int COMBINED_CEILING = 8785;
+    /** Measured combined compact-Gson weight of the pair after the cleanup schema additions. */
+    private static final int COMBINED_CEILING = 9028;
 
     private static final String[] CODE_SCHEMA = {
         "text_search / object_references / method_references / resolve_symbol / " //$NON-NLS-1$
