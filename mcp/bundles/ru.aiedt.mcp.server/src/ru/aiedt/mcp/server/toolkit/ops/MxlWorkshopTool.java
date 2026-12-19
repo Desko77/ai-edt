@@ -102,7 +102,7 @@ public class MxlWorkshopTool implements IMcpTool
     {
         return SchemaComposer.object()
             .stringProperty("operation", //$NON-NLS-1$
-                "create_template / apply_changes / set_cell / format_cells / merge_cells / draw / add_drawing / remove_drawing / read_template / add_named_area / list_named_areas / remove_named_area / insert_rows / delete_rows / copy_rows / insert_columns / delete_columns / copy_columns / check_print_width / help", //$NON-NLS-1$
+                "Operation name. Call operation=help for the catalog; topic=<operation> for its contract.", //$NON-NLS-1$
                 true)
             .stringProperty("projectName", "EDT project name.") //$NON-NLS-1$ //$NON-NLS-2$
             .stringProperty("ownerFqn", "Template owner FQN (Catalog.X / Document.X) or CommonTemplate.X.") //$NON-NLS-1$
@@ -171,7 +171,7 @@ public class MxlWorkshopTool implements IMcpTool
             .numberProperty("rightMargin", "format_cells: right margin in mm (whole template).") //$NON-NLS-1$
             .integerProperty("smallScalePercent", "check_print_width: warn below this print scale (10..100, default 75).") //$NON-NLS-1$
             .booleanProperty("dryRun", "Preview without applying (default false).") //$NON-NLS-1$ //$NON-NLS-2$
-            .stringProperty("topic", "Help topic (with operation=help).") //$NON-NLS-1$
+            .stringProperty("topic", "Help topic for operation=help.") //$NON-NLS-1$
             .build();
     }
 

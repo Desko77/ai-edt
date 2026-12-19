@@ -78,19 +78,11 @@ public class ExternalObjectWorkshopTool implements IMcpTool
             .stringProperty("kind", "ExternalDataProcessor | ExternalReport (required for create; Russian " //$NON-NLS-1$ //$NON-NLS-2$
                 + "aliases ВнешняяОбработка / ВнешнийОтчет accepted)") //$NON-NLS-1$
             .stringProperty("name", "New external object and project name (required for create)") //$NON-NLS-1$
-            .stringProperty("synonym", //$NON-NLS-1$
-                "create: synonym of the new root object. Omitted - generated from the name. " //$NON-NLS-1$
-                    + "An external object has no Configuration of its own, so a generated synonym is " //$NON-NLS-1$
-                    + "stored under ru and no namePrefix is stripped. A JSON object of language " //$NON-NLS-1$
-                    + "codes sets several languages; explicit text is kept as given.") //$NON-NLS-1$
+            .stringProperty("synonym", "create: synonym of the new root object. Omitted - generated from the name. An external object has no Configuration of its own, so a generated synonym is stored under ru and no namePrefix is stripped. A JSON object of language codes sets several languages; explicit text is kept as given.") //$NON-NLS-1$
             .stringProperty("parentProjectName", "Optional parent 1C configuration project - supplies the " //$NON-NLS-1$ //$NON-NLS-2$
                 + "platform version and type-resolution context. Omit for a standalone object (the platform " //$NON-NLS-1$
                 + "version is then taken from any open 1C project in the workspace).") //$NON-NLS-1$
-            .stringProperty("targetProjectName", //$NON-NLS-1$
-                "import_external_object: an EXISTING external-object container project " //$NON-NLS-1$
-                    + "(V8ExternalObjectsNature, e.g. a shared 'ВнешниеОбработкиОтчеты') to import the " //$NON-NLS-1$
-                    + "binary INTO. The object is added as another item of that container; types resolve " //$NON-NLS-1$
-                    + "through the container's parent configuration (no markers). Required for import.") //$NON-NLS-1$
+            .stringProperty("targetProjectName", "import_external_object: an EXISTING external-object container project (V8ExternalObjectsNature, e.g. a shared 'ВнешниеОбработкиОтчеты') to import the binary into. The object is added as another item of that container; types resolve through the container's parent configuration (no markers). Required for import.") //$NON-NLS-1$
             .stringProperty("inputPath", //$NON-NLS-1$
                 "import_external_object: absolute path of the .epf / .erf binary to import. Required " //$NON-NLS-1$
                     + "for import.") //$NON-NLS-1$
@@ -98,11 +90,7 @@ public class ExternalObjectWorkshopTool implements IMcpTool
                 "import_external_object: the application whose infobase hosts the Designer that converts " //$NON-NLS-1$
                     + "the binary (see get_applications). Optional when the base configuration has one " //$NON-NLS-1$
                     + "application; refused when it has several and none is named.") //$NON-NLS-1$
-            .stringProperty("baseProjectName", //$NON-NLS-1$
-                "import_external_object: the configuration project the imported object belongs to. " //$NON-NLS-1$
-                    + "A container does not carry that link - the IDE's own import wizard asks for " //$NON-NLS-1$
-                    + "it - so name it here when the container has no parent project. Omitted, the " //$NON-NLS-1$
-                    + "container's parent is used, and the import refuses when there is none.") //$NON-NLS-1$
+            .stringProperty("baseProjectName", "import_external_object: the configuration project the imported object belongs to. A container does not carry that link - the IDE's own import wizard asks for it - so name it here when the container has no parent project. Omitted, the container's parent is used, and the import refuses when there is none.") //$NON-NLS-1$
             .build();
     }
 

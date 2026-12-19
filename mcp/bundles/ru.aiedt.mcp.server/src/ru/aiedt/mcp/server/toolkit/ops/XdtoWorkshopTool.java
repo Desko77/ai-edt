@@ -93,13 +93,11 @@ public class XdtoWorkshopTool implements IMcpTool
     @Override
     public String getDescription()
     {
-        return "XDTO package content constructor. Authors the " //$NON-NLS-1$
-            + "Package.xdto schema beside an XDTOPackage. Create the XDTOPackage " //$NON-NLS-1$
-            + "first via edit_metadata create_object objectType=XDTOPackage, then " //$NON-NLS-1$
-            + "use add_object_type / add_value_type / add_property (+ remove_*, " //$NON-NLS-1$
-            + "set_namespace, read). Pass ownerFqn=XDTOPackage.<name> (or " //$NON-NLS-1$
-            + "packageName). Property type is a QName: type=<localName> + " //$NON-NLS-1$
-            + "typeNamespace (default XSD); upperBound=-1 means unbounded."; //$NON-NLS-1$
+        return "XDTO package content constructor. Authors the Package.xdto schema beside an " //$NON-NLS-1$
+            + "XDTOPackage. Create the XDTOPackage first via edit_metadata create_object " //$NON-NLS-1$
+            + "objectType=XDTOPackage. Pass ownerFqn=XDTOPackage.<name> (or packageName). " //$NON-NLS-1$
+            + "Property type is a QName: type=<localName> + typeNamespace (default XSD); " //$NON-NLS-1$
+            + "upperBound=-1 means unbounded. Call operation=help for the operations."; //$NON-NLS-1$
     }
 
     @Override
@@ -113,10 +111,10 @@ public class XdtoWorkshopTool implements IMcpTool
     {
         return SchemaComposer.object()
             .stringProperty("operation", //$NON-NLS-1$
-                "add_object_type / add_value_type / add_property / remove_object_type / " //$NON-NLS-1$
-                    + "remove_value_type / remove_property / set_namespace / read / help",
+                "Operation name. Call operation=help for the catalog; topic=<operation> for its " //$NON-NLS-1$
+                    + "contract.",
                 true)
-            .stringProperty("topic", "Help topic: an operation name answers with its contract.") //$NON-NLS-1$ //$NON-NLS-2$
+            .stringProperty("topic", "Help topic; an operation name answers with its contract.") //$NON-NLS-1$ //$NON-NLS-2$
             .stringProperty("projectName", "Name of the EDT project to work in") //$NON-NLS-1$ //$NON-NLS-2$
             .stringProperty("ownerFqn", //$NON-NLS-1$
                 "XDTOPackage.<name> or \u041f\u0430\u043a\u0435\u0442XDTO.<name> (or use packageName)") //$NON-NLS-1$

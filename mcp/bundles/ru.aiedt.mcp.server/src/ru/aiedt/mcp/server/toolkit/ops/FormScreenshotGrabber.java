@@ -106,23 +106,10 @@ public class FormScreenshotGrabber implements IMcpTool
         return SchemaComposer.object()
             .stringProperty("projectName", //$NON-NLS-1$
                 "Name of the EDT project. Needed only when formPath is given.") //$NON-NLS-1$
-            .stringProperty("formPath", //$NON-NLS-1$
-                "Metadata FQN path leading to the form. " //$NON-NLS-1$
-                    + "Pattern: 'MetadataType.ObjectName.Forms.FormName' or 'CommonForm.FormName'. " //$NON-NLS-1$
-                    + "For instance: 'Catalog.Products.Forms.ItemForm', 'Document.SalesOrder.Forms.DocumentForm', " //$NON-NLS-1$
-                    + "'CommonForm.MyForm'. Leave unset to capture whichever form editor is currently active.") //$NON-NLS-1$
+            .stringProperty("formPath", "Metadata FQN path leading to the form: 'MetadataType.ObjectName.Forms.FormName' or 'CommonForm.FormName' - for instance 'Catalog.Products.Forms.ItemForm', 'Document.SalesOrder.Forms.DocumentForm', 'CommonForm.MyForm'. Leave unset to capture whichever form editor is currently active.") //$NON-NLS-1$
             .booleanProperty("refresh", "Forces the WYSIWYG view to redraw before the capture is taken (defaults to false)") //$NON-NLS-1$ //$NON-NLS-2$
-            .stringProperty("activePage", //$NON-NLS-1$
-                "Name of a Page element within the form to switch to before capturing. " //$NON-NLS-1$
-                    + "formPath must also be given. The search walks the whole form by element name; " //$NON-NLS-1$
-                    + "when several Page elements share that name, the first one found depth-first wins. " //$NON-NLS-1$
-                    + "When no matching page exists, the error response lists the pages that are available.") //$NON-NLS-1$
-            .stringProperty("savePath", //$NON-NLS-1$
-                "Optional absolute path to save the captured PNG to (missing parent folders are " //$NON-NLS-1$
-                    + "created automatically). Once set, the tool writes the file to disk and answers with a compact " //$NON-NLS-1$
-                    + "JSON object {savedPath, width, height, bytes, renderMode, renderModeDetail} rather than the " //$NON-NLS-1$
-                    + "inline image data - handy for keeping a large base64 payload out of the conversation. " //$NON-NLS-1$
-                    + "Leaving it unset returns the PNG inline as an embedded image resource, same as before.") //$NON-NLS-1$
+            .stringProperty("activePage", "Name of a Page element within the form to switch to before capturing. formPath must also be given. The search walks the whole form by element name; when several Page elements share that name, the first found depth-first wins. When no matching page exists, the error response lists the available pages.") //$NON-NLS-1$
+            .stringProperty("savePath", "Optional absolute path to save the captured PNG to (missing parent folders are created automatically). When set, the tool writes the file and answers with a compact JSON object {savedPath, width, height, bytes, renderMode, renderModeDetail} instead of the inline image data. When unset, the PNG is returned inline as an embedded image resource.") //$NON-NLS-1$
             .build();
     }
 

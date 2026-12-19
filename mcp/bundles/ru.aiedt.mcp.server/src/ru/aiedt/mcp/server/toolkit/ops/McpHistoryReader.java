@@ -50,11 +50,7 @@ public final class McpHistoryReader implements IMcpTool
             .integerProperty("limit", "Max entries to return, newest first (default 50, max 200).", false) //$NON-NLS-1$ //$NON-NLS-2$
             .booleanProperty("includeStats", "Include aggregate counts (default true).", false) //$NON-NLS-1$ //$NON-NLS-2$
             .booleanProperty("clear", "Clear the buffer after reading (default false).", false) //$NON-NLS-1$ //$NON-NLS-2$
-            .stringProperty("entryId", //$NON-NLS-1$
-                "Read the FULL text of one call instead of the list: the id a history entry " //$NON-NLS-1$
-                    + "carries. The buffer keeps a shortened copy; the full arguments and answer " //$NON-NLS-1$
-                    + "live on disk while the retention allows. One entry per call - there is no " //$NON-NLS-1$
-                    + "bulk form, because a page of full answers does not fit one response.") //$NON-NLS-1$
+            .stringProperty("entryId", "Read the FULL text of one call instead of the list: the id a history entry carries. The buffer keeps a shortened copy; the full arguments and answer live on disk while the retention allows. One entry per call; there is no bulk form.") //$NON-NLS-1$
             .build();
     }
 

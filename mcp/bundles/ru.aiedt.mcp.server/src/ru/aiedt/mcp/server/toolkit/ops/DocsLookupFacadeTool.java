@@ -101,13 +101,9 @@ public class DocsLookupFacadeTool implements IMcpTool
     @Override
     public String getDescription()
     {
-        return "Documentation lookup - platform type/method docs, an object's " //$NON-NLS-1$
-            + "built-in help, and the values a system enumeration may take. Operations: " //$NON-NLS-1$
-            + "get_platform_documentation, get_object_help, system_enum_values, help. " //$NON-NLS-1$
-            + "Pass operation=<name> (snake_case canonical; camelCase like " //$NON-NLS-1$
-            + "getPlatformDocumentation is also accepted); remaining parameters follow " //$NON-NLS-1$
-            + "the per-operation contracts (call operation=help for the catalog). The " //$NON-NLS-1$
-            + "standalone tools remain available for back-compat."; //$NON-NLS-1$
+        return "Documentation lookup - platform type/method docs, an object's built-in help, " //$NON-NLS-1$
+            + "and the values a system enumeration may take. Call operation=help for the catalog " //$NON-NLS-1$
+            + "and per-operation contracts. The standalone tools remain available for back-compat."; //$NON-NLS-1$
     }
 
     @Override
@@ -115,14 +111,11 @@ public class DocsLookupFacadeTool implements IMcpTool
     {
         return SchemaComposer.object()
             .stringProperty("operation", //$NON-NLS-1$
-                "get_platform_documentation / get_object_help / system_enum_values / help " //$NON-NLS-1$
-                    + "(snake_case " //$NON-NLS-1$
-                    + "canonical; camelCase like getPlatformDocumentation is also " //$NON-NLS-1$
-                    + "accepted). Pass operation=help without other params for the " //$NON-NLS-1$
-                    + "operation catalog.", true) //$NON-NLS-1$
+                "Operation name (snake_case canonical; camelCase like getPlatformDocumentation " //$NON-NLS-1$
+                    + "is also accepted). Call operation=help for the catalog; " //$NON-NLS-1$
+                    + "topic=<operation> for its contract.", true) //$NON-NLS-1$
             .stringProperty("topic", //$NON-NLS-1$
-                "Help topic when operation=help. Without topic - lists all operations with " //$NON-NLS-1$
-                    + "one-line summaries.") //$NON-NLS-1$
+                "Help topic for operation=help; omit for the catalog.") //$NON-NLS-1$
             .stringProperty("find", FacadeHelpSearch.FIND_DESCRIPTION)
             .stringProperty("projectName", //$NON-NLS-1$
                 "get_platform_documentation: optional, used only to resolve the platform " //$NON-NLS-1$

@@ -92,17 +92,7 @@ public class QueryValidator
             .booleanProperty("dcsMode", //$NON-NLS-1$
                 "DCS (Data Composition System) mode. Set to true for queries used in data composition " //$NON-NLS-1$
                     + "schemas. Allows additional DCS-specific syntax. Default: false") //$NON-NLS-1$
-            .booleanProperty("describeResult", //$NON-NLS-1$
-                "Also report what the query returns: one entry per result table with its column " //$NON-NLS-1$
-                    + "names and types, so you do not have to read them off the query text. " //$NON-NLS-1$
-                    + "SELECT * and T.* are expanded into the fields they stand for, named in " //$NON-NLS-1$
-                    + "the language the query names its tables in. To list the tables and " //$NON-NLS-1$
-                    + "fields of an object without writing a query, use describe_db_tables. " //$NON-NLS-1$
-                    + "Temporary-table statements are counted but produce no table, and " //$NON-NLS-1$
-                    + "packageIndex is the real ВыполнитьПакет() position. A column whose type " //$NON-NLS-1$
-                    + "cannot be determined is reported without one rather than guessed. Skipped " //$NON-NLS-1$
-                    + "when the query has errors - describe an invalid query and the answer would " //$NON-NLS-1$
-                    + "describe something you are not going to run. Default: false.") //$NON-NLS-1$
+            .booleanProperty("describeResult", "Also report what the query returns: one entry per result table with its column names and types. SELECT * and T.* are expanded into the fields they stand for, named in the query's table language. To list an object's tables and fields without a query, use describe_db_tables. Temporary-table statements count but produce no table; packageIndex is the real ВыполнитьПакет() position. An undetermined column type is reported without one rather than guessed. Skipped when the query has errors. Default: false.") //$NON-NLS-1$
             .booleanProperty("fix", //$NON-NLS-1$
                 "Auto-fix obvious syntax errors: keyword typos (ВЫБРАТ -> ВЫБРАТЬ), empty trailing " //$NON-NLS-1$
                     + "WHERE removal. Conservative - never changes semantics. Returns fixedQuery in " //$NON-NLS-1$
