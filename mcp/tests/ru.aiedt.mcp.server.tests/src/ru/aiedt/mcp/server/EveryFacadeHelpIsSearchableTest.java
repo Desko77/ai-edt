@@ -193,6 +193,48 @@ public class EveryFacadeHelpIsSearchableTest
     }
 
     /**
+     * The answer without its embedded structured contract.
+     * <p>
+     * The fenced JSON block repeats every argument description for a consumer that parses it.
+     * It is not argument prose and stands before the argument blocks, so a word unique to it would
+     * otherwise be taken for a word of the first argument block and paired with a real one.
+     * </p>
+     *
+     * @param text one operation's help text.
+     * @return the readable text around the structured block.
+     */
+    private static String withoutContract(String text)
+    {
+        if (text == null)
+        {
+            return null;
+        }
+        int opened = text.indexOf("```json\n"); //$NON-NLS-1$
+        if (opened < 0)
+        {
+            return text;
+        }
+        int closed = text.indexOf("\n```", opened + 8); //$NON-NLS-1$
+        if (closed < 0)
+        {
+            return text;
+        }
+        String readable = text.substring(0, opened) + text.substring(closed + 4);
+        // The source attribution names the map file beside the schema; that is provenance, not
+        // argument prose, and its words would otherwise be paired with the heading that follows.
+        int source = readable.indexOf("\nSource: "); //$NON-NLS-1$
+        if (source >= 0)
+        {
+            int lineEnd = readable.indexOf('\n', source + 1);
+            if (lineEnd >= 0)
+            {
+                readable = readable.substring(0, source + 1) + readable.substring(lineEnd + 1);
+            }
+        }
+        return readable;
+    }
+
+    /**
      * One argument's help as it is laid out: a block of lines, each block starting at the line that
      * names an argument - a heading deeper than a section, or a bullet in a list of names.
      *
@@ -554,7 +596,7 @@ public class EveryFacadeHelpIsSearchableTest
                 {
                     continue;
                 }
-                List<String> blocks = argumentBlocks(topic);
+                List<String> blocks = argumentBlocks(withoutContract(topic));
                 for (int i = 0; i + 1 < blocks.size(); i++)
                 {
                     String first = wordOf(facade, operation, blocks.get(i));

@@ -318,7 +318,9 @@ public class TheToolListHasAWeightBudgetTest
     // Raised to 196470 by the measured added schema text: expectedPlanDigest property 239 bytes
     // and the two cleanup operation names 34 bytes on extension_workshop, plus 34 bytes of git
     // description wording (29 + 5).
-    private static final int DOCUMENT_BUDGET = 196470;
+    // Raised to 196668 for the topic argument declared by xdto_workshop and
+    // external_data_source_workshop: the measured schema text grew by 99 + 99 = 198 bytes.
+    private static final int DOCUMENT_BUDGET = 196668;
 
     private LiveServer server;
 

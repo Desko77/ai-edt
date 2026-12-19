@@ -490,7 +490,17 @@ public class DiagnosticsFacadeTool implements IMcpTool
             // derived" and "takes nothing" alike and answers both as "not recorded". This
             // operation takes no argument of its own by design, and a caller asking what to send
             // has to be told that rather than sent looking for a parameter that does not exist.
-            return "# model_availability - parameters\n\n" //$NON-NLS-1$
+            String schemaSource = NAME + ".getInputSchema()"; //$NON-NLS-1$
+            String argumentSource = "schema/operation-parameters.tsv#DiagnosticsFacadeTool:model_availability"; //$NON-NLS-1$
+            com.google.gson.JsonObject contract = ru.aiedt.mcp.server.support.OperationContract.build(
+                NAME, "model_availability", //$NON-NLS-1$
+                "Whether EDT's transaction layer is free, who holds it and for how long.", //$NON-NLS-1$
+                schema, java.util.Collections.<String> emptyList(), java.util.Collections.<String> emptyList(),
+                null, schemaSource, argumentSource);
+            String contractBlock = contract == null ? "" //$NON-NLS-1$
+                : ru.aiedt.mcp.server.support.OperationContract.fence(contract);
+            return "# model_availability - parameters\n\nSource: schema `" + schemaSource //$NON-NLS-1$
+                + "`; arguments from " + argumentSource + ".\n\n" + contractBlock + "\n" //$NON-NLS-1$ //$NON-NLS-2$
                 + "The operation takes no argument of its own: `operation=model_availability` is " //$NON-NLS-1$
                 + "the whole call. It reads the live transaction state and answers a verdict - " //$NON-NLS-1$
                 + "`clear`, `held`, `heldWithWaiters`, `heldPastThreshold` or `notRead` - with the " //$NON-NLS-1$

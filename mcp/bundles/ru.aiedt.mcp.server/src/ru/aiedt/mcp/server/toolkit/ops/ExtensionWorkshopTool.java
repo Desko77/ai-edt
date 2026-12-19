@@ -2105,7 +2105,7 @@ public class ExtensionWorkshopTool implements IMcpTool
                 if (OPS.containsKey(operation))
                 {
                     String text = FacadeParameterHelp.fromTheMap(operation, "ExtensionWorkshopTool", //$NON-NLS-1$
-                        getInputSchema(), includeChildrenDetail(operation));
+                        getInputSchema(), includeChildrenDetail(operation), NAME, null, null);
                     if ("check_platform_verdict".equals(operation)) //$NON-NLS-1$
                     {
                         text = text + "\nFor example 8.3.27.1234.\n"; //$NON-NLS-1$
@@ -2125,7 +2125,14 @@ public class ExtensionWorkshopTool implements IMcpTool
                     }
                     return ToolResult.success().put("topic", topic).put("text", text).toJson(); //$NON-NLS-1$ //$NON-NLS-2$
                 }
-                return ToolResult.error("Unknown topic: " + topic).toJson(); //$NON-NLS-1$
+                java.util.Set<String> known = new java.util.LinkedHashSet<>(OPS.keySet());
+                java.util.Collections.addAll(known, "workflow", "errorTags"); //$NON-NLS-1$ //$NON-NLS-2$
+                return ToolResult.error("Unknown topic: " + topic //$NON-NLS-1$
+                    + ru.aiedt.mcp.server.support.FacadeHelpSearch.closestMatches(operation, known,
+                        java.util.Collections.<String, String> emptyMap())
+                    + "\n\nAvailable: workflow, errorTags, or the name of any operation for its " //$NON-NLS-1$
+                    + "contract.") //$NON-NLS-1$
+                    .toJson();
         }
     }
 

@@ -45,6 +45,9 @@ import ru.aiedt.mcp.server.wire.JsonUtils;
 import ru.aiedt.mcp.server.support.UnreadArguments;
 import ru.aiedt.mcp.server.support.MetadataMutationLock;
 import ru.aiedt.mcp.server.support.OperationParameters;
+import ru.aiedt.mcp.server.support.FacadeHelpSearch;
+import ru.aiedt.mcp.server.support.OperationContract;
+import ru.aiedt.mcp.server.support.ParameterHelp;
 import ru.aiedt.mcp.server.wire.ToolResult;
 import ru.aiedt.mcp.server.toolkit.IMcpTool;
 import ru.aiedt.mcp.server.support.BmCommonFormPostCreate;
@@ -2790,8 +2793,13 @@ public class EditMetadataTool implements IMcpTool
             sb.append("- `topic=errorTags` - structured error tags reference (1.37)\n"); //$NON-NLS-1$
             sb.append("- `topic=parameters` - the full rules of the parameters whose " //$NON-NLS-1$
                 + "schema description is one line\n"); //$NON-NLS-1$
-            sb.append("- `topic=<operation>` - the parameters that one operation actually reads, " //$NON-NLS-1$
-                + "derived from its handler\n"); //$NON-NLS-1$
+            sb.append("- `topic=<operation>` - the contract of that operation: its arguments with " //$NON-NLS-1$
+                + "types and the defaults and allowed values the schema declares. Requiredness " //$NON-NLS-1$
+                + "for one operation is not derived; the contract says that the facade schema " //$NON-NLS-1$
+                + "requires only `operation`. The rules of a parameter are in `topic=parameters`\n"); //$NON-NLS-1$
+            sb.append("\nSource: the operation list comes from the edit_metadata handler registry; " //$NON-NLS-1$
+                + "argument contracts come from `edit_metadata.getInputSchema()` and " //$NON-NLS-1$
+                + "`schema/operation-parameters.tsv` (derived from the handler source).\n"); //$NON-NLS-1$
             return ToolResult.success().put("help", sb.toString()).toJson(); //$NON-NLS-1$
         }
         switch (topic.toLowerCase())
@@ -2819,26 +2827,51 @@ public class EditMetadataTool implements IMcpTool
                     .put("text", parametersHelp()).toJson(); //$NON-NLS-1$
             default:
                 // An operation name is a topic too, and the most useful one: a caller about to make
-                // a call wants the handful of parameters THAT operation reads, not the hundred the
-                // schema lists for every operation this facade accepts.
-                java.util.List<String> parameters = ru.aiedt.mcp.server.support.OperationParameters
-                    .of("EditMetadataTool", topic.toLowerCase()); //$NON-NLS-1$
-                if (!parameters.isEmpty())
+                // a call wants the contract of THAT operation - its arguments with types and the
+                // defaults and allowed values the schema declares; requiredness for one operation
+                // is not derived, and the contract says so - not the hundred the union schema
+                // lists for every operation this facade accepts.
+                String operation = JsonUtils.normalizeOperationToken(topic);
+                if (registry.containsKey(operation))
                 {
-                    return ToolResult.success().put("topic", topic) //$NON-NLS-1$
-                        .put("operation", topic.toLowerCase()) //$NON-NLS-1$
+                    java.util.List<String> parameters = OperationParameters.of("EditMetadataTool", operation); //$NON-NLS-1$
+                    java.util.Set<String> own = new java.util.LinkedHashSet<>();
+                    for (String entry : OperationParameters.establishedFor("EditMetadataTool", operation)) //$NON-NLS-1$
+                    {
+                        own.add(OperationParameters.nameOf(entry));
+                    }
+                    java.util.Set<String> shared = new java.util.LinkedHashSet<>(parameters);
+                    shared.removeAll(own);
+                    OpEntry entry = registry.get(operation);
+                    String text = ru.aiedt.mcp.server.support.ParameterHelp.renderNamed(NAME, //$NON-NLS-1$
+                        operation, getInputSchema(), own, shared, java.util.Collections.emptyMap(),
+                        "schema/operation-parameters.tsv#EditMetadataTool:" + operation, //$NON-NLS-1$
+                        entry == null || entry.help.isEmpty() ? null : entry.help);
+                    ToolResult result = ToolResult.success().put("topic", topic) //$NON-NLS-1$
+                        .put("operation", operation) //$NON-NLS-1$
                         .put("parameters", parameters) //$NON-NLS-1$
-                        .put("text", "Parameters read by operation=" + topic.toLowerCase() //$NON-NLS-1$ //$NON-NLS-2$
-                            + ": " + String.join(", ", parameters) //$NON-NLS-1$ //$NON-NLS-2$
-                            + ". Derived from the handler's own source, so it is what the operation " //$NON-NLS-1$
-                            + "actually reads rather than what the shared schema advertises.") //$NON-NLS-1$
-                        .toJson();
+                        .put("text", text); //$NON-NLS-1$
+                    com.google.gson.JsonObject contract =
+                        ru.aiedt.mcp.server.support.OperationContract.parseFenced(text);
+                    if (contract != null)
+                    {
+                        result.put("contract", contract); //$NON-NLS-1$
+                    }
+                    return result.toJson();
                 }
-                return ToolResult.error("Unknown topic: " + topic //$NON-NLS-1$
+                java.util.Map<String, String> described = new java.util.LinkedHashMap<>();
+                for (java.util.Map.Entry<String, OpEntry> e : registry.entrySet())
+                {
+                    String note = e.getValue().help;
+                    described.put(e.getKey(), note.isEmpty() ? e.getValue().group : note);
+                }
+                String refusal = "Unknown topic: " + topic //$NON-NLS-1$
                     + ". Available: workflow, types, availability, composerWorkflow, " //$NON-NLS-1$
                     + "matrixWorkflow, errorTags, parameters - or the name of any operation, " //$NON-NLS-1$
-                    + "which answers with the parameters that operation reads.") //$NON-NLS-1$
-                    .toJson();
+                    + "which answers with its contract."
+                    + ru.aiedt.mcp.server.support.FacadeHelpSearch.closestMatches(operation,
+                        registry.keySet(), described);
+                return ToolResult.error(refusal).toJson();
         }
     }
 
