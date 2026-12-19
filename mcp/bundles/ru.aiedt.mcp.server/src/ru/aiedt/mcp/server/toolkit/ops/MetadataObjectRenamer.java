@@ -14,6 +14,7 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -329,8 +330,7 @@ public class MetadataObjectRenamer implements IMcpTool
         {
             if (isNewChildKind(resolution.kind))
             {
-                return "Error: " + unsupportedRefactoring(resolution.kind, objectFqn, //$NON-NLS-1$
-                    failure.getMessage() != null ? failure.getMessage() : failure.getClass().getSimpleName());
+                return "Error: " + refactoringBuildRefusal(resolution.kind, objectFqn, failure); //$NON-NLS-1$
             }
             throw failure;
         }
@@ -360,10 +360,10 @@ public class MetadataObjectRenamer implements IMcpTool
             return "Error: Could not build the rename refactoring for: " + objectFqn; //$NON-NLS-1$
         }
 
-        List<String> forbidden = editingForbiddenObjects(refactorings);
-        if (!forbidden.isEmpty())
+        String forbiddenRefusal = forbiddenEditRefusal(objectFqn, refactorings);
+        if (forbiddenRefusal != null)
         {
-            return "Error: " + editingForbiddenRefusal(objectFqn, forbidden); //$NON-NLS-1$
+            return "Error: " + forbiddenRefusal; //$NON-NLS-1$
         }
 
         if (!confirm)
@@ -452,7 +452,6 @@ public class MetadataObjectRenamer implements IMcpTool
         sb.append("newName: ").append(newName).append('\n');
         sb.append("totalChanges: ").append(allChanges.size()).append('\n');
         sb.append("enabledChanges: ").append(enabledCount).append('\n');
-        sb.append("problems: ").append(allProblems.size()).append('\n');
         sb.append("unresolvedReferences: ").append(allProblems.size()).append('\n');
         sb.append("debugExactMatches: ").append(exactMatches.size()).append('\n');
         sb.append("---\n"); //$NON-NLS-1$
@@ -2454,6 +2453,27 @@ public class MetadataObjectRenamer implements IMcpTool
     }
 
     /**
+     * Reports a failed refactoring build for a new child kind without calling every failure
+     * unsupported: a missing EDT class or method is the unsupported type, any other service
+     * failure keeps its own reason.
+     *
+     * @param kind the canonical child kind
+     * @param fqn the requested address
+     * @param failure what the service threw
+     * @return the message without the leading "Error: "
+     */
+    static String refactoringBuildRefusal(String kind, String fqn, Throwable failure)
+    {
+        String reason = failure.getMessage() != null ? failure.getMessage() : failure.getClass().getSimpleName();
+        if (failure instanceof LinkageError)
+        {
+            return unsupportedRefactoring(kind, fqn, reason);
+        }
+        return "The EDT refactoring service failed to build the rename for " + kind + " '" + fqn //$NON-NLS-1$ //$NON-NLS-2$
+            + "': " + reason + ". Nothing was changed."; //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    /**
      * The checks that refuse a rename before anything is built or written: a borrowed object, a
      * name already taken in the target's own collection, and an object closed for editing.
      *
@@ -2464,7 +2484,7 @@ public class MetadataObjectRenamer implements IMcpTool
      * @param newName the requested name
      * @return the refusal, or {@code null} when the rename may proceed
      */
-    private static String targetRefusal(IProject project, Configuration config, MdObject target, String fqn,
+    static String targetRefusal(IProject project, Configuration config, MdObject target, String fqn,
         String newName)
     {
         String borrowed = borrowedRefusal(target, fqn);
@@ -2484,6 +2504,13 @@ public class MetadataObjectRenamer implements IMcpTool
             if (editability.hint != null && !editability.hint.isEmpty())
             {
                 message = message + " - " + editability.hint; //$NON-NLS-1$
+            }
+            // The structured tag other write paths carry on their text answer; a caller parsing
+            // supportLock keeps reading it from the same line.
+            String line = ModelEditabilityGuard.supportLockLine(editability);
+            if (line != null && !line.isEmpty())
+            {
+                message = message + "\n" + line; //$NON-NLS-1$
             }
             return message;
         }
@@ -2633,7 +2660,7 @@ public class MetadataObjectRenamer implements IMcpTool
      * @param refactorings the refactorings the service built
      * @return one line per unresolved reference
      */
-    private static List<String> collectUnresolvedReferences(Collection<IRefactoring> refactorings)
+    static List<String> collectUnresolvedReferences(Collection<IRefactoring> refactorings)
     {
         List<String> references = new ArrayList<>();
         for (IRefactoring refactoring : refactorings)
@@ -2664,9 +2691,9 @@ public class MetadataObjectRenamer implements IMcpTool
      * @param refactorings the refactorings the service built
      * @return the addresses of the forbidden objects
      */
-    private static List<String> editingForbiddenObjects(Collection<IRefactoring> refactorings)
+    static List<String> editingForbiddenObjects(Collection<IRefactoring> refactorings)
     {
-        List<String> forbidden = new ArrayList<>();
+        Set<String> forbidden = new LinkedHashSet<>();
         for (IRefactoring refactoring : refactorings)
         {
             RefactoringStatus status = refactoring.getStatus();
@@ -2682,7 +2709,26 @@ public class MetadataObjectRenamer implements IMcpTool
                 }
             }
         }
-        return forbidden;
+        return new ArrayList<>(forbidden);
+    }
+
+    /**
+     * The refusal for an {@link EditingForbiddenProblem} any built refactoring carries, or
+     * {@code null} when there is none. Runs before the preview/apply branch, so neither a preview
+     * nor an apply proceeds for any target kind.
+     *
+     * @param fqn the requested address
+     * @param refactorings the built refactorings
+     * @return the refusal without the leading "Error: ", or {@code null}
+     */
+    static String forbiddenEditRefusal(String fqn, Collection<IRefactoring> refactorings)
+    {
+        List<String> forbidden = editingForbiddenObjects(refactorings);
+        if (forbidden.isEmpty())
+        {
+            return null;
+        }
+        return editingForbiddenRefusal(fqn, forbidden);
     }
 
     /**
@@ -2757,17 +2803,26 @@ public class MetadataObjectRenamer implements IMcpTool
     }
 
     /**
-     * Names a metadata object for a problem line: its BM address when the runtime provides one,
-     * otherwise the model type and its name.
+     * Names a metadata object for a problem line: a nested metadata object by its full
+     * {@code Type.Name.ChildType.ChildName} address, a top-level object by its BM address when the
+     * runtime provides one, otherwise the model type and its name.
      *
      * @param object the object to name
      * @return the address, never empty
      */
-    private static String objectFqn(EObject object)
+    static String objectFqn(EObject object)
     {
         if (object == null)
         {
             return "unknown object"; //$NON-NLS-1$
+        }
+        if (object instanceof MdObject mdObject)
+        {
+            String nested = nestedAddress(mdObject);
+            if (nested != null)
+            {
+                return nested;
+            }
         }
         if (object instanceof IBmObject bmObject)
         {
@@ -2786,5 +2841,62 @@ public class MetadataObjectRenamer implements IMcpTool
             }
         }
         return object.eClass().getName();
+    }
+
+    /**
+     * Builds the full child address of a nested metadata object by walking its containment to the
+     * top-level owner and finding the child collection it belongs to. Answers {@code null} for a
+     * top-level object or when the collection or owner address cannot be determined.
+     *
+     * @param object the nested metadata object
+     * @return its full address, or {@code null}
+     */
+    private static String nestedAddress(MdObject object)
+    {
+        EObject container = object.eContainer();
+        if (!(container instanceof MdObject parent) || parent instanceof Configuration)
+        {
+            return null;
+        }
+        String kind = childKindOf(parent, object);
+        if (kind == null)
+        {
+            return null;
+        }
+        String parentAddress = objectFqn(parent);
+        if (parentAddress == null || parentAddress.isEmpty())
+        {
+            return null;
+        }
+        String name = object.getName();
+        return parentAddress + "." + kind + "." + (name == null ? "?" : name); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    /**
+     * The canonical kind of a contained child, found by looking for the child in the owner's
+     * known child collections by object identity.
+     *
+     * @param parent the owning metadata object
+     * @param child the child to name
+     * @return the canonical kind, or {@code null} when the child is in no known collection
+     */
+    private static String childKindOf(MdObject parent, MdObject child)
+    {
+        for (String kind : BmObjectHelper.childCollectionKinds())
+        {
+            EList<? extends EObject> children = BmObjectHelper.getChildListByKind(parent, kind);
+            if (children == null)
+            {
+                continue;
+            }
+            for (EObject candidate : children)
+            {
+                if (candidate == child)
+                {
+                    return kind;
+                }
+            }
+        }
+        return null;
     }
 }
