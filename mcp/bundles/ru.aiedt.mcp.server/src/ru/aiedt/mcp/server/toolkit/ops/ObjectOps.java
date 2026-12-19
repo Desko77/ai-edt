@@ -427,10 +427,10 @@ final class ObjectOps
             effective.putIfAbsent(given.getKey(), given.getValue());
         }
 
-        // A flag folded in from the properties object goes through the boolean reader, and that
-        // reader answers "not given" to anything it does not recognise. Without this check
-        // {"server":"tru"} would read as an unnamed context, the default would be written, and the
-        // call would succeed as though the property had never been asked for.
+        // A flag folded in from the properties object goes through the boolean reader, and a
+        // value outside the accepted spellings is refused there rather than read as an unnamed
+        // context. Without this check {"server":"tru"} would reach the argument default, and the
+        // call could succeed as though the property had never been asked for.
         unreadableFlag(declared, "CommonModule".equals(englishType)); //$NON-NLS-1$
 
         // 3.8.2: extension CommonModule guards (privileged, global+server). The flags are

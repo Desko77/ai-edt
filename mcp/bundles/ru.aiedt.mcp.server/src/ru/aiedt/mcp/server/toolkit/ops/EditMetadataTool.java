@@ -458,6 +458,9 @@ public class EditMetadataTool implements IMcpTool
             .stringProperty("type", "Attribute-creating ops / set_object_type: String, Number, Date, Boolean, UUID, CatalogRef.X, or comma-separated.") //$NON-NLS-1$
             .booleanProperty("multiLine", //$NON-NLS-1$
                 "Multi-line input mode for the attribute (BasicFeature.multiLine). Optional.") //$NON-NLS-1$
+            .booleanProperty("auto_borrow", //$NON-NLS-1$
+                "add_object_attribute / add_tabular_section_attribute: borrow a missing referenced " //$NON-NLS-1$
+                    + "type into an extension (default true).") //$NON-NLS-1$
             .integerProperty("length", "String/BinaryData max length (0 = unlimited, default 0).") //$NON-NLS-1$
             .integerProperty("precision", "Number total digits (default 10).") //$NON-NLS-1$
             .integerProperty("fractionDigits", "Number fraction digits (default 0).") //$NON-NLS-1$
@@ -884,7 +887,7 @@ public class EditMetadataTool implements IMcpTool
         }
         catch (ArgumentValueRefusedException refused)
         {
-            reg.remove(runKey, entry);
+            // await() already dropped this entry before throwing the typed refusal.
             throw refused;
         }
         if (result != null)
@@ -988,6 +991,14 @@ public class EditMetadataTool implements IMcpTool
             }
             return result.toJson();
         }
+        if (e instanceof ArgumentValueRefusedException)
+        {
+            // A refused argument is the caller's correction to make, not a server error; the same
+            // level the background worker uses for this typed refusal.
+            Activator.logInfo("edit_metadata refused an argument in operation " + op + ": " //$NON-NLS-1$ //$NON-NLS-2$
+                + e.getMessage());
+            return ToolResult.error(e.getMessage()).toJson();
+        }
         Activator.logError("edit_metadata error in operation " + op, e); //$NON-NLS-1$
         return ToolResult.error(TextSuggest.safeMessage(e)).toJson();
     }
@@ -1065,13 +1076,15 @@ public class EditMetadataTool implements IMcpTool
     private static final String FACADE_CLASS = "EditMetadataTool"; //$NON-NLS-1$
 
     /**
-     * Refuses a schema-declared boolean argument with an unusable value before the operation is
-     * handed to the worker pool.
+     * Refuses a schema-declared boolean argument with an unusable value before the preset gate,
+     * the UI-thread branch and the worker pool.
      * <p>
-     * The operation handlers run in the background, where the shared extractor's refusal would be
-     * caught by the per-operation error handler instead of reaching the caller as the call's own
-     * refusal. {@code value} is checked only for {@code set_role_right}, where it is boolean; the
-     * object and form operations accept the same name as a free-form property value.
+     * The operation handlers run in the background or on the UI thread, where the shared
+     * extractor's refusal would be caught by the per-operation error handler instead of reaching
+     * the caller as the call's own refusal. Putting this read before the preset gate means a
+     * malformed argument is answered first, and before an operation can start on either route.
+     * {@code value} is checked only for {@code set_role_right}, where it is boolean; the object
+     * and form operations accept the same name as a free-form property value.
      * </p>
      *
      * @param operation the normalized operation name
@@ -1093,29 +1106,13 @@ public class EditMetadataTool implements IMcpTool
 
     /**
      * Refuses the boolean arguments of every batch entry before the batch is handed to the worker
-     * pool. A batch that cannot be parsed is left to the batch body, which reports it as before.
+     * pool. The batch is parsed once by the caller for both this pass and the body, so an
+     * unreadable batch is reported there and its warning is logged once.
      *
-     * @param operationsRaw the batch entries as supplied
-     * @param outer the outer call arguments
+     * @param ops the parsed batch entries
      */
-    private void refuseBadBatchBooleansBeforeBackground(String operationsRaw,
-        Map<String, String> outer)
+    private void refuseBadBatchBooleansBeforeBackground(List<Map<String, String>> ops)
     {
-        List<Map<String, String>> ops;
-        try
-        {
-            ops = parseBatchOperations(operationsRaw, outer);
-        }
-        catch (ArgumentValueRefusedException refused)
-        {
-            throw refused;
-        }
-        catch (RuntimeException unreadable)
-        {
-            // The batch body reports an unreadable batch as before; this pass only validates
-            // boolean values and does not replace the parser's own answer.
-            return;
-        }
         for (Map<String, String> opParams : ops)
         {
             String subOp = JsonUtils.normalizeOperationToken(
@@ -1161,6 +1158,35 @@ public class EditMetadataTool implements IMcpTool
     static volatile Runnable beforeBatchApply;
 
     /**
+     * Direct entry point kept for callers that hold the raw batch payload, such as the preset
+     * tests. Production parses once in {@link #executeBatchPending} and calls the overload below.
+     *
+     * @param params the call arguments
+     * @param job the job entry to report progress on, may be <code>null</code>
+     * @return the batch result
+     */
+    private String executeBatch(Map<String, String> params,
+        PendingWorkRegistry.PendingEntry job)
+    {
+        String operationsRaw = JsonUtils.extractStringArgument(params, "operations"); //$NON-NLS-1$
+        if (operationsRaw == null || operationsRaw.isEmpty())
+        {
+            return ToolResult.error("batch=true requires `operations` parameter").toJson(); //$NON-NLS-1$
+        }
+        java.util.List<Map<String, String>> ops = null;
+        RuntimeException parseFailure = null;
+        try
+        {
+            ops = parseBatchOperations(operationsRaw, params);
+        }
+        catch (RuntimeException unreadable)
+        {
+            parseFailure = unreadable;
+        }
+        return executeBatch(params, job, ops, parseFailure);
+    }
+
+    /**
      * Sequential batch mode: applies a list of operations one by one. Each
      * sub-operation runs in its own BM transaction; on per-op failure the
      * batch continues by default and records the failure in {@code batchResults}.
@@ -1176,29 +1202,25 @@ public class EditMetadataTool implements IMcpTool
      * parsing is also accepted: {@code operations=[{"operation":"...", ...}]}.
      */
     private String executeBatch(Map<String, String> params,
-        PendingWorkRegistry.PendingEntry job)
+        PendingWorkRegistry.PendingEntry job, java.util.List<Map<String, String>> ops,
+        RuntimeException parseFailure)
     {
         Runnable pause = beforeBatchApply;
         if (pause != null)
         {
             pause.run();
         }
-        String operationsRaw = JsonUtils.extractStringArgument(params, "operations"); //$NON-NLS-1$
-        if (operationsRaw == null || operationsRaw.isEmpty())
+        if (parseFailure != null)
         {
-            return ToolResult.error("batch=true requires `operations` parameter").toJson(); //$NON-NLS-1$
+            if (parseFailure instanceof IllegalArgumentException)
+            {
+                return ToolResult.error("This batch was not started: " //$NON-NLS-1$
+                    + parseFailure.getMessage() + " Nothing was changed in the project.") //$NON-NLS-1$
+                    .toJson();
+            }
+            throw parseFailure;
         }
-        java.util.List<Map<String, String>> ops;
-        try
-        {
-            ops = parseBatchOperations(operationsRaw, params);
-        }
-        catch (IllegalArgumentException unreadable)
-        {
-            return ToolResult.error("This batch was not started: " + unreadable.getMessage() //$NON-NLS-1$
-                + " Nothing was changed in the project.").toJson(); //$NON-NLS-1$
-        }
-        if (ops.isEmpty())
+        if (ops == null || ops.isEmpty())
         {
             return ToolResult.error("batch operations parsed empty - check format").toJson(); //$NON-NLS-1$
         }
@@ -1309,7 +1331,15 @@ public class EditMetadataTool implements IMcpTool
                     }
                     catch (Exception e)
                     {
-                        Activator.logError("batch op " + subOp + " failed", e); //$NON-NLS-1$ //$NON-NLS-2$
+                        if (e instanceof ArgumentValueRefusedException)
+                        {
+                            Activator.logInfo("batch op " + subOp //$NON-NLS-1$
+                                + " refused an argument: " + e.getMessage()); //$NON-NLS-1$
+                        }
+                        else
+                        {
+                            Activator.logError("batch op " + subOp + " failed", e); //$NON-NLS-1$ //$NON-NLS-2$
+                        }
                         ref.set(ToolResult.error(TextSuggest.safeMessage(e)).toJson());
                     }
                 });
@@ -1453,7 +1483,22 @@ public class EditMetadataTool implements IMcpTool
         }
         else
         {
-            refuseBadBatchBooleansBeforeBackground(operationsRaw, params);
+            // Parse once, here, so the boolean preflight and the worker see the same operations
+            // and an unreadable batch is reported once rather than logging its parse warning twice.
+            java.util.List<Map<String, String>> parsedOperations = null;
+            RuntimeException batchParseFailure = null;
+            try
+            {
+                parsedOperations = parseBatchOperations(operationsRaw, params);
+            }
+            catch (RuntimeException unreadable)
+            {
+                batchParseFailure = unreadable;
+            }
+            if (batchParseFailure == null)
+            {
+                refuseBadBatchBooleansBeforeBackground(parsedOperations);
+            }
             // A fresh (non-runKey) resubmit of an identical batch that already completed but was
             // never retrieved must RE-RUN (project state may have moved on), not replay the stale
             // cached result - mirrors update_database's evict-then-dispatch.
@@ -1462,12 +1507,14 @@ public class EditMetadataTool implements IMcpTool
             {
                 reg.remove(runKey);
             }
+            final java.util.List<Map<String, String>> preparedOperations = parsedOperations;
+            final RuntimeException preparedParseFailure = batchParseFailure;
             entry = reg.getOrStart(runKey, job -> {
                 // Stamped before the body pauses, so a poll can see whose run this is even when
                 // the worker entered before getOrStart returned to the caller.
                 job.workKind = NAME;
                 job.startedBy = NAME;
-                return executeBatch(params, job);
+                return executeBatch(params, job, preparedOperations, preparedParseFailure);
             });
             entry.workKind = NAME;
             // The poll arrives as edit_metadata, including a batch that routes onward only so the
@@ -1482,7 +1529,7 @@ public class EditMetadataTool implements IMcpTool
         }
         catch (ArgumentValueRefusedException refused)
         {
-            reg.remove(runKey, entry);
+            // await() already dropped this entry before throwing the typed refusal.
             throw refused;
         }
         if (result != null)

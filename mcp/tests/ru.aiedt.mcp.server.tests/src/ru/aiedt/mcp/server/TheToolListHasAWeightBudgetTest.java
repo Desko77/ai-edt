@@ -332,7 +332,10 @@ public class TheToolListHasAWeightBudgetTest
     // branch, lowered from the values the history above records; the history stays as evidence
     // of earlier measurements. Remeasured on the merged sprint/1.5 tree at 763b2775 after F1 and
     // F7 joined (2026-12-19): 52 tools, 175363 bytes; prose 95946; structure 79417.
-    private static final int DOCUMENT_BUDGET = 175363;
+    // Remeasured on 2026-12-19 after auto_borrow was declared on edit_metadata: 52 tools,
+    // 175533 bytes; prose 96066; structure 79467. The one new boolean property adds its name,
+    // type and sentence to that entry: edit_metadata grew from 19412 to 19582 bytes.
+    private static final int DOCUMENT_BUDGET = 175533;
 
     /**
      * The sum of the readable text of every contract-bearing {@code operation=help topic=<operation>}
@@ -351,10 +354,12 @@ public class TheToolListHasAWeightBudgetTest
      * measurement of the contracts sum was taken on this branch. The only measurement known is
      * the "after" one on the merged sprint/1.5 tree at 763b2775 (2026-12-19, same runtime):
      * 383 contract-bearing operation answers, 1926749 bytes of text. The cap and the count follow
-     * that measurement.
+     * that measurement. Remeasured on 2026-12-19 after auto_borrow was declared on edit_metadata:
+     * 383 contracts, 1927291 bytes (+542, the new argument's sentence in the two attribute
+     * operations).
      * </p>
      */
-    private static final int HELP_CONTRACTS_BUDGET = 1926749;
+    private static final int HELP_CONTRACTS_BUDGET = 1927291;
 
     /**
      * The number of operation topics that answered with a structured contract in the merged-tree
@@ -615,7 +620,8 @@ public class TheToolListHasAWeightBudgetTest
 
     static
     {
-        BUDGETS.put("edit_metadata", Integer.valueOf(19412)); //$NON-NLS-1$
+        // Raised from 19412 to 19582 for auto_borrow (measured 2026-12-19).
+        BUDGETS.put("edit_metadata", Integer.valueOf(19582)); //$NON-NLS-1$
         // git: the repository answers inside the IDE through the JGit that EDT ships - status,
         // branches and log carry the work tree, the index and the recent history, so a caller
         // never rebuilds what git already knows from the disk state.

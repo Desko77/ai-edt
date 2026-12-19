@@ -127,7 +127,10 @@ public final class ToolRoad
      *
      * @param toolName the name the call arrived under
      * @param arguments the call arguments, as far as a decision before the call needs them
-     * @return the admission: a ticket when the call may run, a refusal when it may not
+     * @return the admission: a ticket when the call may run, a plain refusal when it may not,
+     *         or {@link Admission#argumentRefusal()} carrying a typed refusal thrown by a routing
+     *         read ({@code routesTo}/{@code resumes}) so the caller can answer it as the call's
+     *         own {@code isError} result
      */
     public Admission admit(String toolName, Map<String, String> arguments)
     {
@@ -758,7 +761,7 @@ public final class ToolRoad
         }
         catch (ArgumentValueRefusedException refused)
         {
-            domain.remove(runKey, entry);
+            // await() already dropped this entry before throwing the typed refusal.
             return ToolRoadOutcome.refused(refused.getMessage());
         }
         if (result == null)

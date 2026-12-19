@@ -163,7 +163,7 @@ public final class PendingExecutor
         }
         catch (ArgumentValueRefusedException refused)
         {
-            registry.remove(runKey, entry);
+            // await() already dropped this entry before throwing the typed refusal.
             throw refused;
         }
         if (result != null)
@@ -204,7 +204,7 @@ public final class PendingExecutor
         }
         catch (ArgumentValueRefusedException refused)
         {
-            registry.remove(runKey, entry);
+            // await() already dropped this entry before throwing the typed refusal.
             throw refused;
         }
         if (result != null)

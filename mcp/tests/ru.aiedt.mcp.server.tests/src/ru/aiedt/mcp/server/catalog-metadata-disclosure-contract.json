@@ -102,6 +102,9 @@
         "multiLine": {
           "type": "boolean"
         },
+        "auto_borrow": {
+          "type": "boolean"
+        },
         "length": {
           "type": "integer"
         },
@@ -505,6 +508,7 @@
     "listMode": "List operation: replace (default), add, remove, clear.",
     "type": "Attribute-creating ops / set_object_type: String, Number, Date, Boolean, UUID, CatalogRef.X, or comma-separated.",
     "multiLine": "Multi-line input mode for the attribute (BasicFeature.multiLine). Optional.",
+    "auto_borrow": "add_object_attribute / add_tabular_section_attribute: borrow a missing referenced type into an extension (default true).",
     "length": "String/BinaryData max length (0 = unlimited, default 0).",
     "precision": "Number total digits (default 10).",
     "fractionDigits": "Number fraction digits (default 0).",

@@ -6,18 +6,24 @@
 
 package ru.aiedt.mcp.server.toolkit.ops;
 
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
+import static org.junit.Assume.assumeTrue;
 
 import java.util.HashMap;
 import java.util.Map;
 
 import org.eclipse.jface.preference.IPreferenceStore;
+import org.eclipse.swt.widgets.Display;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
+
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 
 import ru.aiedt.mcp.server.Activator;
 import ru.aiedt.mcp.server.settings.PrefKeys;
@@ -126,20 +132,134 @@ public class ABooleanArgumentRefusalPreflightTest
         String runKey = EditMetadataTool.batchRunKey(params);
         try
         {
-            new EditMetadataTool().execute(params);
-            fail("a batch entry's schema-declared boolean must be refused before getOrStart");
-        }
-        catch (ArgumentValueRefusedException refused)
-        {
-            assertTrue(refused.getMessage(), refused.getMessage().contains("setAsDefault")); //$NON-NLS-1$
-            assertTrue(refused.getMessage(), refused.getMessage().contains("Allowed form:")); //$NON-NLS-1$
+            try
+            {
+                new EditMetadataTool().execute(params);
+                fail("a batch entry's schema-declared boolean must be refused before getOrStart");
+            }
+            catch (ArgumentValueRefusedException refused)
+            {
+                assertTrue(refused.getMessage(), refused.getMessage().contains("setAsDefault")); //$NON-NLS-1$
+                assertTrue(refused.getMessage(), refused.getMessage().contains("Allowed form:")); //$NON-NLS-1$
+            }
+            assertNull("the batch preflight must leave no pending entry behind", //$NON-NLS-1$
+                PendingWorkRegistry.UPDATE.get(runKey));
         }
         finally
         {
             PendingWorkRegistry.UPDATE.remove(runKey);
         }
-        assertNull("the batch preflight must leave no pending entry behind", //$NON-NLS-1$
-            PendingWorkRegistry.UPDATE.get(runKey));
+    }
+
+    /**
+     * The boolean preflight runs before the UI-thread branch. On the display thread the facade
+     * would otherwise run the operation in place and turn the refusal into an ordinary error
+     * answer; the typed refusal has to leave the call before that branch is chosen.
+     */
+    @Test
+    public void aBooleanIsRefusedOnTheUiThreadBeforeTheOperationStarts()
+    {
+        Map<String, String> params = new HashMap<>();
+        params.put("operation", "create_form"); //$NON-NLS-1$ //$NON-NLS-2$
+        params.put("projectName", "NoSuchProjectForB3Preflight"); //$NON-NLS-1$ //$NON-NLS-2$
+        params.put("ownerFqn", "Catalog.NoSuch"); //$NON-NLS-1$ //$NON-NLS-2$
+        params.put("setAsDefault", "maybe"); //$NON-NLS-1$ //$NON-NLS-2$
+
+        ArgumentValueRefusedException refused = refusedOnUiThread(params);
+
+        assertTrue(refused.getMessage(), refused.getMessage().contains("setAsDefault")); //$NON-NLS-1$
+        assertTrue(refused.getMessage(), refused.getMessage().contains("Allowed form:")); //$NON-NLS-1$
+    }
+
+    /**
+     * The boolean preflight answers before the preset gate: a malformed argument is the first
+     * thing the caller has to fix, and the same operation with a valid value is refused by the
+     * preset instead.
+     */
+    @Test
+    public void aBooleanIsRefusedBeforeThePresetGateCanRefuseTheOperation() throws Exception
+    {
+        store.setValue(PrefKeys.PREF_TOOL_PRESET, ToolProfile.READ_ONLY.name());
+        try
+        {
+            Map<String, String> params = new HashMap<>();
+            params.put("operation", "create_form"); //$NON-NLS-1$ //$NON-NLS-2$
+            params.put("projectName", "NoSuchProjectForB3Preflight"); //$NON-NLS-1$ //$NON-NLS-2$
+            params.put("ownerFqn", "Catalog.NoSuch"); //$NON-NLS-1$ //$NON-NLS-2$
+            params.put("setAsDefault", "maybe"); //$NON-NLS-1$ //$NON-NLS-2$
+
+            try
+            {
+                new EditMetadataTool().execute(params);
+                fail("the malformed boolean must be refused before the preset gate");
+            }
+            catch (ArgumentValueRefusedException refused)
+            {
+                assertTrue(refused.getMessage(), refused.getMessage().contains("setAsDefault")); //$NON-NLS-1$
+            }
+
+            params.put("setAsDefault", "true"); //$NON-NLS-1$ //$NON-NLS-2$
+            String gated = executeOffTheUiThread(params);
+            assertTrue("the fixture must be a write the READ_ONLY preset blocks: " + gated, //$NON-NLS-1$
+                gated.contains("switched off by the active tool preset")); //$NON-NLS-1$
+        }
+        finally
+        {
+            store.setValue(PrefKeys.PREF_TOOL_PRESET, ToolProfile.CANONICAL.name());
+        }
+    }
+
+    /**
+     * {@code auto_borrow} is declared boolean in the facade schema and is refused by the
+     * preflight on the UI thread, not only later by the operation.
+     */
+    @Test
+    public void autoBorrowIsDeclaredBooleanAndRefusedBeforeTheOperationStarts()
+    {
+        JsonObject schema = JsonParser.parseString(new EditMetadataTool().getInputSchema())
+            .getAsJsonObject();
+        JsonObject property = schema.getAsJsonObject("properties") //$NON-NLS-1$
+            .getAsJsonObject("auto_borrow"); //$NON-NLS-1$
+        assertNotNull("edit_metadata must declare auto_borrow", property); //$NON-NLS-1$
+        assertEquals("boolean", property.get("type").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
+
+        Map<String, String> params = new HashMap<>();
+        params.put("operation", "add_object_attribute"); //$NON-NLS-1$ //$NON-NLS-2$
+        params.put("projectName", "NoSuchProjectForB3Preflight"); //$NON-NLS-1$ //$NON-NLS-2$
+        params.put("ownerFqn", "Catalog.NoSuch"); //$NON-NLS-1$ //$NON-NLS-2$
+        params.put("name", "B3Attribute"); //$NON-NLS-1$ //$NON-NLS-2$
+        params.put("type", "String"); //$NON-NLS-1$ //$NON-NLS-2$
+        params.put("auto_borrow", "maybe"); //$NON-NLS-1$ //$NON-NLS-2$
+
+        ArgumentValueRefusedException refused = refusedOnUiThread(params);
+        assertTrue(refused.getMessage(), refused.getMessage().contains("auto_borrow")); //$NON-NLS-1$
+        assertTrue(refused.getMessage(), refused.getMessage().contains("Allowed form:")); //$NON-NLS-1$
+    }
+
+    /**
+     * {@code config_io.skipValidation} is read through the shared boolean extractor: the old
+     * spelling still skips the check, and a value outside the boolean spellings is refused
+     * instead of silently keeping validation enabled.
+     */
+    @Test
+    public void configIoReadsSkipValidationThroughTheBooleanExtractor()
+    {
+        Map<String, String> params = new HashMap<>();
+        params.put("operation", "export_configuration_to_cf"); //$NON-NLS-1$ //$NON-NLS-2$
+        params.put("projectName", "NoSuchProjectForB3Preflight"); //$NON-NLS-1$ //$NON-NLS-2$
+        params.put("outputPath", "no-such-output.cf"); //$NON-NLS-1$ //$NON-NLS-2$
+        params.put("skipValidation", "maybe"); //$NON-NLS-1$ //$NON-NLS-2$
+
+        try
+        {
+            new ConfigIoFacadeTool().execute(params);
+            fail("skipValidation outside the boolean spellings must be refused");
+        }
+        catch (ArgumentValueRefusedException refused)
+        {
+            assertTrue(refused.getMessage(), refused.getMessage().contains("skipValidation")); //$NON-NLS-1$
+            assertTrue(refused.getMessage(), refused.getMessage().contains("Allowed form:")); //$NON-NLS-1$
+        }
     }
 
     /**
@@ -201,6 +321,42 @@ public class ABooleanArgumentRefusalPreflightTest
             assertTrue(refused.getMessage(), refused.getMessage().contains("refreshWorkspace")); //$NON-NLS-1$
             assertTrue(refused.getMessage(), refused.getMessage().contains("Allowed form:")); //$NON-NLS-1$
         }
+    }
+
+    /**
+     * Runs the facade inside the display thread and returns the typed refusal it must leave
+     * behind. Without that refusal the operation ran instead and the answer is printed.
+     *
+     * @param params the arguments
+     * @return the refusal thrown on the UI thread
+     */
+    private static ArgumentValueRefusedException refusedOnUiThread(Map<String, String> params)
+    {
+        Display display = Display.getDefault();
+        assumeTrue("this test runs the facade on the display thread", //$NON-NLS-1$
+            display.getThread() == Thread.currentThread());
+        String[] answer = new String[1];
+        Throwable[] thrown = new Throwable[1];
+        display.syncExec(() -> {
+            try
+            {
+                answer[0] = new EditMetadataTool().execute(params);
+            }
+            catch (Throwable failure)
+            {
+                thrown[0] = failure;
+            }
+        });
+        if (thrown[0] == null)
+        {
+            fail("expected a typed refusal on the UI thread, got: " + answer[0]); //$NON-NLS-1$
+        }
+        if (!(thrown[0] instanceof ArgumentValueRefusedException))
+        {
+            throw new AssertionError("expected ArgumentValueRefusedException, got " + thrown[0], //$NON-NLS-1$
+                thrown[0]);
+        }
+        return (ArgumentValueRefusedException)thrown[0];
     }
 
     /**

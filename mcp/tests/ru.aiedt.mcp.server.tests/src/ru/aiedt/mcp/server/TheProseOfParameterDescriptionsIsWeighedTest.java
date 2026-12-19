@@ -239,7 +239,8 @@ public class TheProseOfParameterDescriptionsIsWeighedTest
         // Raised from 13730 for the route map and task addressing operations, and for
         // reportAffectedSettings: the facade names the removal operations, workshop and its own,
         // that list settings still pointing at what was removed (measured 29.09: 14772).
-        PROSE.put("edit_metadata", Integer.valueOf(11386));
+        // Raised from 11386 to 11506 for auto_borrow's sentence (measured 2026-12-19).
+        PROSE.put("edit_metadata", Integer.valueOf(11506));
         // git: operation, projectName and the log's limit are the whole surface a client builds
         // the call from - the repository answers the rest. Grown to 875 for the commit's five
         // arguments (paths by name - there is no add-all - the message, and the author pair a
@@ -779,5 +780,7 @@ public class TheProseOfParameterDescriptionsIsWeighedTest
     // Per-tool prose budgets below were the after measurements on that branch, lowered from the
     // recorded values above. Remeasured on the merged sprint/1.5 tree at 763b2775 after F1 and
     // F7 joined (2026-12-19): 95946 UTF-8 bytes; the per-tool budgets are those measurements.
-    private static final int DOCUMENT_PROSE = 95946;
+    // Remeasured on 2026-12-19 after auto_borrow was declared on edit_metadata: 96066 UTF-8
+    // bytes; the new argument's sentence accounts for the 120-byte growth.
+    private static final int DOCUMENT_PROSE = 96066;
 }
