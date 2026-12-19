@@ -43,6 +43,9 @@ public class McpSettingsPage
 
     private ToolsPrefTab toolsTab;
 
+    /** The tool settings service whose session preset decides whether OK restarts a server. */
+    private final ToolSettingsStore toolSettings;
+
     /** A tool selection this page has saved and the running server has not been given yet. */
     private final PendingRestart pendingRestart = new PendingRestart();
 
@@ -51,6 +54,18 @@ public class McpSettingsPage
      */
     public McpSettingsPage()
     {
+        this(ToolSettingsStore.getInstance());
+    }
+
+    /**
+     * Builds the page over an explicit tool settings service, so a test can put a session preset
+     * in force without touching the process environment.
+     *
+     * @param toolSettings the tool settings service; <code>null</code> means the shared one
+     */
+    McpSettingsPage(ToolSettingsStore toolSettings)
+    {
+        this.toolSettings = toolSettings != null ? toolSettings : ToolSettingsStore.getInstance();
         setPreferenceStore(Activator.getDefault().getPreferenceStore());
         setDescription("AI-EDT " + McpServerMeta.PLUGIN_VERSION //$NON-NLS-1$
             + " - AI-assisted 1C:EDT tooling over MCP"); //$NON-NLS-1$
@@ -105,7 +120,7 @@ public class McpSettingsPage
         workbenchItem.setText("Workbench"); //$NON-NLS-1$
         workbenchItem.setControl(generalTab.getWorkbenchControl());
 
-        toolsTab = new ToolsPrefTab(tabFolder);
+        toolsTab = new ToolsPrefTab(tabFolder, toolSettings);
         CTabItem toolsItem = new CTabItem(tabFolder, SWT.NONE);
         toolsItem.setText("Tools"); //$NON-NLS-1$
         toolsItem.setControl(toolsTab.getControl());
@@ -188,7 +203,7 @@ public class McpSettingsPage
         // A session preset from the environment rules the running server whatever is saved now, so
         // a save made under it changes only the next start and owes the running server no restart.
         boolean toolsChanged = toolsTab.hasChanges()
-            && !ToolSettingsStore.getInstance().isSessionPresetActive();
+            && !toolSettings.isSessionPresetActive();
 
         String notSaved = generalTab.performOk();
         if (notSaved != null)

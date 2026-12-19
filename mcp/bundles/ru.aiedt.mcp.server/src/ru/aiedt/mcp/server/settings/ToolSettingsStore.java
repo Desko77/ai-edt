@@ -13,6 +13,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.function.Consumer;
+import java.util.function.Supplier;
 
 import org.eclipse.jface.preference.IPreferenceStore;
 
@@ -60,7 +61,32 @@ public final class ToolSettingsStore
 
     private ToolSettingsStore()
     {
-        this(System.getenv(TOOL_PRESET_ENVIRONMENT_VARIABLE), Activator::logWarning);
+        this(environmentPresetValue(() -> System.getenv(TOOL_PRESET_ENVIRONMENT_VARIABLE)),
+            Activator::logWarning);
+    }
+
+    /**
+     * Reads the session preset variable, treating a denied environment read as no variable. A
+     * SecurityException here must not take the whole plugin activation down: the saved preset
+     * simply applies.
+     *
+     * @param reader supplies the variable value
+     * @return the raw value, or <code>null</code> when the environment cannot be read
+     */
+    static String environmentPresetValue(Supplier<String> reader)
+    {
+        if (reader == null)
+        {
+            return null;
+        }
+        try
+        {
+            return reader.get();
+        }
+        catch (SecurityException denied)
+        {
+            return null;
+        }
     }
 
     /**
@@ -73,7 +99,7 @@ public final class ToolSettingsStore
      */
     ToolSettingsStore(String environmentValue, Consumer<String> warningLog)
     {
-        String value = environmentValue == null ? null : environmentValue.trim();
+        String value = ToolProfile.stripWhitespace(environmentValue);
         if (value == null || value.isEmpty())
         {
             sessionPresetValue = null;
@@ -99,7 +125,9 @@ public final class ToolSettingsStore
     }
 
     /**
-     * Returns the names the user has switched off, read from the store as it stands now.
+     * Returns the names the user has switched off as they apply to this run. A valid session
+     * preset from the environment supplies its own disabled set; otherwise the saved selection is
+     * read from the store as it stands now.
      *
      * @return the disabled names, never <code>null</code>; empty when there is nothing to read them
      *         from
@@ -163,7 +191,7 @@ public final class ToolSettingsStore
         if (sessionPresetValue != null)
         {
             return TOOL_PRESET_ENVIRONMENT_VARIABLE + "=" + sessionPresetValue
-                + " is not a valid preset and is ignored. The saved selection is in effect. Allowed values: "
+                + " is not a selectable tool preset and is ignored. The saved selection is in effect. Allowed values: "
                 + String.join(", ", ToolProfile.selectableIds()) + ".";
         }
         return EMPTY;
@@ -242,7 +270,7 @@ public final class ToolSettingsStore
     static String unknownPresetWarning(String value)
     {
         return TOOL_PRESET_ENVIRONMENT_VARIABLE + "=\"" + value
-            + "\" is not a known tool preset; the saved preset is used. Allowed values: "
+            + "\" is not a selectable tool preset; the saved preset is used. Allowed values: "
             + String.join(", ", ToolProfile.selectableIds()) + ".";
     }
 
@@ -267,8 +295,9 @@ public final class ToolSettingsStore
     }
 
     /**
-     * Returns the names hidden from <code>tools/list</code> but still callable, read from the store as
-     * it stands now.
+     * Returns the names hidden from <code>tools/list</code> but still callable as they apply to
+     * this run. A valid session preset from the environment supplies its own unlisted set;
+     * otherwise the saved selection is read from the store as it stands now.
      * <p>
      * This is the third visibility state: {@code getEnabledTools} on the registry subtracts these from
      * the advertised catalogue, while the call gate does not consult them, so an unlisted tool answers
@@ -382,7 +411,10 @@ public final class ToolSettingsStore
      */
     public void setToolEnabled(String toolName, boolean enabled)
     {
-        Set<String> disabled = new HashSet<>(getDisabledTools());
+        // The saved selection is the baseline even while a session preset rules this run: a
+        // checkbox edit made now is saved for the next start, not built on the session preset's
+        // set. Writing the session set would turn the user's stored choice into preset-minor-edit.
+        Set<String> disabled = new HashSet<>(getSavedDisabledTools());
         if (enabled)
         {
             disabled.remove(toolName);
@@ -446,7 +478,9 @@ public final class ToolSettingsStore
      */
     public void setGroupEnabled(ToolCategory group, boolean enabled)
     {
-        Set<String> disabled = new HashSet<>(getDisabledTools());
+        // Same baseline as setToolEnabled: the edit belongs to the saved selection, never to the
+        // session preset's set.
+        Set<String> disabled = new HashSet<>(getSavedDisabledTools());
         if (enabled)
         {
             disabled.removeAll(group.getToolNames());

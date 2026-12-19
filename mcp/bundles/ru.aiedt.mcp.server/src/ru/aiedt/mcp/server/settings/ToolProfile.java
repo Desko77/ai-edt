@@ -174,7 +174,7 @@ public enum ToolProfile
         {
             return null;
         }
-        String id = value.trim();
+        String id = stripWhitespace(value);
         if (id.isEmpty())
         {
             return null;
@@ -187,6 +187,39 @@ public enum ToolProfile
             }
         }
         return null;
+    }
+
+    /**
+     * Strips surrounding whitespace including non-breaking spaces and a byte-order mark.
+     * {@link String#trim()} stops at control characters below U+0021 and {@link String#strip()}
+     * follows {@link Character#isWhitespace}, which is false for U+00A0, so a preset id copied
+     * with a non-breaking space would otherwise be rejected.
+     *
+     * @param value the raw value; may be <code>null</code>
+     * @return the value without surrounding whitespace and non-breaking spaces
+     */
+    static String stripWhitespace(String value)
+    {
+        if (value == null)
+        {
+            return null;
+        }
+        int start = 0;
+        int end = value.length();
+        while (start < end && isSurroundingSpace(value.charAt(start)))
+        {
+            start++;
+        }
+        while (end > start && isSurroundingSpace(value.charAt(end - 1)))
+        {
+            end--;
+        }
+        return value.substring(start, end);
+    }
+
+    private static boolean isSurroundingSpace(char c)
+    {
+        return Character.isWhitespace(c) || Character.isSpaceChar(c) || c == '\uFEFF';
     }
 
     /**

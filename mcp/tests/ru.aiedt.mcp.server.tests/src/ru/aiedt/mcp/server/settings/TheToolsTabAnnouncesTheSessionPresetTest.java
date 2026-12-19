@@ -36,6 +36,8 @@ public class TheToolsTabAnnouncesTheSessionPresetTest
             assertNotNull("the Tools tab has to announce the preset that is in force", notice);
             assertTrue(notice.contains(ToolProfile.READ_ONLY.getDisplayName()));
             assertTrue(notice.contains("AIEDT_TOOL_PRESET"));
+            assertNotNull("the preset label has to say that the combo shows the saved choice",
+                tab.labelTextContaining("Saved preset:")); //$NON-NLS-1$
 
             assertEquals("the combo shows the saved choice", ToolProfile.ALL_TOOLS.ordinal(),
                 tab.presetCombo().getSelectionIndex());
@@ -62,6 +64,22 @@ public class TheToolsTabAnnouncesTheSessionPresetTest
                 tab.toolStore().getDisabledTools());
             assertNotNull("the notice is still there after saving",
                 tab.labelTextContaining("Session preset in effect:"));
+        }
+    }
+
+    @Test
+    public void anUnknownEnvironmentValueIsAnnouncedOnTheWidgetToo()
+    {
+        try (AToolsTabOnAShell tab = AToolsTabOnAShell.openWithSessionPreset("not-a-preset", //$NON-NLS-1$
+            PrefKeys.PREF_TOOL_PRESET, ToolProfile.ALL_TOOLS.name(),
+            PrefKeys.PREF_DISABLED_TOOLS, "",
+            PrefKeys.PREF_UNLISTED_TOOLS, ""))
+        {
+            String notice = tab.labelTextContaining("not a selectable tool preset"); //$NON-NLS-1$
+            assertNotNull("the Tools tab has to announce the ignored value", notice); //$NON-NLS-1$
+            assertTrue(notice.contains("not-a-preset")); //$NON-NLS-1$
+            assertEquals("the saved choice is still what the combo shows", //$NON-NLS-1$
+                ToolProfile.ALL_TOOLS.ordinal(), tab.presetCombo().getSelectionIndex());
         }
     }
 }

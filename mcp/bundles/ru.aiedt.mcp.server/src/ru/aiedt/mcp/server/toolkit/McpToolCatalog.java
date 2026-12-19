@@ -59,9 +59,22 @@ public class McpToolCatalog
 
     private final Map<String, Boolean> externalHeavy = new ConcurrentHashMap<>();
 
+    private final ToolSettingsStore settings;
+
     private McpToolCatalog()
     {
-        // Singleton
+        this(ToolSettingsStore.getInstance());
+    }
+
+    /**
+     * Builds a catalogue over an explicit settings service. A test uses this to put a session
+     * preset in force without changing the process environment or the saved selection.
+     *
+     * @param settings the settings service; <code>null</code> means the shared one
+     */
+    McpToolCatalog(ToolSettingsStore settings)
+    {
+        this.settings = settings != null ? settings : ToolSettingsStore.getInstance();
     }
 
     /**
@@ -193,7 +206,7 @@ public class McpToolCatalog
     private boolean blockedAsExternalWriter(String capabilityId)
     {
         Boolean writes = externalWrites.get(capabilityId);
-        if (writes == null || !writes.booleanValue() || !ToolSettingsStore.getInstance().presetBlocksWrites())
+        if (writes == null || !writes.booleanValue() || !settings.presetBlocksWrites())
         {
             return false;
         }
@@ -536,9 +549,9 @@ public class McpToolCatalog
      *
      * @return the disabled capability ids, never <code>null</code>, possibly empty
      */
-    private static Set<String> disabledTools()
+    private Set<String> disabledTools()
     {
-        return ToolSettingsStore.getInstance().getDisabledTools();
+        return settings.getDisabledTools();
     }
 
     /**
@@ -546,8 +559,8 @@ public class McpToolCatalog
      *
      * @return the unlisted capability ids, never <code>null</code>, possibly empty
      */
-    private static Set<String> unlistedTools()
+    private Set<String> unlistedTools()
     {
-        return ToolSettingsStore.getInstance().getUnlistedTools();
+        return settings.getUnlistedTools();
     }
 }
