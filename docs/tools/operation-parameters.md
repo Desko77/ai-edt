@@ -304,7 +304,7 @@
 | `ExtensionWorkshopTool` | `borrow_objects` | `baseProjectName:string`, `objectFqns:string[]`, `projectName:string`, `runKey:string` | read in place |
 | `ExtensionWorkshopTool` | `check_platform_verdict` | `configurationFile:string`, `extensionFile:string`, `extensionName:string`, `loadAs:string`, `platform:string` | read in place |
 | `ExtensionWorkshopTool` | `check_release_fitness` | `baseProjectName:string`, `projectName:string` | read in place |
-| `ExtensionWorkshopTool` | `create_extension_project` | `baseProjectName:string`, `cancel:boolean`, `namePrefix:string`, `projectName:string`, `synonym:string` | read in place |
+| `ExtensionWorkshopTool` | `create_extension_project` | `baseProjectName:string`, `cancel:boolean`, `namePrefix:string`, `projectName:string`, `runKey:string`, `synonym:string` | read in place |
 | `ExtensionWorkshopTool` | `export_extension` | `applicationId:string`, `extensionName:string`, `outputPath:string`, `projectName:string` | delegate ExportExtensionTool |
 | `ExtensionWorkshopTool` | `extension_diff` | `baseProjectName:string`, `objectFqn:string`, `projectName:string` | delegate ExtensionDiffTool |
 | `ExtensionWorkshopTool` | `extension_lifecycle` | `baseProjectName:string`, `eventName:string`, `mode:string`, `projectName:string`, `targetFqn:string` | delegate ExtensionLifecycleTool |
