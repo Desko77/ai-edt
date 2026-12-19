@@ -128,14 +128,9 @@ public class ClusterAdminFacadeTool
     public String getDescription()
     {
         return "Clusters - the custom folder hierarchy of the Navigator, stored per project in " //$NON-NLS-1$
-            + ".settings/aiedt-clusters.yaml. Operations: get_clusters (the clusters of one " //$NON-NLS-1$
-            + "collection or of every collection, as a tree with the held objects), create_cluster " //$NON-NLS-1$
-            + "(on a collectionPath, or nested under parentClusterPath), update_cluster (newName, " //$NON-NLS-1$
-            + "description), delete_cluster (removes the nested clusters too; dryRun counts what " //$NON-NLS-1$
-            + "would go without writing), add_to_cluster (moves the object out of its current " //$NON-NLS-1$
-            + "cluster; the object is checked against the model and must belong to the cluster's " //$NON-NLS-1$
-            + "collection), remove_from_cluster (out of every cluster). The five writes are gated " //$NON-NLS-1$
-            + "by their own names, so a write-blocking preset refuses them before the file is read."; //$NON-NLS-1$
+            + ".settings/aiedt-clusters.yaml. Call operation=help for the operations and their " //$NON-NLS-1$
+            + "contracts. The five writes are gated by their own names, so a write-blocking preset " //$NON-NLS-1$
+            + "refuses them before the file is read."; //$NON-NLS-1$
     }
 
     @Override
@@ -155,9 +150,9 @@ public class ClusterAdminFacadeTool
     {
         return SchemaComposer.object()
             .stringProperty("operation", //$NON-NLS-1$
-                KNOWN + " (required; snake_case canonical, camelCase like getClusters is also " //$NON-NLS-1$
-                    + "accepted). Pass operation=help without other params for the operation " //$NON-NLS-1$
-                    + "catalog.") //$NON-NLS-1$
+                "Operation name (required; snake_case canonical, camelCase aliases " //$NON-NLS-1$
+                    + "accepted). Call operation=help for the catalog; topic=<operation> " //$NON-NLS-1$
+                    + "for its contract.") //$NON-NLS-1$
             .stringProperty("projectName", //$NON-NLS-1$
                 "Name of the EDT project (required for every operation but help).") //$NON-NLS-1$
             .stringProperty("collectionPath", //$NON-NLS-1$
@@ -187,8 +182,7 @@ public class ClusterAdminFacadeTool
                     + "e.g. 'Catalog.Products' (required). add_to_cluster checks it against the " //$NON-NLS-1$
                     + "configuration and refuses an object of another collection.") //$NON-NLS-1$
             .stringProperty("topic", //$NON-NLS-1$
-                "Help topic when operation=help. Without topic - lists all operations with " //$NON-NLS-1$
-                    + "one-line summaries.") //$NON-NLS-1$
+                "Help topic for operation=help; omit for the catalog.") //$NON-NLS-1$
             .stringProperty("find", FacadeHelpSearch.FIND_DESCRIPTION)
             .build();
     }

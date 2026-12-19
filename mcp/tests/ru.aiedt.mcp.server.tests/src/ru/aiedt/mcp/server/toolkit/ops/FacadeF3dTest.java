@@ -159,11 +159,13 @@ public class FacadeF3dTest
     }
 
     /**
-     * The description is what a client reads before calling, so an operation it leaves out is one
-     * nobody calls: {@code system_enum_values} worked and was named nowhere a caller would look.
+     * The F32 diet moved the operation enumeration out of the description into the help catalog,
+     * which is what answers a caller looking for what the facade accepts. An operation the catalog
+     * leaves out is one nobody calls: {@code system_enum_values} worked and was named nowhere a
+     * caller would look.
      */
     @Test
-    public void docsLookupDescriptionNamesEveryOperationTheFacadeAccepts()
+    public void docsLookupHelpCatalogNamesEveryOperationTheFacadeAccepts()
     {
         Map<String, String> params = new HashMap<>();
         params.put("operation", "not_a_real_operation"); //$NON-NLS-1$ //$NON-NLS-2$
@@ -176,12 +178,19 @@ public class FacadeF3dTest
         String allowed = refusal.substring(at + "Allowed: ".length()); //$NON-NLS-1$
         allowed = allowed.substring(0, allowed.indexOf('"'));
 
-        String description = new DocsLookupFacadeTool().getDescription();
+        Map<String, String> help = new HashMap<>();
+        help.put("operation", "help"); //$NON-NLS-1$ //$NON-NLS-2$
+        String catalog = new DocsLookupFacadeTool().execute(help);
         for (String operation : allowed.split(" / ")) //$NON-NLS-1$
         {
-            assertTrue("the description does not name the operation " //$NON-NLS-1$
-                + operation.trim() + ": " + description, //$NON-NLS-1$
-                description.contains(operation.trim()));
+            String name = operation.trim();
+            if (name.endsWith(".")) //$NON-NLS-1$
+            {
+                name = name.substring(0, name.length() - 1);
+            }
+            assertTrue("the help catalogue does not name the operation " //$NON-NLS-1$
+                + name + ": " + catalog, //$NON-NLS-1$
+                catalog.contains(name));
         }
     }
 

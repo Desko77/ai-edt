@@ -92,15 +92,13 @@ public class ExternalDataSourceWorkshopTool implements IMcpTool
     @Override
     public String getDescription()
     {
-        return "External data source (ВнешнийИсточникДанных) content constructor. " //$NON-NLS-1$
-            + "Builds Tables, their Fields and Functions of an ExternalDataSource. " //$NON-NLS-1$
-            + "Create the ExternalDataSource first via edit_metadata create_object " //$NON-NLS-1$
-            + "objectType=ExternalDataSource, then add_table / add_field / add_function " //$NON-NLS-1$
-            + "(+ remove_field, list). A Table is a separate top-object; a Field is " //$NON-NLS-1$
-            + "inline in the Table; a Function is inline in the ExternalDataSource. Pass " //$NON-NLS-1$
-            + "ownerFqn=ExternalDataSource.<name> for tables/functions, " //$NON-NLS-1$
-            + "ownerFqn=ExternalDataSource.<eds>.Table.<t> for fields. Delete a whole " //$NON-NLS-1$
-            + "Table with delete_metadata_object; OLAP cubes are not yet supported."; //$NON-NLS-1$
+        return "External data source (ВнешнийИсточникДанных) content constructor: Tables " //$NON-NLS-1$
+            + "(separate top-objects), inline Fields, inline Functions. Create the " //$NON-NLS-1$
+            + "ExternalDataSource first via edit_metadata create_object " //$NON-NLS-1$
+            + "objectType=ExternalDataSource. ownerFqn=ExternalDataSource.<name> for " //$NON-NLS-1$
+            + "tables/functions, ownerFqn=ExternalDataSource.<eds>.Table.<t> for fields. " //$NON-NLS-1$
+            + "Delete a whole Table with delete_metadata_object; OLAP cubes are not yet " //$NON-NLS-1$
+            + "supported. Call operation=help for the operations and contracts."; //$NON-NLS-1$
     }
 
     @Override
@@ -114,9 +112,10 @@ public class ExternalDataSourceWorkshopTool implements IMcpTool
     {
         return SchemaComposer.object()
             .stringProperty("operation", //$NON-NLS-1$
-                "add_table / add_field / add_function / remove_field / remove_function / list / help", //$NON-NLS-1$
+                "Operation name. Call operation=help for the catalog; topic=<operation> for its " //$NON-NLS-1$
+                    + "contract.",
                 true)
-            .stringProperty("topic", "Help topic: an operation name answers with its contract.") //$NON-NLS-1$ //$NON-NLS-2$
+            .stringProperty("topic", "Help topic; an operation name answers with its contract.") //$NON-NLS-1$ //$NON-NLS-2$
             .stringProperty("projectName", "Name of the EDT project to work in") //$NON-NLS-1$ //$NON-NLS-2$
             .stringProperty("ownerFqn", //$NON-NLS-1$
                 "ExternalDataSource.<name> for add_table/add_function/list; " //$NON-NLS-1$

@@ -135,25 +135,13 @@ public class EditFormTool implements IMcpTool
                 + "22 frequent commands get an auto-icon. Standard commands are " //$NON-NLS-1$
                 + "rejected on DataProcessor / ExternalDataProcessor / " //$NON-NLS-1$
                 + "ExternalReport forms - use a regular command + addCommandHandler.") //$NON-NLS-1$
-            .booleanProperty("autoGenerateColumns", //$NON-NLS-1$
-                "When adding a table with dataPath, " //$NON-NLS-1$
-                + "automatically create FormField columns for every attribute of " //$NON-NLS-1$
-                + "the underlying tabular section / value-table form attribute. " //$NON-NLS-1$
-                + "Field names are prefixed with the parent table name " //$NON-NLS-1$
-                + "(ТоварыКоличество instead of Количество) to avoid a platform " //$NON-NLS-1$
-                + "render-time crash. Default: false.") //$NON-NLS-1$
+            .booleanProperty("autoGenerateColumns", "With a table added by dataPath, create FormField columns for every attribute of the underlying tabular section / value-table form attribute; their names carry the parent table name prefix (ТоварыКоличество, not Количество) to avoid a platform render-time crash. Default: false.") //$NON-NLS-1$
             .stringProperty("picture", //$NON-NLS-1$
                 "Picture reference for addDecoration with elementType=Picture. " //$NON-NLS-1$
                 + "Accepts StdPicture.X / StdExtPicture.X (validated against the " //$NON-NLS-1$
                 + "platform registry) or CommonPicture.X (validated against the " //$NON-NLS-1$
                 + "project configuration). Typo'd names fail before write.") //$NON-NLS-1$
-            .booleanProperty("hyperlink", //$NON-NLS-1$
-                "Render the element as a clickable hyperlink. Applies to Label " //$NON-NLS-1$
-                + "decorations (addDecoration elementType=Label) and Label fields " //$NON-NLS-1$
-                + "(addField elementType=Label), setting hyperlink=true on the " //$NON-NLS-1$
-                + "LabelDecorationExtInfo / LabelFieldExtInfo. Ignored (with a note " //$NON-NLS-1$
-                + "in the response) for Picture decorations and non-Label fields. " //$NON-NLS-1$
-                + "Default: false.") //$NON-NLS-1$
+            .booleanProperty("hyperlink", "Render the element as a clickable hyperlink. Applies to Label decorations (addDecoration elementType=Label) and Label fields (addField elementType=Label), setting hyperlink=true on the LabelDecorationExtInfo / LabelFieldExtInfo. Ignored, with a note in the response, for Picture decorations and non-Label fields. Default: false.") //$NON-NLS-1$
             .build();
     }
 

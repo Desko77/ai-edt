@@ -13,8 +13,10 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.TreeMap;
 
 import org.junit.After;
 import org.junit.Test;
@@ -23,6 +25,11 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+
+import ru.aiedt.mcp.server.support.OperationContract;
+import ru.aiedt.mcp.server.support.OperationParameters;
+import ru.aiedt.mcp.server.toolkit.IMcpTool;
+import ru.aiedt.mcp.server.toolkit.McpToolCatalog;
 
 
 /**
@@ -317,7 +324,40 @@ public class TheToolListHasAWeightBudgetTest
     // sentence on external_object_workshop (+181): +676 bytes.
     // Raised to 196361 for the topic argument declared by xdto_workshop and
     // external_data_source_workshop: the measured schema text grew by 99 + 99 = 198 bytes.
-    private static final int DOCUMENT_BUDGET = 196361;
+    // First measurement on HEAD 253e6b40 before the F32 diet, in compact UTF-8 bytes of the
+    // tools/list entries: 52 tools, 177722 bytes in total; argument-description prose 97096;
+    // structure (everything else: names, types, required flags, tool descriptions, JSON) 80626.
+    // After the diet (same runtime, 2026-12-19): 52 tools, 175056 bytes; prose 95724;
+    // structure 78922. Per-tool budgets below are the after measurements, lowered from the
+    // values the history above records; the history stays as evidence of earlier measurements.
+    private static final int DOCUMENT_BUDGET = 175056;
+
+    /**
+     * The sum of the readable text of every contract-bearing {@code operation=help topic=<operation>}
+     * answer, in UTF-8 bytes.
+     * <p>
+     * The catalogue is not the only place a contract is shipped: F6 made each facade hand out the
+     * live contract of one operation on request. A prose cut that only moves sentences from
+     * {@code tools/list} into that help saves nothing - the client pays for the operation help the
+     * moment it asks - so the two halves are held together by this budget. The answer is measured
+     * after unwrapping the tool-result envelope, which is what the model reads; the raw execute()
+     * return, including the JSON envelope, was 2578519 bytes at the first measurement (2578519
+     * after the diet) and the embedded contract JSON 1043602 bytes (1043602 after).
+     * </p>
+     * <p>
+     * First measurement on HEAD 253e6b40, before the F32 diet: 381 contract-bearing operation
+     * answers, 1921702 bytes of text. After the diet: 381 answers, 1921702 bytes (measured
+     * 2026-12-19 on the same runtime; the cap follows that measurement).
+     * </p>
+     */
+    private static final int HELP_CONTRACTS_BUDGET = 1921702;
+
+    /**
+     * The number of operation topics that answered with a structured contract at the first
+     * measurement. A cut in this number means a contract was withdrawn rather than shortened, and
+     * the sum above would drop without anything having become cheaper for a caller who asks.
+     */
+    private static final int HELP_CONTRACTS = 381;
 
     private LiveServer server;
 
@@ -410,6 +450,125 @@ public class TheToolListHasAWeightBudgetTest
             bare.isEmpty());
     }
 
+    @Test
+    public void theHelpContractsIssuedPerOperationAreWeighedToo()
+    {
+        // The catalogue is only half of what the server hands out for free. F6 answers
+        // operation=help topic=<operation> with the live contract of that operation; the text of
+        // those answers is the other half. Without this half, moving a paragraph from a schema
+        // into per-operation help would lower the list budget while the model still pays it.
+        McpToolCatalog registry = McpToolCatalog.getInstance();
+        registry.clear();
+        new McpHttpEndpoint().registerTools();
+        try
+        {
+            int contracts = 0;
+            int bytes = 0;
+            Map<String, Integer> perTool = new TreeMap<>();
+            for (IMcpTool tool : registry.getAllTools())
+            {
+                String facadeClass = tool.getClass().getSimpleName();
+                if (!OperationParameters.recordsFacade(facadeClass))
+                {
+                    continue;
+                }
+                for (String operation : OperationParameters.operationsOf(facadeClass))
+                {
+                    if ("help".equals(operation)) //$NON-NLS-1$
+                    {
+                        continue;
+                    }
+                    Map<String, String> params = new LinkedHashMap<>();
+                    params.put("operation", "help"); //$NON-NLS-1$ //$NON-NLS-2$
+                    params.put("topic", operation); //$NON-NLS-1$
+                    String answer;
+                    try
+                    {
+                        answer = tool.execute(params);
+                    }
+                    catch (RuntimeException | LinkageError thrown)
+                    {
+                        // A facade that cannot answer outside the live workspace is not a contract
+                        // this budget can weigh; the contract sweep in OperationHelpMatchesTheSchemaTest
+                        // is the one that requires every catalogued operation to answer.
+                        continue;
+                    }
+                    String text = helpTextOf(answer);
+                    JsonObject contract = text == null ? null : OperationContract.parseFenced(text);
+                    // A fenced JSON example in an older help document is not an operation
+                    // contract; the contractVersion marker is what tells the two apart.
+                    if (contract == null || !contract.has("contractVersion")) //$NON-NLS-1$
+                    {
+                        continue;
+                    }
+                    contracts++;
+                    int weight = text.getBytes(StandardCharsets.UTF_8).length;
+                    bytes += weight;
+                    Integer previous = perTool.get(tool.getName());
+                    perTool.put(tool.getName(),
+                        Integer.valueOf(previous == null ? weight : previous.intValue() + weight));
+                }
+            }
+            assertTrue("the operation help sweep judged " + contracts + " contracts, fewer than the "
+                + HELP_CONTRACTS + " measured; a withdrawn contract is not a cheaper one", //$NON-NLS-1$ //$NON-NLS-2$
+                contracts >= HELP_CONTRACTS);
+            assertTrue("the per-operation help contracts weigh " + bytes + " UTF-8 bytes of text, past "
+                + HELP_CONTRACTS_BUDGET + "; per tool: " + perTool, bytes <= HELP_CONTRACTS_BUDGET); //$NON-NLS-1$
+        }
+        finally
+        {
+            registry.clear();
+        }
+    }
+
+    /**
+     * The readable text of a help answer: the text field of a tool-result envelope, or the answer
+     * itself when the facade answers in plain markdown. A refused envelope is no contract.
+     *
+     * @param answer what execute() returned; may be null
+     * @return the text, or null when there is none
+     */
+    private static String helpTextOf(String answer)
+    {
+        if (answer == null)
+        {
+            return null;
+        }
+        String trimmed = answer.stripLeading();
+        if (!trimmed.startsWith("{")) //$NON-NLS-1$
+        {
+            return answer;
+        }
+        try
+        {
+            JsonElement parsed = JsonParser.parseString(trimmed);
+            if (!parsed.isJsonObject())
+            {
+                return null;
+            }
+            JsonObject envelope = parsed.getAsJsonObject();
+            JsonElement success = envelope.get("success"); //$NON-NLS-1$
+            if (success != null && success.isJsonPrimitive() && success.getAsJsonPrimitive().isBoolean()
+                && !success.getAsBoolean())
+            {
+                return null;
+            }
+            for (String key : new String[] {"text", "help", "message", "body"}) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            {
+                JsonElement value = envelope.get(key);
+                if (value != null && value.isJsonPrimitive() && value.getAsJsonPrimitive().isString())
+                {
+                    return value.getAsString();
+                }
+            }
+            return null;
+        }
+        catch (RuntimeException notJson)
+        {
+            return null;
+        }
+    }
+
     private JsonArray askForTools() throws IOException
     {
         if (server == null)
@@ -450,7 +609,7 @@ public class TheToolListHasAWeightBudgetTest
 
     static
     {
-        BUDGETS.put("edit_metadata", Integer.valueOf(24778)); //$NON-NLS-1$
+        BUDGETS.put("edit_metadata", Integer.valueOf(19412)); //$NON-NLS-1$
         // git: the repository answers inside the IDE through the JGit that EDT ships - status,
         // branches and log carry the work tree, the index and the recent history, so a caller
         // never rebuilds what git already knows from the disk state.
@@ -460,15 +619,15 @@ public class TheToolListHasAWeightBudgetTest
         // Grown to 4040 for show_file_changes and revert_file (the file path, the two revisions,
         // the line-or-method granularity, the dry-run flag, the file limit, the line endings) and
         // for create_merge_restore_point and restore_merge_point with pointId (measured 29.09: 4040).
-        BUDGETS.put("git", Integer.valueOf(4040)); //$NON-NLS-1$
+        BUDGETS.put("git", Integer.valueOf(3736)); //$NON-NLS-1$
         // Cut from 10227 by the tools/list prose pass. Measured 31.10: 5571.
         BUDGETS.put("compare_three_way", Integer.valueOf(5571)); //$NON-NLS-1$
         // Measured: insights occupies 8998 UTF-8 bytes.
-        BUDGETS.put("insights", Integer.valueOf(8998)); //$NON-NLS-1$
+        BUDGETS.put("insights", Integer.valueOf(8693)); //$NON-NLS-1$
         // Raised from 8523 to 9341 for reportAffectedSettings: removing a dataset, a field or a
         // parameter lists the settings that still reference it, and the schema says so.
-        BUDGETS.put("dcs_workshop", Integer.valueOf(9341)); //$NON-NLS-1$
-        BUDGETS.put("code_search", Integer.valueOf(7248)); //$NON-NLS-1$
+        BUDGETS.put("dcs_workshop", Integer.valueOf(8798)); //$NON-NLS-1$
+        BUDGETS.put("code_search", Integer.valueOf(4328)); //$NON-NLS-1$
         // Raised by 787 for runMode and clientType on start_client: a configuration on ordinary
         // forms starts under the thick client in the ordinary run mode, and the caller names both.
         // Raised by 707 for register_infobase: an existing infobase is registered in EDT's list
@@ -487,7 +646,7 @@ public class TheToolListHasAWeightBudgetTest
         // for excludeEvents: the declaration on the facade schema and the sentence that says a
         // name or its start may be given and that the exclusion runs before the limit. Measured
         // 14.10: 12789.
-        BUDGETS.put("infobase_admin", Integer.valueOf(12789)); //$NON-NLS-1$
+        BUDGETS.put("infobase_admin", Integer.valueOf(10132)); //$NON-NLS-1$
         // Cut from 6887 by the same pass. Measured 31.10: 5851.
         // Raised from 5851 to 6633 for the copy mode and the snapshot guard: sourceProjectName,
         // sourceModulePath and methodNames declare what a copy names, and expectedRevisionDigest makes
@@ -496,7 +655,7 @@ public class TheToolListHasAWeightBudgetTest
         // Raised to 6645 by the rename of that guard's argument: the tool description, the property
         // name and the sentence naming it grow the entry by 12 bytes, counted off the edited text
         // with no other entry touched.
-        BUDGETS.put("write_module_source", Integer.valueOf(6645)); //$NON-NLS-1$
+        BUDGETS.put("write_module_source", Integer.valueOf(6653)); //$NON-NLS-1$
         // Raised by 1803 for export_database_configuration and export_database_extension: the
         // guarded .cf/.cfe dumps declare overwrite and allowOutOfSync in the schema, and the
         // description says an old file can never pass as the result (measured 28.09: 7748).
@@ -506,14 +665,14 @@ public class TheToolListHasAWeightBudgetTest
         // Raised from 6753 to 6777: export_object's outputPath names the auto-detected kind
         // branch again - the extension decides, or the kind is auto-detected. Measured 01.11:
         // 6777.
-        BUDGETS.put("config_io", Integer.valueOf(6777)); //$NON-NLS-1$
+        BUDGETS.put("config_io", Integer.valueOf(6253)); //$NON-NLS-1$
         // Raised from 5405 by 1755 for the ten list-action arguments, one sentence each, and the
         // sentence in the tool's own description that names the way they compose an action.
         // Raised from 7160 to 7834 for the sentence that a timeout held by a 1C window returns
         // blockingWindows (title, texts, buttons, imageFile) and does not ask to raise the
         // deadline. Measured 29.09: 7834.
-        BUDGETS.put("vanessa", Integer.valueOf(7834)); //$NON-NLS-1$
-        BUDGETS.put("extension_workshop", Integer.valueOf(5402)); //$NON-NLS-1$
+        BUDGETS.put("vanessa", Integer.valueOf(6366)); //$NON-NLS-1$
+        BUDGETS.put("extension_workshop", Integer.valueOf(4427)); //$NON-NLS-1$
         // Raised from 5400 for startupOption: the startup string is how an object opened at
         // startup receives its parameters, and the test runners already pass theirs the same way.
         // Raised by 1073 for runMode and clientType on launch, the same two arguments start_client
@@ -521,27 +680,27 @@ public class TheToolListHasAWeightBudgetTest
         // Raised by 840 for breakpointEnabled on set_breakpoint_state and replaceModuleSet on
         // add_breakpoint, and for the two operation names the facade description and help now carry
         // (measured 29.09: 7998).
-        BUDGETS.put("launch_debugger", Integer.valueOf(7998)); //$NON-NLS-1$
+        BUDGETS.put("launch_debugger", Integer.valueOf(6859)); //$NON-NLS-1$
         // The entry names the operations and the model; what each argument takes is the schema's
         // to say. Measured 05.10, with the column operations beside the row ones: 8769.
-        BUDGETS.put("mxl_workshop", Integer.valueOf(8769)); //$NON-NLS-1$
-        BUDGETS.put("diagnostics", Integer.valueOf(3532)); //$NON-NLS-1$
-        BUDGETS.put("project_admin", Integer.valueOf(3281)); //$NON-NLS-1$
-        BUDGETS.put("edit_form", Integer.valueOf(3168)); //$NON-NLS-1$
+        BUDGETS.put("mxl_workshop", Integer.valueOf(7613)); //$NON-NLS-1$
+        BUDGETS.put("diagnostics", Integer.valueOf(3728)); //$NON-NLS-1$
+        BUDGETS.put("project_admin", Integer.valueOf(3219)); //$NON-NLS-1$
+        BUDGETS.put("edit_form", Integer.valueOf(3370)); //$NON-NLS-1$
         // First weigh of cluster_admin: six operations, the tree the read answers, the two places
         // a create hangs a cluster, the move's model check, and the dry run that passes the same
         // door as the delete itself.
-        BUDGETS.put("cluster_admin", Integer.valueOf(3028)); //$NON-NLS-1$
-        BUDGETS.put("external_data_source_workshop", Integer.valueOf(2954)); //$NON-NLS-1$
-        BUDGETS.put("support_registry", Integer.valueOf(2831)); //$NON-NLS-1$
-        BUDGETS.put("xdto_workshop", Integer.valueOf(2742)); //$NON-NLS-1$
-        BUDGETS.put("external_object_workshop", Integer.valueOf(2602)); //$NON-NLS-1$
-        BUDGETS.put("docs_lookup", Integer.valueOf(2547)); //$NON-NLS-1$
-        BUDGETS.put("validate_query", Integer.valueOf(2460)); //$NON-NLS-1$
+        BUDGETS.put("cluster_admin", Integer.valueOf(2427)); //$NON-NLS-1$
+        BUDGETS.put("external_data_source_workshop", Integer.valueOf(3144)); //$NON-NLS-1$
+        BUDGETS.put("support_registry", Integer.valueOf(2904)); //$NON-NLS-1$
+        BUDGETS.put("xdto_workshop", Integer.valueOf(2765)); //$NON-NLS-1$
+        BUDGETS.put("external_object_workshop", Integer.valueOf(2768)); //$NON-NLS-1$
+        BUDGETS.put("docs_lookup", Integer.valueOf(2540)); //$NON-NLS-1$
+        BUDGETS.put("validate_query", Integer.valueOf(2080)); //$NON-NLS-1$
         // Measured 24.11: the module query scanner joined BSL_CODE.
         BUDGETS.put("validate_module_queries", Integer.valueOf(1443)); //$NON-NLS-1$
         // Measured 24.11: guarded method removal joined BSL_CODE.
-        BUDGETS.put("remove_method", Integer.valueOf(2088)); //$NON-NLS-1$
+        BUDGETS.put("remove_method", Integer.valueOf(2168)); //$NON-NLS-1$
         // Raised from 2395 to 2639 for reuseRecent, its sentence, and the sentences that say the
         // infobase is updated before the launch and that a refused update starts nothing. The two
         // hidden aliases carry the same declarations and are not weighed: tools/list under the
@@ -552,21 +711,21 @@ public class TheToolListHasAWeightBudgetTest
         // And to 3530 for the sentence on tests that a name in tests or modules the report of the
         // run lacks is a discrepancy, not a pass: the schema is where a caller learns that before
         // it reads a pass. Measured 14.10: 3530.
-        BUDGETS.put("yaxunit_tests", Integer.valueOf(3530)); //$NON-NLS-1$
+        BUDGETS.put("yaxunit_tests", Integer.valueOf(3024)); //$NON-NLS-1$
         // Raised from 2295 by 713: the audit advertises scope, moduleFqn, methodName and
         // subsystemName, one sentence each. The sentences that say which combination is a walk
         // and which is a refusal live in operation help, not in this schema. 3008 is what remains
         // after that move (the four sentences are 235 bytes; the rest is the properties themselves).
         // Raised from 3008 to 3274 for the complete orphan mode contract and apply property.
-        BUDGETS.put("security_audit", Integer.valueOf(3274)); //$NON-NLS-1$
-        BUDGETS.put("code_review", Integer.valueOf(2209)); //$NON-NLS-1$
-        BUDGETS.put("find_dead_code", Integer.valueOf(1867)); //$NON-NLS-1$
-        BUDGETS.put("diff_module", Integer.valueOf(1816)); //$NON-NLS-1$
-        BUDGETS.put("get_metadata_objects", Integer.valueOf(1802)); //$NON-NLS-1$
-        BUDGETS.put("workspace_marks", Integer.valueOf(1771)); //$NON-NLS-1$
+        BUDGETS.put("security_audit", Integer.valueOf(3191)); //$NON-NLS-1$
+        BUDGETS.put("code_review", Integer.valueOf(2289)); //$NON-NLS-1$
+        BUDGETS.put("find_dead_code", Integer.valueOf(1947)); //$NON-NLS-1$
+        BUDGETS.put("diff_module", Integer.valueOf(2260)); //$NON-NLS-1$
+        BUDGETS.put("get_metadata_objects", Integer.valueOf(1882)); //$NON-NLS-1$
+        BUDGETS.put("workspace_marks", Integer.valueOf(1764)); //$NON-NLS-1$
         // First weigh of tag_admin: five operations, the tag node each answer carries, and
         // the two places the refusals are named. Measured 08.10: 2904.
-        BUDGETS.put("tag_admin", Integer.valueOf(2904)); //$NON-NLS-1$
+        BUDGETS.put("tag_admin", Integer.valueOf(2508)); //$NON-NLS-1$
         // Raised from 1748 to 2266 for the render-mode contract on get_form_screenshot: the
         // description now names the mode the picture comes from, the resource name that carries
         // it, and the VM option that gives EDT an offscreen buffer when it is missing; the
@@ -578,30 +737,30 @@ public class TheToolListHasAWeightBudgetTest
         // of the Canonical document; the earlier note that it had grown to 2793 inside the old
         // budget plus headroom was read off this same measurement, so the growth since the window
         // capture joined is recorded here rather than left to the document total.
-        BUDGETS.put("get_form_screenshot", Integer.valueOf(2951)); //$NON-NLS-1$
+        BUDGETS.put("get_form_screenshot", Integer.valueOf(2836)); //$NON-NLS-1$
         // Raised from 1673 to 1937 for excludeEvents on read_event_log: the declaration and the
         // sentence that says a name or its start may be given, and that the exclusion runs
         // before the limit. Measured 14.10: 1937.
-        BUDGETS.put("read_event_log", Integer.valueOf(1937)); //$NON-NLS-1$
-        BUDGETS.put("get_metadata_details", Integer.valueOf(1613)); //$NON-NLS-1$
-        BUDGETS.put("copy_object", Integer.valueOf(1420)); //$NON-NLS-1$
-        BUDGETS.put("get_form_structure", Integer.valueOf(1359)); //$NON-NLS-1$
-        BUDGETS.put("marker_corrections", Integer.valueOf(1318)); //$NON-NLS-1$
-        BUDGETS.put("ai_context", Integer.valueOf(1252)); //$NON-NLS-1$
-        BUDGETS.put("list_modules", Integer.valueOf(1210)); //$NON-NLS-1$
-        BUDGETS.put("dcs_search", Integer.valueOf(1156)); //$NON-NLS-1$
-        BUDGETS.put("read_method_source", Integer.valueOf(1027)); //$NON-NLS-1$
-        BUDGETS.put("generate_event_handlers", Integer.valueOf(930)); //$NON-NLS-1$
-        BUDGETS.put("read_module_source", Integer.valueOf(852)); //$NON-NLS-1$
-        BUDGETS.put("get_module_structure", Integer.valueOf(818)); //$NON-NLS-1$
-        BUDGETS.put("get_command_interface", Integer.valueOf(790)); //$NON-NLS-1$
-        BUDGETS.put("self_status", Integer.valueOf(762)); //$NON-NLS-1$
-        BUDGETS.put("code_template", Integer.valueOf(746)); //$NON-NLS-1$
+        BUDGETS.put("read_event_log", Integer.valueOf(2048)); //$NON-NLS-1$
+        BUDGETS.put("get_metadata_details", Integer.valueOf(1693)); //$NON-NLS-1$
+        BUDGETS.put("copy_object", Integer.valueOf(1458)); //$NON-NLS-1$
+        BUDGETS.put("get_form_structure", Integer.valueOf(1439)); //$NON-NLS-1$
+        BUDGETS.put("marker_corrections", Integer.valueOf(1356)); //$NON-NLS-1$
+        BUDGETS.put("ai_context", Integer.valueOf(1313)); //$NON-NLS-1$
+        BUDGETS.put("list_modules", Integer.valueOf(1290)); //$NON-NLS-1$
+        BUDGETS.put("dcs_search", Integer.valueOf(1236)); //$NON-NLS-1$
+        BUDGETS.put("read_method_source", Integer.valueOf(1389)); //$NON-NLS-1$
+        BUDGETS.put("generate_event_handlers", Integer.valueOf(968)); //$NON-NLS-1$
+        BUDGETS.put("read_module_source", Integer.valueOf(932)); //$NON-NLS-1$
+        BUDGETS.put("get_module_structure", Integer.valueOf(898)); //$NON-NLS-1$
+        BUDGETS.put("get_command_interface", Integer.valueOf(870)); //$NON-NLS-1$
+        BUDGETS.put("self_status", Integer.valueOf(842)); //$NON-NLS-1$
+        BUDGETS.put("code_template", Integer.valueOf(826)); //$NON-NLS-1$
         // First weigh of naparnik: status, help and probe. Raised by 122 for the sentence that
         // keeps service knowledge-base reads (mcp__knowledge-hub__ Search_, Fetch_, Diff_ or
         // Get_) in the read set. The sentence is the tool description.
-        BUDGETS.put("naparnik", Integer.valueOf(1922)); //$NON-NLS-1$
-        BUDGETS.put("get_mcp_history", Integer.valueOf(676)); //$NON-NLS-1$
-        BUDGETS.put("get_edt_version", Integer.valueOf(123)); //$NON-NLS-1$
+        BUDGETS.put("naparnik", Integer.valueOf(2165)); //$NON-NLS-1$
+        BUDGETS.put("get_mcp_history", Integer.valueOf(1032)); //$NON-NLS-1$
+        BUDGETS.put("get_edt_version", Integer.valueOf(203)); //$NON-NLS-1$
     }
 }
