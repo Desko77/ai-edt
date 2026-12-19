@@ -265,11 +265,16 @@ Writing operations are refused by Read-only, Debug & Test and Code Review throug
 `edit_metadata_writes` door, before the project is read; a batch carrying a writing operation is
 not started at all and names the blocked entries in `presetBlocked`. The reading operations
 (`help`, `get_template_content`, `get_route_map`, `list_pictures`, `list_form_appearance_rules`)
-and ordinary `dryRun` previews keep working. `sync_export` and `rename_metadata_object` have no
-preview and are refused with `dryRun=true` as well. `remove_object` and `delete_metadata_object`
-honor explicit `dryRun=true` as a preview even with `confirm=true`, but their existing preset gate
-is unchanged and refuses the preview under those presets too. The refusal names the facade and the
-preset.
+and ordinary `dryRun` previews keep working. `sync_export` has no preview and is refused with
+`dryRun=true` as well. `remove_object`, `delete_metadata_object` and `rename_metadata_object`
+honor an explicit `dryRun=true` as a preview even with `confirm=true`, and `rename_metadata_object`
+also previews when `confirm` is omitted; a preview writes nothing. Their existing preset gate is
+unchanged and refuses the preview under those presets too. `rename_metadata_object` accepts
+`Type.Name` and a full child address `Type.Name.ChildType.ChildName` for Attribute, TabularSection,
+Dimension, Resource, Form, Template and Command - for example `Document.Order.Form.OrderForm`. A
+child address never renames the owner. `delete_metadata_object` takes the same full child address,
+including a nested Form, Template or Command; an address without a child type or name is refused
+before anything is changed and never removes the owner. The refusal names the facade and the preset.
 
 Two things worth knowing before the first call:
 
