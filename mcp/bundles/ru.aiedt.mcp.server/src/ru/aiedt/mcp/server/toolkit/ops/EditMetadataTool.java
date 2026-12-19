@@ -41,6 +41,7 @@ import ru.aiedt.mcp.server.Activator;
 import ru.aiedt.mcp.server.wire.ArgumentValueRefusedException;
 import ru.aiedt.mcp.server.wire.GsonHolder;
 import ru.aiedt.mcp.server.wire.SchemaComposer;
+import ru.aiedt.mcp.server.wire.MarkdownContainment;
 import ru.aiedt.mcp.server.wire.JsonUtils;
 import ru.aiedt.mcp.server.support.UnreadArguments;
 import ru.aiedt.mcp.server.support.MetadataMutationLock;
@@ -2458,7 +2459,8 @@ public class EditMetadataTool implements IMcpTool
                 {
                     applied.append(", "); //$NON-NLS-1$
                 }
-                applied.append(e.getKey()).append('=').append(e.getValue());
+                applied.append(MarkdownContainment.data(e.getKey())).append('=')
+                    .append(MarkdownContainment.data(e.getValue()));
             }
             return SynonymResult.ok(applied.toString(), SYNONYM_SOURCE_EXPLICIT);
         }
@@ -3768,10 +3770,10 @@ public class EditMetadataTool implements IMcpTool
             sb.append("\n\n");
             for (Map.Entry<String, OpEntry> e : inGroup)
             {
-                sb.append("- ").append(e.getKey());
+                sb.append("- ").append(MarkdownContainment.data(e.getKey()));
                 if (!e.getValue().help.isEmpty())
                 {
-                    sb.append(" (").append(e.getValue().help).append(")");
+                    sb.append(" (").append(MarkdownContainment.data(e.getValue().help)).append(")");
                 }
                 sb.append("\n");
             }

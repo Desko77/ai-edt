@@ -23,6 +23,7 @@ import com._1c.g5.v8.dt.xdto.model.ValueType;
 
 import ru.aiedt.mcp.server.Activator;
 import ru.aiedt.mcp.server.wire.SchemaComposer;
+import ru.aiedt.mcp.server.wire.MarkdownContainment;
 import ru.aiedt.mcp.server.wire.JsonUtils;
 import ru.aiedt.mcp.server.wire.ToolResult;
 import ru.aiedt.mcp.server.toolkit.IMcpTool;
@@ -460,14 +461,14 @@ public class XdtoWorkshopTool implements IMcpTool
         sb.append("objectTypes (").append(pkg.getObjects().size()).append("):\n"); //$NON-NLS-1$ //$NON-NLS-2$
         for (ObjectType ot : pkg.getObjects())
         {
-            sb.append("  - ").append(ot.getName()); //$NON-NLS-1$
+            sb.append("  - ").append(MarkdownContainment.data(ot.getName())); //$NON-NLS-1$
             if (!ot.getProperties().isEmpty())
             {
                 sb.append(" {"); //$NON-NLS-1$
                 boolean first = true;
                 for (Property p : ot.getProperties())
                 {
-                    sb.append(first ? "" : ", ").append(p.getName()) //$NON-NLS-1$ //$NON-NLS-2$
+                    sb.append(first ? "" : ", ").append(MarkdownContainment.data(p.getName())) //$NON-NLS-1$ //$NON-NLS-2$
                         .append(": ").append(qnameStr(p.getType())); //$NON-NLS-1$
                     first = false;
                 }
@@ -478,14 +479,14 @@ public class XdtoWorkshopTool implements IMcpTool
         sb.append("valueTypes (").append(pkg.getTypes().size()).append("):\n"); //$NON-NLS-1$ //$NON-NLS-2$
         for (ValueType vt : pkg.getTypes())
         {
-            sb.append("  - ").append(vt.getName()).append("\n"); //$NON-NLS-1$ //$NON-NLS-2$
+            sb.append("  - ").append(MarkdownContainment.data(vt.getName())).append("\n"); //$NON-NLS-1$ //$NON-NLS-2$
         }
         if (!pkg.getProperties().isEmpty())
         {
             sb.append("package properties (").append(pkg.getProperties().size()).append("):\n"); //$NON-NLS-1$ //$NON-NLS-2$
             for (Property p : pkg.getProperties())
             {
-                sb.append("  - ").append(p.getName()).append(": ").append(qnameStr(p.getType())) //$NON-NLS-1$ //$NON-NLS-2$
+                sb.append("  - ").append(MarkdownContainment.data(p.getName())).append(": ").append(qnameStr(p.getType())) //$NON-NLS-1$ //$NON-NLS-2$
                     .append("\n"); //$NON-NLS-1$
             }
         }

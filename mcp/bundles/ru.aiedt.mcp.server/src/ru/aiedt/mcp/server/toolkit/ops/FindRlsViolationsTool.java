@@ -654,12 +654,18 @@ public class FindRlsViolationsTool implements IMcpTool
         sb.append("|---|---|---|---|---|\n"); //$NON-NLS-1$
         for (Map<String, Object> f : findings)
         {
-            sb.append("| ").append(f.get("kind")).append(" | ").append(f.get("severity")) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
-                .append(" | ").append(f.get("file")).append(":").append(f.get("line")) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
-                .append(" | ").append(f.getOrDefault("method", "")) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-                .append(" | ").append(f.get("message")).append(" |\n"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            sb.append("| ").append(cell(f.get("kind"))).append(" | ").append(cell(f.get("severity"))) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+                .append(" | ").append(cell(f.get("file"))).append(":").append(f.get("line")) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+                .append(" | ").append(cell(f.getOrDefault("method", ""))) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                .append(" | ").append(cell(f.get("message"))).append(" |\n"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         }
         return sb.toString();
+    }
+
+    private static String cell(Object value)
+    {
+        return ru.aiedt.mcp.server.support.MarkdownTableHelper.escapeForTable(
+            value == null ? null : String.valueOf(value));
     }
 
     private static String orDefault(String value, String fallback)

@@ -12,6 +12,8 @@ import java.util.LinkedHashSet;
 import java.util.Map;
 import java.util.Set;
 
+import ru.aiedt.mcp.server.wire.MarkdownContainment;
+
 /**
  * The markdown a metadata answer is made of, down to the byte.
  * <p>
@@ -181,7 +183,8 @@ final class MarkdownWriter
      */
     void mainHeader(String type, String name)
     {
-        out.append("## ").append(type).append(": ").append(name).append("\n\n"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        out.append("## ").append(MarkdownContainment.data(String.valueOf(type))).append(": ") //$NON-NLS-1$ //$NON-NLS-2$
+            .append(MarkdownContainment.data(String.valueOf(name))).append("\n\n"); //$NON-NLS-1$
     }
 
     /**
@@ -203,7 +206,7 @@ final class MarkdownWriter
         {
             return;
         }
-        out.append("\n### ").append(title).append("\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
+        out.append("\n### ").append(MarkdownContainment.data(String.valueOf(title))).append("\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     /**
@@ -217,7 +220,7 @@ final class MarkdownWriter
         {
             return;
         }
-        out.append("\n#### ").append(title).append("\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
+        out.append("\n#### ").append(MarkdownContainment.data(String.valueOf(title))).append("\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     /**
@@ -293,7 +296,7 @@ final class MarkdownWriter
         {
             return;
         }
-        out.append("- ").append(text).append("\n"); //$NON-NLS-1$ //$NON-NLS-2$
+        out.append("- ").append(MarkdownContainment.data(String.valueOf(text))).append("\n"); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     /**
@@ -370,7 +373,7 @@ final class MarkdownWriter
         table.append("| Section | Rows |\n|---|---|\n"); //$NON-NLS-1$
         for (Map.Entry<String, Integer> entry : sectionRows.entrySet())
         {
-            table.append("| ").append(entry.getKey()).append(" | ") //$NON-NLS-1$ //$NON-NLS-2$
+            table.append("| ").append(escapeCell(entry.getKey())).append(" | ") //$NON-NLS-1$ //$NON-NLS-2$
                 .append(entry.getValue()).append(" |\n"); //$NON-NLS-1$
         }
         table.append("\nAsk for one with sections=[\"<name>\"].\n"); //$NON-NLS-1$

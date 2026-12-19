@@ -1176,6 +1176,13 @@ public class McpRequestRouter
         {
             // The signal rides in the markdown itself, so plain-text mode carries it along.
             String annotated = withMarkdownSignal(result, signal);
+            if (failed)
+            {
+                // A failure answer is a message assembled around a platform or model error, and
+                // that message is data. Containing the whole refusal keeps a line of it from
+                // opening a heading, a fence or a quote; its leading Error: shape is untouched.
+                annotated = MarkdownContainment.data(annotated);
+            }
             // A refusal goes as text, never as a resource on its own. A client handed isError with
             // no text block in the content array has nothing to render and says so in its own
             // words, while the message sits unread inside the resource. Measured 2026-08-28: a
@@ -1308,7 +1315,8 @@ public class McpRequestRouter
         {
             return markdown;
         }
-        return markdown + "\n\n---\n**" + SIGNAL_TOKEN + ":** " + signalMessage(signal); //$NON-NLS-1$ //$NON-NLS-2$
+        return markdown + "\n\n---\n**" + SIGNAL_TOKEN + ":** " //$NON-NLS-1$ //$NON-NLS-2$
+            + MarkdownContainment.data(signalMessage(signal));
     }
 
     /**

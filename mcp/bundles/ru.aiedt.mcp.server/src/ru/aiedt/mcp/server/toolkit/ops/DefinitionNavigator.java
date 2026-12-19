@@ -29,6 +29,7 @@ import com._1c.g5.v8.dt.metadata.mdclass.MdObject;
 import ru.aiedt.mcp.server.Activator;
 import ru.aiedt.mcp.server.wire.SchemaComposer;
 import ru.aiedt.mcp.server.wire.JsonUtils;
+import ru.aiedt.mcp.server.wire.MarkdownContainment;
 import ru.aiedt.mcp.server.toolkit.IMcpTool;
 import ru.aiedt.mcp.server.toolkit.ops.BslModuleAccess.ModulePathResolution;
 import ru.aiedt.mcp.server.support.YamlFrontMatter;
@@ -294,28 +295,25 @@ public class DefinitionNavigator
         StringBuilder body = new StringBuilder();
         if (includeSource)
         {
-            body.append("```bsl\n"); //$NON-NLS-1$
+            String source;
             if (lines != null)
             {
+                StringBuilder code = new StringBuilder();
                 for (int i = from - 1; i < to; i++)
                 {
-                    body.append(lines.get(i)).append("\n"); //$NON-NLS-1$
+                    code.append(lines.get(i)).append('\n');
                 }
+                source = code.toString();
             }
             else
             {
-                String source = BslModuleAccess.getSourceText(method);
+                source = BslModuleAccess.getSourceText(method);
                 if (source == null)
                 {
                     source = ""; //$NON-NLS-1$
                 }
-                body.append(source);
-                if (!source.endsWith("\n")) //$NON-NLS-1$
-                {
-                    body.append("\n"); //$NON-NLS-1$
-                }
             }
-            body.append("```\n"); //$NON-NLS-1$
+            body.append(MarkdownContainment.fence("bsl", source)); //$NON-NLS-1$
         }
         return frontMatter.wrapContent(body.toString());
     }
@@ -373,11 +371,11 @@ public class DefinitionNavigator
         {
             StringBuilder builder = new StringBuilder();
             builder.append("Error: no method called '").append(methodName).append("' not found in ") //$NON-NLS-1$ //$NON-NLS-2$
-                .append(modulePath).append("\n\n"); //$NON-NLS-1$
+                .append(MarkdownContainment.data(modulePath)).append("\n\n"); //$NON-NLS-1$
             builder.append("**Methods in this module** (").append(available.size()).append("):\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
             for (String name : available)
             {
-                builder.append("- ").append(name).append("\n"); //$NON-NLS-1$ //$NON-NLS-2$
+                builder.append("- ").append(MarkdownContainment.data(name)).append("\n"); //$NON-NLS-1$ //$NON-NLS-2$
             }
             return builder.toString();
         }
@@ -417,12 +415,12 @@ public class DefinitionNavigator
         StringBuilder body = new StringBuilder();
         if (includeSource)
         {
-            body.append("```bsl\n"); //$NON-NLS-1$
+            StringBuilder code = new StringBuilder();
             for (int i = from - 1; i < to; i++)
             {
-                body.append(lines.get(i)).append("\n"); //$NON-NLS-1$
+                code.append(lines.get(i)).append('\n');
             }
-            body.append("```\n"); //$NON-NLS-1$
+            body.append(MarkdownContainment.fence("bsl", code.toString())); //$NON-NLS-1$
         }
         return frontMatter.wrapContent(body.toString());
     }
@@ -490,7 +488,8 @@ public class DefinitionNavigator
             builder.append("### Closest Matches\n\n"); //$NON-NLS-1$
             for (String name : similar)
             {
-                builder.append("- ").append(englishType).append(".").append(name).append("\n"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                builder.append("- ").append(englishType).append(".") //$NON-NLS-1$ //$NON-NLS-2$
+                    .append(MarkdownContainment.data(name)).append("\n"); //$NON-NLS-1$
             }
             builder.append("\n"); //$NON-NLS-1$
         }
@@ -501,7 +500,7 @@ public class DefinitionNavigator
             builder.append("### Common Modules With a Similar Name\n\n"); //$NON-NLS-1$
             for (String name : similar)
             {
-                builder.append("- ").append(name).append("\n"); //$NON-NLS-1$ //$NON-NLS-2$
+                builder.append("- ").append(MarkdownContainment.data(name)).append("\n"); //$NON-NLS-1$ //$NON-NLS-2$
             }
             builder.append("\n"); //$NON-NLS-1$
         }

@@ -8,6 +8,8 @@ package ru.aiedt.mcp.server.support;
 
 import java.util.List;
 
+import ru.aiedt.mcp.server.wire.MarkdownContainment;
+
 /**
  * Writes a test run up as Markdown: a summary table, a verdict, and then only the tests that went
  * wrong.
@@ -69,17 +71,18 @@ public final class JUnitReportFormatter
             return;
         }
 
-        md.append("\n## ").append(title).append("\n"); //$NON-NLS-1$ //$NON-NLS-2$
+        md.append("\n## ").append(MarkdownContainment.data(title)).append("\n"); //$NON-NLS-1$ //$NON-NLS-2$
         for (JUnitRunOutcome.TestCase testCase : testCases)
         {
-            md.append("\n### ").append(testCase.name).append("\n"); //$NON-NLS-1$ //$NON-NLS-2$
+            md.append("\n### ").append(MarkdownContainment.data(testCase.name)).append("\n"); //$NON-NLS-1$ //$NON-NLS-2$
             if (testCase.message != null && !testCase.message.isEmpty())
             {
-                md.append("**Message:** ").append(testCase.message).append("\n"); //$NON-NLS-1$ //$NON-NLS-2$
+                md.append("**Message:** ").append(MarkdownContainment.data(testCase.message)) //$NON-NLS-1$
+                    .append("\n"); //$NON-NLS-1$
             }
             if (testCase.trace != null && !testCase.trace.isBlank())
             {
-                md.append("```\n").append(testCase.trace.trim()).append("\n```\n"); //$NON-NLS-1$ //$NON-NLS-2$
+                md.append(MarkdownContainment.fence("", testCase.trace.trim())); //$NON-NLS-1$
             }
         }
     }
@@ -101,10 +104,10 @@ public final class JUnitReportFormatter
         md.append("\n## Skipped\n\n"); //$NON-NLS-1$
         for (JUnitRunOutcome.TestCase testCase : testCases)
         {
-            md.append("- **").append(testCase.name).append("**"); //$NON-NLS-1$ //$NON-NLS-2$
+            md.append("- **").append(MarkdownContainment.data(testCase.name)).append("**"); //$NON-NLS-1$ //$NON-NLS-2$
             if (testCase.message != null && !testCase.message.isEmpty())
             {
-                md.append(" - ").append(testCase.message); //$NON-NLS-1$
+                md.append(" - ").append(MarkdownContainment.data(testCase.message)); //$NON-NLS-1$
             }
             md.append("\n"); //$NON-NLS-1$
         }

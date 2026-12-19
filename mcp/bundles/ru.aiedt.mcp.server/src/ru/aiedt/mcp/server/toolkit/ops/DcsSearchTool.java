@@ -23,6 +23,7 @@ import org.eclipse.core.runtime.CoreException;
 
 import ru.aiedt.mcp.server.Activator;
 import ru.aiedt.mcp.server.wire.SchemaComposer;
+import ru.aiedt.mcp.server.wire.MarkdownContainment;
 import ru.aiedt.mcp.server.wire.JsonUtils;
 import ru.aiedt.mcp.server.toolkit.IMcpTool;
 import ru.aiedt.mcp.server.support.MetadataTypeCatalog;
@@ -194,7 +195,7 @@ public class DcsSearchTool implements IMcpTool
     String format(String query, Collector c)
     {
         StringBuilder sb = new StringBuilder();
-        sb.append("## DCS Search for \"").append(query).append("\"\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
+        sb.append("## DCS Search for \"").append(MarkdownContainment.data(query)).append("\"\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
         sb.append("**Total:** ").append(c.totalMatches).append(" hits in ") //$NON-NLS-1$ //$NON-NLS-2$
             .append(c.matchesByFile.size()).append(" schema(s) (scanned ") //$NON-NLS-1$
             .append(c.scannedFiles).append(" .dcs/.dcss files)"); //$NON-NLS-1$
@@ -228,8 +229,8 @@ public class DcsSearchTool implements IMcpTool
         for (Map.Entry<String, List<Hit>> entry : c.matchesByFile.entrySet())
         {
             String path = entry.getKey();
-            sb.append("### ").append(deriveOwner(path)).append("\n"); //$NON-NLS-1$ //$NON-NLS-2$
-            sb.append("`").append(path).append("`\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
+            sb.append("### ").append(MarkdownContainment.data(deriveOwner(path))).append("\n"); //$NON-NLS-1$ //$NON-NLS-2$
+            sb.append(MarkdownContainment.codeSpan(path)).append("\n\n"); //$NON-NLS-1$
             for (Hit hit : entry.getValue())
             {
                 sb.append("- **").append(hit.line); //$NON-NLS-1$
@@ -237,8 +238,7 @@ public class DcsSearchTool implements IMcpTool
                 {
                     sb.append('-').append(hit.endLine);
                 }
-                sb.append(":** `") //$NON-NLS-1$
-                    .append(hit.text.replace("`", "'")).append("`\n"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                sb.append(":** ").append(MarkdownContainment.codeSpan(hit.text)).append("\n"); //$NON-NLS-1$ //$NON-NLS-2$
             }
             sb.append("\n"); //$NON-NLS-1$
         }

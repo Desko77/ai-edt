@@ -28,6 +28,7 @@ import com._1c.g5.v8.dt.metadata.mdclass.MdObject;
 
 import ru.aiedt.mcp.server.Activator;
 import ru.aiedt.mcp.server.wire.SchemaComposer;
+import ru.aiedt.mcp.server.wire.MarkdownContainment;
 import ru.aiedt.mcp.server.wire.JsonUtils;
 import ru.aiedt.mcp.server.toolkit.IMcpTool;
 import ru.aiedt.mcp.server.support.YamlFrontMatter;
@@ -187,22 +188,22 @@ public class GetObjectHelpTool implements IMcpTool
         if (pages.isEmpty())
         {
             body.append("# Help not available\n\n"); //$NON-NLS-1$
-            body.append("No embedded help is associated with **").append(fqn).append("**.\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
+            body.append("No embedded help is associated with **").append(MarkdownContainment.data(fqn)).append("**.\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
             if (synonym != null && !synonym.isEmpty())
             {
-                body.append("**Synonym:** ").append(synonym).append("\n"); //$NON-NLS-1$ //$NON-NLS-2$
+                body.append("**Synonym:** ").append(MarkdownContainment.data(synonym)).append("\n"); //$NON-NLS-1$ //$NON-NLS-2$
             }
             if (comment != null && !comment.isEmpty())
             {
-                body.append("**Comment:** ").append(comment).append("\n"); //$NON-NLS-1$ //$NON-NLS-2$
+                body.append("**Comment:** ").append(MarkdownContainment.data(comment)).append("\n"); //$NON-NLS-1$ //$NON-NLS-2$
             }
             return fm.wrapContent(body.toString());
         }
 
-        body.append("# Help: ").append(fqn).append("\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
+        body.append("# Help: ").append(MarkdownContainment.data(fqn)).append("\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
         for (HelpPage page : pages)
         {
-            body.append("## ").append(page.label()).append("\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
+            body.append("## ").append(MarkdownContainment.data(page.label())).append("\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
             body.append(formatContent(page.html, format));
             if (!body.toString().endsWith("\n")) //$NON-NLS-1$
             {

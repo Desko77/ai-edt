@@ -21,6 +21,7 @@ import org.eclipse.core.runtime.Path;
 import ru.aiedt.mcp.server.Activator;
 import ru.aiedt.mcp.server.wire.SchemaComposer;
 import ru.aiedt.mcp.server.wire.JsonUtils;
+import ru.aiedt.mcp.server.wire.MarkdownContainment;
 import ru.aiedt.mcp.server.toolkit.IMcpTool;
 import ru.aiedt.mcp.server.support.YamlFrontMatter;
 import ru.aiedt.mcp.server.support.GitDiffUtils;
@@ -526,7 +527,7 @@ public class DiffModuleTool implements IMcpTool
             .put("addedMethodCount", methods.size()); //$NON-NLS-1$
 
         StringBuilder body = new StringBuilder();
-        body.append("## Module Diff: ").append(modulePath).append("\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
+        body.append("## Module Diff: ").append(MarkdownContainment.data(modulePath)).append("\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
         body.append(provided != null
             ? "Module is new (the container's previous revision holds no such module). " //$NON-NLS-1$
                 + "All content is new.\n\n" //$NON-NLS-1$
@@ -539,7 +540,7 @@ public class DiffModuleTool implements IMcpTool
             body.append("|--------|------|------|--------|\n"); //$NON-NLS-1$
             for (MethodInfo mi : methods)
             {
-                body.append("| ").append(mi.name) //$NON-NLS-1$
+                body.append("| ").append(MarkdownContainment.data(mi.name)) //$NON-NLS-1$
                     .append(" | ").append(mi.type) //$NON-NLS-1$
                     .append(" | ").append(mi.startLine) //$NON-NLS-1$
                     .append(" | ").append(mi.isExport ? "Yes" : "No") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
@@ -578,7 +579,7 @@ public class DiffModuleTool implements IMcpTool
             .put("currentLines", currentLineCount); //$NON-NLS-1$
 
         StringBuilder body = new StringBuilder();
-        body.append("## Module Diff: ").append(modulePath).append("\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
+        body.append("## Module Diff: ").append(MarkdownContainment.data(modulePath)).append("\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
         body.append("Nothing to compare with: ").append(previous.explanation()).append(".\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
         body.append("No comparison was made; the module is not reported as new. " //$NON-NLS-1$
             + "Its current text is ").append(currentLineCount).append(" lines.\n"); //$NON-NLS-1$ //$NON-NLS-2$
@@ -651,7 +652,7 @@ public class DiffModuleTool implements IMcpTool
             .put("unchangedMethodCount", unchangedCount); //$NON-NLS-1$
 
         StringBuilder body = new StringBuilder();
-        body.append("## Module Diff: ").append(modulePath).append("\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
+        body.append("## Module Diff: ").append(MarkdownContainment.data(modulePath)).append("\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
 
         // Added methods
         body.append("### Added Methods (").append(addedMethods.size()).append(")\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
@@ -661,7 +662,7 @@ public class DiffModuleTool implements IMcpTool
             body.append("|--------|------|------|-------|\n"); //$NON-NLS-1$
             for (MethodInfo mi : addedMethods)
             {
-                body.append("| ").append(mi.name) //$NON-NLS-1$
+                body.append("| ").append(MarkdownContainment.data(mi.name)) //$NON-NLS-1$
                     .append(" | ").append(mi.type) //$NON-NLS-1$
                     .append(" | ").append(mi.startLine) //$NON-NLS-1$
                     .append(" | ").append(mi.endLine - mi.startLine + 1) //$NON-NLS-1$
@@ -681,7 +682,7 @@ public class DiffModuleTool implements IMcpTool
                 String delta = mm.lineDelta >= 0
                     ? "+" + mm.lineDelta //$NON-NLS-1$
                     : String.valueOf(mm.lineDelta);
-                body.append("| ").append(mm.name) //$NON-NLS-1$
+                body.append("| ").append(MarkdownContainment.data(mm.name)) //$NON-NLS-1$
                     .append(" | ").append(mm.type) //$NON-NLS-1$
                     .append(" | ").append(mm.currentLine) //$NON-NLS-1$
                     .append(" | ").append(mm.previousLineCount) //$NON-NLS-1$
@@ -700,7 +701,7 @@ public class DiffModuleTool implements IMcpTool
             body.append("|--------|------|-------|\n"); //$NON-NLS-1$
             for (MethodInfo mi : removedMethods)
             {
-                body.append("| ").append(mi.name) //$NON-NLS-1$
+                body.append("| ").append(MarkdownContainment.data(mi.name)) //$NON-NLS-1$
                     .append(" | ").append(mi.type) //$NON-NLS-1$
                     .append(" | ").append(mi.endLine - mi.startLine + 1) //$NON-NLS-1$
                     .append(" |\n"); //$NON-NLS-1$
@@ -760,7 +761,7 @@ public class DiffModuleTool implements IMcpTool
             .put("hunkCount", hunks.size()); //$NON-NLS-1$
 
         StringBuilder body = new StringBuilder();
-        body.append("## Module Diff: ").append(modulePath).append("\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
+        body.append("## Module Diff: ").append(MarkdownContainment.data(modulePath)).append("\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
 
         for (int h = 0; h < hunks.size(); h++)
         {
@@ -790,24 +791,24 @@ public class DiffModuleTool implements IMcpTool
                 body.append(" (old ").append(oldStart).append("-").append(oldEnd) //$NON-NLS-1$ //$NON-NLS-2$
                     .append(", new ").append(newStart).append("-").append(newEnd).append(")"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             }
-            body.append("\n\n```diff\n"); //$NON-NLS-1$
-
+            StringBuilder hunkCode = new StringBuilder();
             for (DiffLine dl : hunk)
             {
                 switch (dl.type)
                 {
                     case EQUAL:
-                        body.append(" ").append(dl.text).append("\n"); //$NON-NLS-1$ //$NON-NLS-2$
+                        hunkCode.append(' ').append(dl.text).append('\n');
                         break;
                     case REMOVED:
-                        body.append("-").append(dl.text).append("\n"); //$NON-NLS-1$ //$NON-NLS-2$
+                        hunkCode.append('-').append(dl.text).append('\n');
                         break;
                     case ADDED:
-                        body.append("+").append(dl.text).append("\n"); //$NON-NLS-1$ //$NON-NLS-2$
+                        hunkCode.append('+').append(dl.text).append('\n');
                         break;
                 }
             }
-            body.append("```\n\n"); //$NON-NLS-1$
+            body.append("\n\n").append(MarkdownContainment.fence("diff", hunkCode.toString())) //$NON-NLS-1$
+                .append('\n');
         }
 
         return fm.wrapContent(body.toString());
@@ -933,7 +934,7 @@ public class DiffModuleTool implements IMcpTool
             .put("totalChangedMethods", diffs.size()); //$NON-NLS-1$
 
         StringBuilder body = new StringBuilder();
-        body.append("## Module Diff: ").append(modulePath).append("\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
+        body.append("## Module Diff: ").append(MarkdownContainment.data(modulePath)).append("\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
 
         if (diffs.isEmpty() && hasChanges)
         {
@@ -947,32 +948,32 @@ public class DiffModuleTool implements IMcpTool
 
         for (MethodDiff md : diffs)
         {
-            body.append("### ").append(md.type).append(" ").append(md.name) //$NON-NLS-1$ //$NON-NLS-2$
+            body.append("### ").append(md.type).append(" ").append(MarkdownContainment.data(md.name)) //$NON-NLS-1$ //$NON-NLS-2$
                 .append(" (").append(md.status).append(")\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
 
             if ("modified".equals(md.status) && md.diffLines != null) //$NON-NLS-1$
             {
                 int added = 0;
                 int removed = 0;
-                body.append("```diff\n"); //$NON-NLS-1$
+                StringBuilder methodCode = new StringBuilder();
                 for (DiffLine dl : md.diffLines)
                 {
                     switch (dl.type)
                     {
                         case EQUAL:
-                            body.append(" ").append(dl.text).append("\n"); //$NON-NLS-1$ //$NON-NLS-2$
+                            methodCode.append(' ').append(dl.text).append('\n');
                             break;
                         case REMOVED:
-                            body.append("-").append(dl.text).append("\n"); //$NON-NLS-1$ //$NON-NLS-2$
+                            methodCode.append('-').append(dl.text).append('\n');
                             removed++;
                             break;
                         case ADDED:
-                            body.append("+").append(dl.text).append("\n"); //$NON-NLS-1$ //$NON-NLS-2$
+                            methodCode.append('+').append(dl.text).append('\n');
                             added++;
                             break;
                     }
                 }
-                body.append("```\n\n"); //$NON-NLS-1$
+                body.append(MarkdownContainment.fence("diff", methodCode.toString())).append('\n'); //$NON-NLS-1$
                 body.append("Added lines: ").append(added) //$NON-NLS-1$
                     .append(", Removed lines: ").append(removed).append("\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
             }
@@ -984,7 +985,7 @@ public class DiffModuleTool implements IMcpTool
                     .append("\n\n"); //$NON-NLS-1$
                 if (md.body != null)
                 {
-                    body.append("```bsl\n").append(md.body).append("```\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
+                    body.append(MarkdownContainment.fence("bsl", md.body)).append('\n'); //$NON-NLS-1$
                 }
             }
             else if ("removed".equals(md.status)) //$NON-NLS-1$
@@ -992,7 +993,7 @@ public class DiffModuleTool implements IMcpTool
                 body.append("Lines: ").append(md.lineCount).append("\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
                 if (md.body != null)
                 {
-                    body.append("```bsl\n").append(md.body).append("```\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
+                    body.append(MarkdownContainment.fence("bsl", md.body)).append('\n'); //$NON-NLS-1$
                 }
             }
         }

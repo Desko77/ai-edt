@@ -34,6 +34,7 @@ import com._1c.g5.v8.dt.bsl.model.StaticFeatureAccess;
 
 import ru.aiedt.mcp.server.Activator;
 import ru.aiedt.mcp.server.wire.SchemaComposer;
+import ru.aiedt.mcp.server.wire.MarkdownContainment;
 import ru.aiedt.mcp.server.wire.JsonUtils;
 import ru.aiedt.mcp.server.toolkit.IMcpTool;
 import ru.aiedt.mcp.server.support.MarkdownTableHelper;
@@ -758,7 +759,8 @@ public class CallHierarchyReader
         boolean stoppedByLimit, String partialReason)
     {
         StringBuilder sb = new StringBuilder();
-        sb.append("## Method Call Graph: ").append(modulePath).append(" :: ").append(methodName) //$NON-NLS-1$ //$NON-NLS-2$
+        sb.append("## Method Call Graph: ").append(MarkdownContainment.data(modulePath)).append(" :: ") //$NON-NLS-1$
+            .append(MarkdownContainment.data(methodName)) //$NON-NLS-1$ //$NON-NLS-2$
             .append("\n\n"); //$NON-NLS-1$
         sb.append("**Direction:** callers, followed ").append(reachedDepth) //$NON-NLS-1$
             .append(" level").append(reachedDepth == 1 ? "" : "s") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
@@ -828,7 +830,8 @@ public class CallHierarchyReader
         int totalReferences)
     {
         StringBuilder sb = new StringBuilder();
-        sb.append("## Method Call Graph: ").append(modulePath).append(" :: ").append(methodName).append("\n\n"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        sb.append("## Method Call Graph: ").append(MarkdownContainment.data(modulePath)).append(" :: ") //$NON-NLS-1$
+            .append(MarkdownContainment.data(methodName)).append("\n\n"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         sb.append("**Direction:** callers (methods that invoke this one)\n"); //$NON-NLS-1$
         sb.append("**References found:** ").append(totalReferences); //$NON-NLS-1$
         if (callers.size() < totalReferences)
@@ -875,7 +878,8 @@ public class CallHierarchyReader
         int totalInvocations)
     {
         StringBuilder sb = new StringBuilder();
-        sb.append("## Method Call Graph: ").append(modulePath).append(" :: ").append(methodName).append("\n\n"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        sb.append("## Method Call Graph: ").append(MarkdownContainment.data(modulePath)).append(" :: ") //$NON-NLS-1$
+            .append(MarkdownContainment.data(methodName)).append("\n\n"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         sb.append("**Direction:** callees (methods this one invokes)\n"); //$NON-NLS-1$
         sb.append("**Calls found:** ").append(totalInvocations); //$NON-NLS-1$
         if (callees.size() < totalInvocations)

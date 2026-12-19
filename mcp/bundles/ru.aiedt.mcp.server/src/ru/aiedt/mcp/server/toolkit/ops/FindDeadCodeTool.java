@@ -731,8 +731,10 @@ public class FindDeadCodeTool
         out.append("|---|---|---|\n"); //$NON-NLS-1$
         for (Candidate c : candidates)
         {
-            out.append("| ").append(escape(c.modulePath)).append(" | ") //$NON-NLS-1$ //$NON-NLS-2$
-                .append(escape(c.methodName)).append(" | ") //$NON-NLS-1$
+            out.append("| ").append(ru.aiedt.mcp.server.support.MarkdownTableHelper.escapeForTable(c.modulePath)) //$NON-NLS-1$
+                .append(" | ") //$NON-NLS-1$
+                .append(ru.aiedt.mcp.server.support.MarkdownTableHelper.escapeForTable(c.methodName)) //$NON-NLS-1$
+                .append(" | ") //$NON-NLS-1$
                 .append(c.line > 0 ? Integer.toString(c.line) : "-").append(" |\n"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         }
         if (outcome.stoppedByLimit)

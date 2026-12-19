@@ -21,6 +21,7 @@ import ru.aiedt.mcp.server.wire.SchemaComposer;
 import ru.aiedt.mcp.server.wire.JsonUtils;
 import ru.aiedt.mcp.server.wire.ToolResult;
 import ru.aiedt.mcp.server.support.ErrorTags;
+import ru.aiedt.mcp.server.support.ExportVerification;
 import ru.aiedt.mcp.server.support.TextSuggest;
 import ru.aiedt.mcp.server.toolkit.IMcpTool;
 
@@ -98,6 +99,9 @@ public class ConfigurationXmlExporter implements IMcpTool
         {
             return ToolResult.error("outputPath already points at a file, so nothing can be written under it: " + out).toJson(); //$NON-NLS-1$
         }
+        // The directory's files before the platform call. A directory that already holds the
+        // output of an earlier export is not evidence that this call wrote anything.
+        ExportVerification.Before before = ExportVerification.captureDirectory(out);
         try
         {
             Files.createDirectories(out);
@@ -145,10 +149,50 @@ public class ConfigurationXmlExporter implements IMcpTool
             return ToolResult.error("Export failed: " + e.getMessage()).toJson(); //$NON-NLS-1$
         }
 
+        ExportVerification.Result proof = ExportVerification.verifyDirectory(out, before);
+        if (!proof.verified)
+        {
+            ToolResult err = ToolResult.error("The export reported success, but this call's write to "
+                + out + " could not be confirmed: " + proof.reason + ".") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                .put("operation", "export_configuration_to_xml") //$NON-NLS-1$ //$NON-NLS-2$
+                .put("projectName", projectName) //$NON-NLS-1$
+                .put("outputPath", out.toString()) //$NON-NLS-1$
+                .put("exportVerified", Boolean.FALSE) //$NON-NLS-1$
+                .put("exportDisposition", proof.disposition) //$NON-NLS-1$
+                .put("fileCount", proof.fileCount) //$NON-NLS-1$
+                .put(ErrorTags.OUTPUT_MISSING.wire(), Boolean.TRUE);
+            if (proof.sizeBytes > 0)
+            {
+                err.put("sizeBytes", proof.sizeBytes); //$NON-NLS-1$
+            }
+            if (proof.modifiedAt != null)
+            {
+                err.put("modifiedAt", proof.modifiedAt); //$NON-NLS-1$
+            }
+            return err.toJson();
+        }
+
         ToolResult tool = ToolResult.success()
             .put("operation", "export_configuration_to_xml") //$NON-NLS-1$ //$NON-NLS-2$
             .put("projectName", projectName) //$NON-NLS-1$
-            .put("outputPath", out.toString()); //$NON-NLS-1$
+            .put("outputPath", out.toString()) //$NON-NLS-1$
+            .put("exportVerified", Boolean.TRUE) //$NON-NLS-1$
+            .put("exportDisposition", proof.disposition) //$NON-NLS-1$
+            .put("sizeBytes", proof.sizeBytes) //$NON-NLS-1$
+            .put("fileCount", proof.fileCount) //$NON-NLS-1$
+            .put("changedFileCount", proof.changedFileCount); //$NON-NLS-1$
+        if (proof.modifiedAt != null)
+        {
+            tool.put("modifiedAt", proof.modifiedAt); //$NON-NLS-1$
+        }
+        if (!proof.createdFiles.isEmpty())
+        {
+            tool.put("createdFiles", proof.createdFiles); //$NON-NLS-1$
+        }
+        if (!proof.overwrittenFiles.isEmpty())
+        {
+            tool.put("overwrittenFiles", proof.overwrittenFiles); //$NON-NLS-1$
+        }
         if (outsideWorkspace)
         {
             tool.put("outsideWorkspace", true); //$NON-NLS-1$

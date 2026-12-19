@@ -67,7 +67,9 @@ import com._1c.g5.v8.dt.refactoring.core.ltk.BmObjectTextContentCompositeChange;
 import ru.aiedt.mcp.server.Activator;
 import ru.aiedt.mcp.server.wire.SchemaComposer;
 import ru.aiedt.mcp.server.wire.JsonUtils;
+import ru.aiedt.mcp.server.wire.MarkdownContainment;
 import ru.aiedt.mcp.server.toolkit.IMcpTool;
+import ru.aiedt.mcp.server.support.MarkdownTableHelper;
 import ru.aiedt.mcp.server.support.BmDcsHelper;
 import ru.aiedt.mcp.server.support.BmObjectHelper;
 import ru.aiedt.mcp.server.support.ExternalProjectResolver;
@@ -481,7 +483,8 @@ public class MetadataObjectRenamer implements IMcpTool
             String fqnCell = cp.fqn != null ? escapeMarkdownCell(cp.fqn) : "—"; //$NON-NLS-1$
             String line = cp.lineNumber > 0 ? String.valueOf(cp.lineNumber) : "—"; //$NON-NLS-1$
             String column = cp.columnNumber > 0 ? String.valueOf(cp.columnNumber) : "—"; //$NON-NLS-1$
-            sb.append("| ").append(cp.index).append(" | ").append(cp.type).append(" | ").append(description) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            sb.append("| ").append(cp.index).append(" | ").append(cp.type).append(" | ") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                .append(MarkdownContainment.data(description))
                 .append(" | ").append(line).append(" | ").append(column).append(" | ").append(enabledMark) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
                 .append(" | ").append(optionalMark).append(" | ").append(projectCell).append(" | ") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
                 .append(fqnCell).append(" |\n"); //$NON-NLS-1$
@@ -515,13 +518,14 @@ public class MetadataObjectRenamer implements IMcpTool
                 sb.append("### #").append(cp.index); //$NON-NLS-1$
                 if (cp.methodName != null)
                 {
-                    sb.append(" — `").append(escapeMarkdownCell(cp.methodName)).append('`'); //$NON-NLS-1$
+                    sb.append(" — ").append(MarkdownContainment.codeSpan(cp.methodName)); //$NON-NLS-1$
                 }
                 if (cp.fqn != null && cp.lineNumber > 0)
                 {
-                    sb.append(" · ").append(escapeMarkdownCell(cp.fqn)).append(':').append(cp.lineNumber); //$NON-NLS-1$
+                    sb.append(" · ").append(MarkdownContainment.codeSpan(escapeMarkdownCell(cp.fqn))) //$NON-NLS-1$
+                        .append(':').append(cp.lineNumber);
                 }
-                sb.append("\n```bsl\n").append(cp.codeContext).append("\n```\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
+                sb.append('\n').append(MarkdownContainment.fence("bsl", cp.codeContext)).append('\n'); //$NON-NLS-1$
             }
         }
 
@@ -621,7 +625,7 @@ public class MetadataObjectRenamer implements IMcpTool
             sb.append("## Applied\n\n"); //$NON-NLS-1$
             for (String title : performed)
             {
-                sb.append("- ").append(title).append('\n'); //$NON-NLS-1$
+                sb.append("- ").append(MarkdownContainment.data(title)).append('\n'); //$NON-NLS-1$
             }
             sb.append('\n');
         }
@@ -630,7 +634,7 @@ public class MetadataObjectRenamer implements IMcpTool
             sb.append("## Failures\n\n"); //$NON-NLS-1$
             for (String error : errors)
             {
-                sb.append("- ").append(error).append('\n'); //$NON-NLS-1$
+                sb.append("- ").append(MarkdownContainment.data(error)).append('\n'); //$NON-NLS-1$
             }
             sb.append('\n');
         }
@@ -1711,7 +1715,7 @@ public class MetadataObjectRenamer implements IMcpTool
 
     private static String escapeMarkdownCell(String s)
     {
-        return s == null ? "" : s.replace("|", "\\|"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        return MarkdownTableHelper.escapeForTable(s);
     }
 
     /**
@@ -1927,7 +1931,7 @@ public class MetadataObjectRenamer implements IMcpTool
         {
             String prefix = (i == lineIdx) ? ">>>" : "   "; //$NON-NLS-1$ //$NON-NLS-2$
             sb.append(String.format("%4d: %s %s\n", Integer.valueOf(i + 1), prefix, //$NON-NLS-1$
-                lines[i].replace("\r", ""))); //$NON-NLS-1$ //$NON-NLS-2$
+                MarkdownContainment.data(lines[i].replace("\r", "")))); //$NON-NLS-1$ //$NON-NLS-2$
         }
         return sb.toString();
     }
@@ -2764,7 +2768,7 @@ public class MetadataObjectRenamer implements IMcpTool
                 {
                     description.append(" → "); //$NON-NLS-1$
                 }
-                description.append(reference.getName());
+                description.append(MarkdownContainment.data(reference.getName()));
             }
         }
         EObject object = problem.getObject();
@@ -2798,7 +2802,7 @@ public class MetadataObjectRenamer implements IMcpTool
         String fqn = objectFqn(object);
         if (fqn != null && !fqn.isEmpty())
         {
-            out.append(fqn);
+            out.append(MarkdownContainment.data(fqn));
         }
     }
 

@@ -14,6 +14,7 @@ import org.eclipse.core.resources.ResourcesPlugin;
 
 import ru.aiedt.mcp.server.Activator;
 import ru.aiedt.mcp.server.wire.SchemaComposer;
+import ru.aiedt.mcp.server.wire.MarkdownContainment;
 import ru.aiedt.mcp.server.toolkit.IMcpTool;
 import ru.aiedt.mcp.server.support.MarkdownTableHelper;
 import ru.aiedt.mcp.server.support.ProjectStateGuard;
@@ -185,7 +186,7 @@ public class ProjectsLister
             {
                 builder.append(", "); //$NON-NLS-1$
             }
-            builder.append(lastSegment(natureIds[i]));
+            builder.append(MarkdownContainment.data(lastSegment(natureIds[i])));
         }
         if (natureIds.length > MAX_NATURES_SHOWN)
         {

@@ -30,6 +30,7 @@ import com._1c.g5.v8.dt.metadata.mdclass.MdObject;
 import ru.aiedt.mcp.server.Activator;
 import ru.aiedt.mcp.server.wire.SchemaComposer;
 import ru.aiedt.mcp.server.wire.JsonUtils;
+import ru.aiedt.mcp.server.wire.MarkdownContainment;
 import ru.aiedt.mcp.server.toolkit.IMcpTool;
 import ru.aiedt.mcp.server.toolkit.mdreport.MetadataFormatterHub;
 import ru.aiedt.mcp.server.support.BmDcsHelper;
@@ -442,7 +443,7 @@ public class AiContextTool implements IMcpTool
         {
             return;
         }
-        md.append("- ").append(label).append(": "); //$NON-NLS-1$ //$NON-NLS-2$
+        md.append("- ").append(MarkdownContainment.data(label)).append(": "); //$NON-NLS-1$ //$NON-NLS-2$
         List<?> list = (List<?>)listObj;
         for (int i = 0; i < list.size(); i++)
         {
@@ -775,7 +776,7 @@ public class AiContextTool implements IMcpTool
             md.append("### Region map\n\n"); //$NON-NLS-1$
             for (RegionInfo region : regions)
             {
-                md.append("- ").append(region.name); //$NON-NLS-1$
+                md.append("- ").append(MarkdownContainment.data(region.name)); //$NON-NLS-1$
                 md.append(" (line ").append(region.startLine); //$NON-NLS-1$
                 md.append("-").append(region.endLine).append(")\n"); //$NON-NLS-1$ //$NON-NLS-2$
             }
@@ -945,13 +946,14 @@ public class AiContextTool implements IMcpTool
             }
             else
             {
-                md.append("## Source: ").append(module.moduleType).append("\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
-                md.append("```bsl\n"); //$NON-NLS-1$
+                md.append("## Source: ").append(MarkdownContainment.data(module.moduleType)) //$NON-NLS-1$ //$NON-NLS-2$
+                    .append("\n\n"); //$NON-NLS-1$
+                StringBuilder code = new StringBuilder();
                 for (String line : lines)
                 {
-                    md.append(line).append("\n"); //$NON-NLS-1$
+                    code.append(line).append('\n');
                 }
-                md.append("```\n\n"); //$NON-NLS-1$
+                md.append(MarkdownContainment.fence("bsl", code.toString())).append('\n'); //$NON-NLS-1$
             }
         }
     }
@@ -1015,16 +1017,16 @@ public class AiContextTool implements IMcpTool
             }
         }
 
-        md.append("## Source: ").append(module.moduleType); //$NON-NLS-1$
-        md.append(" - ").append(focusMethod); //$NON-NLS-1$
+        md.append("## Source: ").append(MarkdownContainment.data(module.moduleType)); //$NON-NLS-1$
+        md.append(" - ").append(MarkdownContainment.data(focusMethod)); //$NON-NLS-1$
         md.append(" (lines ").append(docStart + 1).append("-").append(methodEnd + 1).append(")\n\n"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
 
-        md.append("```bsl\n"); //$NON-NLS-1$
+        StringBuilder code = new StringBuilder();
         for (int i = docStart; i <= methodEnd; i++)
         {
-            md.append(lines.get(i)).append("\n"); //$NON-NLS-1$
+            code.append(lines.get(i)).append('\n');
         }
-        md.append("```\n\n"); //$NON-NLS-1$
+        md.append(MarkdownContainment.fence("bsl", code.toString())).append('\n'); //$NON-NLS-1$
     }
 
     // -- EMF data collection --
