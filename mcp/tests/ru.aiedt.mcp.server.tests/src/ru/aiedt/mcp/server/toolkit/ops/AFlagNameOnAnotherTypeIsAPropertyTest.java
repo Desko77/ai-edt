@@ -7,9 +7,8 @@
 package ru.aiedt.mcp.server.toolkit.ops;
 
 import static org.junit.Assert.assertEquals;
-import static org.junit.Assert.assertNotNull;
-import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.fail;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -17,6 +16,8 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 
 import org.junit.Test;
+
+import ru.aiedt.mcp.server.wire.ArgumentValueRefusedException;
 
 /**
  * Which members of the properties object {@code create_object} still has to write itself.
@@ -95,19 +96,25 @@ public class AFlagNameOnAnotherTypeIsAPropertyTest
     }
 
     /**
-     * A folded flag never reaches the generic setter, so nothing downstream would refuse a value
-     * the boolean reader cannot read. It answers "not given" to anything outside true/false, and
-     * "not given" is what a flag the caller left out looks like - so the default context would be
-     * written and the call would succeed as though the property had not been asked for.
+     * A folded flag never reaches the generic setter, so the shared boolean reader must refuse a
+     * value it cannot read. The refusal is the typed exception naming the argument and the allowed
+     * form, not a silent "not given" that would write the default context and answer success.
      */
     @Test
     public void aFlagValueThatIsNotBooleanIsRefused()
     {
-        String refused = ObjectOps.unreadableFlag(map("server", "tru"), true);
-        assertNotNull(refused);
-        assertTrue(refused.contains("server"));
-        assertTrue(refused.contains("tru"));
-        assertTrue(refused.contains("Nothing was created"));
+        try
+        {
+            ObjectOps.unreadableFlag(map("server", "tru"), true);
+            fail("a folded flag value outside the boolean spellings must be refused");
+        }
+        catch (ArgumentValueRefusedException refused)
+        {
+            assertTrue(refused.getMessage(), refused.getMessage().contains("server"));
+            assertTrue(refused.getMessage(), refused.getMessage().contains("tru"));
+            assertTrue(refused.getMessage(), refused.getMessage().contains("Allowed form:"));
+            assertTrue(refused.getMessage(), refused.getMessage().contains("Nothing was executed"));
+        }
     }
 
     @Test
@@ -115,9 +122,10 @@ public class AFlagNameOnAnotherTypeIsAPropertyTest
     {
         for (String spelling : new String[] { "true", "false", "1", "0", "yes", "no", "TRUE" })
         {
-            assertNull("'" + spelling + "' is a value the reader takes",
-                ObjectOps.unreadableFlag(map("global", spelling), true));
+            ObjectOps.unreadableFlag(map("global", spelling), true);
         }
+        // Blank means the caller left the flag alone, not an unusable value.
+        ObjectOps.unreadableFlag(map("global", ""), true);
     }
 
     /**
@@ -127,12 +135,12 @@ public class AFlagNameOnAnotherTypeIsAPropertyTest
     @Test
     public void aFlagValueIsNotJudgedOnAnotherType()
     {
-        assertNull(ObjectOps.unreadableFlag(map("server", "tru"), false));
+        ObjectOps.unreadableFlag(map("server", "tru"), false);
     }
 
     @Test
     public void aPropertyThatIsNotAFlagIsNotJudgedHere()
     {
-        assertNull(ObjectOps.unreadableFlag(map("methodName", "CommonModule.A.B"), true));
+        ObjectOps.unreadableFlag(map("methodName", "CommonModule.A.B"), true);
     }
 }

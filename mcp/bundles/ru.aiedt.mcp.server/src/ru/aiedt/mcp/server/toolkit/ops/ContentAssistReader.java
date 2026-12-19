@@ -177,7 +177,7 @@ public class ContentAssistReader
 
         String contains = JsonUtils.extractStringArgument(params, "contains"); //$NON-NLS-1$
         boolean extendedDocumentation =
-            "true".equalsIgnoreCase(JsonUtils.extractStringArgument(params, "extendedDocumentation")); //$NON-NLS-1$ //$NON-NLS-2$
+            JsonUtils.extractBooleanArgument(params, "extendedDocumentation", false); //$NON-NLS-1$
 
         // A broken batch form is a defect of the call itself and outranks anything about the
         // project: malformed JSON or an empty array answers for the form, never for the project.

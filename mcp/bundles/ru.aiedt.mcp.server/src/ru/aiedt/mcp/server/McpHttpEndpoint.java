@@ -2014,6 +2014,23 @@ public class McpHttpEndpoint
             // heavy call, and one permit per heavy caller. The refusal texts are the road's, so an
             // agent and a bundle that called the same tool are told the same thing.
             ToolRoad.Admission admission = toolRoad.admit(toolName, readToolArguments(header));
+            if (admission.argumentRefusal() != null)
+            {
+                // A routing read refused a supplied argument before the tool was dispatched.
+                // Answer it through the normal protocol layer, so the caller receives the same
+                // tools/call result with isError that the router would have shaped for the tool.
+                String document = protocolHandler.processRequest(body,
+                    exchange.getRequestHeaders().getFirst(McpServerMeta.HEADER_SESSION_ID));
+                if (document == null)
+                {
+                    sendNoBody(exchange, HTTP_ACCEPTED);
+                }
+                else
+                {
+                    deliver(exchange, document, false);
+                }
+                return;
+            }
             if (admission.refusal() != null)
             {
                 exchange.getResponseHeaders().add(HEADER_RETRY_AFTER, RETRY_AFTER_SECONDS);

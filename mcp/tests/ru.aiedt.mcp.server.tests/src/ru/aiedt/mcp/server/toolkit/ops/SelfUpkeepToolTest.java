@@ -24,6 +24,7 @@ import ru.aiedt.mcp.server.settings.PrefKeys;
 import ru.aiedt.mcp.server.settings.ToolSettingsStore;
 import ru.aiedt.mcp.server.toolkit.IMcpTool;
 import ru.aiedt.mcp.server.upkeep.ReleaseOffer;
+import ru.aiedt.mcp.server.upkeep.ReleaseSweep;
 import ru.aiedt.mcp.server.wire.ArgumentValueRefusedException;
 
 /**
@@ -119,6 +120,31 @@ public class SelfUpkeepToolTest
             assertTrue(refused.getMessage(), refused.getMessage().contains("confirm")); //$NON-NLS-1$
             assertTrue(refused.getMessage(), refused.getMessage().contains("Allowed form:")); //$NON-NLS-1$
         }
+    }
+
+    /**
+     * A malformed restart is refused with confirm, before the install can change the profile.
+     */
+    @Test
+    public void anUnreadableRestartIsRefusedBeforeTheInstall()
+    {
+        ReleaseOffer.State before = ReleaseSweep.get().ledger().current().state();
+        Map<String, String> params = params("install"); //$NON-NLS-1$
+        params.put("confirm", "true"); //$NON-NLS-1$ //$NON-NLS-2$
+        params.put("restart", "banana"); //$NON-NLS-1$ //$NON-NLS-2$
+
+        try
+        {
+            new SelfUpkeepTool().execute(params);
+            fail("a restart value outside the boolean spellings must be refused before installNow");
+        }
+        catch (ArgumentValueRefusedException refused)
+        {
+            assertTrue(refused.getMessage(), refused.getMessage().contains("restart")); //$NON-NLS-1$
+            assertTrue(refused.getMessage(), refused.getMessage().contains("Allowed form:")); //$NON-NLS-1$
+        }
+        assertEquals("the refusal must leave the ledger where it was", //$NON-NLS-1$
+            before, ReleaseSweep.get().ledger().current().state());
     }
 
     @Test

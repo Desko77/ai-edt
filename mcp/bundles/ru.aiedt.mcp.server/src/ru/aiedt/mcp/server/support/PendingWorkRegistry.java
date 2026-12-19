@@ -513,6 +513,7 @@ public final class PendingWorkRegistry
                 return null;
             }
             PendingEntry entry = new PendingEntry(k);
+            entry.owner = PendingWorkRegistry.this;
             // The scope the work runs under, kept where it outlives the request that made it. A
             // run that answers Pending goes on after its exchange is closed, and until the entry
             // held this there was nothing left for a withdrawal to raise.
@@ -553,10 +554,16 @@ public final class PendingWorkRegistry
                     ArgumentValueRefusedException refused = argumentRefusal(t);
                     if (refused != null)
                     {
-                        // The extractor refused a supplied argument. Keep the refusal so the
-                        // caller that awaited this run receives the call's own refusal instead of
-                        // a failure of the job naming the exception class.
+                        // The extractor refused a supplied argument. Keep the typed refusal for
+                        // the awaiting caller, and cache the call's own refusal document - never
+                        // failedInBackground with the exception class - for a task that settled
+                        // on the same worker result.
                         entry.argumentRefusal = refused;
+                        Activator.logInfo(domainLabel + " async work refused an argument for runKey=" //$NON-NLS-1$
+                            + k + ": " + refused.getMessage()); //$NON-NLS-1$
+                        return ru.aiedt.mcp.server.wire.ToolResult.error(refused.getMessage())
+                            .put("runKey", k) //$NON-NLS-1$
+                            .toJson();
                     }
                     Activator.logError(domainLabel + " async work failed for runKey=" + k, t); //$NON-NLS-1$
                     return failed(t, k);
@@ -1495,6 +1502,9 @@ public final class PendingWorkRegistry
          * own refusal - not a {@code failedInBackground} result naming the exception class.
          */
         private volatile ArgumentValueRefusedException argumentRefusal;
+
+        /** The registry this entry belongs to, so an awaited refusal can clear its record. */
+        private PendingWorkRegistry owner;
         /** Set when the cached result exceeds the oversized threshold (short TTL). */
         public volatile boolean oversized;
         public volatile long completedAt;
@@ -1610,7 +1620,7 @@ public final class PendingWorkRegistry
             ArgumentValueRefusedException refused = argumentRefusal;
             if (refused != null)
             {
-                throw refused;
+                throw removeOnRefusal(refused);
             }
             if (cachedResult != null)
             {
@@ -1622,7 +1632,7 @@ public final class PendingWorkRegistry
                 refused = argumentRefusal;
                 if (refused != null)
                 {
-                    throw refused;
+                    throw removeOnRefusal(refused);
                 }
                 return result;
             }
@@ -1636,13 +1646,30 @@ public final class PendingWorkRegistry
                 if (refused != null)
                 {
                     argumentRefusal = refused;
-                    throw refused;
+                    throw removeOnRefusal(refused);
                 }
                 // Same shape as a failure raised inside the work. Waiting for it and running it
                 // are two ways to meet the same exception, and answering them differently made
                 // the caller's handling depend on which one happened to reach it first.
                 return failed(e, runKey);
             }
+        }
+
+        /**
+         * Drops this entry from its registry before a typed argument refusal is thrown to the
+         * caller, so the consumed run does not linger as a failed task or a cached failure.
+         *
+         * @param refused the refusal to throw
+         * @return the same refusal
+         */
+        private ArgumentValueRefusedException removeOnRefusal(ArgumentValueRefusedException refused)
+        {
+            PendingWorkRegistry owning = owner;
+            if (owning != null)
+            {
+                owning.remove(runKey, this);
+            }
+            return refused;
         }
 
         public boolean isDone()

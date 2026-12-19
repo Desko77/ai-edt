@@ -152,8 +152,10 @@ public class ABorrowedChildLiesInTheExtensionTest
         catch (ArgumentValueRefusedException refused)
         {
             assertTrue(refused.getMessage(), refused.getMessage().contains("includeChildren")); //$NON-NLS-1$
+            assertTrue(refused.getMessage(), refused.getMessage().contains("is not a boolean")); //$NON-NLS-1$
+            assertTrue(refused.getMessage(), refused.getMessage().contains("Nothing was executed")); //$NON-NLS-1$
             assertTrue(refused.getMessage(), refused.getMessage().contains("Allowed form:")); //$NON-NLS-1$
-            assertFalse(refused.getMessage().contains("NoSuchProjectAtAll"));
+            assertEquals("maybe", refused.suppliedValue()); //$NON-NLS-1$
         }
     }
 

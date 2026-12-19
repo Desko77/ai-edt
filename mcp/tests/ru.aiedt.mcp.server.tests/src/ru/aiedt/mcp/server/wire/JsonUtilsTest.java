@@ -195,6 +195,35 @@ public class JsonUtilsTest
         JsonUtils.validateDeclaredBooleanArguments(schema, blank);
     }
 
+    /**
+     * The declared-boolean pass judges only a plain top-level boolean property. Union types,
+     * nested properties, unreadable or non-object schemas and malformed declarations are skipped
+     * rather than turned into false refusals.
+     */
+    @Test
+    public void declaredBooleanValidationSkipsShapesItCannotJudge()
+    {
+        String[] skipped = {
+            "{\"type\":\"object\",\"properties\":{\"flag\":{\"type\":[\"boolean\",\"string\"]}}}", //$NON-NLS-1$
+            "{\"type\":\"object\",\"properties\":{\"group\":{\"type\":\"object\"," //$NON-NLS-1$
+                + "\"properties\":{\"inner\":{\"type\":\"boolean\"}}}}}", //$NON-NLS-1$
+            "{\"type\":\"object\"}", //$NON-NLS-1$
+            "{\"type\":\"object\",\"properties\":{\"flag\":\"boolean\"}}", //$NON-NLS-1$
+            "{\"type\":\"object\",\"properties\":{\"flag\":{\"description\":\"no type\"}}}", //$NON-NLS-1$
+            "not json", //$NON-NLS-1$
+            "[]"}; //$NON-NLS-1$
+        Map<String, String> params = new HashMap<>();
+        params.put("flag", "maybe"); //$NON-NLS-1$ //$NON-NLS-2$
+        params.put("inner", "maybe"); //$NON-NLS-1$ //$NON-NLS-2$
+        for (String schema : skipped)
+        {
+            JsonUtils.validateDeclaredBooleanArguments(schema, params);
+        }
+        JsonUtils.validateDeclaredBooleanArguments(null, params);
+        JsonUtils.validateDeclaredBooleanArguments(skipped[0], null);
+        JsonUtils.validateDeclaredBooleanArguments(skipped[0], new HashMap<>());
+    }
+
     // ---- int argument ----
 
     @Test

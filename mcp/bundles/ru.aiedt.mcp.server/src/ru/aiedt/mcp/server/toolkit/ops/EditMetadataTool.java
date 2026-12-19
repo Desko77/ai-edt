@@ -719,7 +719,18 @@ public class EditMetadataTool implements IMcpTool
     @Override
     public String routesTo(Map<String, String> arguments)
     {
-        if (JsonUtils.extractBooleanArgument(arguments, "batch", false)) //$NON-NLS-1$
+        boolean batch = false;
+        try
+        {
+            batch = JsonUtils.extractBooleanArgument(arguments, "batch", false); //$NON-NLS-1$
+        }
+        catch (ArgumentValueRefusedException refused)
+        {
+            // Routing runs before the router's own try/catch. An unusable batch is not "batch":
+            // execute() reads it again and answers the typed refusal inside the call's answer.
+            batch = false;
+        }
+        if (batch)
         {
             return "rename_metadata_object"; //$NON-NLS-1$
         }
@@ -767,6 +778,10 @@ public class EditMetadataTool implements IMcpTool
                 .toJson();
         }
 
+        // Read the operation's declared booleans before the preset gate, the UI-thread branch and
+        // the pending machinery: a value the operation cannot take must be refused before any
+        // write or background dispatch, on the UI-thread path as well.
+        refuseBadBooleansBeforeBackground(op, params);
         // Asked before the pending machinery and the mutation lock: a preset-blocked write is
         // refused having done nothing at all, and the refusal needs no workspace read.
         // A call that carries a runKey starts nothing: it collects the answer of an operation that
@@ -811,7 +826,6 @@ public class EditMetadataTool implements IMcpTool
      */
     private String executeSinglePending(String op, Map<String, String> params)
     {
-        refuseBadBooleansBeforeBackground(params);
         long softTimeoutMs = TimeoutArgs.readSeconds(params, 25, 5, 120) * 1000L;
         String providedRunKey = JsonUtils.extractStringArgument(params, "runKey"); //$NON-NLS-1$
         PendingWorkRegistry reg = PendingWorkRegistry.UPDATE;
@@ -859,7 +873,16 @@ public class EditMetadataTool implements IMcpTool
             entry.startedBy = NAME;
         }
 
-        String result = entry.await(softTimeoutMs);
+        String result;
+        try
+        {
+            result = entry.await(softTimeoutMs);
+        }
+        catch (ArgumentValueRefusedException refused)
+        {
+            reg.remove(runKey, entry);
+            throw refused;
+        }
         if (result != null)
         {
             reg.remove(runKey);
@@ -1043,20 +1066,24 @@ public class EditMetadataTool implements IMcpTool
      * <p>
      * The operation handlers run in the background, where the shared extractor's refusal would be
      * caught by the per-operation error handler instead of reaching the caller as the call's own
-     * refusal. {@code value} is left out on purpose: the same facade declares it boolean for one
-     * operation and accepts it as a free-form property value for the object operations.
+     * refusal. {@code value} is checked only for {@code set_role_right}, where it is boolean; the
+     * object and form operations accept the same name as a free-form property value.
      * </p>
      *
+     * @param operation the normalized operation name
      * @param params the operation's arguments
      */
-    private void refuseBadBooleansBeforeBackground(Map<String, String> params)
+    private void refuseBadBooleansBeforeBackground(String operation, Map<String, String> params)
     {
         if (params == null || params.isEmpty())
         {
             return;
         }
         Map<String, String> checked = new LinkedHashMap<>(params);
-        checked.remove("value"); //$NON-NLS-1$
+        if (!"set_role_right".equals(operation)) //$NON-NLS-1$
+        {
+            checked.remove("value"); //$NON-NLS-1$
+        }
         JsonUtils.validateDeclaredBooleanArguments(getInputSchema(), checked);
     }
 
@@ -1087,7 +1114,9 @@ public class EditMetadataTool implements IMcpTool
         }
         for (Map<String, String> opParams : ops)
         {
-            refuseBadBooleansBeforeBackground(opParams);
+            String subOp = JsonUtils.normalizeOperationToken(
+                JsonUtils.extractStringArgument(opParams, "operation")); //$NON-NLS-1$
+            refuseBadBooleansBeforeBackground(subOp, opParams);
         }
     }
 
@@ -1442,7 +1471,16 @@ public class EditMetadataTool implements IMcpTool
             entry.startedBy = NAME;
         }
 
-        String result = entry.await(softTimeoutMs);
+        String result;
+        try
+        {
+            result = entry.await(softTimeoutMs);
+        }
+        catch (ArgumentValueRefusedException refused)
+        {
+            reg.remove(runKey, entry);
+            throw refused;
+        }
         if (result != null)
         {
             reg.remove(runKey);
