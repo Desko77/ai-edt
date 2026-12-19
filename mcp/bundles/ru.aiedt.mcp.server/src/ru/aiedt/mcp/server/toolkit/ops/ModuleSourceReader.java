@@ -16,6 +16,7 @@ import org.eclipse.core.runtime.Path;
 
 import ru.aiedt.mcp.server.wire.SchemaComposer;
 import ru.aiedt.mcp.server.wire.JsonUtils;
+import ru.aiedt.mcp.server.wire.MarkdownContainment;
 import ru.aiedt.mcp.server.toolkit.IMcpTool;
 import ru.aiedt.mcp.server.toolkit.ops.BslModuleAccess.ModulePathResolution;
 import ru.aiedt.mcp.server.support.ProjectResolver;
@@ -117,11 +118,12 @@ public class ModuleSourceReader
             // A path that spells the kind rather than its folder is the common near-miss, and the
             // miss is told where the kind's module actually lives.
             String canonical = BslModuleAccess.canonicalModulePathOf(modulePath);
-            return "Error: no such file: src/" + modulePath //$NON-NLS-1$
+            return "Error: no such file: src/" + MarkdownContainment.data(modulePath) //$NON-NLS-1$
                 + ". Expected a path like 'CommonModules/ModuleName/Module.bsl' or " //$NON-NLS-1$
                 + "'Documents/DocName/ObjectModule.bsl'" //$NON-NLS-1$
                 + (canonical == null //$NON-NLS-1$
-                    ? "." : ". The canonical path of this kind is 'src/" + canonical + "'."); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                    ? "." : ". The canonical path of this kind is 'src/" //$NON-NLS-1$
+                        + MarkdownContainment.data(canonical) + "'."); //$NON-NLS-1$
         }
 
         List<String> lines;
@@ -142,11 +144,14 @@ public class ModuleSourceReader
             // lands. The provider's own fields ride along - a form editor holding unsaved changes
             // of the container says so here.
             IModuleSource provided = selection.provider();
-            StringBuilder source = new StringBuilder("\n\n**Source:** ").append(provided.source()) //$NON-NLS-1$
-                .append(provided.containerPath() == null ? "" : " - held in src/" + provided.containerPath()); //$NON-NLS-1$ //$NON-NLS-2$
+            StringBuilder source = new StringBuilder("\n\n**Source:** ") //$NON-NLS-1$
+                .append(MarkdownContainment.data(provided.source()))
+                .append(provided.containerPath() == null ? "" //$NON-NLS-1$
+                    : " - held in src/" + MarkdownContainment.data(provided.containerPath())); //$NON-NLS-1$
             for (Map.Entry<String, String> field : provided.answerFields().entrySet())
             {
-                source.append("; ").append(field.getKey()).append(": ").append(field.getValue()); //$NON-NLS-1$ //$NON-NLS-2$
+                source.append("; ").append(MarkdownContainment.data(field.getKey())) //$NON-NLS-1$
+                    .append(": ").append(MarkdownContainment.data(field.getValue())); //$NON-NLS-1$
             }
             source.append("; EDT builds no model of it."); //$NON-NLS-1$
             if (file.exists())
@@ -175,7 +180,8 @@ public class ModuleSourceReader
         int total = lines.size();
         if (total == 0)
         {
-            return "## " + modulePath + "\n\n**Lines:** 0 (file is empty)" + unsavedNote //$NON-NLS-1$ //$NON-NLS-2$
+            return "## " + MarkdownContainment.data(modulePath) //$NON-NLS-1$
+                + "\n\n**Lines:** 0 (file is empty)" + unsavedNote //$NON-NLS-1$
                 + "\n\n```bsl\n```\n"; //$NON-NLS-1$
         }
 
@@ -197,7 +203,7 @@ public class ModuleSourceReader
         }
 
         StringBuilder builder = new StringBuilder();
-        builder.append("## ").append(modulePath).append("\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
+        builder.append("## ").append(MarkdownContainment.data(modulePath)).append("\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
         builder.append("**Lines:** ").append(from).append("-").append(to) //$NON-NLS-1$ //$NON-NLS-2$
             .append(" of ").append(total).append(" total"); //$NON-NLS-1$ //$NON-NLS-2$
         if (truncated)

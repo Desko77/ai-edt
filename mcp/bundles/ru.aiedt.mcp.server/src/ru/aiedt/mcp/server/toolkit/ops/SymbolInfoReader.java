@@ -63,6 +63,7 @@ import io.github.furstenheim.CopyDown;
 
 import ru.aiedt.mcp.server.Activator;
 import ru.aiedt.mcp.server.wire.SchemaComposer;
+import ru.aiedt.mcp.server.support.MarkdownTableHelper;
 import ru.aiedt.mcp.server.wire.JsonUtils;
 import ru.aiedt.mcp.server.toolkit.IMcpTool;
 import ru.aiedt.mcp.server.support.YamlFrontMatter;
@@ -929,11 +930,11 @@ public class SymbolInfoReader
                     StringBuilder sb = new StringBuilder();
                     sb.append("| Field | Value |\n"); //$NON-NLS-1$
                     sb.append("|----------|-------|\n"); //$NON-NLS-1$
-                    sb.append("| **Token** | `").append(leafNode.getText()).append("` |\n"); //$NON-NLS-1$ //$NON-NLS-2$
+                    sb.append("| **Token** | `").append(MarkdownTableHelper.escapeForTable(leafNode.getText())).append("` |\n"); //$NON-NLS-1$ //$NON-NLS-2$
                     sb.append("| **Grammar** | ") //$NON-NLS-1$
-                        .append(leafNode.getGrammarElement() != null
+                        .append(MarkdownTableHelper.escapeForTable(leafNode.getGrammarElement() != null
                             ? leafNode.getGrammarElement().eClass().getName()
-                            : "-") //$NON-NLS-1$
+                            : "-")) //$NON-NLS-1$
                         .append(" |\n"); //$NON-NLS-1$
                     return sb.toString();
                 }
@@ -991,7 +992,7 @@ public class SymbolInfoReader
         {
             Method method = (Method)element;
             boolean isFunction = element instanceof Function;
-            sb.append("| **Symbol** | `").append(method.getName()).append("` |\n"); //$NON-NLS-1$ //$NON-NLS-2$
+            sb.append("| **Symbol** | `").append(MarkdownTableHelper.escapeForTable(method.getName())).append("` |\n"); //$NON-NLS-1$ //$NON-NLS-2$
             sb.append("| Symbol kind | ").append(isFunction ? "Function" : "Procedure").append(" |\n"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
             sb.append("| **Signature** | `").append(BslModuleAccess.buildSignature(method)).append("` |\n"); //$NON-NLS-1$ //$NON-NLS-2$
             sb.append("| Exported | ").append(method.isExport() ? "Yes" : "No").append(" |\n"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
@@ -1015,70 +1016,70 @@ public class SymbolInfoReader
         else if (element instanceof FormalParam)
         {
             FormalParam param = (FormalParam)element;
-            sb.append("| **Symbol** | `").append(param.getName()).append("` |\n"); //$NON-NLS-1$ //$NON-NLS-2$
+            sb.append("| **Symbol** | `").append(MarkdownTableHelper.escapeForTable(param.getName())).append("` |\n"); //$NON-NLS-1$ //$NON-NLS-2$
             sb.append("| Symbol kind | Parameter |\n"); //$NON-NLS-1$
             sb.append("| Passed by value | ").append(param.isByValue() ? "Yes" : "No").append(" |\n"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
             EObject container = param.eContainer();
             if (container instanceof Method)
             {
-                sb.append("| **In method** | `").append(((Method)container).getName()).append("` |\n"); //$NON-NLS-1$ //$NON-NLS-2$
+                sb.append("| **In method** | `").append(MarkdownTableHelper.escapeForTable(((Method)container).getName())).append("` |\n"); //$NON-NLS-1$ //$NON-NLS-2$
             }
         }
         else if (element instanceof StaticFeatureAccess)
         {
             StaticFeatureAccess sfa = (StaticFeatureAccess)element;
-            sb.append("| **Symbol** | `").append(sfa.getName()).append("` |\n"); //$NON-NLS-1$ //$NON-NLS-2$
+            sb.append("| **Symbol** | `").append(MarkdownTableHelper.escapeForTable(sfa.getName())).append("` |\n"); //$NON-NLS-1$ //$NON-NLS-2$
             sb.append("| Symbol kind | StaticFeatureAccess |\n"); //$NON-NLS-1$
-            sb.append("| **EMF type** | ").append(sfa.eClass().getName()).append(" |\n"); //$NON-NLS-1$ //$NON-NLS-2$
+            sb.append("| **EMF type** | ").append(MarkdownTableHelper.escapeForTable(sfa.eClass().getName())).append(" |\n"); //$NON-NLS-1$ //$NON-NLS-2$
             EObject container = findContainingMethod(sfa);
             if (container instanceof Method)
             {
-                sb.append("| **In method** | `").append(((Method)container).getName()).append("` |\n"); //$NON-NLS-1$ //$NON-NLS-2$
+                sb.append("| **In method** | `").append(MarkdownTableHelper.escapeForTable(((Method)container).getName())).append("` |\n"); //$NON-NLS-1$ //$NON-NLS-2$
             }
         }
         else if (element instanceof DynamicFeatureAccess)
         {
             DynamicFeatureAccess dfa = (DynamicFeatureAccess)element;
-            sb.append("| **Symbol** | `").append(dfa.getName()).append("` |\n"); //$NON-NLS-1$ //$NON-NLS-2$
+            sb.append("| **Symbol** | `").append(MarkdownTableHelper.escapeForTable(dfa.getName())).append("` |\n"); //$NON-NLS-1$ //$NON-NLS-2$
             sb.append("| Symbol kind | DynamicFeatureAccess |\n"); //$NON-NLS-1$
-            sb.append("| **EMF type** | ").append(dfa.eClass().getName()).append(" |\n"); //$NON-NLS-1$ //$NON-NLS-2$
+            sb.append("| **EMF type** | ").append(MarkdownTableHelper.escapeForTable(dfa.eClass().getName())).append(" |\n"); //$NON-NLS-1$ //$NON-NLS-2$
             EObject container = findContainingMethod(dfa);
             if (container instanceof Method)
             {
-                sb.append("| **In method** | `").append(((Method)container).getName()).append("` |\n"); //$NON-NLS-1$ //$NON-NLS-2$
+                sb.append("| **In method** | `").append(MarkdownTableHelper.escapeForTable(((Method)container).getName())).append("` |\n"); //$NON-NLS-1$ //$NON-NLS-2$
             }
         }
         else if (element instanceof Invocation)
         {
             Invocation invocation = (Invocation)element;
             sb.append("| Symbol kind | Invocation |\n"); //$NON-NLS-1$
-            sb.append("| **EMF type** | ").append(invocation.eClass().getName()).append(" |\n"); //$NON-NLS-1$ //$NON-NLS-2$
+            sb.append("| **EMF type** | ").append(MarkdownTableHelper.escapeForTable(invocation.eClass().getName())).append(" |\n"); //$NON-NLS-1$ //$NON-NLS-2$
             EObject methodAccess = invocation.getMethodAccess();
             if (methodAccess instanceof StaticFeatureAccess)
             {
                 sb.append("| **Symbol** | `") //$NON-NLS-1$
-                    .append(((StaticFeatureAccess)methodAccess).getName()).append("` |\n"); //$NON-NLS-1$
+                    .append(MarkdownTableHelper.escapeForTable(((StaticFeatureAccess)methodAccess).getName())).append("` |\n"); //$NON-NLS-1$
             }
             else if (methodAccess instanceof DynamicFeatureAccess)
             {
                 sb.append("| **Symbol** | `") //$NON-NLS-1$
-                    .append(((DynamicFeatureAccess)methodAccess).getName()).append("` |\n"); //$NON-NLS-1$
+                    .append(MarkdownTableHelper.escapeForTable(((DynamicFeatureAccess)methodAccess).getName())).append("` |\n"); //$NON-NLS-1$
             }
         }
         else if (element instanceof Module)
         {
             sb.append("| Symbol kind | Module |\n"); //$NON-NLS-1$
-            sb.append("| **EMF type** | ").append(element.eClass().getName()).append(" |\n"); //$NON-NLS-1$ //$NON-NLS-2$
+            sb.append("| **EMF type** | ").append(MarkdownTableHelper.escapeForTable(element.eClass().getName())).append(" |\n"); //$NON-NLS-1$ //$NON-NLS-2$
         }
         else
         {
-            sb.append("| Symbol kind | ").append(element.eClass().getName()).append(" |\n"); //$NON-NLS-1$ //$NON-NLS-2$
+            sb.append("| Symbol kind | ").append(MarkdownTableHelper.escapeForTable(element.eClass().getName())).append(" |\n"); //$NON-NLS-1$ //$NON-NLS-2$
             try
             {
                 Object name = ReflectionAccess.invokeMethod(element, "getName"); //$NON-NLS-1$
                 if (name instanceof String && !((String)name).isEmpty())
                 {
-                    sb.append("| **Symbol** | `").append(name).append("` |\n"); //$NON-NLS-1$ //$NON-NLS-2$
+                    sb.append("| **Symbol** | `").append(MarkdownTableHelper.escapeForTable(String.valueOf(name))).append("` |\n"); //$NON-NLS-1$ //$NON-NLS-2$
                 }
             }
             catch (Exception e)
@@ -1088,7 +1089,7 @@ public class SymbolInfoReader
             EObject container = findContainingMethod(element);
             if (container instanceof Method)
             {
-                sb.append("| **In method** | `").append(((Method)container).getName()).append("` |\n"); //$NON-NLS-1$ //$NON-NLS-2$
+                sb.append("| **In method** | `").append(MarkdownTableHelper.escapeForTable(((Method)container).getName())).append("` |\n"); //$NON-NLS-1$ //$NON-NLS-2$
             }
             int startLine = BslModuleAccess.getStartLine(element);
             if (startLine > 0)
@@ -1264,7 +1265,7 @@ public class SymbolInfoReader
             StringBuilder sb = new StringBuilder();
             sb.append("| Field | Value |\n"); //$NON-NLS-1$
             sb.append("|----------|-------|\n"); //$NON-NLS-1$
-            sb.append("| **Token** | `").append(leafNode.getText()).append("` |\n"); //$NON-NLS-1$ //$NON-NLS-2$
+            sb.append("| **Token** | `").append(MarkdownTableHelper.escapeForTable(leafNode.getText())).append("` |\n"); //$NON-NLS-1$ //$NON-NLS-2$
             return sb.toString();
         }
         catch (Exception e)

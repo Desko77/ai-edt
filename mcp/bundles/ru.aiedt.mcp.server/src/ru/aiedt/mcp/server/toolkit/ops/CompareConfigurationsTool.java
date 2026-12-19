@@ -34,6 +34,7 @@ import com._1c.g5.v8.dt.metadata.mdclass.MdObject;
 
 import ru.aiedt.mcp.server.Activator;
 import ru.aiedt.mcp.server.wire.SchemaComposer;
+import ru.aiedt.mcp.server.wire.MarkdownContainment;
 import ru.aiedt.mcp.server.wire.JsonUtils;
 import ru.aiedt.mcp.server.wire.ToolResult;
 import ru.aiedt.mcp.server.toolkit.IMcpTool;
@@ -1585,16 +1586,18 @@ public class CompareConfigurationsTool implements IMcpTool
             if (value instanceof java.util.List)
             {
                 java.util.List<?> list = (java.util.List<?>) value;
-                sb.append("## ").append(entry.getKey()).append(" (").append(list.size()).append(")\n\n"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                sb.append("## ").append(MarkdownContainment.data(entry.getKey())).append(" (") //$NON-NLS-1$ //$NON-NLS-2$
+                    .append(list.size()).append(")\n\n"); //$NON-NLS-1$
                 for (Object item : list)
                 {
-                    sb.append("- ").append(item).append("\n"); //$NON-NLS-1$ //$NON-NLS-2$
+                    sb.append("- ").append(MarkdownContainment.data(String.valueOf(item))).append("\n"); //$NON-NLS-1$ //$NON-NLS-2$
                 }
                 sb.append("\n"); //$NON-NLS-1$
             }
             else
             {
-                sb.append("**").append(entry.getKey()).append(":** ").append(value).append("\n"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                sb.append("**").append(MarkdownContainment.data(entry.getKey())) //$NON-NLS-1$ //$NON-NLS-2$
+                    .append(":** ").append(MarkdownContainment.data(String.valueOf(value))).append("\n"); //$NON-NLS-1$ //$NON-NLS-2$
             }
         }
         return sb.toString();

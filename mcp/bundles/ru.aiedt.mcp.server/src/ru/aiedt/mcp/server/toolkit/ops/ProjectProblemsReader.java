@@ -2000,7 +2000,7 @@ public class ProjectProblemsReader
         checkList.sort((left, right) -> Integer.compare(right.getValue(), left.getValue()));
         for (Map.Entry<String, Integer> entry : checkList)
         {
-            builder.append("| `").append(entry.getKey()).append("` | ").append(entry.getValue()) //$NON-NLS-1$ //$NON-NLS-2$
+            builder.append("| `").append(MarkdownTableHelper.escapeForTable(entry.getKey())).append("` | ").append(entry.getValue()) //$NON-NLS-1$ //$NON-NLS-2$
                 .append(" | ").append(MarkdownTableHelper.escapeForTable(truncate(checkExamples.get(entry.getKey())))) //$NON-NLS-1$
                 .append(" |\n"); //$NON-NLS-1$
         }

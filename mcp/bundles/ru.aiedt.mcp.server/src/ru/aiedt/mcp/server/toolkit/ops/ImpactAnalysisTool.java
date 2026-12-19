@@ -9,6 +9,7 @@ package ru.aiedt.mcp.server.toolkit.ops;
 import java.util.Map;
 
 import ru.aiedt.mcp.server.wire.SchemaComposer;
+import ru.aiedt.mcp.server.wire.MarkdownContainment;
 import ru.aiedt.mcp.server.wire.JsonUtils;
 import ru.aiedt.mcp.server.toolkit.IMcpTool;
 
@@ -116,7 +117,7 @@ public class ImpactAnalysisTool implements IMcpTool
         }
         if (severity != null)
         {
-            sb.append("**Severity:** ").append(severity.label).append("\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
+            sb.append("**Severity:** ").append(MarkdownContainment.data(severity.label)).append("\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
             sb.append("**Total references (deep):** ").append(total).append("\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
             sb.append("**Recommendation:** ").append(recommendation).append("\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
         }

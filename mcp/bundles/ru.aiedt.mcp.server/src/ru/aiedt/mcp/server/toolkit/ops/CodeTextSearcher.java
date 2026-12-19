@@ -28,7 +28,9 @@ import ru.aiedt.mcp.server.Activator;
 import ru.aiedt.mcp.server.settings.ToolParamSettings;
 import ru.aiedt.mcp.server.wire.SchemaComposer;
 import ru.aiedt.mcp.server.wire.JsonUtils;
+import ru.aiedt.mcp.server.wire.MarkdownContainment;
 import ru.aiedt.mcp.server.toolkit.IMcpTool;
+import ru.aiedt.mcp.server.support.MarkdownTableHelper;
 import ru.aiedt.mcp.server.support.ProjectResolver;
 import ru.aiedt.mcp.server.support.TimeoutArgs;
 import ru.aiedt.mcp.server.support.modules.IModuleSource;
@@ -404,7 +406,7 @@ public class CodeTextSearcher
                 {
                     names.append(", "); //$NON-NLS-1$
                 }
-                names.append(project.getName());
+                names.append(MarkdownContainment.data(project.getName()));
             }
             formatted = "_Searched " + searched.size() + " projects: " + names //$NON-NLS-1$ //$NON-NLS-2$
                 + "._\n\n" + formatted; //$NON-NLS-1$
@@ -530,7 +532,7 @@ public class CodeTextSearcher
     private static String formatCountOutput(String query, SearchCollector collector)
     {
         StringBuilder builder = new StringBuilder();
-        builder.append("## Hit Count for \"").append(query).append("\"\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
+        builder.append("## Hit Count for \"").append(MarkdownContainment.data(query)).append("\"\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
         builder.append("**Total hits:** ").append(collector.totalMatches).append(" across **") //$NON-NLS-1$ //$NON-NLS-2$
             .append(collector.totalMatchedFiles).append("** modules\n"); //$NON-NLS-1$
         if (collector.skippedFiles > 0)
@@ -555,7 +557,7 @@ public class CodeTextSearcher
     private static String formatFilesOutput(String query, SearchCollector collector)
     {
         StringBuilder builder = new StringBuilder();
-        builder.append("## Matched Modules for \"").append(query).append("\"\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
+        builder.append("## Matched Modules for \"").append(MarkdownContainment.data(query)).append("\"\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
         builder.append("**Total hits:** ").append(collector.totalMatches).append(" across **") //$NON-NLS-1$ //$NON-NLS-2$
             .append(collector.totalMatchedFiles).append("** modules\n\n"); //$NON-NLS-1$
         if (collector.skippedFiles > 0)
@@ -576,8 +578,8 @@ public class CodeTextSearcher
         builder.append("|------|---------|\n"); //$NON-NLS-1$
         for (Map.Entry<String, Integer> entry : collector.matchCountByFile.entrySet())
         {
-            builder.append("| ").append(entry.getKey()).append(" | ").append(entry.getValue()) //$NON-NLS-1$ //$NON-NLS-2$
-                .append(" |\n"); //$NON-NLS-1$
+            builder.append("| ").append(MarkdownTableHelper.escapeForTable(entry.getKey())) //$NON-NLS-1$
+                .append(" | ").append(entry.getValue()).append(" |\n"); //$NON-NLS-1$ //$NON-NLS-2$
         }
         return builder.toString();
     }
@@ -593,7 +595,7 @@ public class CodeTextSearcher
     private static String formatFullOutput(String query, SearchCollector collector, boolean compact)
     {
         StringBuilder builder = new StringBuilder();
-        builder.append("## Search Hits for \"").append(query).append("\"\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
+        builder.append("## Search Hits for \"").append(MarkdownContainment.data(query)).append("\"\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
         builder.append("**Overall:** ").append(collector.totalMatches).append(" hits across ") //$NON-NLS-1$ //$NON-NLS-2$
             .append(collector.totalMatchedFiles).append(" modules"); //$NON-NLS-1$
         if (collector.collectedMatches < collector.totalMatches)
@@ -631,16 +633,16 @@ public class CodeTextSearcher
 
         for (Map.Entry<String, List<MatchInfo>> entry : collector.matchesByFile.entrySet())
         {
-            builder.append("### ").append(entry.getKey()).append("\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
+            builder.append("### ").append(MarkdownContainment.data(entry.getKey())).append("\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
             for (MatchInfo match : entry.getValue())
             {
                 builder.append("**At line ").append(match.lineNumber).append(":**\n"); //$NON-NLS-1$ //$NON-NLS-2$
-                builder.append("```bsl\n"); //$NON-NLS-1$
+                StringBuilder code = new StringBuilder();
                 for (String contextLine : match.contextLines)
                 {
-                    builder.append(contextLine).append("\n"); //$NON-NLS-1$
+                    code.append(contextLine).append('\n');
                 }
-                builder.append("```\n\n"); //$NON-NLS-1$
+                builder.append(MarkdownContainment.fence("bsl", code.toString())).append('\n'); //$NON-NLS-1$
             }
         }
         return builder.toString();
@@ -664,8 +666,8 @@ public class CodeTextSearcher
         for (int i = 0; i < count; i++)
         {
             Map.Entry<String, Integer> entry = entries.get(i);
-            builder.append("| ").append(entry.getKey()).append(" | ").append(entry.getValue()) //$NON-NLS-1$ //$NON-NLS-2$
-                .append(" |\n"); //$NON-NLS-1$
+            builder.append("| ").append(MarkdownTableHelper.escapeForTable(entry.getKey())) //$NON-NLS-1$
+                .append(" | ").append(entry.getValue()).append(" |\n"); //$NON-NLS-1$ //$NON-NLS-2$
         }
         builder.append("\n"); //$NON-NLS-1$
         return builder.toString();

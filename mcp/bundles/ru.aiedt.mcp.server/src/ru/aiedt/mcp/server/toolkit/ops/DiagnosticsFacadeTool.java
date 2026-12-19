@@ -17,6 +17,7 @@ import java.util.List;
 import java.util.Map;
 
 import ru.aiedt.mcp.server.wire.SchemaComposer;
+import ru.aiedt.mcp.server.wire.MarkdownContainment;
 import ru.aiedt.mcp.server.wire.JsonUtils;
 import ru.aiedt.mcp.server.support.DiagnosticsBaselineStore;
 import ru.aiedt.mcp.server.support.ModelHoldProbe;
@@ -410,7 +411,7 @@ public class DiagnosticsFacadeTool implements IMcpTool
                     text.append(", "); //$NON-NLS-1$
                 }
                 first = false;
-                text.append(entry.getKey()).append(": ").append(entry.getValue()); //$NON-NLS-1$
+                text.append(MarkdownContainment.data(entry.getKey())).append(": ").append(entry.getValue()); //$NON-NLS-1$
             }
         }
         return text.toString();

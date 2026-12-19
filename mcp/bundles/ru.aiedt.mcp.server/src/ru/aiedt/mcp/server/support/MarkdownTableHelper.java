@@ -6,6 +6,8 @@
 
 package ru.aiedt.mcp.server.support;
 
+import ru.aiedt.mcp.server.wire.MarkdownContainment;
+
 /**
  * Makes arbitrary text safe to drop into a Markdown answer.
  * <p>
@@ -62,7 +64,7 @@ public final class MarkdownTableHelper
         {
             return ""; //$NON-NLS-1$
         }
-        return text.replace("\\", "\\\\") //$NON-NLS-1$ //$NON-NLS-2$
+        String escaped = text.replace("\\", "\\\\") //$NON-NLS-1$ //$NON-NLS-2$
             .replace("*", "\\*") //$NON-NLS-1$ //$NON-NLS-2$
             .replace("_", "\\_") //$NON-NLS-1$ //$NON-NLS-2$
             .replace("`", "\\`") //$NON-NLS-1$ //$NON-NLS-2$
@@ -70,5 +72,8 @@ public final class MarkdownTableHelper
             .replace("]", "\\]") //$NON-NLS-1$ //$NON-NLS-2$
             .replace("<", "\\<") //$NON-NLS-1$ //$NON-NLS-2$
             .replace(">", "\\>"); //$NON-NLS-1$ //$NON-NLS-2$
+        // A hash is only structure at the start of a line, so it is escaped there and left alone
+        // inside a sentence. This also catches a value carrying its own line breaks.
+        return MarkdownContainment.data(escaped);
     }
 }

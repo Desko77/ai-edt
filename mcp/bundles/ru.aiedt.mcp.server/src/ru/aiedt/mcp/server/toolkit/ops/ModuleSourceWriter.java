@@ -36,6 +36,7 @@ import com.google.gson.JsonParser;
 import ru.aiedt.mcp.server.Activator;
 import ru.aiedt.mcp.server.wire.SchemaComposer;
 import ru.aiedt.mcp.server.wire.JsonUtils;
+import ru.aiedt.mcp.server.wire.MarkdownContainment;
 import ru.aiedt.mcp.server.toolkit.IMcpTool;
 import ru.aiedt.mcp.server.support.BmExportHelper;
 import ru.aiedt.mcp.server.support.ErrorTags;
@@ -829,7 +830,7 @@ public class ModuleSourceWriter implements IMcpTool
                     sb.append("Error: the BSL syntax check failed. The write was blocked.\n\n"); //$NON-NLS-1$
                     sb.append("**Syntax errors:**\n"); //$NON-NLS-1$
                     for (String error : checkResult.getErrors())
-                        sb.append("- ").append(error).append("\n"); //$NON-NLS-1$ //$NON-NLS-2$
+                        sb.append("- ").append(MarkdownContainment.data(error)).append("\n"); //$NON-NLS-1$ //$NON-NLS-2$
                     sb.append("\nPass skipSyntaxCheck=true to force the write through anyway."); //$NON-NLS-1$
                     return sb.toString();
                 }
@@ -940,8 +941,9 @@ public class ModuleSourceWriter implements IMcpTool
 
             StringBuilder body = new StringBuilder("Write finished successfully"); //$NON-NLS-1$
             if (provided != null)
-                body.append(" through ").append(provided.source()) //$NON-NLS-1$
-                    .append(provided.containerPath() == null ? "" : " into src/" + provided.containerPath()); //$NON-NLS-1$ //$NON-NLS-2$
+                body.append(" through ").append(MarkdownContainment.data(provided.source())) //$NON-NLS-1$
+                    .append(provided.containerPath() == null ? "" //$NON-NLS-1$
+                        : " into src/" + MarkdownContainment.data(provided.containerPath())); //$NON-NLS-1$
             if (protectionWarning != null)
                 body.append("\n\n**").append(protectionWarning).append("**"); //$NON-NLS-1$ //$NON-NLS-2$
             if (handlerWarning != null)
@@ -1088,8 +1090,8 @@ public class ModuleSourceWriter implements IMcpTool
             }
             markdown.append("### Hunk ").append(h + 1) //$NON-NLS-1$
                 .append(" (").append(hunkRange(diff, hunk, true)) //$NON-NLS-1$
-                .append(", ").append(hunkRange(diff, hunk, false)).append(")\n\n```diff\n"); //$NON-NLS-1$ //$NON-NLS-2$
-            markdown.append(block).append("```\n\n"); //$NON-NLS-1$
+                .append(", ").append(hunkRange(diff, hunk, false)).append(")\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
+            markdown.append(MarkdownContainment.fence("diff", block.toString())).append('\n'); //$NON-NLS-1$
         }
         if (cut)
         {
@@ -2407,7 +2409,8 @@ public class ModuleSourceWriter implements IMcpTool
             {
                 sb.append(' ');
             }
-            sb.append(field.getKey()).append('=').append(field.getValue());
+            sb.append(MarkdownContainment.data(field.getKey())).append('=')
+                .append(MarkdownContainment.data(String.valueOf(field.getValue())));
         }
         return sb.toString();
     }
@@ -2541,13 +2544,14 @@ public class ModuleSourceWriter implements IMcpTool
     {
         if (list.isEmpty())
             return;
-        body.append("\n### ").append(title).append(" (").append(list.size()).append(")\n"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        body.append("\n### ").append(MarkdownContainment.data(title)) //$NON-NLS-1$
+            .append(" (").append(list.size()).append(")\n"); //$NON-NLS-1$ //$NON-NLS-2$
         for (FileMarkers.MarkerInfo m : list)
         {
             body.append("- "); //$NON-NLS-1$
             if (m.line > 0)
                 body.append("L").append(m.line).append(" "); //$NON-NLS-1$ //$NON-NLS-2$
-            body.append(m.message);
+            body.append(MarkdownContainment.data(m.message));
             if (m.checkId != null && !m.checkId.isEmpty())
                 body.append(" `").append(m.checkId).append("`"); //$NON-NLS-1$ //$NON-NLS-2$
             body.append("\n"); //$NON-NLS-1$

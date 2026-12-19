@@ -35,6 +35,7 @@ import com._1c.g5.v8.dt.platform.version.Version;
 
 import ru.aiedt.mcp.server.Activator;
 import ru.aiedt.mcp.server.wire.SchemaComposer;
+import ru.aiedt.mcp.server.wire.MarkdownContainment;
 import ru.aiedt.mcp.server.wire.JsonUtils;
 import ru.aiedt.mcp.server.wire.ToolResult;
 import ru.aiedt.mcp.server.toolkit.IMcpTool;
@@ -6389,7 +6390,7 @@ public class DcsWorkshopTool implements IMcpTool
         }
         List<String> known = allSpellings(offered.spellings);
         StringBuilder refused = new StringBuilder();
-        refused.append("Unknown output parameter '").append(name).append("'."); //$NON-NLS-1$ //$NON-NLS-2$
+        refused.append("Unknown output parameter '").append(MarkdownContainment.data(name)).append("'."); //$NON-NLS-1$ //$NON-NLS-2$
         String suggestion = TextSuggest.closest(name, known);
         if (suggestion != null)
         {

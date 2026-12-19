@@ -29,6 +29,7 @@ import com.google.gson.JsonParser;
 
 import ru.aiedt.mcp.server.wire.SchemaComposer;
 import ru.aiedt.mcp.server.wire.JsonUtils;
+import ru.aiedt.mcp.server.wire.MarkdownContainment;
 import ru.aiedt.mcp.server.toolkit.IMcpTool;
 import ru.aiedt.mcp.server.toolkit.ops.BslModuleAccess.ModulePathResolution;
 import ru.aiedt.mcp.server.support.BslCommentParseHelper;
@@ -566,15 +567,15 @@ public class MethodSourceReader
         StringBuilder body = new StringBuilder();
         for (MethodSpan span : found)
         {
-            body.append("## ").append(span.name).append("\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
+            body.append("## ").append(MarkdownContainment.data(span.name)).append("\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
             int from = Math.max(1, findDocCommentStart(lines, span.startLine));
             int to = Math.min(lines.size(), span.endLine);
-            body.append("```bsl\n"); //$NON-NLS-1$
+            StringBuilder code = new StringBuilder();
             for (int i = from - 1; i < to; i++)
             {
-                body.append(lines.get(i)).append("\n"); //$NON-NLS-1$
+                code.append(lines.get(i)).append('\n');
             }
-            body.append("```\n\n"); //$NON-NLS-1$
+            body.append(MarkdownContainment.fence("bsl", code.toString())).append('\n'); //$NON-NLS-1$
             if (includeDoc)
             {
                 appendParsedDoc(body, lines, span.startLine);
@@ -585,12 +586,12 @@ public class MethodSourceReader
             body.append("## Methods not found (").append(missing.size()).append(")\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
             for (String name : missing)
             {
-                body.append("- ").append(name).append("\n"); //$NON-NLS-1$ //$NON-NLS-2$
+                body.append("- ").append(MarkdownContainment.data(name)).append("\n"); //$NON-NLS-1$ //$NON-NLS-2$
             }
             body.append("\n**Methods available** (").append(available.size()).append("):\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
             for (String name : available)
             {
-                body.append("- ").append(name).append("\n"); //$NON-NLS-1$ //$NON-NLS-2$
+                body.append("- ").append(MarkdownContainment.data(name)).append("\n"); //$NON-NLS-1$ //$NON-NLS-2$
             }
         }
         if (selection.isEditor())
@@ -830,13 +831,13 @@ public class MethodSourceReader
             frontMatter.put("region", region); //$NON-NLS-1$
         }
 
-        StringBuilder body = new StringBuilder();
-        body.append("```bsl\n"); //$NON-NLS-1$
+        StringBuilder code = new StringBuilder();
         for (int i = from - 1; i < to; i++)
         {
-            body.append(lines.get(i)).append("\n"); //$NON-NLS-1$
+            code.append(lines.get(i)).append('\n');
         }
-        body.append("```\n"); //$NON-NLS-1$
+        StringBuilder body = new StringBuilder();
+        body.append(MarkdownContainment.fence("bsl", code.toString())); //$NON-NLS-1$
         if (includeDoc)
         {
             appendParsedDoc(body, lines, startLine);
@@ -872,12 +873,7 @@ public class MethodSourceReader
             source = ""; //$NON-NLS-1$
         }
         StringBuilder body = new StringBuilder();
-        body.append("```bsl\n").append(source); //$NON-NLS-1$
-        if (!source.endsWith("\n")) //$NON-NLS-1$
-        {
-            body.append("\n"); //$NON-NLS-1$
-        }
-        body.append("```\n"); //$NON-NLS-1$
+        body.append(MarkdownContainment.fence("bsl", source)); //$NON-NLS-1$
         if (includeDoc)
         {
             Map<String, Object> doc = BslCommentParseHelper.parseMethodDoc(method);
@@ -951,11 +947,11 @@ public class MethodSourceReader
         {
             StringBuilder builder = new StringBuilder();
             builder.append("Error: no method called '").append(methodName).append("' in ") //$NON-NLS-1$ //$NON-NLS-2$
-                .append(modulePath).append("\n\n"); //$NON-NLS-1$
+                .append(MarkdownContainment.data(modulePath)).append("\n\n"); //$NON-NLS-1$
             builder.append("**Methods available** (").append(available.size()).append("):\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
             for (String name : available)
             {
-                builder.append("- ").append(name).append("\n"); //$NON-NLS-1$ //$NON-NLS-2$
+                builder.append("- ").append(MarkdownContainment.data(name)).append("\n"); //$NON-NLS-1$ //$NON-NLS-2$
             }
             return builder.toString();
         }
@@ -998,13 +994,13 @@ public class MethodSourceReader
             }
         }
 
-        StringBuilder body = new StringBuilder();
-        body.append("```bsl\n"); //$NON-NLS-1$
+        StringBuilder code = new StringBuilder();
         for (int i = from - 1; i < to; i++)
         {
-            body.append(lines.get(i)).append("\n"); //$NON-NLS-1$
+            code.append(lines.get(i)).append('\n');
         }
-        body.append("```\n"); //$NON-NLS-1$
+        StringBuilder body = new StringBuilder();
+        body.append(MarkdownContainment.fence("bsl", code.toString())); //$NON-NLS-1$
         if (includeDoc)
         {
             appendParsedDoc(body, lines, methodStart);
@@ -1142,7 +1138,7 @@ public class MethodSourceReader
         Object description = doc.get("description"); //$NON-NLS-1$
         if (description != null && !description.toString().isEmpty())
         {
-            body.append(description.toString()).append("\n\n"); //$NON-NLS-1$
+            body.append(MarkdownContainment.data(description.toString())).append("\n\n"); //$NON-NLS-1$
         }
         Object parameters = doc.get("parameters"); //$NON-NLS-1$
         if (parameters instanceof List && !((List<?>)parameters).isEmpty())
@@ -1168,7 +1164,8 @@ public class MethodSourceReader
             Object types = ((Map<?, ?>)returns).get("types"); //$NON-NLS-1$
             if (types != null && !types.toString().isEmpty())
             {
-                body.append("**Return type:** ").append(types.toString()).append("\n"); //$NON-NLS-1$ //$NON-NLS-2$
+                body.append("**Return type:** ").append(MarkdownContainment.data(types.toString())) //$NON-NLS-1$
+                    .append("\n"); //$NON-NLS-1$
             }
         }
     }

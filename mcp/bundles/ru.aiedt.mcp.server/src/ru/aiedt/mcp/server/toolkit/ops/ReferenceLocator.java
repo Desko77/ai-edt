@@ -62,6 +62,7 @@ import com._1c.g5.v8.dt.mcore.TypeItem;
 
 import ru.aiedt.mcp.server.Activator;
 import ru.aiedt.mcp.server.wire.SchemaComposer;
+import ru.aiedt.mcp.server.wire.MarkdownContainment;
 import ru.aiedt.mcp.server.wire.JsonUtils;
 import ru.aiedt.mcp.server.support.TimeoutArgs;
 import ru.aiedt.mcp.server.wire.ToolResult;
@@ -1008,7 +1009,7 @@ public class ReferenceLocator implements IMcpTool
             out.append("\n> **Projects searched** (1.42): ").append(n) //$NON-NLS-1$
                 .append(n == 1 ? " project\n" : " projects\n"); //$NON-NLS-1$ //$NON-NLS-2$
             out.append("> - searchedProjects: ").append(String.join(", ", searchedProjectNames)).append("\n"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            out.append("> - scopeReason: ").append(scope.reason).append("\n"); //$NON-NLS-1$ //$NON-NLS-2$
+            out.append("> - scopeReason: ").append(MarkdownContainment.data(scope.reason)).append("\n"); //$NON-NLS-1$ //$NON-NLS-2$
             if (scope.notes != null && !scope.notes.isEmpty())
             {
                 out.append("> - notes: ").append(String.join("; ", scope.notes)).append("\n"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$

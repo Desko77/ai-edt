@@ -17,6 +17,7 @@ import org.eclipse.core.resources.ResourcesPlugin;
 
 import ru.aiedt.mcp.server.Activator;
 import ru.aiedt.mcp.server.wire.SchemaComposer;
+import ru.aiedt.mcp.server.wire.MarkdownContainment;
 import ru.aiedt.mcp.server.wire.JsonUtils;
 import ru.aiedt.mcp.server.toolkit.IMcpTool;
 import ru.aiedt.mcp.server.support.BmFormHelper;
@@ -728,11 +729,11 @@ public class EditFormTool implements IMcpTool
         String siblingWarning = placeFormItem(helper, container, button, beforeName);
 
         StringBuilder body = new StringBuilder();
-        body.append("Button '").append(name).append("' added to form successfully.\n"); //$NON-NLS-1$ //$NON-NLS-2$
-        body.append("- Name: ").append(name).append('\n'); //$NON-NLS-1$
+        body.append("Button '").append(MarkdownContainment.data(name)).append("' added to form successfully.\n"); //$NON-NLS-1$ //$NON-NLS-2$
+        body.append("- Name: ").append(MarkdownContainment.data(name)).append('\n'); //$NON-NLS-1$
         if (titleOnCommand)
         {
-            body.append("- Title: ").append(title).append(" (on command; button inherits)\n"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            body.append("- Title: ").append(MarkdownContainment.data(title)).append(" (on command; button inherits)\n"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         }
         else
         {
@@ -922,9 +923,9 @@ public class EditFormTool implements IMcpTool
         }
 
         StringBuilder body = new StringBuilder();
-        body.append("Table '").append(name).append("' added to form successfully.\n"); //$NON-NLS-1$ //$NON-NLS-2$
-        body.append("- Name: ").append(name).append('\n'); //$NON-NLS-1$
-        body.append("- Title: ").append(title).append('\n'); //$NON-NLS-1$
+        body.append("Table '").append(MarkdownContainment.data(name)).append("' added to form successfully.\n"); //$NON-NLS-1$ //$NON-NLS-2$
+        body.append("- Name: ").append(MarkdownContainment.data(name)).append('\n'); //$NON-NLS-1$
+        body.append("- Title: ").append(MarkdownContainment.data(title)).append('\n'); //$NON-NLS-1$
         if (dataPath != null)
         {
             body.append("- DataPath: ").append(dataPath).append('\n'); //$NON-NLS-1$
@@ -1387,9 +1388,9 @@ public class EditFormTool implements IMcpTool
         String siblingWarning = placeFormItem(helper, container, decoration, beforeName);
 
         StringBuilder body = new StringBuilder();
-        body.append("Decoration '").append(name).append("' added to form successfully.\n"); //$NON-NLS-1$ //$NON-NLS-2$
-        body.append("- Name: ").append(name).append('\n'); //$NON-NLS-1$
-        body.append("- Title: ").append(title).append('\n'); //$NON-NLS-1$
+        body.append("Decoration '").append(MarkdownContainment.data(name)).append("' added to form successfully.\n"); //$NON-NLS-1$ //$NON-NLS-2$
+        body.append("- Name: ").append(MarkdownContainment.data(name)).append('\n'); //$NON-NLS-1$
+        body.append("- Title: ").append(MarkdownContainment.data(title)).append('\n'); //$NON-NLS-1$
         body.append("- Type: ").append(decorationType).append('\n'); //$NON-NLS-1$
         if (isPictureDecoration && picture != null && !picture.isEmpty())
         {
@@ -1774,11 +1775,11 @@ public class EditFormTool implements IMcpTool
         body.append("- Operation: ").append(operation).append('\n'); //$NON-NLS-1$
         if (name != null)
         {
-            body.append("- Name: ").append(name).append('\n'); //$NON-NLS-1$
+            body.append("- Name: ").append(MarkdownContainment.data(name)).append('\n'); //$NON-NLS-1$
         }
         if (title != null)
         {
-            body.append("- Title: ").append(title).append('\n'); //$NON-NLS-1$
+            body.append("- Title: ").append(MarkdownContainment.data(title)).append('\n'); //$NON-NLS-1$
         }
         if (elementType != null)
         {
