@@ -6,8 +6,10 @@
 
 package ru.aiedt.mcp.server.settings;
 
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Set;
 
 /**
@@ -152,6 +154,58 @@ public enum ToolProfile
     public Set<String> getUnlistedTools()
     {
         return unlistedTools;
+    }
+
+    /**
+     * Resolves a preset ID as it may be written in the session environment variable: the enum name,
+     * ignoring case and surrounding whitespace.
+     * <p>
+     * {@link #CUSTOM} is deliberately not selectable: it names the absence of a preset, not a set of
+     * tools a process could run under. The accepted IDs and their order are what
+     * {@link #selectableIds()} reports in a warning.
+     * </p>
+     *
+     * @param value the raw ID; may be <code>null</code>, blank or unknown
+     * @return the preset, or <code>null</code> when the value selects none
+     */
+    public static ToolProfile fromId(String value)
+    {
+        if (value == null)
+        {
+            return null;
+        }
+        String id = value.trim();
+        if (id.isEmpty())
+        {
+            return null;
+        }
+        for (ToolProfile preset : values())
+        {
+            if (preset != CUSTOM && preset.name().equalsIgnoreCase(id))
+            {
+                return preset;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * The preset IDs a caller may name, in declaration order. {@link #CUSTOM} is excluded because
+     * it has no sets of its own and cannot be selected.
+     *
+     * @return an unmodifiable list of preset IDs, never <code>null</code>
+     */
+    public static List<String> selectableIds()
+    {
+        List<String> ids = new ArrayList<>();
+        for (ToolProfile preset : values())
+        {
+            if (preset != CUSTOM)
+            {
+                ids.add(preset.name());
+            }
+        }
+        return Collections.unmodifiableList(ids);
     }
 
     /**

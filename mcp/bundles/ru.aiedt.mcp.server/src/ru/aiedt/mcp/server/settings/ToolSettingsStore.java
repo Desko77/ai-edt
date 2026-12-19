@@ -12,6 +12,7 @@ import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.function.Consumer;
 
 import org.eclipse.jface.preference.IPreferenceStore;
 
@@ -24,26 +25,67 @@ import ru.aiedt.mcp.server.Activator;
  * this reads the preference store afresh each time. That is the point: a tool ticked off in the
  * preferences is gone from the next request, with nothing restarted and no cache to go stale. A lock
  * or a listener here would buy nothing and would change when a toggle takes effect, so there is
- * neither. The class keeps no state at all, which is what makes it safe on the server's worker
- * threads while the page writes from the UI thread; the worst a request in flight can see is the set
- * from just before the save, or the one from just after.
+ * neither. The class keeps no mutable state: the only fields are the immutable session preset and
+ * its raw value, read once at creation, which is what makes it safe on the server's worker threads
+ * while the page writes from the UI thread; the worst a request in flight can see is the set from
+ * just before the save, or the one from just after.
+ * </p>
+ * <p>
+ * {@code AIEDT_TOOL_PRESET} names a preset for this EDT run only. The value is read once when the
+ * service is created and is never written to the preference store: reads of the effective disabled
+ * and unlisted sets use the session preset, while the page edits the saved selection through
+ * {@link #getSavedDisabledTools()} and {@link #getSavedUnlistedTools()}. A blank or unknown value
+ * leaves the saved selection in effect; an unknown value logs one warning naming the accepted IDs.
  * </p>
  * <p>
  * With no plugin - a headless workspace, or one being shut down - nothing is disabled and nothing
- * can be saved. Both are quiet: a tool that cannot read the preferences should run, not fail.
+ * can be saved. Both are quiet: a tool that cannot read the preferences should run, not fail. A
+ * session preset still applies because it needs no preference store.
  * </p>
  */
 public final class ToolSettingsStore
 {
+    /** Environment variable that selects a tool preset for this EDT run. */
+    public static final String TOOL_PRESET_ENVIRONMENT_VARIABLE = "AIEDT_TOOL_PRESET"; //$NON-NLS-1$
+
     private static final ToolSettingsStore INSTANCE = new ToolSettingsStore();
 
     private static final String SEPARATOR = ","; //$NON-NLS-1$
 
     private static final String EMPTY = ""; //$NON-NLS-1$
 
+    private final String sessionPresetValue;
+
+    private final ToolProfile sessionPreset;
+
     private ToolSettingsStore()
     {
-        // Singleton
+        this(System.getenv(TOOL_PRESET_ENVIRONMENT_VARIABLE), Activator::logWarning);
+    }
+
+    /**
+     * Builds a store for an explicit environment value. The value is trimmed and resolved once;
+     * an unknown non-blank value is reported once to the given sink and leaves the session preset
+     * unset, so the saved selection applies.
+     *
+     * @param environmentValue the value of the session preset variable, or <code>null</code>
+     * @param warningLog where an ignored value is reported; may be <code>null</code>
+     */
+    ToolSettingsStore(String environmentValue, Consumer<String> warningLog)
+    {
+        String value = environmentValue == null ? null : environmentValue.trim();
+        if (value == null || value.isEmpty())
+        {
+            sessionPresetValue = null;
+            sessionPreset = null;
+            return;
+        }
+        sessionPresetValue = value;
+        sessionPreset = ToolProfile.fromId(value);
+        if (sessionPreset == null && warningLog != null)
+        {
+            warningLog.accept(unknownPresetWarning(value));
+        }
     }
 
     /**
@@ -64,17 +106,67 @@ public final class ToolSettingsStore
      */
     public Set<String> getDisabledTools()
     {
+        if (sessionPreset != null)
+        {
+            return sessionPreset.getDisabledTools();
+        }
         IPreferenceStore store = store();
         if (store == null)
         {
             return Collections.emptySet();
         }
-        ToolProfile preset = activePreset(store);
+        ToolProfile preset = storedPreset(store);
         if (preset != null && preset.getDisabledTools() != null)
         {
             return preset.getDisabledTools();
         }
         return parseDisabledTools(store.getString(PrefKeys.PREF_DISABLED_TOOLS));
+    }
+
+    /**
+     * Tells whether a preset is in force for this process from the environment, rather than from
+     * the saved selection.
+     *
+     * @return {@code true} when the variable named a valid preset for this run
+     */
+    public boolean isSessionPresetActive()
+    {
+        return sessionPreset != null;
+    }
+
+    /**
+     * Returns the preset requested for this run through the environment.
+     *
+     * @return the session preset, or <code>null</code> when the saved selection is in force
+     */
+    public ToolProfile getSessionPreset()
+    {
+        return sessionPreset;
+    }
+
+    /**
+     * Explains, for the Tools tab, which preset is in force and why. When the variable holds an
+     * unknown value the notice says it was ignored and names the accepted IDs. Without a value in
+     * the variable the notice is empty because the saved selection is in effect.
+     *
+     * @return the notice, never <code>null</code>; empty when the saved selection applies
+     */
+    public String getSessionPresetNotice()
+    {
+        if (sessionPreset != null)
+        {
+            return "Session preset in effect: " + sessionPreset.getDisplayName() + " ["
+                + sessionPreset.name() + "], set by " + TOOL_PRESET_ENVIRONMENT_VARIABLE + "="
+                + sessionPresetValue
+                + ". The saved selection below is not in effect in this session; edits are saved for the next EDT start.";
+        }
+        if (sessionPresetValue != null)
+        {
+            return TOOL_PRESET_ENVIRONMENT_VARIABLE + "=" + sessionPresetValue
+                + " is not a valid preset and is ignored. The saved selection is in effect. Allowed values: "
+                + String.join(", ", ToolProfile.selectableIds()) + ".";
+        }
+        return EMPTY;
     }
 
     /**
@@ -86,8 +178,7 @@ public final class ToolSettingsStore
      */
     public boolean presetBlocksWrites()
     {
-        IPreferenceStore store = store();
-        ToolProfile preset = store == null ? null : activePreset(store);
+        ToolProfile preset = activePreset();
         return preset == ToolProfile.READ_ONLY || preset == ToolProfile.CODE_REVIEW
             || preset == ToolProfile.DEBUG_AND_TEST;
     }
@@ -95,8 +186,9 @@ public final class ToolSettingsStore
     /**
      * Returns the preset in force, or <code>null</code> when the selection is hand-picked.
      * <p>
-     * Worked out on every read rather than cached, for the same reason the name sets are: the
-     * preference page has to take effect on the next request without anything being told to refresh.
+     * The session preset, when the environment named one, wins without consulting the store. Without
+     * it the stored name is read on every call, for the same reason the name sets are: the preference
+     * page has to take effect on the next request without anything being told to refresh.
      * </p>
      * <p>
      * A stored name this version does not know - a preset removed since it was chosen - is treated as
@@ -104,10 +196,25 @@ public final class ToolSettingsStore
      * the closest thing to what the user asked for that this version can still honour.
      * </p>
      *
-     * @param store the preference store, not <code>null</code>
      * @return the active preset, or <code>null</code> for a hand-picked selection
      */
-    private static ToolProfile activePreset(IPreferenceStore store)
+    private ToolProfile activePreset()
+    {
+        if (sessionPreset != null)
+        {
+            return sessionPreset;
+        }
+        IPreferenceStore store = store();
+        return store == null ? null : storedPreset(store);
+    }
+
+    /**
+     * Reads the recorded preset name without the session override.
+     *
+     * @param store the preference store, not <code>null</code>
+     * @return the stored preset, or <code>null</code> for a hand-picked selection
+     */
+    private static ToolProfile storedPreset(IPreferenceStore store)
     {
         String stored = store.getString(PrefKeys.PREF_TOOL_PRESET);
         if (stored == null || stored.trim().isEmpty())
@@ -123,6 +230,20 @@ public final class ToolSettingsStore
         {
             return null;
         }
+    }
+
+    /**
+     * Builds the one warning for an unknown environment value. Package-visible so the wording with
+     * the rejected value and the accepted IDs can be asserted without a platform log.
+     *
+     * @param value the rejected, trimmed value
+     * @return the warning message
+     */
+    static String unknownPresetWarning(String value)
+    {
+        return TOOL_PRESET_ENVIRONMENT_VARIABLE + "=\"" + value
+            + "\" is not a known tool preset; the saved preset is used. Allowed values: "
+            + String.join(", ", ToolProfile.selectableIds()) + ".";
     }
 
     /**
@@ -159,12 +280,59 @@ public final class ToolSettingsStore
      */
     public Set<String> getUnlistedTools()
     {
+        if (sessionPreset != null)
+        {
+            return sessionPreset.getUnlistedTools();
+        }
         IPreferenceStore store = store();
         if (store == null)
         {
             return Collections.emptySet();
         }
-        ToolProfile preset = activePreset(store);
+        ToolProfile preset = storedPreset(store);
+        if (preset != null && preset.getUnlistedTools() != null)
+        {
+            return preset.getUnlistedTools();
+        }
+        return parseDisabledTools(store.getString(PrefKeys.PREF_UNLISTED_TOOLS));
+    }
+
+    /**
+     * Returns the tools the user's saved selection switches off, ignoring any session preset. This
+     * is the baseline the preference page edits and saves; readings the server uses go through
+     * {@link #getDisabledTools()}.
+     *
+     * @return the saved switched-off names, never <code>null</code>
+     */
+    public Set<String> getSavedDisabledTools()
+    {
+        IPreferenceStore store = store();
+        if (store == null)
+        {
+            return Collections.emptySet();
+        }
+        ToolProfile preset = storedPreset(store);
+        if (preset != null && preset.getDisabledTools() != null)
+        {
+            return preset.getDisabledTools();
+        }
+        return parseDisabledTools(store.getString(PrefKeys.PREF_DISABLED_TOOLS));
+    }
+
+    /**
+     * Returns the tools the user's saved selection hides from <code>tools/list</code>, ignoring any
+     * session preset. This is the baseline the preference page edits and saves.
+     *
+     * @return the saved unlisted names, never <code>null</code>
+     */
+    public Set<String> getSavedUnlistedTools()
+    {
+        IPreferenceStore store = store();
+        if (store == null)
+        {
+            return Collections.emptySet();
+        }
+        ToolProfile preset = storedPreset(store);
         if (preset != null && preset.getUnlistedTools() != null)
         {
             return preset.getUnlistedTools();
@@ -322,23 +490,45 @@ public final class ToolSettingsStore
     /**
      * Returns the preset in force, or {@link ToolProfile#CUSTOM} for a hand-picked selection.
      * <p>
-     * Answers from the recorded choice when there is one. Where there is not - a selection made
-     * before the choice was recorded, or ticked by hand - the sets themselves are matched against the
-     * presets, which is how the preference page has always worked out what to show.
+     * A session preset named by the environment wins over everything stored. Without one, answers
+     * from the recorded choice when there is one. Where there is not - a selection made before the
+     * choice was recorded, or ticked by hand - the sets themselves are matched against the presets,
+     * which is how the preference page has always worked out what to show.
      * </p>
      *
      * @return the active preset, never <code>null</code>
      */
     public ToolProfile getActivePreset()
     {
+        if (sessionPreset != null)
+        {
+            return sessionPreset;
+        }
         IPreferenceStore store = store();
         if (store == null)
         {
             return ToolProfile.CUSTOM;
         }
-        ToolProfile recorded = activePreset(store);
+        ToolProfile recorded = storedPreset(store);
         return recorded != null ? recorded
             : ToolProfile.matchPreset(getDisabledTools(), getUnlistedTools());
+    }
+
+    /**
+     * Returns the preset the user's saved selection amounts to, ignoring any session preset.
+     *
+     * @return the saved preset, or {@link ToolProfile#CUSTOM} for a hand-picked saved selection
+     */
+    public ToolProfile getSavedPreset()
+    {
+        IPreferenceStore store = store();
+        if (store == null)
+        {
+            return ToolProfile.CUSTOM;
+        }
+        ToolProfile recorded = storedPreset(store);
+        return recorded != null ? recorded
+            : ToolProfile.matchPreset(getSavedDisabledTools(), getSavedUnlistedTools());
     }
 
     /**

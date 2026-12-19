@@ -185,7 +185,10 @@ public class McpSettingsPage
         }
         // Read before saving: the flag compares against what is in the store, so once the store is
         // written it always reads false and the restart below never fires. Order matters here.
-        boolean toolsChanged = toolsTab.hasChanges();
+        // A session preset from the environment rules the running server whatever is saved now, so
+        // a save made under it changes only the next start and owes the running server no restart.
+        boolean toolsChanged = toolsTab.hasChanges()
+            && !ToolSettingsStore.getInstance().isSessionPresetActive();
 
         String notSaved = generalTab.performOk();
         if (notSaved != null)
