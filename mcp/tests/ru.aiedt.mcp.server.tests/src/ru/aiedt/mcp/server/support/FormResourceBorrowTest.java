@@ -13,6 +13,7 @@ import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -134,17 +135,38 @@ public class FormResourceBorrowTest
 
     /**
      * The counters agree with the lists and with each other: what was added and what was already
-     * borrowed are one partition of the resources the plan counted.
+     * borrowed are one partition of the resources the plan counted, and the resource counter is the
+     * number of distinct addresses in the resources and alreadyBorrowed lists together.
      */
     private static void assertCounts(JsonObject resources, int total, int added, int alreadyBorrowed)
     {
         JsonObject counted = resources.getAsJsonObject("counted"); //$NON-NLS-1$
-        assertEquals("counted.resources", total, counted.get("resources").getAsInt()); //$NON-NLS-1$ //$NON-NLS-2$
-        assertEquals("counted.added", added, counted.get("added").getAsInt()); //$NON-NLS-1$ //$NON-NLS-2$
-        assertEquals("counted.alreadyBorrowed", alreadyBorrowed,
-            counted.get("alreadyBorrowed").getAsInt()); //$NON-NLS-1$ //$NON-NLS-2$
+        int countedResources = counted.get("resources").getAsInt();
+        int countedAdded = counted.get("added").getAsInt();
+        int countedAlreadyBorrowed = counted.get("alreadyBorrowed").getAsInt();
+        Set<String> resourceNames = flatten(resources.getAsJsonObject("resources")); //$NON-NLS-1$
+        Set<String> addedNames = flatten(resources.getAsJsonObject("added")); //$NON-NLS-1$
+        Set<String> alreadyNames = resources.has("alreadyBorrowed") //$NON-NLS-1$
+            ? flatten(resources.getAsJsonObject("alreadyBorrowed")) : new LinkedHashSet<>(); //$NON-NLS-1$
+        Set<String> distinct = new LinkedHashSet<>(resourceNames);
+        distinct.addAll(alreadyNames);
+
+        assertEquals("counted.resources equals the distinct addresses of resources and alreadyBorrowed", //$NON-NLS-1$
+            distinct.size(), countedResources);
+        assertEquals("counted.added equals the added list", addedNames.size(), countedAdded); //$NON-NLS-1$
+        assertEquals("counted.alreadyBorrowed equals the alreadyBorrowed list", //$NON-NLS-1$
+            alreadyNames.size(), countedAlreadyBorrowed);
+        assertTrue("added and alreadyBorrowed do not share an address", //$NON-NLS-1$
+            Collections.disjoint(addedNames, alreadyNames));
+        assertTrue("added names come from the planned resources", //$NON-NLS-1$
+            distinct.containsAll(addedNames));
+        assertEquals("counted.resources", total, countedResources); //$NON-NLS-1$
+        assertEquals("counted.added", added, countedAdded); //$NON-NLS-1$
+        assertEquals("counted.alreadyBorrowed", alreadyBorrowed, countedAlreadyBorrowed); //$NON-NLS-1$
         assertEquals("every counted resource is either added or already borrowed",
             total, added + alreadyBorrowed); //$NON-NLS-1$
+        assertEquals("the two lists cover the distinct addresses", //$NON-NLS-1$
+            distinct.size(), addedNames.size() + alreadyNames.size());
     }
 
     /** The plan's fresh list and the borrow's added list are the same list, counted once. */
@@ -259,6 +281,62 @@ public class FormResourceBorrowTest
             resources.getAsJsonObject("added").entrySet().isEmpty()); //$NON-NLS-1$
         assertEquals(Set.of(PICTURE), flatten(resources.getAsJsonObject("alreadyBorrowed"))); //$NON-NLS-1$
         assertCounts(resources, 1, 0, 1);
+    }
+
+    /**
+     * An unproven candidate the attempt actually places is an addition of this call and stays in
+     * added; only one the attempt finds already attached goes to alreadyBorrowed.
+     */
+    @Test
+    public void anUnprovenCandidateTheAttemptPlacesIsAdded()
+    {
+        FormResourceBorrow.Request request = request(PICTURE);
+        FakeState state = new FakeState();
+        state.attachments.put(PICTURE, BmExtensionHelper.Attachment.UNKNOWN);
+        FormResourceBorrow.Plan plan = FormResourceBorrow.plan(request, state,
+            FormResourceBorrow.Flavour.EIGHT_FIVE, "8.5.1"); //$NON-NLS-1$
+
+        FormResourceBorrow.Outcome outcome = FormResourceBorrow.run(plan,
+            fqn -> ChildBorrow.Attempted.placed());
+
+        JsonObject answer = json(FormResourceBorrow.answer("borrow_object", FORM, borrowed(), //$NON-NLS-1$
+            plan, outcome, null));
+        JsonObject resources = answer.getAsJsonObject("formResources"); //$NON-NLS-1$
+        assertEquals(Set.of(PICTURE), flatten(resources.getAsJsonObject("added"))); //$NON-NLS-1$
+        assertFalse(resources.has("alreadyBorrowed")); //$NON-NLS-1$
+        assertCounts(resources, 1, 1, 0);
+    }
+
+    /**
+     * An attached resource and an unproven candidate of the same kind: merging the outcome into the
+     * answer must not write the candidate into the plan, or counted counts one address twice.
+     */
+    @Test
+    public void anAttachedAndAnUnprovenResourceOfOneKindStayTwoInTheCounters()
+    {
+        String banner = "CommonPicture.Banner"; //$NON-NLS-1$
+        FormResourceBorrow.Request request = request(PICTURE, banner);
+        FakeState state = new FakeState();
+        state.attachments.put(PICTURE, BmExtensionHelper.Attachment.ATTACHED);
+        state.attachments.put(banner, BmExtensionHelper.Attachment.UNKNOWN);
+        FormResourceBorrow.Plan plan = FormResourceBorrow.plan(request, state,
+            FormResourceBorrow.Flavour.EIGHT_FIVE, "8.5.1"); //$NON-NLS-1$
+        assertEquals(Set.of(PICTURE), flatten(plan.alreadyAttached));
+        assertEquals(Set.of(banner), flatten(plan.candidates));
+
+        FormResourceBorrow.Outcome outcome = FormResourceBorrow.run(plan,
+            fqn -> ChildBorrow.Attempted.alreadyThere());
+        JsonObject answer = json(FormResourceBorrow.answer("borrow_object", FORM, borrowed(), //$NON-NLS-1$
+            plan, outcome, null));
+        JsonObject resources = answer.getAsJsonObject("formResources"); //$NON-NLS-1$
+
+        assertEquals(Set.of(PICTURE, banner),
+            flatten(resources.getAsJsonObject("alreadyBorrowed"))); //$NON-NLS-1$
+        assertTrue(resources.getAsJsonObject("added").entrySet().isEmpty()); //$NON-NLS-1$
+        assertEquals("summary must not add the candidate to the plan", Set.of(PICTURE), //$NON-NLS-1$
+            flatten(plan.alreadyAttached));
+        assertEquals(Set.of(banner), flatten(plan.candidates));
+        assertCounts(resources, 2, 0, 2);
     }
 
     /**

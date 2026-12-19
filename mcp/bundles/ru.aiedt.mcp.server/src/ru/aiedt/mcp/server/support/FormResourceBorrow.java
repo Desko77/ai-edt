@@ -326,8 +326,9 @@ public final class FormResourceBorrow
         /**
          * Kind to the resources this call placed. A candidate the plan proved absent ({@code ABSENT})
          * and the attempt finds already attached belongs here too: the form's own adopt attached it
-         * in this call. A candidate whose attachment was unknown is not proven fresh and is not
-         * counted here.
+         * in this call. An unproven candidate the attempt actually places belongs here as well; only
+         * an unproven candidate the attempt finds already attached is reported under
+         * {@link #alreadyBorrowed} instead.
          */
         public final Map<String, List<String>> added = new LinkedHashMap<>();
 
@@ -536,7 +537,8 @@ public final class FormResourceBorrow
      * @param formFqn the form's address
      * @param before the resource plan, read before the form is borrowed
      * @param borrowForm the form's own borrow
-     * @param refused builds the answer when the form's borrow did not succeed
+     * @param refused builds the answer when the form's borrow did not succeed; never
+     *        <code>null</code>
      * @param attempt borrows one planned resource
      * @param children the child walk, evaluated after the form's borrow, or <code>null</code>
      * @return the JSON answer
@@ -592,8 +594,13 @@ public final class FormResourceBorrow
         summary.put("added", outcome == null ? new LinkedHashMap<>() : outcome.added); //$NON-NLS-1$
         // What the plan found attached before the call, plus unproven candidates the attempt found
         // already there. A proven-fresh candidate the form's adopt pulled is an addition of this
-        // call, not a pre-existing one.
-        Map<String, List<String>> already = new LinkedHashMap<>(plan.alreadyAttached);
+        // call, not a pre-existing one. Copy every list: merging the outcome into a shallow copy
+        // would append to a list of the plan and counted would then count that address twice.
+        Map<String, List<String>> already = new LinkedHashMap<>();
+        for (Map.Entry<String, List<String>> group : plan.alreadyAttached.entrySet())
+        {
+            already.put(group.getKey(), new ArrayList<>(group.getValue()));
+        }
         if (outcome != null)
         {
             for (Map.Entry<String, List<String>> group : outcome.alreadyBorrowed.entrySet())
