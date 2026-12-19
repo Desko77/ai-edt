@@ -381,11 +381,49 @@ public class ReleaseSweepTest
         {
             sweep.start();
             assertFalse(sweep.pending());
+            ReleaseOffer result = ReleaseOffer.available(URI.create(SITE), //$NON-NLS-1$
+                Version.create("3.1.0.202608011200"), Version.create("3.2.0.202609011200"), NOW); //$NON-NLS-1$ //$NON-NLS-2$
 
-            ReleaseOffer result = sweep.checkNow(null, 0L);
-
-            assertEquals(State.TIMED_OUT, result.state());
+            // Drive the scheduling decision with a finished answer: a zero deadline would exit
+            // before the realign line and leave the condition this test exists to hold untested.
+            sweep.realignAfterManualCheck(ReleaseSweep.read(source), result);
             assertFalse("a manual check must not schedule the disabled watcher", sweep.pending()); //$NON-NLS-1$
+
+            // The same answer with the background opt-in on does realign the schedule, so the
+            // assertion above cannot pass by the scheduling path being broken altogether.
+            sweep.realignAfterManualCheck(ReleaseSweep.read(store(SITE, 24, 5)), result);
+            assertTrue("an enabled background lookup is realigned after a manual check", //$NON-NLS-1$
+                sweep.pending());
+        }
+        finally
+        {
+            sweep.shutdown();
+        }
+    }
+
+    @Test
+    public void aTimedOutBackgroundCheckPublishesTimeoutAndSchedulesRetry()
+    {
+        quietWorkspace();
+        PreferenceStore source = new PreferenceStore();
+        source.setValue(PrefKeys.PREF_UPKEEP_SITE_URL, SITE);
+        source.setValue(PrefKeys.PREF_UPKEEP_ENABLED, false);
+        ReleaseSweep sweep = new ReleaseSweep(() -> source);
+        try
+        {
+            sweep.start();
+            assertFalse(sweep.pending());
+            UpdateDeadline expired = new UpdateDeadline(null, 0L, System::nanoTime);
+
+            IStatus status = sweep.sweep(configured(store(SITE, 24, 5)), expired);
+
+            assertEquals(IStatus.OK, status.getSeverity());
+            assertEquals(State.TIMED_OUT, sweep.ledger().current().state());
+            assertNotNull(sweep.ledger().current().note());
+            assertTrue(sweep.ledger().current().note(), //$NON-NLS-1$
+                sweep.ledger().current().note().contains("timed out")); //$NON-NLS-1$
+            assertFalse(sweep.ledger().busy());
+            assertTrue("a timed-out background check has to be retried", sweep.pending()); //$NON-NLS-1$
         }
         finally
         {

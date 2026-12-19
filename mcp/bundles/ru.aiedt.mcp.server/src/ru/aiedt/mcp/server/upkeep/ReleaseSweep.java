@@ -514,9 +514,9 @@ public final class ReleaseSweep
         }
         catch (OperationCanceledException e)
         {
-            // Cancelled means somebody else decided what happens next - the bundle is stopping, or
-            // a setting changed and the listener has already scheduled the replacement run. No
-            // answer, no mark, and deliberately no rescheduling from here.
+            // performCheck already turns cancellation into a restored or published snapshot; this
+            // guard remains for one raised directly before that path. No answer, no mark, and
+            // deliberately no rescheduling from here.
             return Status.CANCEL_STATUS;
         }
 
@@ -567,13 +567,13 @@ public final class ReleaseSweep
     private ReleaseOffer performCheck(Schedule schedule, IProgressMonitor monitor, boolean background)
     {
         monitor = UpdateDeadline.wrapIfNeeded(monitor, CHECK_TIMEOUT_MILLIS);
-        ReleaseOffer before = ledger.current();
-        Optional<UpkeepLedger.Lease> claim = ledger.begin(UpkeepLedger.Work.CHECK);
+        Optional<UpkeepLedger.Begin> claim = ledger.beginWithPrevious(UpkeepLedger.Work.CHECK);
         if (claim.isEmpty())
         {
             return null;
         }
-        UpkeepLedger.Lease lease = claim.get();
+        UpkeepLedger.Lease lease = claim.get().lease();
+        ReleaseOffer before = claim.get().previous();
         URI site = schedule.site().uri();
         try
         {
@@ -707,6 +707,8 @@ public final class ReleaseSweep
         }
         catch (OperationCanceledException e)
         {
+            // performCheck already publishes or restores the snapshot on cancellation; kept as a
+            // guard for a direct cancellation raised before that path.
             return ledger.current();
         }
         if (result == null || result.state() == ReleaseOffer.State.CANCELLED
@@ -714,13 +716,30 @@ public final class ReleaseSweep
         {
             return ledger.current();
         }
-        // Realign the background schedule only when the watcher is on: a manual check with the
-        // opt-in off must not leave a wake-up behind.
-        if (read(store()).runnable())
-        {
-            planNow(recordsAnswer(result.state()) ? schedule.normalDelay() : schedule.retryDelay());
-        }
+        realignAfterManualCheck(read(store()), result);
         return result;
+    }
+
+    /**
+     * Realigns the background schedule after a manual check answer, only while the background
+     * lookup is switched on.
+     * <p>
+     * Split out so the scheduling decision can be driven with a finished result rather than
+     * through a deadline that exits before it: a manual check with the opt-in off must not leave a
+     * wake-up behind.
+     * </p>
+     *
+     * @param currentSettings the settings as they stand after the check
+     * @param result the answer the manual check produced; never <code>null</code>
+     */
+    void realignAfterManualCheck(Schedule currentSettings, ReleaseOffer result)
+    {
+        if (currentSettings == null || !currentSettings.runnable())
+        {
+            return;
+        }
+        planNow(recordsAnswer(result.state()) ? currentSettings.normalDelay()
+            : currentSettings.retryDelay());
     }
 
     /**

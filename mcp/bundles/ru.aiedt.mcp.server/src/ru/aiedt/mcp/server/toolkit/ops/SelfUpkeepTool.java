@@ -9,9 +9,13 @@ package ru.aiedt.mcp.server.toolkit.ops;
 import java.util.Locale;
 import java.util.Map;
 
+import org.eclipse.equinox.p2.metadata.Version;
+
 import ru.aiedt.mcp.server.toolkit.IMcpTool;
+import ru.aiedt.mcp.server.upkeep.ReleaseJobs;
 import ru.aiedt.mcp.server.upkeep.ReleaseOffer;
 import ru.aiedt.mcp.server.upkeep.ReleaseSweep;
+import ru.aiedt.mcp.server.upkeep.UpdateStatus;
 import ru.aiedt.mcp.server.wire.JsonUtils;
 import ru.aiedt.mcp.server.wire.SchemaComposer;
 import ru.aiedt.mcp.server.wire.ToolResult;
@@ -56,6 +60,30 @@ public class SelfUpkeepTool
 
     private static final String ACTION_HELP = "help"; //$NON-NLS-1$
 
+    private final ReleaseSweep sweep;
+
+    private final ReleaseJobs jobs;
+
+    /**
+     * Uses the shared sweep and the shared background-job runner.
+     */
+    public SelfUpkeepTool()
+    {
+        this(ReleaseSweep.get(), ReleaseJobs.get());
+    }
+
+    /**
+     * Seam for tests that drive a sweep and a job runner of their own.
+     *
+     * @param sweep the upkeep state to read and update
+     * @param jobs the background runner the install starts through
+     */
+    SelfUpkeepTool(ReleaseSweep sweep, ReleaseJobs jobs)
+    {
+        this.sweep = sweep;
+        this.jobs = jobs;
+    }
+
     @Override
     public String getName()
     {
@@ -70,10 +98,13 @@ public class SelfUpkeepTool
             + "action=status (default) reports what is already known without touching the network; " //$NON-NLS-1$
             + "action=check asks the site now, ignoring the daily throttle and the background " //$NON-NLS-1$
             + "lookup switch, and BLOCKS until it answers or its 60-second network deadline expires; " //$NON-NLS-1$
-            + "action=install applies the version already reported (needs confirm=true) under a " //$NON-NLS-1$
-            + "15-minute deadline that also includes any wait on EDT's own trust prompt, and restarts " //$NON-NLS-1$
-            + "EDT unless restart=false; a deadline expiry ends in state timed_out, while a user " //$NON-NLS-1$
-            + "cancel ends in state cancelled; action=help explains the settings. " //$NON-NLS-1$
+            + "action=install needs confirm=true, starts a background job for the version already " //$NON-NLS-1$
+            + "reported and returns at once with state installing - poll action=status for the outcome. " //$NON-NLS-1$
+            + "The job has a 15-minute deadline that also includes any wait on EDT's own trust prompt; " //$NON-NLS-1$
+            + "a deadline expiry ends in state timed_out, while a user cancel ends in state cancelled. " //$NON-NLS-1$
+            + "Unless restart=false, EDT restarts when the install finishes; restart=false leaves the " //$NON-NLS-1$
+            + "profile updated and the old code running until the next start. " //$NON-NLS-1$
+            + "action=help explains the settings. " //$NON-NLS-1$
             + "Until releases are signed, an install may wait on EDT's own trust prompt, which " //$NON-NLS-1$
             + "only a person at the keyboard can answer. " //$NON-NLS-1$
             + "The feature ships switched off with no site set: until someone configures one, " //$NON-NLS-1$
@@ -87,15 +118,16 @@ public class SelfUpkeepTool
             .stringProperty("action", //$NON-NLS-1$
                 "status (default) - report what is known, no network; " //$NON-NLS-1$
                     + "check - ask the configured site now and wait for the answer; " //$NON-NLS-1$
-                    + "install - apply the version already reported; " //$NON-NLS-1$
+                    + "install - start a background install of the version already reported, " //$NON-NLS-1$
+                    + "returning at once; poll status for the outcome; " //$NON-NLS-1$
                     + "help - what the settings mean and how to point this at a site.") //$NON-NLS-1$
             .booleanProperty("confirm", //$NON-NLS-1$
                 "install only, and required: this replaces the running IDE's plugin code. " //$NON-NLS-1$
                     + "Anything but true refuses.") //$NON-NLS-1$
             .booleanProperty("restart", //$NON-NLS-1$
-                "install only: restart EDT afterwards to activate the new version (default " //$NON-NLS-1$
-                    + "true). false leaves the profile updated and the old code running until " //$NON-NLS-1$
-                    + "EDT is restarted, and guarantees this response is delivered first.") //$NON-NLS-1$
+                "install only: restart EDT when the install finishes to activate the new " //$NON-NLS-1$
+                    + "version (default true). false leaves the profile updated and the old code " //$NON-NLS-1$
+                    + "running until EDT is restarted.") //$NON-NLS-1$
             .build();
     }
 
@@ -118,11 +150,11 @@ public class SelfUpkeepTool
         }
         if (ACTION_STATUS.equals(action))
         {
-            return report(action, ReleaseSweep.get().ledger().current());
+            return report(action, visibleOffer(), sweep.isRunning());
         }
         if (ACTION_CHECK.equals(action))
         {
-            return report(action, ReleaseSweep.get().checkNow(null));
+            return report(action, sweep.checkNow(null), sweep.isRunning());
         }
         if (ACTION_INSTALL.equals(action))
         {
@@ -143,7 +175,7 @@ public class SelfUpkeepTool
      * @param params the call parameters
      * @return the JSON response
      */
-    private static String install(Map<String, String> params)
+    private String install(Map<String, String> params)
     {
         Boolean confirmed = JsonUtils.extractBooleanArgumentNullable(params, "confirm"); //$NON-NLS-1$
         if (confirmed == null || !confirmed.booleanValue())
@@ -156,7 +188,10 @@ public class SelfUpkeepTool
         // before the profile is changed, not after the installation has already happened.
         Boolean restartArg = JsonUtils.extractBooleanArgumentNullable(params, "restart"); //$NON-NLS-1$
         boolean restart = restartArg == null || restartArg.booleanValue();
-        ReleaseSweep sweep = ReleaseSweep.get();
+        if (jobs.isBusy())
+        {
+            return ToolResult.error(UpdateStatus.launchProblem(ReleaseJobs.Launch.BUSY)).toJson();
+        }
         ReleaseOffer before = sweep.ledger().current();
         if (!before.hasUpdate())
         {
@@ -165,22 +200,59 @@ public class SelfUpkeepTool
                 + ". Use action=check first.").toJson(); //$NON-NLS-1$
         }
 
-        ReleaseOffer after = sweep.installNow(before.offered(), null);
-        if (after.state() != ReleaseOffer.State.RESTART_PENDING)
+        // The install is a background job, so this call waits neither for p2 nor for the person
+        // answering EDT's trust prompt: the job's own 15-minute deadline covers both. The approved
+        // version is the one shown in this snapshot, exactly as before.
+        Version approved = before.offered();
+        ReleaseJobs.Launch launch = jobs.install(approved,
+            restart ? SelfUpkeepTool::restartAfterInstall : null);
+        if (launch != ReleaseJobs.Launch.STARTED)
         {
-            return report(ACTION_INSTALL, after);
+            String reason = UpdateStatus.launchProblem(launch);
+            return ToolResult.error(reason != null ? reason
+                : "The AI-EDT update could not be started.").toJson(); //$NON-NLS-1$
         }
+        return report(ACTION_INSTALL, before.installing(), sweep.isRunning());
+    }
 
-        String json = report(ACTION_INSTALL, after);
-        if (restart)
+    /**
+     * Restarts EDT once the background install leaves the profile waiting for a restart.
+     *
+     * @param result the outcome the job published
+     */
+    private static void restartAfterInstall(ReleaseOffer result)
+    {
+        if (result != null && result.state() == ReleaseOffer.State.RESTART_PENDING)
         {
-            // Deliberately after the response is built. Restarting tears down this server, so the
-            // existing restart primitive defers the act on a short-lived thread; that is
-            // best-effort, not a guarantee, which is why restart=false exists for a caller that
-            // needs the answer to arrive for certain.
             new RestartEdtTool().execute(Map.of("action", "restart")); //$NON-NLS-1$ //$NON-NLS-2$
         }
-        return json;
+    }
+
+    /**
+     * The state the caller should see: a job accepted a moment ago may not have reached the
+     * ledger yet, and reporting the previous offer as still installable would invite a second
+     * attempt.
+     *
+     * @return the visible snapshot, never <code>null</code>
+     */
+    private ReleaseOffer visibleOffer()
+    {
+        ReleaseOffer current = sweep.ledger().current();
+        if (!jobs.isBusy())
+        {
+            return current;
+        }
+        ReleaseJobs.Kind kind = jobs.activeKind();
+        if (kind == ReleaseJobs.Kind.INSTALL
+            && current.state() != ReleaseOffer.State.INSTALLING)
+        {
+            return current.installing();
+        }
+        if (kind == ReleaseJobs.Kind.CHECK && current.state() != ReleaseOffer.State.CHECKING)
+        {
+            return current.checking();
+        }
+        return current;
     }
 
     /**
@@ -199,6 +271,11 @@ public class SelfUpkeepTool
      */
     static String report(String action, ReleaseOffer offer)
     {
+        return report(action, offer, ReleaseSweep.get().isRunning());
+    }
+
+    private static String report(String action, ReleaseOffer offer, boolean watcherRunning)
+    {
         ToolResult result = offer.state() == ReleaseOffer.State.CHECK_FAILED
             || offer.state() == ReleaseOffer.State.CANCELLED
             || offer.state() == ReleaseOffer.State.TIMED_OUT
@@ -209,7 +286,7 @@ public class SelfUpkeepTool
             .put("state", offer.state().name().toLowerCase(Locale.ROOT)) //$NON-NLS-1$
             .put("updateAvailable", offer.hasUpdate()) //$NON-NLS-1$
             .put("managed", offer.managed()) //$NON-NLS-1$
-            .put("watcherRunning", ReleaseSweep.get().isRunning()) //$NON-NLS-1$
+            .put("watcherRunning", watcherRunning) //$NON-NLS-1$
             .put("canInstall", offer.hasUpdate()); //$NON-NLS-1$
         if (offer.site() != null)
         {
@@ -281,12 +358,13 @@ public class SelfUpkeepTool
                 return "The last attempt did not produce an answer - see note. A failure is " //$NON-NLS-1$
                     + "retried sooner than the configured interval."; //$NON-NLS-1$
             case CANCELLED:
-                return "The last attempt was cancelled by the user - see note. Nothing was changed; " //$NON-NLS-1$
-                    + "run action=check or action=install again if needed."; //$NON-NLS-1$
+                return "The last attempt was cancelled by the user - see note. Nothing was changed. " //$NON-NLS-1$
+                    + "Run action=check first; when it offers a version again, call action=install " //$NON-NLS-1$
+                    + "with confirm=true for that exact version."; //$NON-NLS-1$
             case TIMED_OUT:
-                return "The last attempt reached its network deadline - see note. Nothing was " //$NON-NLS-1$
-                    + "changed; run action=check or action=install again when the site or the " //$NON-NLS-1$
-                    + "person answering a trust prompt is ready."; //$NON-NLS-1$
+                return "The last attempt reached its deadline - see note. Nothing was changed. Run " //$NON-NLS-1$
+                    + "action=check first; when it offers a version again, call action=install with " //$NON-NLS-1$
+                    + "confirm=true for that exact version."; //$NON-NLS-1$
             default:
                 return "No action defined for this state."; //$NON-NLS-1$
         }
@@ -313,19 +391,20 @@ public class SelfUpkeepTool
             + "IDE. That is the whole security boundary; nothing else here substitutes for " //$NON-NLS-1$
             + "choosing an address you trust.\n\n" //$NON-NLS-1$
             + "## Installing\n\n" //$NON-NLS-1$
-            + "`action=install` needs `confirm=true` and applies the version already reported, " //$NON-NLS-1$
-            + "not whatever the site holds at that moment. EDT restarts afterwards unless " //$NON-NLS-1$
-            + "`restart=false`. A check has a 60-second network deadline and an install has a " //$NON-NLS-1$
-            + "15-minute deadline that also covers waiting on EDT's trust prompt. Until releases " //$NON-NLS-1$
-            + "are signed, p2 cannot verify what it downloads and asks through EDT's own trust " //$NON-NLS-1$
-            + "prompt, so an install may wait for a person.\n\n" //$NON-NLS-1$
+            + "`action=install` needs `confirm=true`, starts a background job for the version " //$NON-NLS-1$
+            + "already reported - not whatever the site holds at that moment - and returns at " //$NON-NLS-1$
+            + "once with state `installing`; poll `action=status` for the outcome. EDT restarts " //$NON-NLS-1$
+            + "when the install finishes unless `restart=false`. A check has a 60-second network " //$NON-NLS-1$
+            + "deadline and the install job has a 15-minute deadline that also covers waiting on " //$NON-NLS-1$
+            + "EDT's trust prompt. Until releases are signed, p2 cannot verify what it downloads " //$NON-NLS-1$
+            + "and asks through EDT's own trust prompt, so an install may wait for a person.\n\n" //$NON-NLS-1$
             + "The General > Updates page has the same manual route: **Check for Updates** asks " //$NON-NLS-1$
             + "the saved site without the background switch, and **Update Now** confirms the " //$NON-NLS-1$
             + "reported version and installs it with the same deadline. A timeout ends in state " //$NON-NLS-1$
             + "`timed_out`; only a user cancel ends in `cancelled`. That prompt is why installing " //$NON-NLS-1$
             + "where somebody is looking - the status bar or Update Now - is the reliable route " //$NON-NLS-1$
-            + "today, and why an install requested through this tool can sit waiting if nobody is " //$NON-NLS-1$
-            + "at the keyboard.\n\n" //$NON-NLS-1$
+            + "today; an install requested through this tool runs in the background and can still " //$NON-NLS-1$
+            + "wait on a trust prompt if nobody is at the keyboard.\n\n" //$NON-NLS-1$
             + "An IDE owner who wants installs to proceed unattended can add " //$NON-NLS-1$
             + "`-Declipse.p2.unsignedPolicy=allow` to `eclipse.ini`. Note what that costs: it " //$NON-NLS-1$
             + "stops that EDT installation checking signatures on ANY provisioning operation, not " //$NON-NLS-1$

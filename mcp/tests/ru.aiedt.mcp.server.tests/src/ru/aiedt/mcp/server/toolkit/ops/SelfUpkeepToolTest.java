@@ -226,6 +226,47 @@ public class SelfUpkeepToolTest
     }
 
     @Test
+    public void afterCancelOrTimeoutTheNextStepChecksBeforeInstalling()
+    {
+        for (ReleaseOffer.State state : new ReleaseOffer.State[] {ReleaseOffer.State.CANCELLED,
+            ReleaseOffer.State.TIMED_OUT})
+        {
+            String advice = SelfUpkeepTool.nextStep(state, true);
+            assertTrue(state + ": " + advice, advice.contains("action=check")); //$NON-NLS-1$
+            assertTrue(state + ": " + advice, advice.contains("first")); //$NON-NLS-1$
+            assertTrue(state + ": " + advice, advice.contains("action=install")); //$NON-NLS-1$
+            assertTrue(state + ": " + advice, advice.contains("confirm=true")); //$NON-NLS-1$
+            assertTrue(state + ": " + advice, advice.contains("exact version")); //$NON-NLS-1$
+            assertFalse(state + ": " + advice, //$NON-NLS-1$
+                advice.contains("action=check or action=install again"));
+        }
+    }
+
+    @Test
+    public void aCancelledOrTimedOutAttemptIsAnErrorWithItsOwnRecoveryStep()
+    {
+        ReleaseOffer cancelled = ReleaseOffer.cancelled(null, null, null,
+            "The update check was cancelled; nothing was changed.", 1L); //$NON-NLS-1$
+        String cancelledJson = SelfUpkeepTool.report("status", cancelled); //$NON-NLS-1$
+        assertTrue(cancelledJson, cancelledJson.contains("\"success\":false")); //$NON-NLS-1$
+        assertTrue(cancelledJson, cancelledJson.contains("cancelled")); //$NON-NLS-1$
+        com.google.gson.JsonObject cancelledResult = com.google.gson.JsonParser
+            .parseString(cancelledJson).getAsJsonObject();
+        assertTrue(cancelledResult.get("nextStep").getAsString(), //$NON-NLS-1$
+            cancelledResult.get("nextStep").getAsString().contains("action=check")); //$NON-NLS-1$
+
+        ReleaseOffer timedOut = ReleaseOffer.timedOut(null, null, null,
+            "The update check timed out; nothing was changed.", 1L); //$NON-NLS-1$
+        String timedOutJson = SelfUpkeepTool.report("status", timedOut); //$NON-NLS-1$
+        assertTrue(timedOutJson, timedOutJson.contains("\"success\":false")); //$NON-NLS-1$
+        assertTrue(timedOutJson, timedOutJson.contains("timed_out")); //$NON-NLS-1$
+        com.google.gson.JsonObject timedOutResult = com.google.gson.JsonParser
+            .parseString(timedOutJson).getAsJsonObject();
+        assertTrue(timedOutResult.get("nextStep").getAsString(), //$NON-NLS-1$
+            timedOutResult.get("nextStep").getAsString().contains("action=check")); //$NON-NLS-1$
+    }
+
+    @Test
     public void anUnmanagedInstallationIsToldToStopLooking()
     {
         // Whatever the state says, an installation p2 does not manage cannot act on any of it, so

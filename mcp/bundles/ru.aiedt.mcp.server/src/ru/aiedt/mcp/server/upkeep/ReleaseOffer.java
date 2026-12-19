@@ -164,8 +164,7 @@ public final class ReleaseOffer
     }
 
     /**
-     * A check or install stopped before it applied anything, because the monitor was cancelled or
-     * its deadline expired.
+     * A check or install stopped before it applied anything, because the monitor was cancelled.
      *
      * @param site normalized site URI, may be <code>null</code>
      * @param installed version recorded in the profile before the attempt, may be <code>null</code>
