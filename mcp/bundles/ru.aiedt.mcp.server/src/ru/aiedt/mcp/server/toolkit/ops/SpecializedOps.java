@@ -94,6 +94,7 @@ final class SpecializedOps
         String ownerFqn = JsonUtils.extractStringArgument(params, "ownerFqn"); //$NON-NLS-1$
         String name = JsonUtils.extractStringArgument(params, "name"); //$NON-NLS-1$
         String title = JsonUtils.extractStringArgument(params, "title"); //$NON-NLS-1$
+        String synonym = JsonUtils.extractStringArgument(params, "synonym"); //$NON-NLS-1$
         String commandParameterType = JsonUtils.extractStringArgument(params, "commandParameterType"); //$NON-NLS-1$
         String picture = JsonUtils.extractStringArgument(params, "picture"); //$NON-NLS-1$
         String tooltip = JsonUtils.extractStringArgument(params, "tooltip"); //$NON-NLS-1$
@@ -148,9 +149,14 @@ final class SpecializedOps
         }
 
         final String titleFinal = title;
+        // An explicit synonym outranks the legacy title alias; title stays a synonym alias for
+        // this command operation (it is not a separate stored title property on a command).
+        final String commandSynonym = synonym != null && !synonym.trim().isEmpty()
+            ? synonym : titleFinal;
         final String paramTypeFinal = commandParameterType;
         final String pictureFinal = picture;
         final String tooltipFinal = tooltip;
+        final EditMetadataTool.SynonymResult[] synOut = { null };
         BmObjectHelper.Result r = BmObjectHelper.executeWriteOnObject(project, ownerFqn, dryRun,
             (tx, owner) -> {
                 EList<MdObject> commands = getCommandsCollection(owner);
@@ -194,7 +200,8 @@ final class SpecializedOps
                 // path createObject uses: applyMdObjectSynonym resolves the configuration's default
                 // language and strips the namePrefix, which a raw setProperty("synonym", ...) cannot
                 // (it always writes under "ru"). An explicit title is honored as-is.
-                EditMetadataTool.applyMdObjectSynonym(command, titleFinal, name, project);
+                synOut[0] = EditMetadataTool.applyMdObjectSynonym(command, commandSynonym, name,
+                    project);
                 if (tooltipFinal != null && !tooltipFinal.isEmpty())
                 {
                     BmObjectHelper.setProperty(command, "toolTip", tooltipFinal); //$NON-NLS-1$
@@ -233,6 +240,7 @@ final class SpecializedOps
                 "setObjectProperty objectFqn=" + ownerFqn + "." + name //$NON-NLS-1$ //$NON-NLS-2$
                     + " propertyName=picture propertyValue=" + picture); //$NON-NLS-1$
         }
+        EditMetadataTool.addSynonymTags(r, synOut[0]);
         return EditMetadataTool.formatResult(r, "create_object_command"); //$NON-NLS-1$
     }
 
@@ -774,6 +782,8 @@ final class SpecializedOps
                             }
                         }
                         attribute.setName(spec.name);
+                        EditMetadataTool.applyMdObjectSynonymToConfiguration(attribute, null,
+                            spec.name, regConfig);
                         task.getAddressingAttributes().add(attribute);
                         created.add(spec.name);
                     }

@@ -89,9 +89,28 @@ public class ExtensionWorkshopTool implements IMcpTool
                         @Override public boolean isCanceled() { return cancellation.isCancelled() || super.isCanceled(); }
                     };
                     BmExtensionProjectHelper.CreateResult result = BmExtensionProjectHelper.createExtensionProject(
-                        scope.projectName(), ProjectResolver.resolve(scope.baseProjectName()), scope.namePrefix(), monitor);
+                        scope.projectName(), ProjectResolver.resolve(scope.baseProjectName()), scope.namePrefix(),
+                        scope.synonym(), monitor);
                     if (!result.ok) throw new IllegalStateException(result.error != null ? result.error : "Creation failed");
-                    return Map.of("namePrefixApplied", result.namePrefixApplied);
+                    Map<String, Object> created = new java.util.LinkedHashMap<>();
+                    created.put("namePrefixApplied", result.namePrefixApplied);
+                    if (result.synonym != null)
+                    {
+                        created.put("synonym", result.synonym);
+                        created.put("synonymApplied", Boolean.TRUE);
+                        if (result.synonymSource != null)
+                        {
+                            created.put("synonymSource", result.synonymSource);
+                        }
+                    }
+                    else if (result.synonymError != null)
+                    {
+                        Map<String, Object> reason = new java.util.LinkedHashMap<>();
+                        reason.put("reason", result.synonymError);
+                        created.put("synonymApplied", Boolean.FALSE);
+                        created.put("synonymNotSet", reason);
+                    }
+                    return created;
                 }
                 public Map<String, Object> observe(ru.aiedt.mcp.server.support.ExtensionCreationLifecycle.Scope scope)
                 {
@@ -140,6 +159,10 @@ public class ExtensionWorkshopTool implements IMcpTool
                 "Required for create_extension_project; borrow_*/update_borrowed: parent.") //$NON-NLS-1$
             .stringProperty("namePrefix", //$NON-NLS-1$
                 "Prefix; omit: EDT default.") //$NON-NLS-1$
+            .stringProperty("synonym", //$NON-NLS-1$
+                "create_extension_project: synonym of the new extension root Configuration. " //$NON-NLS-1$
+                    + "Omitted - generated from the new extension name in the base configuration's " //$NON-NLS-1$
+                    + "default language, without stripping a prefix. Explicit text is kept as given.") //$NON-NLS-1$
             .stringProperty("objectFqn", //$NON-NLS-1$
                 "Borrow FQN; update_borrowed reviews one. Top-level Type.Name. Child: Form, " //$NON-NLS-1$
                     + "Attribute, TabularSection, Template, Command, Dimension, Resource. " //$NON-NLS-1$
@@ -1566,6 +1589,10 @@ public class ExtensionWorkshopTool implements IMcpTool
 
     private String doCreateExtensionProject(Map<String, String> params)
     {
+        // The lifecycle reads the same map; reading the explicit synonym here keeps the operation
+        // parameter map honest (it follows readers in this class). params itself stays unchanged so
+        // the lifecycle sees every key it already read.
+        JsonUtils.extractStringArgument(params, "synonym"); //$NON-NLS-1$
         return new com.google.gson.Gson().toJson(CREATION.execute(params, PendingExecutor.DEFAULT_SOFT_TIMEOUT_MS));
     }
 

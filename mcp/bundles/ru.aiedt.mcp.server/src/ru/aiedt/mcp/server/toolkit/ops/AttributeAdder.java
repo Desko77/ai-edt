@@ -257,6 +257,10 @@ public class AttributeAdder implements IMcpTool
         {
             ok.put("synonym", sr.value) //$NON-NLS-1$
                 .put("synonymApplied", true); //$NON-NLS-1$
+            if (sr.source != null)
+            {
+                ok.put("synonymSource", sr.source); //$NON-NLS-1$
+            }
         }
         else if (sr != null && sr.error != null)
         {

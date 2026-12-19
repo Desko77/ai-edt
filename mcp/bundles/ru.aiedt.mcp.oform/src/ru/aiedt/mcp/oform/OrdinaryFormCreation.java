@@ -32,6 +32,7 @@ import ru.aiedt.mcp.oform.layout.MainAttributes;
 import ru.aiedt.mcp.server.Activator;
 import ru.aiedt.mcp.server.support.BmObjectHelper;
 import ru.aiedt.mcp.server.support.DefaultLanguage;
+import ru.aiedt.mcp.server.support.MetadataSynonym;
 import ru.aiedt.mcp.server.support.MetadataTypeCatalog;
 import ru.aiedt.mcp.server.support.UiSync;
 
@@ -165,12 +166,17 @@ public final class OrdinaryFormCreation
         }
         Map<String, String> args = new LinkedHashMap<>(params);
         args.put("language", language); //$NON-NLS-1$
+        // The same generator every metadata constructor calls, including the configuration's
+        // namePrefix rule. The seam below receives it separately so an explicit synonym can still
+        // be told apart and reported as explicit.
+        String projectSynonym = text(args, "synonym") == null //$NON-NLS-1$
+            ? MetadataSynonym.generatedFromName(name, project) : null;
         if (text(args, "purpose") == null) //$NON-NLS-1$
         {
             args.put("purpose", purpose.name()); //$NON-NLS-1$
         }
-        answer.putAll(create(read.model, args, new ProjectFiles(project), new ProjectModel(project, ownerFqn),
-            new ProjectMarker(project, directory, parts[1], name)));
+        answer.putAll(create(read.model, args, projectSynonym, new ProjectFiles(project),
+            new ProjectModel(project, ownerFqn), new ProjectMarker(project, directory, parts[1], name)));
         return answer;
     }
 
@@ -187,6 +193,26 @@ public final class OrdinaryFormCreation
      */
     static Map<String, Object> create(OwnerModel owner, Map<String, String> params, ContainerWriter files, ModelWriter model,
         DeliveryMarker marker)
+    {
+        return create(owner, params, null, files, model, marker);
+    }
+
+    /**
+     * Same as
+     * {@link #create(OwnerModel, Map, ContainerWriter, ModelWriter, DeliveryMarker)}, with a
+     * generated synonym resolved against the project's configuration (including its namePrefix).
+     *
+     * @param owner the description
+     * @param params the tool's arguments
+     * @param projectSynonym the generated synonym from the project configuration, or
+     *     <code>null</code> when the caller supplied one or no project is available
+     * @param files the container
+     * @param model the form's entry
+     * @param marker the baseline mark
+     * @return the answer
+     */
+    static Map<String, Object> create(OwnerModel owner, Map<String, String> params,
+        String projectSynonym, ContainerWriter files, ModelWriter model, DeliveryMarker marker)
     {
         Map<String, Object> answer = base(null);
         String name = text(params, "name") != null ? text(params, "name") : text(params, "formName"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
@@ -222,11 +248,11 @@ public final class OrdinaryFormCreation
         {
             language = "ru"; //$NON-NLS-1$
         }
-        String synonym = text(params, "synonym"); //$NON-NLS-1$
-        if (synonym == null)
-        {
-            synonym = synonymOf(name);
-        }
+        String explicitSynonym = text(params, "synonym"); //$NON-NLS-1$
+        String synonym = explicitSynonym != null ? explicitSynonym
+            : projectSynonym != null ? projectSynonym : synonymOf(name);
+        String synonymSource = explicitSynonym != null
+            ? MetadataSynonym.SOURCE_EXPLICIT : MetadataSynonym.SOURCE_GENERATED;
         Map<String, String> args = new LinkedHashMap<>(params);
         args.put("language", language); //$NON-NLS-1$
         args.put("synonym", synonym); //$NON-NLS-1$
@@ -268,7 +294,8 @@ public final class OrdinaryFormCreation
         {
             return refused(answer, "The form's directory already exists: " + relativeDir); //$NON-NLS-1$
         }
-        fill(answer, owner, purpose, synonym, defaultSetter, laid, args.get("title"), bytes.length); //$NON-NLS-1$
+        fill(answer, owner, purpose, synonym, synonymSource, defaultSetter, laid,
+            args.get("title"), bytes.length); //$NON-NLS-1$
         if (dryRun)
         {
             answer.put("success", Boolean.TRUE); //$NON-NLS-1$
@@ -315,14 +342,17 @@ public final class OrdinaryFormCreation
         return answer;
     }
 
-    private static void fill(Map<String, Object> answer, OwnerModel owner, MainAttributes.Purpose purpose, String synonym,
-        String defaultSetter, FormComposer.Result laid, String title, int layoutChars)
+    private static void fill(Map<String, Object> answer, OwnerModel owner, MainAttributes.Purpose purpose,
+        String synonym, String synonymSource, String defaultSetter, FormComposer.Result laid, String title,
+        int layoutChars)
     {
         MainAttributes.Spec spec = purpose == MainAttributes.Purpose.NONE ? null : MainAttributes.of(owner.kind, purpose);
         Map<String, Object> model = new LinkedHashMap<>();
         model.put("formFqn", answer.get("formFqn")); //$NON-NLS-1$ //$NON-NLS-2$
         model.put("purpose", purpose.name()); //$NON-NLS-1$
         model.put("synonym", synonym); //$NON-NLS-1$
+        model.put("synonymSource", synonymSource); //$NON-NLS-1$
+        answer.put("synonymSource", synonymSource); //$NON-NLS-1$
         if (spec != null)
         {
             Map<String, Object> attribute = new LinkedHashMap<>();
@@ -359,35 +389,18 @@ public final class OrdinaryFormCreation
     }
 
     /**
-     * The synonym the Designer derives from a name: a space before every capital that follows a
-     * small letter or a digit, the rest in small letters.
+     * The synonym the shared metadata generator derives from a name: a space before a capital
+     * that follows a small letter or a digit, ordinary words in small letters once their first
+     * letter is lowered, acronyms kept capitalised, underscores kept as written. The project path
+     * resolves the configuration's {@code namePrefix} before this call; this method has no
+     * configuration to ask.
      *
      * @param name the name
      * @return the synonym
      */
     static String synonymOf(String name)
     {
-        StringBuilder out = new StringBuilder();
-        char previous = 0;
-        for (int i = 0; i < name.length(); i++)
-        {
-            char c = name.charAt(i);
-            if (c == '_')
-            {
-                c = ' ';
-            }
-            if (i > 0 && Character.isUpperCase(c) && (Character.isLowerCase(previous) || Character.isDigit(previous)))
-            {
-                out.append(' ');
-                out.append(Character.toLowerCase(c));
-            }
-            else
-            {
-                out.append(i == 0 ? c : Character.isUpperCase(c) && Character.isUpperCase(previous) ? c : Character.toLowerCase(c));
-            }
-            previous = c;
-        }
-        return out.toString();
+        return MetadataSynonym.generatedFromName(name);
     }
 
     @SuppressWarnings("unchecked")

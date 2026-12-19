@@ -765,5 +765,10 @@ public class TheProseOfParameterDescriptionsIsWeighedTest
     // Raised to 108244 by the rename of write_module_source's snapshot-guard argument: three bytes
     // in the one sentence that names it. The whole document was not weighed again, so this is the
     // entry's growth and not a measurement of the document.
-    private static final int DOCUMENT_PROSE = 108244;
+    // Raised to 108795 for the synonym argument of mxl_workshop, dcs_workshop and
+    // external_object_workshop and the rewritten synonym sentence of external_data_source_workshop:
+    // their parameter prose grew by 132 + 130 + 106 + 183 = 551 bytes, counted off the edited text.
+    // Raised to 109381 for the root Configuration synonym of project_admin and extension_workshop
+    // (+177 and +228) and the language sentence of external_object_workshop (+181): +586 bytes.
+    private static final int DOCUMENT_PROSE = 109381;
 }

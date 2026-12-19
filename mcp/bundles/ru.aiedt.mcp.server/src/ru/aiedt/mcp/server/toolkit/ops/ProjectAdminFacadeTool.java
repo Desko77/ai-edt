@@ -152,6 +152,10 @@ public class ProjectAdminFacadeTool implements IMcpTool
             .stringProperty("version", //$NON-NLS-1$
                 "create_project: platform runtime version 'major.minor.micro'. Optional - " //$NON-NLS-1$
                     + "defaults to the latest this EDT supports.") //$NON-NLS-1$
+            .stringProperty("synonym", //$NON-NLS-1$
+                "create_project: synonym of the new root Configuration. Omitted - generated from " //$NON-NLS-1$
+                    + "the project name, stored under ru until the configuration exists; explicit " //$NON-NLS-1$
+                    + "text is kept as given.") //$NON-NLS-1$
             .booleanProperty("deleteContent", //$NON-NLS-1$
                 "delete_project: delete the project's files from disk; default false keeps " //$NON-NLS-1$
                     + "files and removes only the workspace entry.") //$NON-NLS-1$

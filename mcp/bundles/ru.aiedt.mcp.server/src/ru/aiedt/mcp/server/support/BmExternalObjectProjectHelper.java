@@ -14,11 +14,13 @@ import org.eclipse.core.runtime.IProgressMonitor;
 import org.eclipse.core.runtime.NullProgressMonitor;
 
 import com._1c.g5.v8.dt.core.platform.IExternalObjectProjectManager;
+import com._1c.g5.v8.dt.metadata.mdclass.Configuration;
 import com._1c.g5.v8.dt.metadata.mdclass.MdClassFactory;
 import com._1c.g5.v8.dt.metadata.mdclass.MdObject;
 import com._1c.g5.v8.dt.platform.version.IRuntimeVersionSupport;
 import com._1c.g5.v8.dt.platform.version.Version;
 import ru.aiedt.mcp.server.Activator;
+import ru.aiedt.mcp.server.toolkit.ops.EditMetadataTool;
 
 /**
  * Creates an External Data Processor (.epf) or External Report (.erf) DT project
@@ -59,6 +61,12 @@ public final class BmExternalObjectProjectHelper
         public String kind;
         /** Root object FQN, e.g. {@code ExternalDataProcessor.MyTool}. */
         public String rootFqn;
+        /** The synonym the new root object carries; <code>null</code> when none was set. */
+        public String synonym;
+        /** {@code explicit} or {@code generated}, matching the other creation answers. */
+        public String synonymSource;
+        /** Why the synonym was not set, when the write failed. */
+        public String synonymError;
     }
 
     /**
@@ -72,6 +80,23 @@ public final class BmExternalObjectProjectHelper
      * @return structured {@link CreateResult}
      */
     public static CreateResult createExternalObjectProject(String name, String kind, IProject parentProject)
+    {
+        return createExternalObjectProject(name, kind, parentProject, null);
+    }
+
+    /**
+     * Same as {@link #createExternalObjectProject(String, String, IProject)}, with an explicit
+     * synonym for the new external object.
+     *
+     * @param name new project and root-object name (must not already exist)
+     * @param kind {@code ExternalDataProcessor} / {@code ExternalReport} (English or the Russian
+     *     aliases)
+     * @param parentProject optional parent 1C configuration; may be <code>null</code>
+     * @param synonym explicit synonym of the root object, or <code>null</code> to generate one
+     * @return structured {@link CreateResult}
+     */
+    public static CreateResult createExternalObjectProject(String name, String kind,
+        IProject parentProject, String synonym)
     {
         CreateResult r = new CreateResult();
         if (name == null || name.trim().isEmpty())
@@ -128,6 +153,20 @@ public final class BmExternalObjectProjectHelper
                 : MdClassFactory.eINSTANCE.createExternalDataProcessor();
             externalObject.setName(name);
             externalObject.setUuid(UUID.randomUUID());
+            // An external-object project has no Configuration of its own, so the fallback
+            // language applies and no namePrefix is stripped.
+            EditMetadataTool.SynonymResult syn =
+                EditMetadataTool.applyMdObjectSynonymToConfiguration(
+                    externalObject, synonym, name, (Configuration) null);
+            if (syn.applied)
+            {
+                r.synonym = syn.value;
+                r.synonymSource = syn.source;
+            }
+            else if (syn.error != null)
+            {
+                r.synonymError = syn.error;
+            }
             IProject created = mgr.create(name, version, externalObject,
                 (parentProject != null && parentProject.isAccessible()) ? parentProject : null, monitor);
             if (created == null)

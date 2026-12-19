@@ -17,6 +17,7 @@ import com._1c.g5.v8.dt.metadata.mdclass.Configuration;
 import com._1c.g5.v8.dt.platform.version.IRuntimeVersionSupport;
 import com._1c.g5.v8.dt.platform.version.Version;
 import ru.aiedt.mcp.server.Activator;
+import ru.aiedt.mcp.server.toolkit.ops.EditMetadataTool;
 
 /**
  * Creates a configuration-extension EDT project from a base configuration
@@ -66,6 +67,12 @@ public final class BmExtensionProjectHelper
         public String createdProjectName;
         /** True when namePrefix was requested and successfully applied. */
         public boolean namePrefixApplied;
+        /** The synonym the new root Configuration carries; <code>null</code> when none was set. */
+        public String synonym;
+        /** {@code explicit} or {@code generated}, matching the other creation answers. */
+        public String synonymSource;
+        /** Why the synonym was not set, when the write failed. */
+        public String synonymError;
     }
 
     /**
@@ -82,11 +89,32 @@ public final class BmExtensionProjectHelper
     public static CreateResult createExtensionProject(String newName, IProject baseProject,
         String namePrefix)
     {
-        return createExtensionProject(newName, baseProject, namePrefix, new NullProgressMonitor());
+        return createExtensionProject(newName, baseProject, namePrefix, null,
+            new NullProgressMonitor());
     }
 
     public static CreateResult createExtensionProject(String newName, IProject baseProject,
         String namePrefix, IProgressMonitor monitor)
+    {
+        return createExtensionProject(newName, baseProject, namePrefix, null, monitor);
+    }
+
+    /**
+     * Same as
+     * {@link #createExtensionProject(String, IProject, String, IProgressMonitor)}, with an explicit
+     * synonym for the new extension root Configuration. A generated synonym is formed from the
+     * new extension name in the base configuration's default language, without stripping any
+     * namePrefix.
+     *
+     * @param newName the new extension project name
+     * @param baseProject the base configuration project
+     * @param namePrefix optional object name prefix for the extension
+     * @param synonym explicit root synonym, or <code>null</code> to generate from {@code newName}
+     * @param monitor progress monitor
+     * @return structured {@link CreateResult}
+     */
+    public static CreateResult createExtensionProject(String newName, IProject baseProject,
+        String namePrefix, String synonym, IProgressMonitor monitor)
     {
         CreateResult r = new CreateResult();
         if (newName == null || newName.trim().isEmpty())
@@ -194,6 +222,20 @@ public final class BmExtensionProjectHelper
                 extConfig.setNamePrefix(namePrefix.trim());
                 r.namePrefixApplied = true;
             }
+            // The root is an MdObject with its own synonym map. The adopter copied the base
+            // configuration's synonym before the name was replaced; form the new one from the
+            // new name in the base default language. No namePrefix is stripped here.
+            EditMetadataTool.SynonymResult syn =
+                applyRootSynonym(extConfig, baseConfig, newName, synonym);
+            if (syn.applied)
+            {
+                r.synonym = syn.value;
+                r.synonymSource = syn.source;
+            }
+            else if (syn.error != null)
+            {
+                r.synonymError = syn.error;
+            }
             if (monitor.isCanceled())
             {
                 r.error = "Creation cancelled before project creation";
@@ -223,6 +265,24 @@ public final class BmExtensionProjectHelper
             return r;
         }
         return r;
+    }
+
+    /**
+     * Writes the synonym of the new extension root Configuration. The language comes from the
+     * base configuration; the text is generated from the new extension name without stripping a
+     * namePrefix, unless the caller gave an explicit synonym (which wins as given).
+     *
+     * @param extensionRoot the new extension root Configuration
+     * @param baseConfiguration the base configuration whose default language applies
+     * @param newName the new extension name
+     * @param synonym the caller's explicit synonym, or <code>null</code> to generate
+     * @return the outcome; the caller surfaces its tags in the answer
+     */
+    static EditMetadataTool.SynonymResult applyRootSynonym(Configuration extensionRoot,
+        Configuration baseConfiguration, String newName, String synonym)
+    {
+        return EditMetadataTool.applyMdObjectSynonymToConfiguration(extensionRoot, synonym, newName,
+            baseConfiguration, false);
     }
 
     /**

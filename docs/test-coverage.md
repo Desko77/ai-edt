@@ -6,13 +6,13 @@ other than the server are named with the bundle in front (`oform:ops`).
 
 | Bucket | Classes | Meaning |
 |---|---:|---|
-| direct | 195 | a test class named after it |
-| exercised | 336 | reached by some other test |
-| tool-sweep | 25 | declaration checked by the registry-wide contract sweep |
-| ui-bound | 39 | needs a display or an extension point |
+| direct | 198 | a test class named after it |
+| exercised | 338 | reached by some other test |
+| tool-sweep | 24 | declaration checked by the registry-wide contract sweep |
+| ui-bound | 40 | needs a display or an extension point |
 | workspace-bound | 20 | drives a live EDT project or debug session |
 | untested | 0 | plain logic nothing touches |
-| **total** | **615** | across 1049 test classes |
+| **total** | **620** | across 1054 test classes |
 
 ## untested (0)
 
@@ -36,12 +36,12 @@ _none_
 - BmCommonFormPostCreate
 - BmCommonModuleGuards
 - BmEventSubscriptionHelper
-- BmExtensionProjectHelper
 - BmObjectCopyHelper
 - BmRegisterHelper
 - BslSignatureReader
 - BuildTaskHelper
 - ExternalProjectResolver
+- MetadataSynonym
 - ModelHoldProbe
 - ProjectReadinessGate
 
@@ -54,7 +54,7 @@ _none_
 - FormEventOps
 - ModuleTextSelection
 
-## ui-bound (39)
+## ui-bound (40)
 
 **(root)**
 - McpAutoStart
@@ -116,8 +116,9 @@ _none_
 - NavigatorToolbarTweaker
 - OperatorSignalDialog
 - UpdateNoticePopup
+- UpdateRestart
 
-## tool-sweep (25)
+## tool-sweep (24)
 
 **toolkit/ops**
 - AttributeAdder
@@ -140,13 +141,12 @@ _none_
 - ListExtensionsTool
 - OutgoingStructuresReader
 - ProfilingStarter
-- ProjectCreator
 - ProjectRemover
 - ProjectsLister
 - SelfStatusTool
 - UninstallExtensionTool
 
-## exercised (336)
+## exercised (338)
 
 **(root)**
 - Activator
@@ -290,6 +290,7 @@ _none_
 - BmDcsHelper
 - BmExportHelper
 - BmExtensionHelper
+- BmExtensionProjectHelper
 - BmExtensionTypeHelper
 - BmExternalObjectDumpHelper
 - BmExternalObjectProjectHelper
@@ -488,6 +489,7 @@ _none_
 - ProfilingResultsReader
 - ProjectAdminFacadeTool
 - ProjectCleaner
+- ProjectCreator
 - ProjectMetricsTool
 - ProjectProblemsReader
 - ReferenceLocator
@@ -534,7 +536,7 @@ _none_
 **workbench**
 - McpStatusBarItem
 
-## direct (195)
+## direct (198)
 
 **(root)**
 - BrowserOrigin
@@ -742,8 +744,11 @@ _none_
 **upkeep**
 - ReleaseAdoption
 - ReleaseFeed
+- ReleaseJobs
 - ReleaseOffer
 - ReleaseSweep
+- UpdateDeadline
+- UpdateStatus
 - UpkeepLedger
 - UpkeepPolicy
 
@@ -777,19 +782,20 @@ closes.
 | Test methods | Classes |
 |---:|---:|
 | 1 | 0 |
-| 2 | 3 |
+| 2 | 4 |
 | 3-4 | 25 |
 | 5-8 | 53 |
-| 9-16 | 71 |
+| 9-16 | 73 |
 | 17+ | 43 |
 
-7629 test methods across 1049 test classes; 195 classes have a test of their own, median 10 methods each.
+7678 test methods across 1054 test classes; 198 classes have a test of their own, median 10 methods each.
 
-Read the total against the width table, not on its own. Where a class has a named test it is not thin, but only 195 of 615 classes have one: 25 are covered by the registry-wide contract sweep and 20 need a live EDT project, so their assurance comes from live verification rather than from this number. Comparing the total with another suite compares how much is unit-testable as much as how much is tested.
+Read the total against the width table, not on its own. Where a class has a named test it is not thin, but only 198 of 620 classes have one: 24 are covered by the registry-wide contract sweep and 20 need a live EDT project, so their assurance comes from live verification rather than from this number. Comparing the total with another suite compares how much is unit-testable as much as how much is tested.
 
-### Resting on 2 test method(s) or fewer (3)
+### Resting on 2 test method(s) or fewer (4)
 
 - folders/handlers/ClusterCommandHandler - 2
 - oform:session/FormSnapshot - 2
 - support/BmInfobaseCredentialsHelper - 2
+- upkeep/UpdateDeadline - 2
 

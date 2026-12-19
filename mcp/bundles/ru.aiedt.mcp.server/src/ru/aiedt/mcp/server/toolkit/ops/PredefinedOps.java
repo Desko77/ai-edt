@@ -249,7 +249,7 @@ final class PredefinedOps
                 // equals the name); a generated one is skipped when it adds nothing over the name.
                 boolean hasExplicitDescription = fDescription != null && !fDescription.isEmpty();
                 String effectiveDescription = hasExplicitDescription
-                    ? fDescription : EditMetadataTool.generateSynonymFromName(name);
+                    ? fDescription : EditMetadataTool.generateSynonymFromName(name, project);
                 if (effectiveDescription != null && !effectiveDescription.isEmpty()
                     && (hasExplicitDescription || !effectiveDescription.equals(name)))
                 {

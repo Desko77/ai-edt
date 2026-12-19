@@ -31,7 +31,6 @@ import com._1c.g5.v8.bm.integration.AbstractBmTask;
 import com._1c.g5.v8.bm.integration.IBmModel;
 import com._1c.g5.v8.bm.integration.IBmTask;
 import com._1c.g5.v8.dt.core.platform.IBmModelManager;
-import com._1c.g5.v8.dt.core.platform.IConfigurationProvider;
 import com._1c.g5.v8.dt.core.platform.IDtProject;
 import com._1c.g5.v8.dt.metadata.mdclass.Configuration;
 import com._1c.g5.v8.dt.metadata.mdclass.Subsystem;
@@ -58,6 +57,8 @@ import ru.aiedt.mcp.server.support.PendingWorkRegistry;
 import ru.aiedt.mcp.server.support.BmFormGeneratorHelper;
 import ru.aiedt.mcp.server.support.BmFormHelper;
 import ru.aiedt.mcp.server.support.BmFormResourceHelper;
+import ru.aiedt.mcp.server.support.DefaultLanguage;
+import ru.aiedt.mcp.server.support.MetadataSynonym;
 import ru.aiedt.mcp.server.support.BmHelpHelper;
 import ru.aiedt.mcp.server.support.BmCommandInterfaceHelper;
 import ru.aiedt.mcp.server.support.BmExportHelper;
@@ -2084,50 +2085,71 @@ public class EditMetadataTool implements IMcpTool
     }
 
     /**
-     * Generates a synonym from a metadata identifier the way the EDT attribute
-     * wizard does: split CamelCase into words, keep the first word as-is,
-     * lowercase the first letter of each following ordinary word, and preserve
-     * acronyms (runs of capitals such as "ЭП" / "НДС"). Examples:
-     * "СуммаДокумента" -> "Сумма документа", "АдресЭП" -> "Адрес ЭП",
-     * "НомерТелефонаБезКодов" -> "Номер телефона без кодов".
-     * <p>Limitation (same as the EDT wizard): two adjacent acronyms cannot be
-     * separated without a dictionary - e.g. "НДСЭП" stays "НДСЭП".
+     * Generates a synonym from a metadata identifier with the EDT wizard's rule. The rule lives
+     * in {@link MetadataSynonym} so the ordinary-forms bundle resolves the same text from the
+     * same code.
+     *
+     * @param name the metadata identifier
+     * @return the generated synonym
      */
     static String generateSynonymFromName(String name)
     {
-        if (name == null || name.isEmpty())
-        {
-            return name;
-        }
-        StringBuilder sb = new StringBuilder(name.length() + 8);
-        for (int i = 0; i < name.length(); i++)
-        {
-            char c = name.charAt(i);
-            if (i > 0 && Character.isUpperCase(c))
-            {
-                char prev = name.charAt(i - 1);
-                char next = (i + 1 < name.length()) ? name.charAt(i + 1) : '\0';
-                boolean wordStart = Character.isLowerCase(prev)
-                    || (Character.isUpperCase(prev) && next != '\0' && Character.isLowerCase(next));
-                if (wordStart)
-                {
-                    sb.append(' ');
-                    // Lowercase the first letter of an ordinary word; keep the
-                    // capital when it starts an acronym (next char also capital).
-                    if (next != '\0' && Character.isLowerCase(next))
-                    {
-                        sb.append(Character.toLowerCase(c));
-                    }
-                    else
-                    {
-                        sb.append(c);
-                    }
-                    continue;
-                }
-            }
-            sb.append(c);
-        }
-        return sb.toString();
+        return MetadataSynonym.generatedFromName(name);
+    }
+
+    /**
+     * Generates a synonym from a metadata name with the configuration's name prefix removed from
+     * the front of the name. Removing a prefix is the only transformation made to the name: the
+     * name itself is never changed, and a name that consists of the prefix alone, starts with a
+     * different prefix, or is given without a configuration keeps every character it had.
+     *
+     * @param name the metadata identifier
+     * @param configuration the configuration whose {@code namePrefix} applies; may be
+     *            <code>null</code>
+     * @return the generated synonym
+     */
+    static String generateSynonymFromName(String name, Configuration configuration)
+    {
+        return MetadataSynonym.generatedFromName(name, configuration);
+    }
+
+    /**
+     * Generates a synonym from a metadata name, reading the name prefix from the project's
+     * configuration.
+     *
+     * @param name the metadata identifier
+     * @param project the project whose configuration is asked; may be <code>null</code>
+     * @return the generated synonym
+     */
+    static String generateSynonymFromName(String name, IProject project)
+    {
+        return MetadataSynonym.generatedFromName(name, project);
+    }
+
+    /**
+     * The name a synonym is generated from: the name with the configuration's own
+     * {@code namePrefix} removed when the name starts with it and text remains. Any other prefix -
+     * another configuration's, an empty one, none - is kept verbatim.
+     *
+     * @param name the metadata identifier; may be <code>null</code>
+     * @param configuration the configuration holding {@code namePrefix}; may be <code>null</code>
+     * @return the name for synonym generation, never changed otherwise
+     */
+    static String nameWithoutNamePrefix(String name, Configuration configuration)
+    {
+        return MetadataSynonym.nameWithoutPrefix(name, configuration);
+    }
+
+    /**
+     * The configuration the project holds, or <code>null</code> when there is no project, no
+     * provider or no configuration.
+     *
+     * @param project the project; may be <code>null</code>
+     * @return the configuration, or <code>null</code>
+     */
+    static Configuration configurationOf(IProject project)
+    {
+        return MetadataSynonym.configurationOf(project);
     }
 
     /**
@@ -2143,42 +2165,111 @@ public class EditMetadataTool implements IMcpTool
         {
             return;
         }
+        addSynonymTags(r.tags, sr);
+    }
+
+    /**
+     * Writes the synonym outcome into any answer's tag map. Used by the routes whose result is not
+     * a {@link BmObjectHelper.Result} (the DCS helper, the external data source workshop) so the
+     * vocabulary stays one: {@code synonym}, {@code synonymApplied}, {@code synonymSource}, or
+     * {@code synonymNotSet}.
+     *
+     * @param tags the answer tag map; nothing is done when it is <code>null</code>
+     * @param sr the outcome; nothing is done when it is <code>null</code>
+     */
+    public static void addSynonymTags(Map<String, Object> tags, SynonymResult sr)
+    {
+        if (tags == null || sr == null)
+        {
+            return;
+        }
         if (sr.applied)
         {
-            r.tags.put("synonym", sr.value); //$NON-NLS-1$
-            r.tags.put("synonymApplied", true); //$NON-NLS-1$
+            tags.put("synonym", sr.value); //$NON-NLS-1$
+            tags.put("synonymApplied", true); //$NON-NLS-1$
+            if (sr.source != null)
+            {
+                tags.put("synonymSource", sr.source); //$NON-NLS-1$
+            }
         }
         else if (sr.error != null)
         {
-            r.tags.put("synonymApplied", false); //$NON-NLS-1$
+            tags.put("synonymApplied", false); //$NON-NLS-1$
             Map<String, Object> reason = new LinkedHashMap<>();
             reason.put("reason", sr.error); //$NON-NLS-1$
-            r.tags.put("synonymNotSet", reason); //$NON-NLS-1$
+            tags.put("synonymNotSet", reason); //$NON-NLS-1$
         }
     }
+
+    /**
+     * Writes the synonym outcome into a JSON answer, for the creation routes that build a
+     * {@link ToolResult} rather than carrying a tag map.
+     *
+     * @param result the answer; nothing is done when it is <code>null</code>
+     * @param sr the outcome; nothing is done when it is <code>null</code>
+     */
+    public static void putSynonymTags(ToolResult result, SynonymResult sr)
+    {
+        if (result == null || sr == null)
+        {
+            return;
+        }
+        if (sr.applied)
+        {
+            result.put("synonym", sr.value).put("synonymApplied", true); //$NON-NLS-1$ //$NON-NLS-2$
+            if (sr.source != null)
+            {
+                result.put("synonymSource", sr.source); //$NON-NLS-1$
+            }
+        }
+        else if (sr.error != null)
+        {
+            Map<String, Object> reason = new LinkedHashMap<>();
+            reason.put("reason", sr.error); //$NON-NLS-1$
+            result.put("synonymApplied", false).put("synonymNotSet", reason); //$NON-NLS-1$ //$NON-NLS-2$
+        }
+    }
+
+    /** The source of a synonym the caller stated explicitly (plain text or language map). */
+    public static final String SYNONYM_SOURCE_EXPLICIT = MetadataSynonym.SOURCE_EXPLICIT;
+    /** The source of a synonym formed from the object's name. */
+    public static final String SYNONYM_SOURCE_GENERATED = MetadataSynonym.SOURCE_GENERATED;
 
     /**
      * Outcome of {@link #applyMdObjectSynonym}: exposes to the caller what
      * actually happened so the tool can surface it to the agent (no silent skip).
      */
-    static final class SynonymResult
+    public static final class SynonymResult
     {
         /** {@code true} when {@link MdObject#getSynonym()} accepted the value. */
-        final boolean applied;
+        public final boolean applied;
         /** Applied value (explicit or auto-generated). {@code null} when skipped or error. */
-        final String value;
+        public final String value;
         /** Exception summary when the setter failed. {@code null} otherwise. */
-        final String error;
+        public final String error;
+        /**
+         * Where an applied synonym came from: {@link #SYNONYM_SOURCE_EXPLICIT} when the caller
+         * stated it, {@link #SYNONYM_SOURCE_GENERATED} when it was formed from the name. {@code
+         * null} when nothing was applied.
+         */
+        public final String source;
 
-        private SynonymResult(boolean applied, String value, String error)
+        private SynonymResult(boolean applied, String value, String error, String source)
         {
             this.applied = applied;
             this.value = value;
             this.error = error;
+            this.source = source;
         }
-        static SynonymResult skipped() { return new SynonymResult(false, null, null); }
-        static SynonymResult ok(String value) { return new SynonymResult(true, value, null); }
-        static SynonymResult error(String error) { return new SynonymResult(false, null, error); }
+        static SynonymResult skipped() { return new SynonymResult(false, null, null, null); }
+        static SynonymResult ok(String value, String source)
+        {
+            return new SynonymResult(true, value, null, source);
+        }
+        static SynonymResult error(String error)
+        {
+            return new SynonymResult(false, null, error, null);
+        }
     }
 
     /**
@@ -2295,8 +2386,50 @@ public class EditMetadataTool implements IMcpTool
      * @param project the project, for its default language and name prefix.
      * @return what was written, that nothing was, or why the synonym was refused
      */
-    static SynonymResult applyMdObjectSynonym(MdObject mdObject, String explicitSynonym,
+    public static SynonymResult applyMdObjectSynonym(MdObject mdObject, String explicitSynonym,
         String name, IProject project)
+    {
+        return applyMdObjectSynonymToConfiguration(mdObject, explicitSynonym, name,
+            configurationOf(project));
+    }
+
+    /**
+     * Writes the synonym using an already resolved configuration. This is the form the paths that
+     * apply a synonym inside a transaction use when they already hold the configuration, and the
+     * form that can be exercised on a detached model object without a workspace.
+     *
+     * @param mdObject the object whose synonym is written.
+     * @param explicitSynonym the synonym the caller passed, plain text or a JSON object of
+     *     language codes; <code>null</code> or empty generates one from the name.
+     * @param name the object's name, for the generated synonym.
+     * @param configuration the configuration, for its default language and name prefix; may be
+     *     <code>null</code>.
+     * @return what was written, that nothing was, or why the synonym was refused
+     */
+    public static SynonymResult applyMdObjectSynonymToConfiguration(MdObject mdObject,
+        String explicitSynonym, String name, Configuration configuration)
+    {
+        return applyMdObjectSynonymToConfiguration(mdObject, explicitSynonym, name, configuration,
+            true);
+    }
+
+    /**
+     * Same as {@link #applyMdObjectSynonymToConfiguration(MdObject, String, String, Configuration)},
+     * with the choice whether the configuration's {@code namePrefix} is removed from the start of
+     * the name before generation. The extension root uses the base configuration for its default
+     * language while generating from the new extension name without stripping any prefix.
+     *
+     * @param mdObject the object whose synonym is written.
+     * @param explicitSynonym the synonym the caller passed, plain text or a JSON object of
+     *     language codes; <code>null</code> or empty generates one from the name.
+     * @param name the object's name, for the generated synonym.
+     * @param configuration the configuration, for its default language and (when
+     *     {@code stripNamePrefix}) name prefix; may be <code>null</code>.
+     * @param stripNamePrefix whether the configuration's own namePrefix is removed from the name
+     * @return what was written, that nothing was, or why the synonym was refused
+     */
+    public static SynonymResult applyMdObjectSynonymToConfiguration(MdObject mdObject,
+        String explicitSynonym, String name, Configuration configuration, boolean stripNamePrefix)
     {
         String trimmed = (explicitSynonym != null) ? explicitSynonym.trim() : null;
         // Multi-language synonym: a JSON object {"ru":"...","en":"..."} REPLACES the whole synonym
@@ -2323,31 +2456,24 @@ public class EditMetadataTool implements IMcpTool
                 }
                 applied.append(e.getKey()).append('=').append(e.getValue());
             }
-            return SynonymResult.ok(applied.toString());
+            return SynonymResult.ok(applied.toString(), SYNONYM_SOURCE_EXPLICIT);
         }
-        IConfigurationProvider cp = Activator.getDefault().getConfigurationProvider();
-        Configuration config = cp != null ? cp.getConfiguration(project) : null;
         String synonymValue;
+        String source;
         if (trimmed != null && !trimmed.isEmpty())
         {
             synonymValue = trimmed;
+            source = SYNONYM_SOURCE_EXPLICIT;
         }
         else
         {
-            // Strip Configuration.namePrefix (extension prefix like "ВТ_" / "ПСБ_")
-            // before auto-generating the synonym - matches the EDT wizard, which
-            // would otherwise emit "ВТ_При записи..." instead of "При записи...".
-            String nameForGen = name;
-            if (config != null && name != null)
-            {
-                String prefix = config.getNamePrefix();
-                if (prefix != null && !prefix.isEmpty()
-                    && name.startsWith(prefix) && name.length() > prefix.length())
-                {
-                    nameForGen = name.substring(prefix.length());
-                }
-            }
-            synonymValue = generateSynonymFromName(nameForGen);
+            // Configuration.namePrefix (an extension prefix like "Расш_") is removed from the
+            // front of the name before generation when text remains; the name itself is never
+            // changed. A caller that generates from a name with the language of another
+            // configuration (the extension root) passes false and names no prefix.
+            synonymValue = stripNamePrefix ? generateSynonymFromName(name, configuration)
+                : generateSynonymFromName(name);
+            source = SYNONYM_SOURCE_GENERATED;
         }
         if (synonymValue == null || synonymValue.isEmpty())
         {
@@ -2357,11 +2483,11 @@ public class EditMetadataTool implements IMcpTool
         // language object's name. In configurations where the Language object is
         // named differently from its code (e.g. name "Русский" / code "ru") using
         // getName() produced a dangling synonym under a non-existent language.
-        String lang = defaultLanguageCode(project);
+        String lang = DefaultLanguage.codeOfDefault(configuration);
         try
         {
             mdObject.getSynonym().put(lang, synonymValue);
-            return SynonymResult.ok(synonymValue);
+            return SynonymResult.ok(synonymValue, source);
         }
         catch (Exception synEx)
         {
@@ -3331,7 +3457,7 @@ public class EditMetadataTool implements IMcpTool
         sb.append("### subsystems\n\n"); //$NON-NLS-1$
         sb.append("set_subsystems_order: comma-separated top-level Subsystem FQNs/names in the desired leading order (e.g. Subsystem.Sales,Subsystem.Purchases). Participating subsystems (includeInCommandInterface=true) not listed are appended in configuration order so the written order is complete.\n\n"); //$NON-NLS-1$
         sb.append("### synonym\n\n"); //$NON-NLS-1$
-        sb.append("Synonym for create_object / add_object_attribute / add_tabular_section_attribute / add_register_field (Dimension/Resource/Attribute) / add_addressing_attribute / add_accounting_flag / add_ext_dimension_accounting_flag / add_recalculation (optional). When omitted it is auto-generated from the name like the EDT wizard (СуммаДокумента -> 'Сумма документа', АдресЭП -> 'Адрес ЭП'). Configuration.namePrefix (ВТ_, ПСБ_, ...) is stripped before generation - pass synonym explicitly to override. MULTI-LANGUAGE: pass a JSON object keyed by language code to set several languages at once - {\"ru\":\"Контрагент\",\"en\":\"Counterparty\"}. The object REPLACES the whole synonym map (one entry per code). A plain string sets the default language only.\n\n"); //$NON-NLS-1$
+        sb.append("Synonym for a newly created metadata element: create_object, add_object_attribute, add_tabular_section, add_tabular_section_attribute, create_object_command, add_register_field, add_addressing_attribute, add_accounting_flag, add_ext_dimension_accounting_flag, add_recalculation, add_recalculation_dimension, add_enum_value, add_url_template, add_url_template_method, create_web_service, add_web_service_operation, add_operation_parameter, create_http_service, create_form (the managed form), add_template, create_report_schema. When omitted it is generated from the name like the EDT wizard (СуммаДокумента -> 'Сумма документа', АдресЭП -> 'Адрес ЭП', ФормаСписка -> 'Форма списка'). Configuration.namePrefix is removed from the start of the name only when text remains after it (Расш_ФормаСписка -> 'Форма списка'); a prefix of another configuration, an empty one or none leaves the name whole. The object's name is never changed. Explicit synonym is applied only to the element the operation names; nested elements created by create_web_service/create_http_service get their own generated synonym from their names and report operationSynonymSource/urlTemplateSynonymSource/methodSynonymSource; set an explicit one afterwards with set_object_property propertyName=synonym. Answers that report a synonym also report synonymSource: explicit when the caller gave one, generated when formed from the name. MULTI-LANGUAGE: pass a JSON object keyed by language code to set several languages at once - {\"ru\":\"Контрагент\",\"en\":\"Counterparty\"}. The object REPLACES the whole synonym map (one entry per code). A plain string sets the default language only.\n\n"); //$NON-NLS-1$
         sb.append("### targetFqn\n\n"); //$NON-NLS-1$
         sb.append("Full child-FQN for adopt_* operations (alias of objectFqn). Examples: Catalog.Users, Catalog.Users.Form.UserForm, Document.Order.Attribute.Total. When omitted, adopt_child / adopt_form_item compose the FQN from ownerFqn + childKind + name. Also: set_role_right / set_role_restriction - the metadata object the right / RLS condition is set on (e.g. Catalog.Goods).\n\n"); //$NON-NLS-1$
         sb.append("### transitions\n\n"); //$NON-NLS-1$

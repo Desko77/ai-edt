@@ -252,6 +252,7 @@ public class DcsWorkshopTool implements IMcpTool
             .stringProperty("formFqn", "Form holding a dynamic list (Catalog.X.Form.ListForm).") //$NON-NLS-1$
             .stringProperty("attributeName", "Dynamic-list attribute on formFqn.") //$NON-NLS-1$
             .stringProperty("templateName", "DCS template name (default ОсновнаяСхемаКомпоновкиДанных / MainDataCompositionSchema).") //$NON-NLS-1$
+            .stringProperty("synonym", "create_schema: synonym of the new Template. Omitted - generated from the name like the EDT wizard; explicit text is kept as given.") //$NON-NLS-1$ //$NON-NLS-2$
             .stringProperty("name", "Name of the new element (parameter / field / etc.).") //$NON-NLS-1$ //$NON-NLS-2$
             .stringProperty("dataSetName", "Target dataset for field / calc operations.") //$NON-NLS-1$ //$NON-NLS-2$
             .stringProperty("queryText", "add_dataset / set_dataset_query: BSL query text; set replaces the whole dataset query.") //$NON-NLS-1$
@@ -565,6 +566,7 @@ public class DcsWorkshopTool implements IMcpTool
         String projectName = JsonUtils.extractStringArgument(params, "projectName"); //$NON-NLS-1$
         String objectName = JsonUtils.extractStringArgument(params, "objectName"); //$NON-NLS-1$
         String templateName = JsonUtils.extractStringArgument(params, "templateName"); //$NON-NLS-1$
+        String synonym = JsonUtils.extractStringArgument(params, "synonym"); //$NON-NLS-1$
         boolean dryRun = JsonUtils.extractBooleanArgument(params, "dryRun", false); //$NON-NLS-1$
         if (projectName == null || objectName == null)
         {
@@ -575,7 +577,8 @@ public class DcsWorkshopTool implements IMcpTool
         {
             return ProjectResolver.notFound(projectName).toJson();
         }
-        BmDcsHelper.Result r = BmDcsHelper.createSchemaOnObject(project, objectName, templateName, dryRun);
+        BmDcsHelper.Result r = BmDcsHelper.createSchemaOnObject(project, objectName, templateName,
+            synonym, dryRun);
         return formatResult(r, "create_schema"); //$NON-NLS-1$
     }
 
