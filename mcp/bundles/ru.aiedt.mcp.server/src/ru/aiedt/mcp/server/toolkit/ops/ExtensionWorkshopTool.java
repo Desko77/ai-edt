@@ -1589,10 +1589,6 @@ public class ExtensionWorkshopTool implements IMcpTool
 
     private String doCreateExtensionProject(Map<String, String> params)
     {
-        // The lifecycle reads the same map; reading the explicit synonym here keeps the operation
-        // parameter map honest (it follows readers in this class). params itself stays unchanged so
-        // the lifecycle sees every key it already read.
-        JsonUtils.extractStringArgument(params, "synonym"); //$NON-NLS-1$
         return new com.google.gson.Gson().toJson(CREATION.execute(params, PendingExecutor.DEFAULT_SOFT_TIMEOUT_MS));
     }
 

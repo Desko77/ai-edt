@@ -488,7 +488,8 @@ class ForwardedArgumentMapsAreFollowed(unittest.TestCase):
         branch = MODULE.branches(MODULE.dispatch_body(source))['create_extension_project']
         names, _ = MODULE.parameters_of(branch, source)
         names |= MODULE.branch_deep_reads(branch, source, '')
-        self.assertEqual({'projectName', 'baseProjectName', 'namePrefix', 'runKey', 'cancel'}, names)
+        self.assertEqual({'projectName', 'baseProjectName', 'namePrefix', 'runKey', 'cancel',
+                          'synonym'}, names)
 
     def test_real_format_validation_does_not_replace_the_final_writer(self):
         source = (MODULE.OPS / 'MxlWorkshopTool.java').read_text(encoding='utf-8')
