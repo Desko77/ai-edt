@@ -114,7 +114,7 @@ public class MetadataDetailsReader
             return "Error: objectFqns is required - an array of FQNs like 'Catalog.Products'"; //$NON-NLS-1$
         }
 
-        boolean full = "true".equalsIgnoreCase(JsonUtils.extractStringArgument(params, "full")); //$NON-NLS-1$ //$NON-NLS-2$
+        boolean full = JsonUtils.extractBooleanArgument(params, "full", false); //$NON-NLS-1$
         String language = JsonUtils.extractStringArgument(params, "language"); //$NON-NLS-1$
         List<String> requested = JsonUtils.extractArrayArgument(params, "sections"); //$NON-NLS-1$
         Set<String> sections = requested == null || requested.isEmpty() ? null

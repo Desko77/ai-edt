@@ -39,6 +39,7 @@ import com._1c.g5.v8.dt.metadata.mdclass.MdObject;
 import com._1c.g5.v8.dt.metadata.mdclass.MdClassPackage;
 
 import ru.aiedt.mcp.server.Activator;
+import ru.aiedt.mcp.server.wire.ArgumentValueRefusedException;
 import ru.aiedt.mcp.server.wire.GsonHolder;
 import ru.aiedt.mcp.server.wire.SchemaComposer;
 import ru.aiedt.mcp.server.wire.JsonUtils;
@@ -718,7 +719,18 @@ public class EditMetadataTool implements IMcpTool
     @Override
     public String routesTo(Map<String, String> arguments)
     {
-        if (JsonUtils.extractBooleanArgument(arguments, "batch", false)) //$NON-NLS-1$
+        boolean batch = false;
+        try
+        {
+            batch = JsonUtils.extractBooleanArgument(arguments, "batch", false); //$NON-NLS-1$
+        }
+        catch (ArgumentValueRefusedException refused)
+        {
+            // Routing runs before the router's own try/catch. An unusable batch is not "batch":
+            // execute() reads it again and answers the typed refusal inside the call's answer.
+            batch = false;
+        }
+        if (batch)
         {
             return "rename_metadata_object"; //$NON-NLS-1$
         }
@@ -766,6 +778,10 @@ public class EditMetadataTool implements IMcpTool
                 .toJson();
         }
 
+        // Read the operation's declared booleans before the preset gate, the UI-thread branch and
+        // the pending machinery: a value the operation cannot take must be refused before any
+        // write or background dispatch, on the UI-thread path as well.
+        refuseBadBooleansBeforeBackground(op, params);
         // Asked before the pending machinery and the mutation lock: a preset-blocked write is
         // refused having done nothing at all, and the refusal needs no workspace read.
         // A call that carries a runKey starts nothing: it collects the answer of an operation that
@@ -857,7 +873,16 @@ public class EditMetadataTool implements IMcpTool
             entry.startedBy = NAME;
         }
 
-        String result = entry.await(softTimeoutMs);
+        String result;
+        try
+        {
+            result = entry.await(softTimeoutMs);
+        }
+        catch (ArgumentValueRefusedException refused)
+        {
+            reg.remove(runKey, entry);
+            throw refused;
+        }
         if (result != null)
         {
             reg.remove(runKey);
@@ -1034,6 +1059,66 @@ public class EditMetadataTool implements IMcpTool
 
     /** The class name the operation-parameter map keys this facade by. */
     private static final String FACADE_CLASS = "EditMetadataTool"; //$NON-NLS-1$
+
+    /**
+     * Refuses a schema-declared boolean argument with an unusable value before the operation is
+     * handed to the worker pool.
+     * <p>
+     * The operation handlers run in the background, where the shared extractor's refusal would be
+     * caught by the per-operation error handler instead of reaching the caller as the call's own
+     * refusal. {@code value} is checked only for {@code set_role_right}, where it is boolean; the
+     * object and form operations accept the same name as a free-form property value.
+     * </p>
+     *
+     * @param operation the normalized operation name
+     * @param params the operation's arguments
+     */
+    private void refuseBadBooleansBeforeBackground(String operation, Map<String, String> params)
+    {
+        if (params == null || params.isEmpty())
+        {
+            return;
+        }
+        Map<String, String> checked = new LinkedHashMap<>(params);
+        if (!"set_role_right".equals(operation)) //$NON-NLS-1$
+        {
+            checked.remove("value"); //$NON-NLS-1$
+        }
+        JsonUtils.validateDeclaredBooleanArguments(getInputSchema(), checked);
+    }
+
+    /**
+     * Refuses the boolean arguments of every batch entry before the batch is handed to the worker
+     * pool. A batch that cannot be parsed is left to the batch body, which reports it as before.
+     *
+     * @param operationsRaw the batch entries as supplied
+     * @param outer the outer call arguments
+     */
+    private void refuseBadBatchBooleansBeforeBackground(String operationsRaw,
+        Map<String, String> outer)
+    {
+        List<Map<String, String>> ops;
+        try
+        {
+            ops = parseBatchOperations(operationsRaw, outer);
+        }
+        catch (ArgumentValueRefusedException refused)
+        {
+            throw refused;
+        }
+        catch (RuntimeException unreadable)
+        {
+            // The batch body reports an unreadable batch as before; this pass only validates
+            // boolean values and does not replace the parser's own answer.
+            return;
+        }
+        for (Map<String, String> opParams : ops)
+        {
+            String subOp = JsonUtils.normalizeOperationToken(
+                JsonUtils.extractStringArgument(opParams, "operation")); //$NON-NLS-1$
+            refuseBadBooleansBeforeBackground(subOp, opParams);
+        }
+    }
 
     /**
      * Every argument name this facade declares in its own schema.
@@ -1364,6 +1449,7 @@ public class EditMetadataTool implements IMcpTool
         }
         else
         {
+            refuseBadBatchBooleansBeforeBackground(operationsRaw, params);
             // A fresh (non-runKey) resubmit of an identical batch that already completed but was
             // never retrieved must RE-RUN (project state may have moved on), not replay the stale
             // cached result - mirrors update_database's evict-then-dispatch.
@@ -1385,7 +1471,16 @@ public class EditMetadataTool implements IMcpTool
             entry.startedBy = NAME;
         }
 
-        String result = entry.await(softTimeoutMs);
+        String result;
+        try
+        {
+            result = entry.await(softTimeoutMs);
+        }
+        catch (ArgumentValueRefusedException refused)
+        {
+            reg.remove(runKey, entry);
+            throw refused;
+        }
         if (result != null)
         {
             reg.remove(runKey);

@@ -9,6 +9,7 @@ package ru.aiedt.mcp.server.toolkit.ops;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.fail;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -31,6 +32,7 @@ import ru.aiedt.mcp.server.settings.ToolProfile;
 import ru.aiedt.mcp.server.support.BmInfobaseExtensionHelper.ExtensionFlags;
 import ru.aiedt.mcp.server.support.BmInfobaseExtensionHelper.ExtensionFlagsResult;
 import ru.aiedt.mcp.server.support.BmInfobaseExtensionHelper.ListResult;
+import ru.aiedt.mcp.server.wire.ArgumentValueRefusedException;
 
 /**
  * The YAxUnit install pre-step lowers and confirms the engine flags on both install paths, skips
@@ -82,6 +84,31 @@ public class TheYaxunitInstallPrestepOwnsTheFlagsTest
         assertEquals("Installed engine.cfe; safe mode off; unsafe action protection off.", //$NON-NLS-1$
             answer.get("installYaxunit").getAsString()); //$NON-NLS-1$
         assertTrue(answer.get("error").getAsString().contains("NoSuchProjectAnywhere")); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    /**
+     * An unreadable runner flag is refused before the install pre-step can write the infobase.
+     */
+    @Test
+    public void anUnreadableRunnerFlagIsRefusedBeforeTheInstallPrestep()
+    {
+        for (String flag : new String[] {"reuseRecent", "updateBeforeLaunch"}) //$NON-NLS-1$ //$NON-NLS-2$
+        {
+            StubSteps steps = new StubSteps();
+            try
+            {
+                new YaxunitTestsTool().executeWithInstallSteps(
+                    params("installYaxunit", "true", flag, "banana"), steps); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                fail(flag + " outside the boolean spellings must be refused before install");
+            }
+            catch (ArgumentValueRefusedException refused)
+            {
+                assertTrue(refused.getMessage(), refused.getMessage().contains(flag));
+                assertTrue(refused.getMessage(), refused.getMessage().contains("Allowed form:"));
+            }
+            assertTrue("the install pre-step must not run for a refused flag: " + steps.events, //$NON-NLS-1$
+                steps.events.isEmpty());
+        }
     }
 
     /** An already installed engine still has its flags handled and is not downloaded again. */

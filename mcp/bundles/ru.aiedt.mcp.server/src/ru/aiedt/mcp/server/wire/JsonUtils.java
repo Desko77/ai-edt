@@ -34,13 +34,14 @@ import com.google.gson.JsonParser;
  * the {@link GsonHolder} number policy produced.
  * </p>
  * <p>
- * <b>Absent is not invalid.</b> The numeric extractors answer the caller's default only when the
- * argument was not supplied - or was supplied blank, which is how an optional field a client left
- * alone arrives. A value that was supplied and cannot be used - not a number, not whole, outside the
- * type's range - is refused with {@link ArgumentValueRefusedException} instead of being collapsed
- * into the default. Collapsing told a caller its value had been applied when the default had; the
- * typed exception lets one place, {@code McpRequestRouter}, turn the refusal into the call's error
- * answer, while every tool keeps reading its arguments exactly as it did.
+ * <b>Absent is not invalid.</b> The numeric and boolean extractors answer the caller's default only
+ * when the argument was not supplied - or was supplied blank, which is how an optional field a
+ * client left alone arrives. A value that was supplied and cannot be used - not a number, not
+ * whole, outside the type's range, or not one of the accepted boolean spellings - is refused with
+ * {@link ArgumentValueRefusedException} instead of being collapsed into the default. Collapsing
+ * told a caller its value had been applied when the default had; the typed exception lets one
+ * place, {@code McpRequestRouter}, turn the refusal into the call's error answer, while every tool
+ * keeps reading its arguments exactly as it did.
  * </p>
  */
 public final class JsonUtils
@@ -95,6 +96,13 @@ public final class JsonUtils
     /** What a long argument accepts, for the refusal message. */
     private static final String LONG_FORM =
         "a whole number from -9223372036854775808 to 9223372036854775807, written as digits, such as 100 or 100.0"; //$NON-NLS-1$
+
+    /** What is wrong with a supplied boolean, as the clause that follows "which". */
+    private static final String NOT_A_BOOLEAN = "is not a boolean"; //$NON-NLS-1$
+
+    /** What a boolean argument accepts, for the refusal message. */
+    private static final String BOOLEAN_FORM =
+        "true, false, 1, 0, yes or no (case-insensitive; surrounding spaces ignored)"; //$NON-NLS-1$
 
     private JsonUtils()
     {
@@ -385,12 +393,18 @@ public final class JsonUtils
     }
 
     /**
-     * Reads a boolean argument, substituting a default for anything it cannot make sense of.
+     * Reads a boolean argument, answering the default when the argument is absent or blank.
+     * <p>
+     * A supplied value that is not one of the accepted spellings is refused; see
+     * {@link #extractBooleanArgumentNullable(Map, String)}.
+     * </p>
      *
      * @param params the tool parameters; may be <code>null</code>
      * @param argumentName the argument name
-     * @param defaultValue the value to use when the argument is missing or unrecognized
+     * @param defaultValue the value to use when the argument is missing or blank
      * @return the boolean value
+     * @throws ArgumentValueRefusedException when a value was supplied and it is not one of the
+     *             accepted boolean spellings
      */
     public static boolean extractBooleanArgument(Map<String, String> params, String argumentName,
         boolean defaultValue)
@@ -403,12 +417,18 @@ public final class JsonUtils
      * Reads a boolean argument while keeping "not supplied" distinguishable from "supplied false".
      * <p>
      * Recognized, case-insensitively and after trimming: {@code true} / {@code 1} / {@code yes} and
-     * {@code false} / {@code 0} / {@code no}. Anything else reads as <code>null</code>.
+     * {@code false} / {@code 0} / {@code no}. An absent argument and a blank one both read as
+     * <code>null</code>, which is what an optional field a client left alone arrives as. A supplied
+     * value that is none of those spellings is refused with {@link ArgumentValueRefusedException}
+     * instead of being collapsed into "not supplied": a caller that sent a value must not be told
+     * its value was used when the default was.
      * </p>
      *
      * @param params the tool parameters; may be <code>null</code>
      * @param argumentName the argument name
      * @return {@link Boolean#TRUE}, {@link Boolean#FALSE}, or <code>null</code>
+     * @throws ArgumentValueRefusedException when a value was supplied and it is not one of the
+     *             accepted boolean spellings
      */
     public static Boolean extractBooleanArgumentNullable(Map<String, String> params,
         String argumentName)
@@ -419,6 +439,10 @@ public final class JsonUtils
             return null;
         }
         String value = raw.trim().toLowerCase(Locale.ROOT);
+        if (value.isEmpty())
+        {
+            return null;
+        }
         switch (value)
         {
         case "true": //$NON-NLS-1$
@@ -430,7 +454,70 @@ public final class JsonUtils
         case "no": //$NON-NLS-1$
             return Boolean.FALSE;
         default:
-            return null;
+            throw new ArgumentValueRefusedException(argumentName, raw, NOT_A_BOOLEAN, BOOLEAN_FORM);
+        }
+    }
+
+    /**
+     * Refuses every supplied argument the given tool schema declares as boolean whose value is
+     * neither blank nor one of the accepted boolean spellings.
+     * <p>
+     * A background tool's whole body runs on a worker thread, so its own argument reading happens
+     * after the job has been dispatched and the typed refusal would surface there as a failure of
+     * the job rather than as the call's refusal. This pass reads the schema - the one place that
+     * says which arguments are booleans - and checks those arguments before dispatch; values of
+     * every other type are left to their own reader and are not touched here.
+     * </p>
+     *
+     * @param inputSchema the tool's input schema, as {@code IMcpTool.getInputSchema()} returns it
+     * @param params the flattened call arguments; may be <code>null</code>
+     * @throws ArgumentValueRefusedException when a supplied boolean-declared argument is not one
+     *             of the accepted boolean spellings
+     */
+    public static void validateDeclaredBooleanArguments(String inputSchema,
+        Map<String, String> params)
+    {
+        if (inputSchema == null || params == null || params.isEmpty())
+        {
+            return;
+        }
+        JsonElement parsed;
+        try
+        {
+            parsed = JsonParser.parseString(inputSchema);
+        }
+        catch (RuntimeException unreadable)
+        {
+            // An unreadable schema is the catalogue's problem, not something a call can judge; the
+            // tool's own reader still refuses what it cannot take.
+            return;
+        }
+        if (!parsed.isJsonObject())
+        {
+            return;
+        }
+        JsonElement properties = parsed.getAsJsonObject().get("properties"); //$NON-NLS-1$
+        if (properties == null || !properties.isJsonObject())
+        {
+            return;
+        }
+        for (Map.Entry<String, JsonElement> property : properties.getAsJsonObject().entrySet())
+        {
+            JsonElement declaration = property.getValue();
+            if (declaration == null || !declaration.isJsonObject())
+            {
+                continue;
+            }
+            JsonElement type = declaration.getAsJsonObject().get("type"); //$NON-NLS-1$
+            if (type == null || !type.isJsonPrimitive()
+                || !"boolean".equals(type.getAsString())) //$NON-NLS-1$
+            {
+                continue;
+            }
+            if (params.containsKey(property.getKey()))
+            {
+                extractBooleanArgumentNullable(params, property.getKey());
+            }
         }
     }
 

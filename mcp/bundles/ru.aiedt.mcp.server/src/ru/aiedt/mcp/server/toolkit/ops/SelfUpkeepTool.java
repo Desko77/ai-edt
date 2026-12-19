@@ -152,6 +152,10 @@ public class SelfUpkeepTool
                 + "needs confirm=true. Call action=check first and show the user which version " //$NON-NLS-1$
                 + "would be installed.").toJson(); //$NON-NLS-1$
         }
+        // Read with confirm, before installNow: a value the argument cannot take must be refused
+        // before the profile is changed, not after the installation has already happened.
+        Boolean restartArg = JsonUtils.extractBooleanArgumentNullable(params, "restart"); //$NON-NLS-1$
+        boolean restart = restartArg == null || restartArg.booleanValue();
         ReleaseSweep sweep = ReleaseSweep.get();
         ReleaseOffer before = sweep.ledger().current();
         if (!before.hasUpdate())
@@ -167,8 +171,6 @@ public class SelfUpkeepTool
             return report(ACTION_INSTALL, after);
         }
 
-        Boolean restartArg = JsonUtils.extractBooleanArgumentNullable(params, "restart"); //$NON-NLS-1$
-        boolean restart = restartArg == null || restartArg.booleanValue();
         String json = report(ACTION_INSTALL, after);
         if (restart)
         {

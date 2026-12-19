@@ -179,7 +179,7 @@ public class FormScreenshotGrabber implements IMcpTool
     {
         String projectName = JsonUtils.extractStringArgument(params, "projectName"); //$NON-NLS-1$
         String formPath = JsonUtils.extractStringArgument(params, "formPath"); //$NON-NLS-1$
-        boolean refresh = "true".equalsIgnoreCase(JsonUtils.extractStringArgument(params, "refresh")); //$NON-NLS-1$ //$NON-NLS-2$
+        boolean refresh = JsonUtils.extractBooleanArgument(params, "refresh", false); //$NON-NLS-1$
         String activePage = JsonUtils.extractStringArgument(params, "activePage"); //$NON-NLS-1$
         String savePath = JsonUtils.extractStringArgument(params, "savePath"); //$NON-NLS-1$
 

@@ -114,6 +114,9 @@ final class FormEventOps
         final String finalEvent = spec.englishName;
         final String finalHandlerName = handlerName;
         final boolean formDryRun = JsonUtils.extractBooleanArgument(params, "dryRun", false); //$NON-NLS-1$
+        // Read before the handler is attached: a value the argument cannot take must be refused
+        // before the form has been changed, not after.
+        final boolean writeStub = JsonUtils.extractBooleanArgument(params, "writeStub", true); //$NON-NLS-1$
         String execResult = helper.executeFormOperation(project, formFqn, formDryRun, (tx, form) -> {
             try
             {
@@ -169,7 +172,7 @@ final class FormEventOps
             .put("scope", spec.scope.name()) //$NON-NLS-1$
             .put("itemName", itemName != null ? itemName : "") //$NON-NLS-1$ //$NON-NLS-2$
             .put("stub", stub); //$NON-NLS-1$
-        if (!JsonUtils.extractBooleanArgument(params, "writeStub", true)) //$NON-NLS-1$
+        if (!writeStub)
         {
             return answer.put("stubWritten", false) //$NON-NLS-1$
                 .put("hint", "Handler attached to the form's event list. Append the stub to the " //$NON-NLS-1$ //$NON-NLS-2$

@@ -9,6 +9,7 @@ package ru.aiedt.mcp.server.support;
 import java.util.Map;
 import java.util.function.Supplier;
 
+import ru.aiedt.mcp.server.wire.ArgumentValueRefusedException;
 import ru.aiedt.mcp.server.wire.JsonUtils;
 import ru.aiedt.mcp.server.wire.ToolResult;
 
@@ -155,7 +156,16 @@ public final class PendingExecutor
         {
             entry.startedBy = operationName;
         }
-        String result = entry.await(waitMs);
+        String result;
+        try
+        {
+            result = entry.await(waitMs);
+        }
+        catch (ArgumentValueRefusedException refused)
+        {
+            registry.remove(runKey, entry);
+            throw refused;
+        }
         if (result != null)
         {
             // The entry that was awaited, not whatever the key holds now: a call made with the same
@@ -187,7 +197,16 @@ public final class PendingExecutor
                 .put("runKey", runKey) //$NON-NLS-1$
                 .toJson();
         }
-        String result = entry.await(waitMs);
+        String result;
+        try
+        {
+            result = entry.await(waitMs);
+        }
+        catch (ArgumentValueRefusedException refused)
+        {
+            registry.remove(runKey, entry);
+            throw refused;
+        }
         if (result != null)
         {
             // Same reason as in start: the await can outlive the entry it read.
