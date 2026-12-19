@@ -6,13 +6,13 @@ other than the server are named with the bundle in front (`oform:ops`).
 
 | Bucket | Classes | Meaning |
 |---|---:|---|
-| direct | 201 | a test class named after it |
-| exercised | 338 | reached by some other test |
-| tool-sweep | 24 | declaration checked by the registry-wide contract sweep |
+| direct | 203 | a test class named after it |
+| exercised | 339 | reached by some other test |
+| tool-sweep | 23 | declaration checked by the registry-wide contract sweep |
 | ui-bound | 40 | needs a display or an extension point |
 | workspace-bound | 20 | drives a live EDT project or debug session |
 | untested | 0 | plain logic nothing touches |
-| **total** | **623** | across 1069 test classes |
+| **total** | **625** | across 1073 test classes |
 
 ## untested (0)
 
@@ -118,7 +118,7 @@ _none_
 - UpdateNoticePopup
 - UpdateRestart
 
-## tool-sweep (24)
+## tool-sweep (23)
 
 **toolkit/ops**
 - AttributeAdder
@@ -130,7 +130,6 @@ _none_
 - DialogAnswerer
 - DiskResynchronizer
 - EdtVersionReader
-- ExportExtensionTool
 - ExportObjectTool
 - GenerateHealthSnapshotTool
 - GetObjectHelpTool
@@ -146,7 +145,7 @@ _none_
 - SelfStatusTool
 - UninstallExtensionTool
 
-## exercised (338)
+## exercised (339)
 
 **(root)**
 - Activator
@@ -437,6 +436,7 @@ _none_
 - DiagnosticsFacadeTool
 - DocsLookupFacadeTool
 - EventLogTool
+- ExportExtensionTool
 - ExpressionEvaluator
 - ExtensionDiffTool
 - ExtensionLifecycleTool
@@ -536,7 +536,7 @@ _none_
 **workbench**
 - McpStatusBarItem
 
-## direct (201)
+## direct (203)
 
 **(root)**
 - BrowserOrigin
@@ -611,6 +611,7 @@ _none_
 - EventLogFormat
 - EventLogReader
 - EventStubGenerator
+- ExportVerification
 - ExtensionCleanup
 - ExtensionFitness
 - FacadeHelpSearch
@@ -760,6 +761,7 @@ _none_
 - CacheableResult
 - GsonHolder
 - JsonUtils
+- MarkdownContainment
 - McpRequestRouter
 - McpServerMeta
 - PayloadSummary
@@ -787,13 +789,13 @@ closes.
 | 1 | 0 |
 | 2 | 5 |
 | 3-4 | 25 |
-| 5-8 | 54 |
-| 9-16 | 72 |
+| 5-8 | 55 |
+| 9-16 | 73 |
 | 17+ | 45 |
 
-7778 test methods across 1069 test classes; 201 classes have a test of their own, median 10 methods each.
+7802 test methods across 1073 test classes; 203 classes have a test of their own, median 10 methods each.
 
-Read the total against the width table, not on its own. Where a class has a named test it is not thin, but only 201 of 623 classes have one: 24 are covered by the registry-wide contract sweep and 20 need a live EDT project, so their assurance comes from live verification rather than from this number. Comparing the total with another suite compares how much is unit-testable as much as how much is tested.
+Read the total against the width table, not on its own. Where a class has a named test it is not thin, but only 203 of 625 classes have one: 23 are covered by the registry-wide contract sweep and 20 need a live EDT project, so their assurance comes from live verification rather than from this number. Comparing the total with another suite compares how much is unit-testable as much as how much is tested.
 
 ### Resting on 2 test method(s) or fewer (5)
 

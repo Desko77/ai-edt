@@ -169,6 +169,17 @@ jobs:
           python3 scripts/check-declared-arguments-are-read.py
           python3 scripts/check-argument-vocabulary.py
 
+      # A metadata object name, a module text or an error message is data: a line starting with
+      # #, three backticks or > must not become a heading, a code fence or a blockquote that the
+      # plugin appears to have written. Every append of a data value in a Markdown builder must
+      # go through the shared containment helper or a safe fence; this census reads the Java
+      # sources the way the declared-arguments census does. A metadata report passes through
+      # MarkdownWriter, which contains its header, bullet and cell values itself.
+      - name: Answer containment census
+        run: |
+          python3 scripts/tests/test_check_answer_containment.py
+          python3 scripts/check-answer-containment.py
+
       # The embedded HTTP server cuts an exchange off at a fixed deadline. A tool that waits past
       # it is still working while the client is gone: no result, no key to poll. The deadline is
       # read from support/ResponseDeadline.java, every caller timeout is cut to it through
