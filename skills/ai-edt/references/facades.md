@@ -5,7 +5,12 @@ runner). Operation names accept both `snake_case` and `camelCase`.
 
 This file is a map, not a contract. The authoritative catalogue is the server itself: call
 `operation=help` on a facade for its operations, and `operation=help topic=<operation>` for the
-parameters of one. When this file and the server disagree, the server is right.
+contract of one. When this file and the server disagree, the server is right. An operation contract
+says where it came from (`Source: ...`) and embeds the same contract as a fenced JSON document:
+`contractVersion` 1, `tool`, `operation`, `purpose`, `source`, and `arguments` with `name`, `type`,
+`required`, `scope`, `declaredInSchema`, `description`, `form`, and `default`, `allowedValues`,
+`conditions` where the schema or the operation declares them. Parse that block when a program needs
+the contract; the readable parameter help beside it carries the same facts.
 
 ## Compact catalogue and full help
 

@@ -118,6 +118,8 @@ public final class FacadeParameterHelp
         Set<String> dispatched, String namedTopics, String facadeClass, String facadeSchema,
         Map<String, String> detail, String catalog)
     {
+        String toolName = wireName(facadeClass, catalog);
+        String purpose = FacadeHelpSearch.describe(catalog).get(topic);
         Supplier<IMcpTool> known = topic == null ? null : described.get(topic);
         if (known != null)
         {
@@ -125,15 +127,16 @@ public final class FacadeParameterHelp
             // Rendered under the name the caller used. An operation and the tool behind it usually
             // share a name, and where they do not the caller asked by the operation's. The detail
             // continues a description the schema keeps to one sentence.
-            return ParameterHelp.render(topic, routed.getInputSchema(),
-                detail == null ? java.util.Collections.emptyMap() : detail);
+            return ParameterHelp.renderOperation(topic, toolName, topic, routed.getName(),
+                routed.getInputSchema(),
+                detail == null ? java.util.Collections.emptyMap() : detail, purpose);
         }
         if (topic != null && dispatched != null && dispatched.contains(topic))
         {
             // An operation this facade handles itself rather than routing to a tool. Told apart
             // from a topic that names nothing, because a caller reading "unknown" about an
             // operation they just found in the catalog learns the wrong thing.
-            return fromTheMap(topic, facadeClass, facadeSchema, detail);
+            return fromTheMap(topic, facadeClass, facadeSchema, detail, toolName, catalog, purpose);
         }
         StringBuilder refusal = new StringBuilder("# Unknown topic '").append(topic) //$NON-NLS-1$
             .append("'."); //$NON-NLS-1$
@@ -187,6 +190,26 @@ public final class FacadeParameterHelp
     public static String fromTheMap(String operation, String facadeClass, String facadeSchema,
         Map<String, String> detail)
     {
+        return fromTheMap(operation, facadeClass, facadeSchema, detail, facadeClass,
+            "schema/operation-parameters.tsv#" + facadeClass + ":" + operation, null); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    /**
+     * The same, with the tool's wire name and its catalog, so the contract names the facade the
+     * caller addresses and says what the operation does.
+     *
+     * @param operation the operation asked about.
+     * @param facadeClass the simple name of the facade class, as the map keys it.
+     * @param facadeSchema the schema the facade declares.
+     * @param detail parameter name to the rules its description no longer carries.
+     * @param tool the wire name of the facade
+     * @param catalog the facade's catalog, or <code>null</code>
+     * @param purpose what the operation does, or <code>null</code>
+     * @return the contract as text, or a line saying they are not recorded
+     */
+    public static String fromTheMap(String operation, String facadeClass, String facadeSchema,
+        Map<String, String> detail, String tool, String catalog, String purpose)
+    {
         List<String> established = OperationParameters.establishedFor(facadeClass, operation);
         List<String> all = OperationParameters.of(facadeClass, operation);
         if (all.isEmpty())
@@ -205,6 +228,42 @@ public final class FacadeParameterHelp
         }
         Set<String> shared = new LinkedHashSet<>(all);
         shared.removeAll(own);
-        return ParameterHelp.renderNamed(operation, facadeSchema, own, shared, detail);
+        String argumentSource = catalog == null
+            ? "schema/operation-parameters.tsv#" + facadeClass + ":" + operation //$NON-NLS-1$ //$NON-NLS-2$
+            : "schema/operation-parameters.tsv#" + facadeClass + ":" + operation; //$NON-NLS-1$ //$NON-NLS-2$
+        return ParameterHelp.renderNamed(tool, operation, facadeSchema, own, shared, detail,
+            argumentSource, purpose);
+    }
+
+    /**
+     * The wire name of the facade a catalog is headed with, or the class name when there is no
+     * catalog to read it from.
+     *
+     * @param facadeClass the simple class name
+     * @param catalog the catalog text; may be <code>null</code>
+     * @return the wire name, never <code>null</code>
+     */
+    private static String wireName(String facadeClass, String catalog)
+    {
+        if (catalog != null)
+        {
+            String trimmed = catalog.stripLeading();
+            if (trimmed.startsWith("# ")) //$NON-NLS-1$
+            {
+                int start = 2;
+                int end = start;
+                while (end < trimmed.length() && trimmed.charAt(end) != ' '
+                    && trimmed.charAt(end) != '\n' && trimmed.charAt(end) != '\r')
+                {
+                    end++;
+                }
+                String candidate = trimmed.substring(start, end);
+                if (candidate.matches("[a-z0-9_]+")) //$NON-NLS-1$
+                {
+                    return candidate;
+                }
+            }
+        }
+        return facadeClass;
     }
 }

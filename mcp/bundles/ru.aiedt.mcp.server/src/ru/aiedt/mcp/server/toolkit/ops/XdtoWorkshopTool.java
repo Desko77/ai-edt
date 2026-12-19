@@ -28,6 +28,9 @@ import ru.aiedt.mcp.server.wire.ToolResult;
 import ru.aiedt.mcp.server.toolkit.IMcpTool;
 import ru.aiedt.mcp.server.support.BmObjectHelper;
 import ru.aiedt.mcp.server.support.BmXdtoHelper;
+import ru.aiedt.mcp.server.support.FacadeHelpSearch;
+import ru.aiedt.mcp.server.support.OperationParameters;
+import ru.aiedt.mcp.server.support.ParameterHelp;
 import ru.aiedt.mcp.server.support.ProjectResolver;
 import ru.aiedt.mcp.server.support.ToolGate;
 
@@ -158,7 +161,7 @@ public class XdtoWorkshopTool implements IMcpTool
         }
         if ("help".equalsIgnoreCase(op)) //$NON-NLS-1$
         {
-            return handleHelp();
+            return handleHelp(params);
         }
         if (!OPS.containsKey(op))
         {
@@ -723,8 +726,35 @@ public class XdtoWorkshopTool implements IMcpTool
             : q.getName() + "@" + q.getNsUri(); //$NON-NLS-1$
     }
 
-    private String handleHelp()
+    private String handleHelp(Map<String, String> params)
     {
+        String asked = JsonUtils.extractStringArgument(params, "topic"); //$NON-NLS-1$
+        if (asked != null && !asked.isBlank())
+        {
+            String operation = JsonUtils.normalizeOperationToken(asked);
+            if (OPS.containsKey(operation))
+            {
+                java.util.List<String> parameters =
+                    OperationParameters.of("XdtoWorkshopTool", operation); //$NON-NLS-1$
+                java.util.Set<String> own = new java.util.LinkedHashSet<>();
+                for (String entry : OperationParameters.establishedFor("XdtoWorkshopTool", operation)) //$NON-NLS-1$
+                {
+                    own.add(OperationParameters.nameOf(entry));
+                }
+                java.util.Set<String> shared = new java.util.LinkedHashSet<>(parameters);
+                shared.removeAll(own);
+                String text = ParameterHelp.renderNamed(NAME, operation, getInputSchema(), own,
+                    shared, java.util.Collections.emptyMap(),
+                    "schema/operation-parameters.tsv#XdtoWorkshopTool:" + operation, null); //$NON-NLS-1$
+                return ToolResult.success().put("topic", asked).put("operation", operation) //$NON-NLS-1$ //$NON-NLS-2$
+                    .put("parameters", parameters).put("text", text).toJson(); //$NON-NLS-1$ //$NON-NLS-2$
+            }
+            return ToolResult.error("Unknown topic: " + asked //$NON-NLS-1$
+                + FacadeHelpSearch.closestMatches(operation, OPS.keySet(),
+                    java.util.Collections.<String, String> emptyMap())
+                + "\n\nAvailable: " + String.join(", ", OPS.keySet()) //$NON-NLS-1$ //$NON-NLS-2$
+                + ", or operation=help for the catalog.").toJson(); //$NON-NLS-1$
+        }
         StringBuilder sb = new StringBuilder("# xdto_workshop\n\n"); //$NON-NLS-1$
         sb.append("Authors the Package.xdto schema of an XDTOPackage.\n\n"); //$NON-NLS-1$
         sb.append("**Workflow:**\n"); //$NON-NLS-1$

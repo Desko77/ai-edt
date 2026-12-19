@@ -45,7 +45,10 @@ import ru.aiedt.mcp.server.support.ToolGate;
 import ru.aiedt.mcp.server.support.BmDefinedTypeHelper;
 import ru.aiedt.mcp.server.support.BmFormHelper;
 import ru.aiedt.mcp.server.support.ErrorTags;
+import ru.aiedt.mcp.server.support.FacadeHelpSearch;
 import ru.aiedt.mcp.server.support.MetadataGuards;
+import ru.aiedt.mcp.server.support.OperationParameters;
+import ru.aiedt.mcp.server.support.ParameterHelp;
 import ru.aiedt.mcp.server.support.ProjectResolver;
 import ru.aiedt.mcp.server.support.TextSuggest;
 import ru.aiedt.mcp.server.support.QlValidator;
@@ -8376,6 +8379,8 @@ public class DcsWorkshopTool implements IMcpTool
                 + "and plannedBackupPath without changing anything. The file is never written.\n\n"); //$NON-NLS-1$
             sb.append("**Topics:** workflow, dcsWorkflow, propertyValues, parameters, " //$NON-NLS-1$
                 + "examples, errorTags\n"); //$NON-NLS-1$
+            sb.append("\nAll operations (from the dispatch catalog): ") //$NON-NLS-1$
+                .append(String.join(", ", OPS.keySet())).append('\n'); //$NON-NLS-1$
             return ToolResult.success().put("help", sb.toString()).toJson(); //$NON-NLS-1$
         }
         switch (topic.toLowerCase())
@@ -8399,8 +8404,34 @@ public class DcsWorkshopTool implements IMcpTool
                     .put("text", ru.aiedt.mcp.server.support.ParameterHelp.render(NAME, //$NON-NLS-1$
                         getInputSchema(), PARAMETER_RULES)).toJson();
             default:
+                String operation = JsonUtils.normalizeOperationToken(topic);
+                if (OPS.containsKey(operation))
+                {
+                    java.util.List<String> parameters =
+                        OperationParameters.of("DcsWorkshopTool", operation); //$NON-NLS-1$
+                    java.util.Set<String> own = new java.util.LinkedHashSet<>();
+                    for (String entry : OperationParameters.establishedFor("DcsWorkshopTool", operation)) //$NON-NLS-1$
+                    {
+                        own.add(OperationParameters.nameOf(entry));
+                    }
+                    java.util.Set<String> shared = new java.util.LinkedHashSet<>(parameters);
+                    shared.removeAll(own);
+                    String text = ParameterHelp.renderNamed(NAME, operation, getInputSchema(), own,
+                        shared, java.util.Collections.emptyMap(),
+                        "schema/operation-parameters.tsv#DcsWorkshopTool:" + operation, null); //$NON-NLS-1$
+                    return ToolResult.success().put("topic", topic) //$NON-NLS-1$
+                        .put("operation", operation) //$NON-NLS-1$
+                        .put("parameters", parameters) //$NON-NLS-1$
+                        .put("text", text).toJson(); //$NON-NLS-1$
+                }
+                java.util.Set<String> known = new java.util.LinkedHashSet<>(OPS.keySet());
+                java.util.Collections.addAll(known, "workflow", "dcsWorkflow", "propertyValues", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                    "parameters", "examples", "errorTags"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
                 return ToolResult.error("Unknown topic: " + topic //$NON-NLS-1$
-                    + ". Available: dcsWorkflow, propertyValues, examples, errorTags.") //$NON-NLS-1$
+                    + FacadeHelpSearch.closestMatches(operation, known,
+                        java.util.Collections.<String, String> emptyMap())
+                    + "\n\nAvailable: dcsWorkflow, propertyValues, parameters, examples, errorTags, " //$NON-NLS-1$
+                    + "or the name of any operation for its contract.") //$NON-NLS-1$
                     .toJson();
         }
     }

@@ -1797,7 +1797,7 @@ public class ExtensionWorkshopTool implements IMcpTool
                 if (OPS.containsKey(operation))
                 {
                     String text = FacadeParameterHelp.fromTheMap(operation, "ExtensionWorkshopTool", //$NON-NLS-1$
-                        getInputSchema(), includeChildrenDetail(operation));
+                        getInputSchema(), includeChildrenDetail(operation), NAME, null, null);
                     if ("check_platform_verdict".equals(operation)) //$NON-NLS-1$
                     {
                         text = text + "\nFor example 8.3.27.1234.\n"; //$NON-NLS-1$

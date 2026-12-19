@@ -32,7 +32,10 @@ import ru.aiedt.mcp.server.toolkit.IMcpTool;
 import ru.aiedt.mcp.server.support.BmObjectHelper;
 import ru.aiedt.mcp.server.support.BmTemplateHelper;
 import ru.aiedt.mcp.server.support.ErrorTags;
+import ru.aiedt.mcp.server.support.FacadeHelpSearch;
 import ru.aiedt.mcp.server.support.MetadataTypeCatalog;
+import ru.aiedt.mcp.server.support.OperationParameters;
+import ru.aiedt.mcp.server.support.ParameterHelp;
 import ru.aiedt.mcp.server.support.ProjectResolver;
 import ru.aiedt.mcp.server.support.ProjectStateGuard;
 import ru.aiedt.mcp.server.support.TemplatePrintWidth;
@@ -3226,6 +3229,8 @@ public class MxlWorkshopTool implements IMcpTool
                 ? "available (moxel)" : "unavailable - mxlApiNotFound tag will be returned") //$NON-NLS-1$ //$NON-NLS-2$
                 .append("\n\n"); //$NON-NLS-1$
             sb.append("Topics: workflow, errorTags, printWidth\n"); //$NON-NLS-1$
+            sb.append("\nAll operations (from the dispatch catalog): ") //$NON-NLS-1$
+                .append(String.join(", ", OPS.keySet())).append('\n'); //$NON-NLS-1$
             return ToolResult.success().put("help", sb.toString()).toJson(); //$NON-NLS-1$
         }
         switch (topic.toLowerCase())
@@ -3305,7 +3310,34 @@ public class MxlWorkshopTool implements IMcpTool
                         + "cell-level operation requested but EDT layout service not reachable.\n") //$NON-NLS-1$
                     .toJson();
             default:
-                return ToolResult.error("Unknown topic: " + topic).toJson(); //$NON-NLS-1$
+                String operation = JsonUtils.normalizeOperationToken(topic);
+                if (OPS.containsKey(operation))
+                {
+                    java.util.List<String> parameters =
+                        OperationParameters.of("MxlWorkshopTool", operation); //$NON-NLS-1$
+                    java.util.Set<String> own = new java.util.LinkedHashSet<>();
+                    for (String entry : OperationParameters.establishedFor("MxlWorkshopTool", operation)) //$NON-NLS-1$
+                    {
+                        own.add(OperationParameters.nameOf(entry));
+                    }
+                    java.util.Set<String> shared = new java.util.LinkedHashSet<>(parameters);
+                    shared.removeAll(own);
+                    String text = ParameterHelp.renderNamed(NAME, operation, getInputSchema(), own,
+                        shared, java.util.Collections.emptyMap(),
+                        "schema/operation-parameters.tsv#MxlWorkshopTool:" + operation, null); //$NON-NLS-1$
+                    return ToolResult.success().put("topic", topic) //$NON-NLS-1$
+                        .put("operation", operation) //$NON-NLS-1$
+                        .put("parameters", parameters) //$NON-NLS-1$
+                        .put("text", text).toJson(); //$NON-NLS-1$
+                }
+                java.util.Set<String> known = new java.util.LinkedHashSet<>(OPS.keySet());
+                java.util.Collections.addAll(known, "workflow", "errorTags", "printWidth"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                return ToolResult.error("Unknown topic: " + topic //$NON-NLS-1$
+                    + FacadeHelpSearch.closestMatches(operation, known,
+                        java.util.Collections.<String, String> emptyMap())
+                    + "\n\nAvailable: workflow, errorTags, printWidth, or the name of any " //$NON-NLS-1$
+                    + "operation for its contract.") //$NON-NLS-1$
+                    .toJson();
         }
     }
 

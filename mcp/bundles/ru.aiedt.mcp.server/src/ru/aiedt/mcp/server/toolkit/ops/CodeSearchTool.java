@@ -505,8 +505,8 @@ public class CodeSearchTool implements IMcpTool
         {
             return ""; //$NON-NLS-1$
         }
-        return "\n" + ru.aiedt.mcp.server.support.ParameterHelp.render(routed.getName(), //$NON-NLS-1$
-            routed.getInputSchema(), PARAMETER_RULES);
+        return "\n" + ru.aiedt.mcp.server.support.ParameterHelp.renderOperation(operation,
+            NAME, operation, routed.getName(), routed.getInputSchema(), PARAMETER_RULES, null);
     }
 
     /**

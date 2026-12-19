@@ -169,7 +169,7 @@ public class ExternalDataSourceWorkshopTool implements IMcpTool
         }
         if ("help".equalsIgnoreCase(op)) //$NON-NLS-1$
         {
-            return handleHelp();
+            return handleHelp(params);
         }
         if (!OPS.containsKey(op))
         {
@@ -1111,8 +1111,38 @@ public class ExternalDataSourceWorkshopTool implements IMcpTool
         return m;
     }
 
-    private String handleHelp()
+    private String handleHelp(Map<String, String> params)
     {
+        String asked = JsonUtils.extractStringArgument(params, "topic"); //$NON-NLS-1$
+        if (asked != null && !asked.isBlank())
+        {
+            String operation = JsonUtils.normalizeOperationToken(asked);
+            if (OPS.containsKey(operation))
+            {
+                java.util.List<String> parameters =
+                    ru.aiedt.mcp.server.support.OperationParameters.of(
+                        "ExternalDataSourceWorkshopTool", operation); //$NON-NLS-1$
+                java.util.Set<String> own = new java.util.LinkedHashSet<>();
+                for (String entry : ru.aiedt.mcp.server.support.OperationParameters
+                    .establishedFor("ExternalDataSourceWorkshopTool", operation)) //$NON-NLS-1$
+                {
+                    own.add(ru.aiedt.mcp.server.support.OperationParameters.nameOf(entry));
+                }
+                java.util.Set<String> shared = new java.util.LinkedHashSet<>(parameters);
+                shared.removeAll(own);
+                String text = ru.aiedt.mcp.server.support.ParameterHelp.renderNamed(NAME,
+                    operation, getInputSchema(), own, shared, java.util.Collections.emptyMap(),
+                    "schema/operation-parameters.tsv#ExternalDataSourceWorkshopTool:" + operation, //$NON-NLS-1$
+                    OPS.get(operation));
+                return ToolResult.success().put("topic", asked).put("operation", operation) //$NON-NLS-1$ //$NON-NLS-2$
+                    .put("parameters", parameters).put("text", text).toJson(); //$NON-NLS-1$ //$NON-NLS-2$
+            }
+            return ToolResult.error("Unknown topic: " + asked //$NON-NLS-1$
+                + ru.aiedt.mcp.server.support.FacadeHelpSearch.closestMatches(operation,
+                    OPS.keySet(), java.util.Collections.<String, String> emptyMap())
+                + "\n\nAvailable: " + String.join(", ", OPS.keySet()) //$NON-NLS-1$ //$NON-NLS-2$
+                + ", or operation=help for the catalog.").toJson(); //$NON-NLS-1$
+        }
         StringBuilder sb = new StringBuilder();
         sb.append("external_data_source_workshop - ExternalDataSource content constructor.\n\n"); //$NON-NLS-1$
         sb.append("Create the ExternalDataSource first:\n"); //$NON-NLS-1$

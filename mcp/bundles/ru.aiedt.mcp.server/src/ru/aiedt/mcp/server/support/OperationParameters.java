@@ -166,6 +166,50 @@ public final class OperationParameters
     }
 
     /**
+     * Every operation the map records for one facade, in name order.
+     * <p>
+     * The map is derived from the source that dispatches the operation, so this is the list a
+     * catalog completeness check or a per-operation help fallback should trust rather than a
+     * second hand-written list.
+     * </p>
+     *
+     * @param facadeClass the simple name of the facade class; may be <code>null</code>
+     * @return the operation names, never <code>null</code>
+     */
+    public static List<String> operationsOf(String facadeClass)
+    {
+        List<String> names = new ArrayList<>();
+        if (facadeClass == null)
+        {
+            return names;
+        }
+        String prefix = facadeClass + ":"; //$NON-NLS-1$
+        for (String key : map().keySet())
+        {
+            if (key.startsWith(prefix))
+            {
+                names.add(key.substring(prefix.length()));
+            }
+        }
+        Collections.sort(names);
+        return names;
+    }
+
+    /**
+     * Whether the map records this one operation. An operation with nothing to read still has a
+     * row, so this tells a recorded empty operation from one the map was never given.
+     *
+     * @param facadeClass the simple name of the facade class; may be <code>null</code>
+     * @param operation the operation name; may be <code>null</code>
+     * @return true when a row exists for the pair
+     */
+    public static boolean recordsOperation(String facadeClass, String operation)
+    {
+        return facadeClass != null && operation != null
+            && map().containsKey(facadeClass + ":" + operation); //$NON-NLS-1$
+    }
+
+    /**
      * The facade classes the map records, kept beside it under the same lock.
      *
      * @return the class names, unmodifiable
@@ -238,19 +282,38 @@ public final class OperationParameters
         establishedByKey.clear();
         facades.clear();
         Map<String, List<String>> map = new LinkedHashMap<>();
-        Bundle bundle = FrameworkUtil.getBundle(OperationParameters.class);
-        if (bundle == null)
+        InputStream stream = null;
+        try
         {
-            return map;
+            Bundle bundle = FrameworkUtil.getBundle(OperationParameters.class);
+            if (bundle != null)
+            {
+                URL url = bundle.getEntry(RESOURCE);
+                if (url != null)
+                {
+                    stream = url.openStream();
+                }
+            }
+            if (stream == null)
+            {
+                // The plain-classpath runner and a development launch have no OSGi bundle around
+                // this class; the resource sits beside the compiled classes then. The bundle entry
+                // stays the first choice so an installed plugin never reads another tree's copy.
+                stream = OperationParameters.class.getClassLoader().getResourceAsStream(RESOURCE);
+            }
+            if (stream == null)
+            {
+                return map;
+            }
         }
-        URL url = bundle.getEntry(RESOURCE);
-        if (url == null)
+        catch (Exception cannotRead)
         {
-            return map;
+            Activator.logError("Operation parameter map could not be read", cannotRead); //$NON-NLS-1$
+            return new LinkedHashMap<>();
         }
-        try (InputStream stream = url.openStream())
+        try (InputStream opened = stream)
         {
-            String text = new String(stream.readAllBytes(), StandardCharsets.UTF_8);
+            String text = new String(opened.readAllBytes(), StandardCharsets.UTF_8);
             for (String line : text.split("\n")) //$NON-NLS-1$
             {
                 String row = line.trim();
