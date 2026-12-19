@@ -8379,8 +8379,9 @@ public class DcsWorkshopTool implements IMcpTool
                 + "and plannedBackupPath without changing anything. The file is never written.\n\n"); //$NON-NLS-1$
             sb.append("**Topics:** workflow, dcsWorkflow, propertyValues, parameters, " //$NON-NLS-1$
                 + "examples, errorTags\n"); //$NON-NLS-1$
-            sb.append("\nAll operations (from the dispatch catalog): ") //$NON-NLS-1$
-                .append(String.join(", ", OPS.keySet())).append('\n'); //$NON-NLS-1$
+            sb.append("\nOperations with a per-operation contract (from the operation-parameter map): ") //$NON-NLS-1$
+                .append(String.join(", ", OperationParameters.operationsOf("DcsWorkshopTool"))) //$NON-NLS-1$
+                .append('\n'); //$NON-NLS-1$
             return ToolResult.success().put("help", sb.toString()).toJson(); //$NON-NLS-1$
         }
         switch (topic.toLowerCase())
@@ -8401,10 +8402,19 @@ public class DcsWorkshopTool implements IMcpTool
             case "parameters": //$NON-NLS-1$
                 // Every parameter with the rules its one-sentence description no longer carries.
                 return ToolResult.success().put("topic", topic) //$NON-NLS-1$
-                    .put("text", ru.aiedt.mcp.server.support.ParameterHelp.render(NAME, //$NON-NLS-1$
-                        getInputSchema(), PARAMETER_RULES)).toJson();
+                    .put("text", ParameterHelp.renderUnion(NAME, getInputSchema(), PARAMETER_RULES)) //$NON-NLS-1$
+                    .toJson();
             default:
                 String operation = JsonUtils.normalizeOperationToken(topic);
+                if (OPS.containsKey(operation) && !OperationParameters.recordsOperation(
+                    "DcsWorkshopTool", operation)) //$NON-NLS-1$
+                {
+                    return ToolResult.success().put("topic", topic) //$NON-NLS-1$
+                        .put("operation", operation) //$NON-NLS-1$
+                        .put("text", "No per-operation parameter contract is recorded for `" //$NON-NLS-1$
+                            + operation + "`. The facade schema and `topic=parameters` still describe " //$NON-NLS-1$
+                            + "the call.").toJson(); //$NON-NLS-1$
+                }
                 if (OPS.containsKey(operation))
                 {
                     java.util.List<String> parameters =
@@ -8431,7 +8441,8 @@ public class DcsWorkshopTool implements IMcpTool
                     + FacadeHelpSearch.closestMatches(operation, known,
                         java.util.Collections.<String, String> emptyMap())
                     + "\n\nAvailable: dcsWorkflow, propertyValues, parameters, examples, errorTags, " //$NON-NLS-1$
-                    + "or the name of any operation for its contract.") //$NON-NLS-1$
+                    + "or the name of an operation recorded in the operation-parameter map for its " //$NON-NLS-1$
+                    + "contract.") //$NON-NLS-1$
                     .toJson();
         }
     }

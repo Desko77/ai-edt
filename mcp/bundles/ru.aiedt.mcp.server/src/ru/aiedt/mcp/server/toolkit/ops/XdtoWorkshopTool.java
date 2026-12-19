@@ -116,6 +116,7 @@ public class XdtoWorkshopTool implements IMcpTool
                 "add_object_type / add_value_type / add_property / remove_object_type / " //$NON-NLS-1$
                     + "remove_value_type / remove_property / set_namespace / read / help",
                 true)
+            .stringProperty("topic", "Help topic: an operation name answers with its contract.") //$NON-NLS-1$ //$NON-NLS-2$
             .stringProperty("projectName", "Name of the EDT project to work in") //$NON-NLS-1$ //$NON-NLS-2$
             .stringProperty("ownerFqn", //$NON-NLS-1$
                 "XDTOPackage.<name> or \u041f\u0430\u043a\u0435\u0442XDTO.<name> (or use packageName)") //$NON-NLS-1$
@@ -765,6 +766,7 @@ public class XdtoWorkshopTool implements IMcpTool
         sb.append("5. xdto_workshop add_property ... objectType=tOrder name=Items type=tItem typeNamespace=http://my/ns upperBound=-1\n\n"); //$NON-NLS-1$
         sb.append("**Operations:** add_object_type, add_value_type, add_property, " //$NON-NLS-1$
             + "remove_object_type, remove_value_type, remove_property, set_namespace, read.\n"); //$NON-NLS-1$
+        sb.append("Pass operation=help topic=<operation> for that operation's contract.\n"); //$NON-NLS-1$
         sb.append("Property type is a QName (type local name + typeNamespace, default XSD). " //$NON-NLS-1$
             + "upperBound=-1 = unbounded; lowerBound=0 = optional. Omit objectType for a " //$NON-NLS-1$
             + "package-level (global) property.\n"); //$NON-NLS-1$

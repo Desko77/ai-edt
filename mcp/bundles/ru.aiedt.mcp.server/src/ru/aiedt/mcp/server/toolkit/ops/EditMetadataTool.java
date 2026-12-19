@@ -2794,8 +2794,9 @@ public class EditMetadataTool implements IMcpTool
             sb.append("- `topic=parameters` - the full rules of the parameters whose " //$NON-NLS-1$
                 + "schema description is one line\n"); //$NON-NLS-1$
             sb.append("- `topic=<operation>` - the contract of that operation: its arguments with " //$NON-NLS-1$
-                + "types and requiredness, declared defaults and allowed values, and the rules " //$NON-NLS-1$
-                + "`topic=parameters` keeps for it\n"); //$NON-NLS-1$
+                + "types and the defaults and allowed values the schema declares. Requiredness " //$NON-NLS-1$
+                + "for one operation is not derived; the contract says that the facade schema " //$NON-NLS-1$
+                + "requires only `operation`. The rules of a parameter are in `topic=parameters`\n"); //$NON-NLS-1$
             sb.append("\nSource: the operation list comes from the edit_metadata handler registry; " //$NON-NLS-1$
                 + "argument contracts come from `edit_metadata.getInputSchema()` and " //$NON-NLS-1$
                 + "`schema/operation-parameters.tsv` (derived from the handler source).\n"); //$NON-NLS-1$
@@ -2826,10 +2827,10 @@ public class EditMetadataTool implements IMcpTool
                     .put("text", parametersHelp()).toJson(); //$NON-NLS-1$
             default:
                 // An operation name is a topic too, and the most useful one: a caller about to make
-                // a call wants the contract of THAT operation - its arguments with types, the
-                // requiredness the schema states, declared default and allowed values and the
-                // rules the one-sentence schema description no longer carries - not the hundred
-                // the union schema lists for every operation this facade accepts.
+                // a call wants the contract of THAT operation - its arguments with types and the
+                // defaults and allowed values the schema declares; requiredness for one operation
+                // is not derived, and the contract says so - not the hundred the union schema
+                // lists for every operation this facade accepts.
                 String operation = JsonUtils.normalizeOperationToken(topic);
                 if (registry.containsKey(operation))
                 {

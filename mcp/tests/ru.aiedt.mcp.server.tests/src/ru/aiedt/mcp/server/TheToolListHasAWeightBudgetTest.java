@@ -315,7 +315,9 @@ public class TheToolListHasAWeightBudgetTest
     // Raised to 196163 for the root Configuration synonym property on project_admin and
     // extension_workshop (177 + 228 descriptions plus 45 + 45 of JSON = 495) and the language
     // sentence on external_object_workshop (+181): +676 bytes.
-    private static final int DOCUMENT_BUDGET = 196163;
+    // Raised to 196361 for the topic argument declared by xdto_workshop and
+    // external_data_source_workshop: the measured schema text grew by 99 + 99 = 198 bytes.
+    private static final int DOCUMENT_BUDGET = 196361;
 
     private LiveServer server;
 

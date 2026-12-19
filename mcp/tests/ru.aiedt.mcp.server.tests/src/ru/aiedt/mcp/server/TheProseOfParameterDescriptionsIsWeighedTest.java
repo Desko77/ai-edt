@@ -770,5 +770,7 @@ public class TheProseOfParameterDescriptionsIsWeighedTest
     // their parameter prose grew by 132 + 130 + 106 + 183 = 551 bytes, counted off the edited text.
     // Raised to 109381 for the root Configuration synonym of project_admin and extension_workshop
     // (+177 and +228) and the language sentence of external_object_workshop (+181): +586 bytes.
-    private static final int DOCUMENT_PROSE = 109381;
+    // Raised to 109493 for the topic help argument declared by xdto_workshop and
+    // external_data_source_workshop: the measured schema descriptions grew by 56 + 56 = 112 bytes.
+    private static final int DOCUMENT_PROSE = 109493;
 }

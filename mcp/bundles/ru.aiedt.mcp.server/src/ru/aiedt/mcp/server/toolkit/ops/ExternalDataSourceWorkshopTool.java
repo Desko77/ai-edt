@@ -116,6 +116,7 @@ public class ExternalDataSourceWorkshopTool implements IMcpTool
             .stringProperty("operation", //$NON-NLS-1$
                 "add_table / add_field / add_function / remove_field / remove_function / list / help", //$NON-NLS-1$
                 true)
+            .stringProperty("topic", "Help topic: an operation name answers with its contract.") //$NON-NLS-1$ //$NON-NLS-2$
             .stringProperty("projectName", "Name of the EDT project to work in") //$NON-NLS-1$ //$NON-NLS-2$
             .stringProperty("ownerFqn", //$NON-NLS-1$
                 "ExternalDataSource.<name> for add_table/add_function/list; " //$NON-NLS-1$
@@ -1152,6 +1153,7 @@ public class ExternalDataSourceWorkshopTool implements IMcpTool
         {
             sb.append("  ").append(e.getKey()).append(" - ").append(e.getValue()).append("\n"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         }
+        sb.append("Pass operation=help topic=<operation> for that operation's contract.\n"); //$NON-NLS-1$
         sb.append("\nFQN scheme: ExternalDataSource.<eds> -> .Table.<t> -> .Table.<t>.Field.<f>; ") //$NON-NLS-1$
             .append(".Function.<fn>.\n"); //$NON-NLS-1$
         sb.append("Persistence: Tables/Functions are separate .mdo top-objects; Fields are ") //$NON-NLS-1$

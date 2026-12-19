@@ -45,6 +45,16 @@ public final class OperationContract
     /** The version of the structured document. A consumer checks this before trusting member names. */
     public static final int VERSION = 1;
 
+    /** The requiredness of a contract whose arguments came whole out of the schema. */
+    public static final String REQUIREDNESS_SCHEMA = "schema"; //$NON-NLS-1$
+
+    /**
+     * The requiredness of a contract whose argument names came from the operation map. The facade
+     * schema's required list applies to the call (the selector), not to this operation, and the
+     * handler does not declare per-argument requiredness in a form one derivation can read.
+     */
+    public static final String REQUIREDNESS_NOT_DERIVED = "notDerivedForThisOperation"; //$NON-NLS-1$
+
     /** What opens the embedded structured contract. */
     public static final String FENCE_OPEN = "```json\n"; //$NON-NLS-1$
 
@@ -119,7 +129,8 @@ public final class OperationContract
         JsonObject properties = schema.getAsJsonObject(KEY_PROPERTIES);
         Set<String> own = new TreeSet<>();
         Set<String> shared = new TreeSet<>();
-        if (ownNames == null)
+        boolean fromMap = ownNames != null;
+        if (!fromMap)
         {
             // A tool with one operation: every property belongs to it. The selector itself is not
             // an argument of the operation and stays out of the contract of what it takes.
@@ -158,6 +169,28 @@ public final class OperationContract
             source.addProperty("arguments", argumentSource); //$NON-NLS-1$
         }
         contract.add("source", source); //$NON-NLS-1$
+        if (fromMap)
+        {
+            // The argument names came from the derived operation map, not from this operation's
+            // own schema: the facade's union schema requires only its selector, and a handler's
+            // refusal is not a declaration this can read. Saying "required": false about each
+            // argument would answer a question the source was never asked. Record what the
+            // schema does require, and say that per-operation requiredness was not derived.
+            contract.addProperty("requiredness", REQUIREDNESS_NOT_DERIVED); //$NON-NLS-1$
+            JsonArray schemaRequires = new JsonArray();
+            for (String name : required)
+            {
+                schemaRequires.add(name);
+            }
+            contract.add("schemaRequires", schemaRequires); //$NON-NLS-1$
+            contract.addProperty("requirednessNote", //$NON-NLS-1$
+                "The schema's required list applies to the call, not to this operation; " //$NON-NLS-1$
+                    + "per-argument requiredness is not derived from the handler."); //$NON-NLS-1$
+        }
+        else
+        {
+            contract.addProperty("requiredness", REQUIREDNESS_SCHEMA); //$NON-NLS-1$
+        }
         JsonArray arguments = new JsonArray();
         for (String name : names)
         {
@@ -169,7 +202,10 @@ public final class OperationContract
                 ? propertyElement.getAsJsonObject() : null;
             String type = property == null ? "unknown" : kindOf(property); //$NON-NLS-1$
             argument.addProperty("type", type); //$NON-NLS-1$
-            argument.addProperty("required", required.contains(name)); //$NON-NLS-1$
+            if (!fromMap)
+            {
+                argument.addProperty("required", required.contains(name)); //$NON-NLS-1$
+            }
             argument.addProperty("scope", own.contains(name) ? "operation" : "shared"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             argument.addProperty("declaredInSchema", declaredInSchema); //$NON-NLS-1$
             if (!declaredInSchema)
@@ -423,6 +459,7 @@ public final class OperationContract
         {
             return Collections.singletonList("the contract carries no arguments array"); //$NON-NLS-1$
         }
+        String requiredness = stringOf(contract, "requiredness"); //$NON-NLS-1$
         Set<String> seen = new TreeSet<>();
         for (JsonElement entry : arguments.getAsJsonArray())
         {
@@ -470,20 +507,27 @@ public final class OperationContract
                 problems.add(name + " is a " + type + " in the schema and a " + listedType //$NON-NLS-1$ //$NON-NLS-2$
                     + " in the contract"); //$NON-NLS-1$
             }
-            boolean required = declaredRequired.contains(name);
-            boolean listedRequired = booleanOf(argument, "required", false); //$NON-NLS-1$
-            if (required != listedRequired)
+            // Requiredness is compared only when the contract says it was read from the schema.
+            // A contract whose argument names came from the operation map does not state it, and
+            // comparing the union schema's list with itself would prove nothing.
+            if (REQUIREDNESS_SCHEMA.equals(requiredness) && argument.has("required")) //$NON-NLS-1$
             {
-                problems.add(name + (required ? " is required in the schema and optional in the contract" //$NON-NLS-1$
-                    : " is optional in the schema and required in the contract")); //$NON-NLS-1$
+                boolean required = declaredRequired.contains(name);
+                boolean listedRequired = booleanOf(argument, "required", false); //$NON-NLS-1$
+                if (required != listedRequired)
+                {
+                    problems.add(name + (required ? " is required in the schema and optional in the contract" //$NON-NLS-1$
+                        : " is optional in the schema and required in the contract")); //$NON-NLS-1$
+                }
             }
         }
         // A property the contract claims to cover cannot silently be missing from it: that is the
-        // same drift read the other way round. Only arguments that say they cover the schema count.
+        // same drift read the other way round. Only a contract built whole out of the schema
+        // claims that; one whose arguments come from the operation map is a subset by design.
         for (Map.Entry<String, JsonElement> property : properties.entrySet())
         {
             JsonObject argument = argument(contract, property.getKey());
-            if (argument == null && coversItsSchema(contract, properties.size()))
+            if (argument == null && coversItsSchema(contract))
             {
                 problems.add(property.getKey() + " is declared in the schema and absent from the contract"); //$NON-NLS-1$
             }
@@ -492,35 +536,18 @@ public final class OperationContract
     }
 
     /**
-     * Whether the contract claims to list every property of the schema. For a tool contract the
-     * operation is the tool; for a facade operation the arguments come from the map and the schema
-     * holds its union, so missing properties are not a disagreement unless the contract says so.
-     * The distinction is carried by the argument scopes: a contract built with every property in
-     * scope "operation" covers the schema.
+     * Whether the contract claims to list every property of the schema. The contract says so in
+     * its own {@code requiredness} member: only a contract built with the whole schema's
+     * properties carries {@link #REQUIREDNESS_SCHEMA}. One built from the operation map carries
+     * {@link #REQUIREDNESS_NOT_DERIVED} and names a subset of the facade's union schema.
      *
      * @param contract the contract
-     * @param propertyCount how many properties the schema declares
      * @return true when the contract is the whole schema's contract
      */
-    private static boolean coversItsSchema(JsonObject contract, int propertyCount)
+    private static boolean coversItsSchema(JsonObject contract)
     {
-        if (contract == null)
-        {
-            return false;
-        }
-        JsonElement tool = contract.get("tool"); //$NON-NLS-1$
-        JsonElement operation = contract.get("operation"); //$NON-NLS-1$
-        if (tool == null || operation == null || !tool.isJsonPrimitive() || !operation.isJsonPrimitive())
-        {
-            return false;
-        }
-        if (!tool.getAsString().equals(operation.getAsString()))
-        {
-            return false;
-        }
-        JsonElement arguments = contract.get("arguments"); //$NON-NLS-1$
-        return arguments != null && arguments.isJsonArray()
-            && arguments.getAsJsonArray().size() >= propertyCount;
+        return contract != null
+            && REQUIREDNESS_SCHEMA.equals(stringOf(contract, "requiredness")); //$NON-NLS-1$
     }
 
     private static String stringOf(JsonObject object, String key)

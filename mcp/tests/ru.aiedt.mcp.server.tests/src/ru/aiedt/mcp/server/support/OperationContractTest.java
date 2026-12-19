@@ -63,6 +63,8 @@ public class OperationContractTest
     {
         JsonObject contract = contract();
         assertEquals(OperationContract.VERSION, contract.get("contractVersion").getAsInt()); //$NON-NLS-1$
+        assertEquals("the schema contract reads requiredness from the schema", //$NON-NLS-1$
+            OperationContract.REQUIREDNESS_SCHEMA, contract.get("requiredness").getAsString()); //$NON-NLS-1$
         assertEquals("demo_tool", contract.get("tool").getAsString()); //$NON-NLS-1$
         assertEquals("run_demo", contract.get("operation").getAsString()); //$NON-NLS-1$
         assertEquals("Runs a demo.", contract.get("purpose").getAsString()); //$NON-NLS-1$
@@ -139,6 +141,67 @@ public class OperationContractTest
         assertFalse("a name honestly marked as read without being declared is not drift", //$NON-NLS-1$
             OperationContract.disagreements(SCHEMA, contract).stream()
                 .anyMatch(problem -> problem.contains("keptOutsideSchema"))); //$NON-NLS-1$
+    }
+
+    @Test
+    public void aMapContractDoesNotClaimWhetherItsArgumentsAreRequired()
+    {
+        JsonObject contract = OperationContract.build("facade", "create_object", null, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            SCHEMA, Arrays.asList("projectName", "mode"), Collections.emptySet(), //$NON-NLS-1$ //$NON-NLS-2$
+            Collections.emptyMap(), "facade.getInputSchema()", //$NON-NLS-1$ //$NON-NLS-2$
+            "schema/operation-parameters.tsv#Facade:create_object"); //$NON-NLS-1$
+        assertNotNull(contract);
+        assertEquals("requiredness for one operation was not derived from the handler", //$NON-NLS-1$
+            OperationContract.REQUIREDNESS_NOT_DERIVED, contract.get("requiredness").getAsString()); //$NON-NLS-1$
+        assertTrue("the schema's own required list is still reported as a fact about the call", //$NON-NLS-1$
+            contract.getAsJsonArray("schemaRequires").size() > 0); //$NON-NLS-1$
+        for (String name : new String[] {"projectName", "mode"}) //$NON-NLS-1$ //$NON-NLS-2$
+        {
+            JsonObject argument = OperationContract.argument(contract, name); //$NON-NLS-1$
+            assertNotNull(argument);
+            assertFalse(name + " must not carry a required claim when requiredness was not derived", //$NON-NLS-1$
+                argument.has("required")); //$NON-NLS-1$
+        }
+        // The union schema requires projectName. A map contract that was handed a required flag
+        // from the same union schema must not be compared with that source: the disagreement is
+        // not knowledge, the flag came from the wrong schema.
+        OperationContract.argument(contract, "projectName").addProperty("required", false); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue("a map contract's requiredness is not compared with the union schema", //$NON-NLS-1$
+            OperationContract.disagreements(SCHEMA, contract).isEmpty());
+    }
+
+    @Test
+    public void aSchemaPropertyMissingFromASchemaContractIsReported()
+    {
+        JsonObject contract = contract();
+        JsonArray arguments = contract.getAsJsonArray("arguments"); //$NON-NLS-1$
+        int at = -1;
+        for (int i = 0; i < arguments.size(); i++)
+        {
+            JsonObject entry = arguments.get(i).getAsJsonObject();
+            if ("projectName".equals(entry.get("name").getAsString())) //$NON-NLS-1$ //$NON-NLS-2$
+            {
+                at = i;
+                break;
+            }
+        }
+        assertTrue(at >= 0);
+        arguments.remove(at);
+        List<String> problems = OperationContract.disagreements(SCHEMA, contract);
+        assertTrue(String.join("\n", problems), problems.stream()
+            .anyMatch(problem -> problem.contains("projectName") //$NON-NLS-1$
+                && problem.contains("absent from the contract"))); //$NON-NLS-1$
+    }
+
+    @Test
+    public void anArgumentMarkedUndeclaredThatTheSchemaDeclaresIsReported()
+    {
+        JsonObject contract = contract();
+        OperationContract.argument(contract, "projectName").addProperty("declaredInSchema", false); //$NON-NLS-1$ //$NON-NLS-2$
+        List<String> problems = OperationContract.disagreements(SCHEMA, contract);
+        assertTrue(String.join("\n", problems), problems.stream()
+            .anyMatch(problem -> problem.contains("projectName") //$NON-NLS-1$
+                && problem.contains("marked undeclared"))); //$NON-NLS-1$
     }
 
     @Test

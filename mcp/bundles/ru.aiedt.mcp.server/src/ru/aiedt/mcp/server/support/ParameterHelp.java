@@ -70,7 +70,22 @@ public final class ParameterHelp
      */
     public static String render(String toolName, String inputSchema, Map<String, String> detail)
     {
-        return renderInternal(toolName, toolName, toolName, toolName, inputSchema, detail, null);
+        return renderInternal(toolName, toolName, toolName, toolName, inputSchema, detail, null, true);
+    }
+
+    /**
+     * Every parameter of a facade's union schema, where a missing {@code required} mark does not
+     * make one argument optional for any of the operations sharing it.
+     *
+     * @param toolName the tool's wire name, for the heading.
+     * @param inputSchema the facade's union schema.
+     * @param detail parameter name to the rules whose description no longer carries them; may be
+     *            empty.
+     * @return markdown, or a line saying why there is none
+     */
+    public static String renderUnion(String toolName, String inputSchema, Map<String, String> detail)
+    {
+        return renderInternal(toolName, toolName, toolName, toolName, inputSchema, detail, null, false);
     }
 
     /**
@@ -88,11 +103,13 @@ public final class ParameterHelp
     public static String renderOperation(String heading, String tool, String operation,
         String schemaOwner, String inputSchema, Map<String, String> detail, String purpose)
     {
-        return renderInternal(heading, tool, operation, schemaOwner, inputSchema, detail, purpose);
+        return renderInternal(heading, tool, operation, schemaOwner, inputSchema, detail, purpose,
+            true);
     }
 
     private static String renderInternal(String heading, String tool, String operation,
-        String schemaOwner, String inputSchema, Map<String, String> detail, String purpose)
+        String schemaOwner, String inputSchema, Map<String, String> detail, String purpose,
+        boolean optionalMayBeStated)
     {
         JsonObject schema;
         try
@@ -204,7 +221,8 @@ public final class ParameterHelp
             JsonObject declaredProperty = property.getValue().getAsJsonObject();
             text.append("  _").append(kindOf(declaredProperty)); //$NON-NLS-1$
             text.append(!requirednessKnown ? "_\n\n" //$NON-NLS-1$
-                : required.contains(property.getKey()) ? ", required_\n\n" : ", optional_\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
+                : required.contains(property.getKey()) ? ", required_\n\n" //$NON-NLS-1$
+                : optionalMayBeStated ? ", optional_\n\n" : "_\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
             JsonElement described = declaredProperty.get("description"); //$NON-NLS-1$
             text.append(described != null && described.isJsonPrimitive()
                 ? described.getAsString()
@@ -494,23 +512,6 @@ public final class ParameterHelp
      */
     private static String kindOf(JsonObject property)
     {
-        JsonElement type = property.get("type"); //$NON-NLS-1$
-        String named = type != null && type.isJsonPrimitive() ? type.getAsString() : "unknown"; //$NON-NLS-1$
-        if (!"array".equals(named)) //$NON-NLS-1$
-        {
-            return named;
-        }
-        JsonElement items = property.get("items"); //$NON-NLS-1$
-        if (items != null && items.isJsonObject())
-        {
-            JsonElement inner = items.getAsJsonObject().get("type"); //$NON-NLS-1$
-            if (inner != null && inner.isJsonPrimitive())
-            {
-                // An array of what: a caller sending strings where objects are wanted is refused by
-                // the client before the request is made, and "array" alone does not say which.
-                return "array of " + inner.getAsString(); //$NON-NLS-1$
-            }
-        }
-        return named;
+        return OperationContract.kindOf(property);
     }
 }
