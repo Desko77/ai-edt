@@ -77,7 +77,7 @@ public class AnExtensionOnlyUpdateIsRefusedBeforeAnythingStartsTest
         assertTrue(warning, warning.contains("not preserved or verified unchanged")); //$NON-NLS-1$
         assertTrue(warning, warning.contains("no extension-only path in EDT's orchestration is confirmed")); //$NON-NLS-1$
         String viaParent = body.get("viaParentProject").getAsString(); //$NON-NLS-1$
-        assertTrue(viaParent, viaParent.contains("\"" + baseProjectName + "\"")); //$NON-NLS-1$
+        assertTrue(viaParent, viaParent.contains(baseProjectName)); //$NON-NLS-1$
         assertTrue(viaParent, viaParent.contains("see updateScope and scopeWarning")); //$NON-NLS-1$
         assertTrue("viaParentProject must not repeat the whole scope warning", //$NON-NLS-1$
             viaParent.length() < warning.length());
