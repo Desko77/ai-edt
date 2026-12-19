@@ -224,7 +224,11 @@ public class ADcsSearchReadsTheWholeSchemaTest
         assertTrue(text, !Character.isHighSurrogate(text.charAt(text.length() - 4)));
     }
 
-    /** A search that fails on one schema names it and goes on with the rest. */
+    /**
+     * A runtime search failure on one schema names it and goes on with the rest. A
+     * StackOverflowError is not such a per-schema failure any more: it unwinds to the guarded
+     * worker in {@link DcsSearchTool#execute(java.util.Map)} and refuses the whole call.
+     */
     @Test
     public void aSearchThatFailsOnOneSchemaNamesIt() throws Exception
     {
@@ -236,7 +240,7 @@ public class ADcsSearchReadsTheWholeSchemaTest
                 {
                     if (displayPath.contains("/Broken/")) //$NON-NLS-1$
                     {
-                        throw new StackOverflowError();
+                        throw new IllegalStateException("broken schema"); //$NON-NLS-1$
                     }
                     super.search(content, displayPath);
                 }
@@ -244,7 +248,7 @@ public class ADcsSearchReadsTheWholeSchemaTest
         project.getFolder("src").accept(walk); //$NON-NLS-1$
         assertEquals(1, walk.scannedFiles);
         assertEquals(1, walk.unreadableFiles);
-        assertTrue(walk.unreadable.get(0), walk.unreadable.get(0).contains("StackOverflowError")); //$NON-NLS-1$
+        assertTrue(walk.unreadable.get(0), walk.unreadable.get(0).contains("IllegalStateException")); //$NON-NLS-1$
         assertEquals(2, walk.totalMatches);
     }
 
