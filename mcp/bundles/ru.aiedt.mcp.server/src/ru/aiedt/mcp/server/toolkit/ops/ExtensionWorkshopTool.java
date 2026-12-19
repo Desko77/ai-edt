@@ -2006,7 +2006,11 @@ public class ExtensionWorkshopTool implements IMcpTool
             sb.append("- install_extension - install a .cfe (inputPath) as an extension\n"); //$NON-NLS-1$
             sb.append("- uninstall_extension - remove a named extension (extensionName)\n"); //$NON-NLS-1$
             sb.append("- list_extension - list installed extensions\n"); //$NON-NLS-1$
-            sb.append("- export_extension - extract a named extension to a .cfe (outputPath)\n"); //$NON-NLS-1$
+            sb.append("- export_extension - export a named extension FROM THE PROJECT'S INFOBASE, not " //$NON-NLS-1$
+                + "from the EDT project model, to a .cfe (outputPath). Call update_database for the " //$NON-NLS-1$
+                + "extension project first to bring the infobase up to date (its answer warns that the " //$NON-NLS-1$
+                + "ordinary update also covers the base configuration); this export does not update " //$NON-NLS-1$
+                + "the infobase and does not check that it matches the project\n"); //$NON-NLS-1$
             sb.append("Inspection:\n"); //$NON-NLS-1$
             sb.append("- extension_lifecycle - guided probe / adopt / generate / revalidate\n"); //$NON-NLS-1$
             sb.append("- extension_diff - what an extension changes vs the base configuration; " //$NON-NLS-1$
@@ -2140,7 +2144,7 @@ public class ExtensionWorkshopTool implements IMcpTool
      * The rules the one-sentence schema description of includeChildren no longer carries.
      *
      * @param operation the operation being described
-     * @return parameter name to those rules, empty for every operation but borrow_object
+     * @return parameter name to those rules, empty except for borrow_object and export_extension
      */
     private static Map<String, String> includeChildrenDetail(String operation)
     {
@@ -2160,6 +2164,22 @@ public class ExtensionWorkshopTool implements IMcpTool
                     + "snapshot could not be taken), and their children are not borrowed. A root " //$NON-NLS-1$
                     + "that is already borrowed stays a success and the children are still walked. " //$NON-NLS-1$
                     + "borrow_objects does not read this argument."); //$NON-NLS-1$
+        }
+        if ("export_extension".equals(operation)) //$NON-NLS-1$
+        {
+            // Kept in the operation's help rather than repeated in the published schema, which is
+            // sent with every tools/list: the source of the .cfe belongs with the operation help.
+            detail.put("extensionName", //$NON-NLS-1$
+                "export_extension reads it from the project's infobase, not from the project " //$NON-NLS-1$
+                    + "model: changes that exist only in the project model are not in the file. " //$NON-NLS-1$
+                    + "update_database for the extension project is the update call; its answer warns " //$NON-NLS-1$
+                    + "that the ordinary update also applies the base configuration and updates " //$NON-NLS-1$
+                    + "dependent extension projects."); //$NON-NLS-1$
+            detail.put("outputPath", //$NON-NLS-1$
+                "Absolute path of the .cfe to write. To bring the infobase up to date, run " //$NON-NLS-1$
+                    + "update_database for the extension project first; the file is dumped from the " //$NON-NLS-1$
+                    + "project's infobase (not from the project model). The export does not update the " //$NON-NLS-1$
+                    + "infobase and does not check that it matches the project."); //$NON-NLS-1$
         }
         return detail;
     }

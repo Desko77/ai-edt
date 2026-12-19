@@ -157,7 +157,13 @@ public class DatabaseUpdater implements IMcpTool
             + "Point it at the target either with launchConfigurationName (preferred; " //$NON-NLS-1$
             + "see list_configurations) or with projectName alone, optionally naming an applicationId. " //$NON-NLS-1$
             + "For an extension project - which has no infobase of its own - the infobase of the " //$NON-NLS-1$
-            + "configuration it extends is updated, which is what carries the extension's code into it. " //$NON-NLS-1$
+            + "configuration it extends is updated through the base project, which is what carries the " //$NON-NLS-1$
+            + "extension's code into it. That ordinary update is NOT extension-only: EDT's orchestration " //$NON-NLS-1$
+            + "applies the base configuration from the base project's model and then updates every " //$NON-NLS-1$
+            + "extension project depending on it in this workspace, and the answer names that scope in " //$NON-NLS-1$
+            + "scopeWarning. extensionOnly=true requests an update of only the named extension: this " //$NON-NLS-1$
+            + "build refuses that request before anything is started, because no confirmed extension-only " //$NON-NLS-1$
+            + "path in EDT's orchestration exists. " //$NON-NLS-1$
             + "Handles both a full update (complete reload) and an incremental update (changes only). " //$NON-NLS-1$
             + "Before the update starts, protectData (default on) compares the infobase's synchronization " //$NON-NLS-1$
             + "baseline with the model: a data-carrying entity the base holds and the model does not " //$NON-NLS-1$
@@ -205,6 +211,13 @@ public class DatabaseUpdater implements IMcpTool
                     + "answers it. No run is recorded, no runKey is issued, and no infobase is " //$NON-NLS-1$
                     + "claimed.") //$NON-NLS-1$
             .booleanProperty("fullUpdate", "true triggers a full reload; false runs an incremental update instead (default: false)") //$NON-NLS-1$ //$NON-NLS-2$
+            .booleanProperty("extensionOnly", //$NON-NLS-1$
+                "Request an update of ONLY this extension project's extension in the infobase, leaving " //$NON-NLS-1$
+                    + "the base configuration and other extensions unchanged. Only valid for an extension " //$NON-NLS-1$
+                    + "project. This build refuses the request before anything is started: no confirmed " //$NON-NLS-1$
+                    + "extension-only path in EDT's orchestration exists. Omit it for the ordinary " //$NON-NLS-1$
+                    + "update, which goes through the base project and names the base configuration " //$NON-NLS-1$
+                    + "and every extension project depending on it in this workspace in scopeWarning.") //$NON-NLS-1$
             .booleanProperty("verifyInfobaseContent", //$NON-NLS-1$
                 "Before an incremental update, read the infobase's own ConfigDumpInfo and refuse when it does not match the stored copy (default: false).") //$NON-NLS-1$
             .booleanProperty("autoRestructure", "Apply infobase restructuring automatically when it is required (default: true)") //$NON-NLS-1$ //$NON-NLS-2$
@@ -482,6 +495,7 @@ public class DatabaseUpdater implements IMcpTool
         // Read here as well as in the update body: a value the argument cannot take must be
         // refused before an update is queued, not reported from inside the background run.
         JsonUtils.extractBooleanArgument(params, "refreshWorkspace", true); //$NON-NLS-1$
+        boolean extensionOnly = JsonUtils.extractBooleanArgument(params, "extensionOnly", false); //$NON-NLS-1$ //$NON-NLS-2$
 
         boolean hasName = configName != null && !configName.isEmpty();
         if (!hasName)
@@ -527,6 +541,24 @@ public class DatabaseUpdater implements IMcpTool
             applicationId = cfgAppId;
         }
 
+        // Resolved once for the gate, the Pending body and the worker: a closed base project makes
+        // extensionBaseProjectName null while isExtensionProject still knows the project is an
+        // extension. The type and the availability of the base are different facts.
+        IProject gateProject = ProjectResolver.resolve(projectName);
+        boolean gateExtension = BmCommonModuleGuards.isExtensionProject(gateProject);
+        String gateBase = extensionBaseProjectName(gateProject);
+        if (extensionOnly)
+        {
+            // An explicit request for extension-only scope is answered before readiness, the
+            // registry, any claim or any platform call. Nothing is started on any refusal.
+            String extensionRefusal = passTheExtensionOnlyGate(projectName, gateBase,
+                gateProject != null, gateExtension, true, null);
+            if (extensionRefusal != null)
+            {
+                return extensionRefusal;
+            }
+        }
+
         String notReadyError = ProjectStateGuard.checkReadyOrError(projectName);
         if (notReadyError != null)
         {
@@ -540,6 +572,7 @@ public class DatabaseUpdater implements IMcpTool
         // answered on this thread instead and never reaches the registry - see runOrAnswer - while the
         // key below stays the one a real update under these arguments owns.
         final String fProjectName = projectName;
+        final String fPendingBase = gateBase;
         final String fApplicationId = applicationId;
         final boolean fFull = fullUpdate;
         final boolean fRestr = autoRestructure;
@@ -570,11 +603,12 @@ public class DatabaseUpdater implements IMcpTool
         return runOrAnswer(checkOnly, runKey, PendingWorkRegistry.UPDATE, fProjectName, timeoutMs,
             entry -> {
                 List<Map<String, Object>> bypassedFindings = new ArrayList<>();
+                UpdateScope scope = new UpdateScope();
                 String answer = updateDatabase(fProjectName, fApplicationId, fFull, fRestr, fFree,
                     fIgnoreBranch, fSkipValidation, fBypassedCheckIds, checkOnly, fProtect,
-                    fAcceptLoss, bypassedFindings, params, entry);
-                return withBypassedFindings(answer, bypassedFindings);
-            });
+                    fAcceptLoss, bypassedFindings, params, entry, scope);
+                return withBypassedFindings(scope.decorate(answer), bypassedFindings);
+            }, fPendingBase);
     }
 
     /**
@@ -591,6 +625,235 @@ public class DatabaseUpdater implements IMcpTool
             return ""; //$NON-NLS-1$
         }
         return String.join(",", new java.util.TreeSet<>(bypassedCheckIds)); //$NON-NLS-1$
+    }
+
+    /**
+     * The base project an extension project extends, by name, or {@code null} when this is not an
+     * extension project (or no extension parent can be named).
+     *
+     * @param project the project to read
+     * @return the parent project's name, or {@code null}
+     */
+    static String extensionBaseProjectName(IProject project)
+    {
+        if (project == null)
+        {
+            return null;
+        }
+        IProject parent = BmCommonModuleGuards.parentProjectOf(project);
+        return parent == null ? null : parent.getName();
+    }
+
+    /**
+     * The scope warning of an ordinary update that reaches an extension through its base project.
+     *
+     * @param projectName the extension project the call named
+     * @param baseProjectName the base configuration project that owns the infobase
+     * @return the warning, never {@code null}
+     */
+    static String extensionScopeWarning(String projectName, String baseProjectName)
+    {
+        return "This is not an extension-only update: extension project \"" + projectName //$NON-NLS-1$
+            + "\" has no infobase of its own, so the call goes through base configuration project \"" //$NON-NLS-1$
+            + baseProjectName + "\" and its application. That applies what differs between the base " //$NON-NLS-1$
+            + "configuration's model and the infobase (a full update reloads it), and EDT then also " //$NON-NLS-1$
+            + "calls updateInfobase for every extension project depending on that base in this " //$NON-NLS-1$
+            + "workspace; the base configuration and those extensions are not preserved or verified " //$NON-NLS-1$
+            + "unchanged. Pass extensionOnly=true to request an extension-only update: this build " //$NON-NLS-1$
+            + "refuses that request before anything is started because no extension-only path in " //$NON-NLS-1$
+            + "EDT's orchestration is confirmed."; //$NON-NLS-1$
+    }
+
+    /**
+     * The scope an update acquired once it resolved its target through an extension's base project.
+     * <p>
+     * One holder is created per call and filled at the one point where the base project is found.
+     * Every outcome of that call then passes through {@link #decorate(String)}, so a refusal before
+     * the launch, a data-loss confirmation, a pending wait, an error and a finished update all name
+     * the base configuration and the dependent extension projects the update covers.
+     * </p>
+     */
+    static final class UpdateScope
+    {
+        private String projectName;
+
+        private String baseProjectName;
+
+        /**
+         * Records the base project the call resolved through.
+         *
+         * @param projectName the extension project the call named
+         * @param baseProjectName the base configuration project that owns the infobase
+         */
+        void viaParent(String projectName, String baseProjectName)
+        {
+            this.projectName = projectName;
+            this.baseProjectName = baseProjectName;
+        }
+
+        /**
+         * Adds the scope fields to one finished answer.
+         *
+         * @param answer the answer JSON
+         * @return the answer with scope fields, or unchanged when no base project was resolved
+         */
+        String decorate(String answer)
+        {
+            return withUpdateScope(answer, this.projectName, this.baseProjectName);
+        }
+    }
+
+    /**
+     * Adds the scope fields of an update that goes through an extension's base project to a ready
+     * answer, whatever form the answer took.
+     *
+     * <p>The wrapper parses the finished JSON and adds {@code infobaseProject},
+     * {@code updateScope}, {@code scopeWarning} and {@code viaParentProject}. It is the single place
+     * those fields are added, so no return path of the update can carry the warning only on
+     * success. A dry-run answer is recognized by its {@code dryRun} field and its warning says
+     * nothing was updated.</p>
+     *
+     * @param answer the answer JSON
+     * @param projectName the extension project the call named
+     * @param baseProjectName the base configuration project that owns the infobase, or
+     *            <code>null</code> when the call did not resolve through a base project
+     * @return the answer with the scope fields, or the same answer when there is no base project
+     */
+    static String withUpdateScope(String answer, String projectName, String baseProjectName)
+    {
+        if (answer == null || answer.isEmpty() || baseProjectName == null || baseProjectName.isEmpty())
+        {
+            return answer;
+        }
+        try
+        {
+            JsonObject body = com.google.gson.JsonParser.parseString(answer).getAsJsonObject();
+            String warning = extensionScopeWarning(projectName, baseProjectName);
+            com.google.gson.JsonElement dryRun = body.get("dryRun"); //$NON-NLS-1$
+            if (dryRun != null && dryRun.isJsonPrimitive()
+                && dryRun.getAsJsonPrimitive().isBoolean() && dryRun.getAsBoolean())
+            {
+                warning = "Dry run: nothing was updated. " + warning; //$NON-NLS-1$
+            }
+            body.addProperty("infobaseProject", baseProjectName); //$NON-NLS-1$
+            body.addProperty("updateScope", "baseConfigurationAndDependentExtensionProjects"); //$NON-NLS-1$ //$NON-NLS-2$
+            body.addProperty("scopeWarning", warning); //$NON-NLS-1$
+            body.addProperty("viaParentProject", "This is an extension project and has no infobase " //$NON-NLS-1$
+                + "of its own: the infobase of the configuration it extends (" + baseProjectName + ") " //$NON-NLS-1$
+                + "was the one this call targeted, and the update was not limited to the extension - " //$NON-NLS-1$
+                + "see updateScope and scopeWarning."); //$NON-NLS-1$
+            return body.toString();
+        }
+        catch (RuntimeException notJson)
+        {
+            // An answer that is not a JSON object is not this helper's to rewrite.
+            return answer;
+        }
+    }
+
+    /**
+     * The gate of the explicit extension-only request, and the refusal when nothing may run.
+     * <p>
+     * The ordinary update of an extension project goes through the base project's application and
+     * changes the base configuration and the other extension projects that depend on it. EDT's
+     * orchestration has no confirmed extension-only path; {@code IInfobaseUpdateCallback} is public
+     * and a headless implementation is possible, but calling the synchronization manager for one
+     * extension directly is not what EDT does and has no stand proof. An explicit
+     * {@code extensionOnly=true} is refused here before readiness, the run registry, any claim or
+     * any platform call. A project that is not an extension, a missing project and an extension
+     * whose base project is unavailable are each refused with their own reason and next step.
+     * </p>
+     *
+     * @param projectName the project the call named
+     * @param baseProjectName the extension's base project name, or {@code null} when the base
+     *            project is unavailable or the project is not an extension
+     * @param projectFound whether the project exists and is open in the workspace
+     * @param extensionProject whether the project is an extension project by its own type
+     * @param extensionOnly whether the caller passed {@code extensionOnly=true}
+     * @param launch what runs when the gate allows the call; may be {@code null} when the caller
+     *            only needs the refusal
+     * @return the refusal JSON when refused, otherwise what {@code launch} returned, or
+     *         {@code null}
+     */
+    static String passTheExtensionOnlyGate(String projectName, String baseProjectName,
+        boolean projectFound, boolean extensionProject, boolean extensionOnly,
+        java.util.function.Supplier<String> launch)
+    {
+        if (!extensionOnly)
+        {
+            return launch == null ? null : launch.get();
+        }
+        if (!projectFound)
+        {
+            return ToolResult.error("extensionOnly=true was refused before anything was started: " //$NON-NLS-1$
+                + "project \"" + projectName + "\" was not found or is not open in the workspace. " //$NON-NLS-1$
+                + "Nothing was started: no infobase was claimed, no update was queued and nothing " //$NON-NLS-1$
+                + "was written. Open the project and retry; an extension project needs its base " //$NON-NLS-1$
+                + "configuration project available too.") //$NON-NLS-1$
+                .put("operation", NAME) //$NON-NLS-1$
+                .put("projectName", projectName) //$NON-NLS-1$
+                .put("extensionOnly", Boolean.TRUE) //$NON-NLS-1$
+                .put("nothingStarted", Boolean.TRUE) //$NON-NLS-1$
+                .put("reason", "projectNotFound") //$NON-NLS-1$ //$NON-NLS-2$
+                .put("nextStep", "Open the project in the workspace and retry; an extension project " //$NON-NLS-1$
+                    + "needs its base configuration project available too.") //$NON-NLS-1$
+                .toJson();
+        }
+        if (!extensionProject)
+        {
+            return ToolResult.error("extensionOnly=true asks for an update of only one extension, " //$NON-NLS-1$
+                + "but project \"" + projectName + "\" is not an extension project. Nothing was " //$NON-NLS-1$
+                + "started: no infobase was claimed, no update was queued and nothing was written. " //$NON-NLS-1$
+                + "Drop extensionOnly to update this configuration project normally, or name the " //$NON-NLS-1$
+                + "extension project.") //$NON-NLS-1$
+                .put("operation", NAME) //$NON-NLS-1$
+                .put("projectName", projectName) //$NON-NLS-1$
+                .put("extensionOnly", Boolean.TRUE) //$NON-NLS-1$
+                .put("nothingStarted", Boolean.TRUE) //$NON-NLS-1$
+                .put("reason", "notAnExtensionProject") //$NON-NLS-1$ //$NON-NLS-2$
+                .put("nextStep", "Drop extensionOnly to update this configuration project normally, " //$NON-NLS-1$
+                    + "or name the extension project.") //$NON-NLS-1$
+                .toJson();
+        }
+        if (baseProjectName == null || baseProjectName.isEmpty())
+        {
+            return ToolResult.error("extensionOnly=true was refused before anything was started: " //$NON-NLS-1$
+                + "project \"" + projectName + "\" is an extension project, but its base configuration " //$NON-NLS-1$
+                + "project is not available in the workspace (closed, missing or not connected). " //$NON-NLS-1$
+                + "Nothing was started: no infobase was claimed, no update was queued and nothing " //$NON-NLS-1$
+                + "was written. Open or connect the base configuration project in EDT and retry, " //$NON-NLS-1$
+                + "or leave the infobase unchanged and report the refusal to the owner.") //$NON-NLS-1$
+                .put("operation", NAME) //$NON-NLS-1$
+                .put("projectName", projectName) //$NON-NLS-1$
+                .put("extensionOnly", Boolean.TRUE) //$NON-NLS-1$
+                .put("nothingStarted", Boolean.TRUE) //$NON-NLS-1$
+                .put("reason", "extensionBaseProjectUnavailable") //$NON-NLS-1$ //$NON-NLS-2$
+                .put("nextStep", "Open or connect the extension's base configuration project in EDT " //$NON-NLS-1$
+                    + "and retry, or leave the infobase unchanged and report the refusal to the owner.") //$NON-NLS-1$
+                .toJson();
+        }
+        return ToolResult.error("extensionOnly=true was refused before anything was started: this " //$NON-NLS-1$
+            + "build has no confirmed extension-only path in EDT's orchestration that updates only " //$NON-NLS-1$
+            + "extension project \"" + projectName + "\" in the infobase while leaving the base " //$NON-NLS-1$
+            + "configuration \"" + baseProjectName + "\" and other extensions unchanged. EDT's update " //$NON-NLS-1$
+            + "orchestration runs the base project's application first, which applies what differs " //$NON-NLS-1$
+            + "between the base configuration's model and the infobase (a full update reloads it), " //$NON-NLS-1$
+            + "and only then calls updateInfobase for every extension project depending on that base " //$NON-NLS-1$
+            + "in this workspace. Nothing was updated, claimed or queued. If updating the base " //$NON-NLS-1$
+            + "configuration and the other workspace extensions is acceptable, call update_database " //$NON-NLS-1$
+            + "again without extensionOnly and read scopeWarning in its answer; otherwise leave the " //$NON-NLS-1$
+            + "infobase as it is and report this refusal to the owner. export_extension reads the " //$NON-NLS-1$
+            + "infobase, not the project model.") //$NON-NLS-1$
+            .put("operation", NAME) //$NON-NLS-1$
+            .put("projectName", projectName) //$NON-NLS-1$
+            .put("baseProjectName", baseProjectName) //$NON-NLS-1$
+            .put("extensionOnly", Boolean.TRUE) //$NON-NLS-1$
+            .put("nothingStarted", Boolean.TRUE) //$NON-NLS-1$
+            .put("reason", "extensionOnlyUnsupported") //$NON-NLS-1$ //$NON-NLS-2$
+            .put("nextStep", "Call update_database without extensionOnly if an update of the base " //$NON-NLS-1$
+                + "configuration and the other extension projects in this workspace is acceptable; " //$NON-NLS-1$
+                + "otherwise leave the infobase unchanged and report the refusal to the owner.") //$NON-NLS-1$
+            .toJson();
     }
 
     /**
@@ -671,7 +934,7 @@ public class DatabaseUpdater implements IMcpTool
         String projectName, long timeoutMs, java.util.function.Supplier<String> work)
     {
         return runOrAnswer(answerInPlace, runKey, registry, projectName, timeoutMs,
-            entry -> work.get());
+            entry -> work.get(), null);
     }
 
     /**
@@ -693,6 +956,23 @@ public class DatabaseUpdater implements IMcpTool
     static String runOrAnswer(boolean answerInPlace, String runKey, PendingWorkRegistry registry,
         String projectName, long timeoutMs,
         java.util.function.Function<PendingWorkRegistry.PendingEntry, String> work)
+    {
+        return runOrAnswer(answerInPlace, runKey, registry, projectName, timeoutMs, work, null);
+    }
+
+    /**
+     * As {@link #runOrAnswer(boolean, String, PendingWorkRegistry, String, long, java.util.function.Function)},
+     * when the project is an extension whose base configuration project is named before the run
+     * starts. A Pending body then carries the same scope fields as the finished answer: the first
+     * answer a slow update gives names what it covers.
+     *
+     * @param extensionBaseProjectName the base configuration project's name, or {@code null}
+     * @return a JSON result body
+     */
+    static String runOrAnswer(boolean answerInPlace, String runKey, PendingWorkRegistry registry,
+        String projectName, long timeoutMs,
+        java.util.function.Function<PendingWorkRegistry.PendingEntry, String> work,
+        String extensionBaseProjectName)
     {
         if (answerInPlace)
         {
@@ -725,7 +1005,8 @@ public class DatabaseUpdater implements IMcpTool
             registry.remove(runKey);
             return result;
         }
-        return buildPendingJson(runKey, entry, projectName, timeoutMs);
+        String pending = buildPendingJson(runKey, entry, projectName, timeoutMs);
+        return withUpdateScope(pending, projectName, extensionBaseProjectName);
     }
 
     /**
@@ -767,7 +1048,12 @@ public class DatabaseUpdater implements IMcpTool
             registry.remove(runKey);
             return result;
         }
-        return buildPendingJson(runKey, entry, null, timeoutMs);
+        String pending = buildPendingJson(runKey, entry, null, timeoutMs);
+        // The run's subject is the project the original call named; the scope of a Pending poll
+        // names the same base project the fresh call's Pending did.
+        String subject = entry.subject;
+        return withUpdateScope(pending, subject,
+            extensionBaseProjectName(ProjectResolver.resolve(subject)));
     }
 
     /**
@@ -1614,13 +1900,16 @@ public class DatabaseUpdater implements IMcpTool
      * @param params the full call, for the refreshWorkspace flag
      * @param entry the run this update belongs to, or <code>null</code> for a probe, which is
      *            answered on the caller's thread and is not a run
+     * @param scope the holder that receives the base project once the update resolves through it;
+     *            every return of this method passes through its {@link UpdateScope#decorate}
+     *            wrapper at the call site
      * @return a JSON result body
      */
     private String updateDatabase(String projectName, String requestedApplicationId, boolean fullUpdate,
         boolean autoRestructure, boolean autoFreeClients, boolean ignoreBranchBinding,
         boolean skipValidation, List<String> bypassedCheckIds, boolean checkOnly, boolean protectData,
         boolean acceptDataLoss, List<Map<String, Object>> bypassedOut, Map<String, String> params,
-        PendingWorkRegistry.PendingEntry entry)
+        PendingWorkRegistry.PendingEntry entry, UpdateScope scope)
     {
         ExportScanOutcome scanOutcome = exportScanBefore(projectName, skipValidation, checkOnly,
             bypassedCheckIds, DatabaseUpdater::refuseWhatTheInfobaseWillRefuse);
@@ -1680,6 +1969,9 @@ public class DatabaseUpdater implements IMcpTool
                         appOpt = parentApp;
                         infobaseProject = parent;
                         viaParent = true;
+                        // From this point every return of this call goes through the one wrapper in
+                        // the execute() lambda; no return path can lose the scope.
+                        scope.viaParent(projectName, parent.getName());
                     }
                 }
             }
@@ -1986,17 +2278,8 @@ public class DatabaseUpdater implements IMcpTool
                 result.put("stillUpdating", stillUpdating); //$NON-NLS-1$
             }
 
-            if (viaParent)
-            {
-                // Said out loud: the infobase that moved is not the one named in the call.
-                // A bare success here would leave a caller believing the extension project
-                // has an infobase of its own.
-                result.put("infobaseProject", infobaseProject.getName()); //$NON-NLS-1$
-                result.put("viaParentProject", "This is an extension project and has no " //$NON-NLS-1$ //$NON-NLS-2$
-                    + "infobase of its own. The infobase of the configuration it extends (" //$NON-NLS-1$
-                    + infobaseProject.getName() + ") was updated, which is what carries the " //$NON-NLS-1$
-                    + "extension's current code into the base."); //$NON-NLS-1$
-            }
+            // The scope fields (infobaseProject, updateScope, scopeWarning, viaParentProject) are
+            // added by the UpdateScope wrapper over this answer at the execute() call site.
 
             // The check that stood before the update: matched, overridden, or without an
             // expectation for this platform. Named only when there was a file to compare - a
