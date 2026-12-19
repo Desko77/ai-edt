@@ -29,6 +29,7 @@ import ru.aiedt.mcp.server.support.BorrowedSyncClassification;
 import ru.aiedt.mcp.server.support.BorrowedSyncReader;
 import ru.aiedt.mcp.server.support.BorrowedSyncWriter;
 import ru.aiedt.mcp.server.support.BmCommonModuleGuards;
+import ru.aiedt.mcp.server.support.ExtensionCleanup;
 import ru.aiedt.mcp.server.support.ExtensionFitness;
 import ru.aiedt.mcp.server.toolkit.IMcpTool;
 import ru.aiedt.mcp.server.support.BmBinaryImportHelper;
@@ -43,6 +44,7 @@ import ru.aiedt.mcp.server.support.FormResourceReader;
 import ru.aiedt.mcp.server.support.MetadataTypeCatalog;
 import ru.aiedt.mcp.server.support.PendingExecutor;
 import ru.aiedt.mcp.server.support.PendingWorkRegistry;
+import ru.aiedt.mcp.server.support.UiSync;
 import ru.aiedt.mcp.server.support.ProjectResolver;
 import ru.aiedt.mcp.server.support.TextSuggest;
 import ru.aiedt.mcp.server.support.ToolGate;
@@ -150,7 +152,8 @@ public class ExtensionWorkshopTool implements IMcpTool
                     + "borrow_form_item / borrow_module / list_borrowed / update_borrowed / " //$NON-NLS-1$
                     + "install_extension / uninstall_extension / list_extension / " //$NON-NLS-1$
                     + "export_extension / extension_lifecycle / extension_diff / " //$NON-NLS-1$
-                    + "list_interceptors / check_release_fitness / check_platform_verdict / help", //$NON-NLS-1$
+                    + "list_interceptors / check_release_fitness / check_platform_verdict / help / " //$NON-NLS-1$
+                    + "preview_cleanup / apply_cleanup", //$NON-NLS-1$
                 true)
             .stringProperty("projectName", //$NON-NLS-1$
                 "Name must not already exist; borrow_*: " //$NON-NLS-1$
@@ -221,6 +224,10 @@ public class ExtensionWorkshopTool implements IMcpTool
             .stringProperty("platform", //$NON-NLS-1$
                 "check_platform_verdict version. Default: newest installed. An older delivery " //$NON-NLS-1$
                     + "is refused by a newer one.") //$NON-NLS-1$
+            .stringProperty("expectedPlanDigest", //$NON-NLS-1$
+                "apply_cleanup: planDigest from preview_cleanup. A mismatch is refused before any " //$NON-NLS-1$
+                    + "write and asks for a new preview. The point restored is pointId only; the " //$NON-NLS-1$
+                    + "infobase is not rolled back.") //$NON-NLS-1$
             .stringProperty("topic", //$NON-NLS-1$
                 "operation help topic. No topic: the operation list.") //$NON-NLS-1$
             .build();
@@ -334,6 +341,10 @@ public class ExtensionWorkshopTool implements IMcpTool
                 return doListBorrowed(params);
             case "update_borrowed": //$NON-NLS-1$
                 return doUpdateBorrowed(params);
+            case "preview_cleanup": //$NON-NLS-1$
+                return doPreviewCleanup(params);
+            case "apply_cleanup": //$NON-NLS-1$
+                return doApplyCleanup(params);
             case "create_extension_project": //$NON-NLS-1$
                 return doCreateExtensionProject(params);
             case "install_extension": //$NON-NLS-1$
@@ -1158,6 +1169,155 @@ public class ExtensionWorkshopTool implements IMcpTool
         return applyReview(extension, objectFqn, limitArg, review, result);
     }
 
+    /**
+     * Read-only cleanup plan: borrowed objects with no difference from the current base, the
+     * exclusion reasons, both project states and the digest apply requires. Writes nothing.
+     *
+     * @param params the call
+     * @return the plan as JSON
+     */
+    private String doPreviewCleanup(Map<String, String> params)
+    {
+        String projectName = JsonUtils.extractStringArgument(params, "projectName"); //$NON-NLS-1$
+        String baseProjectName = JsonUtils.extractStringArgument(params, "baseProjectName"); //$NON-NLS-1$
+        if (projectName == null || projectName.isBlank())
+        {
+            return ToolResult.error(TextSuggest.missingParam("projectName", //$NON-NLS-1$
+                "preview_cleanup projectName=MyExt [baseProjectName=BaseCfg]")) //$NON-NLS-1$
+                .put("operation", "preview_cleanup").toJson(); //$NON-NLS-1$ //$NON-NLS-2$
+        }
+        IProject extension = ProjectResolver.resolve(projectName);
+        if (extension == null)
+        {
+            return ProjectResolver.notFound(projectName).toJson();
+        }
+        ExtensionCleanup.Plan plan = ExtensionCleanup.preview(extension, baseProjectName);
+        if (plan.error != null)
+        {
+            ToolResult refused = ToolResult.error(plan.error)
+                .put("operation", "preview_cleanup") //$NON-NLS-1$ //$NON-NLS-2$
+                .put("projectName", projectName) //$NON-NLS-1$
+                .put("reason", plan.reason) //$NON-NLS-1$
+                .put("notChecked", plan.notChecked); //$NON-NLS-1$
+            return refused.toJson();
+        }
+        List<Map<String, Object>> excluded = new ArrayList<>();
+        for (ExtensionCleanup.Excluded row : plan.excluded)
+        {
+            Map<String, Object> one = new LinkedHashMap<>();
+            one.put("fqn", row.fqn); //$NON-NLS-1$
+            one.put("reason", row.reason); //$NON-NLS-1$
+            if (!row.details.isEmpty())
+            {
+                one.put("details", row.details); //$NON-NLS-1$
+            }
+            excluded.add(one);
+        }
+        return ToolResult.success()
+            .put("operation", "preview_cleanup") //$NON-NLS-1$ //$NON-NLS-2$
+            .put("projectName", projectName) //$NON-NLS-1$
+            .put("extension", plan.extension) //$NON-NLS-1$
+            .put("base", plan.base) //$NON-NLS-1$
+            .put("planDigest", plan.planDigest) //$NON-NLS-1$
+            .put("candidates", plan.candidates) //$NON-NLS-1$
+            .put("candidateCount", plan.candidates.size()) //$NON-NLS-1$
+            .put("excluded", excluded) //$NON-NLS-1$
+            .put("excludedCount", excluded.size()) //$NON-NLS-1$
+            .put("warnings", plan.warnings) //$NON-NLS-1$
+            .put("warning", ExtensionCleanup.INFOBASE_WARNING) //$NON-NLS-1$
+            .put("restorePointNote", ExtensionCleanup.INFOBASE_WARNING + " " //$NON-NLS-1$ //$NON-NLS-2$
+                + ExtensionCleanup.RESTORE_HINT)
+            .put("extensionState", plan.extensionState) //$NON-NLS-1$
+            .put("baseState", plan.baseState) //$NON-NLS-1$
+            .toJson();
+    }
+
+    /**
+     * Applies a previewed cleanup plan after the digest and every safety check. The model work runs
+     * on the UI thread through {@link UiSync}, so a busy EDT refuses before any write.
+     *
+     * @param params the call
+     * @return the outcome as JSON
+     */
+    private String doApplyCleanup(Map<String, String> params)
+    {
+        String projectName = JsonUtils.extractStringArgument(params, "projectName"); //$NON-NLS-1$
+        String baseProjectName = JsonUtils.extractStringArgument(params, "baseProjectName"); //$NON-NLS-1$
+        String expectedPlanDigest = JsonUtils.extractStringArgument(params, "expectedPlanDigest"); //$NON-NLS-1$
+        if (projectName == null || projectName.isBlank())
+        {
+            return ToolResult.error(TextSuggest.missingParam("projectName", //$NON-NLS-1$
+                "apply_cleanup projectName=MyExt expectedPlanDigest=<preview_cleanup planDigest>")) //$NON-NLS-1$
+                .put("operation", "apply_cleanup").toJson(); //$NON-NLS-1$ //$NON-NLS-2$
+        }
+        String gate = ToolGate.gateIfPresetDisabled(NAME);
+        if (gate != null)
+        {
+            return ToolResult.error(gate).put("operation", "apply_cleanup") //$NON-NLS-1$ //$NON-NLS-2$
+                .put("status", "refused").put("reason", "presetWriteBlocked") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                .put("error", gate).toJson(); //$NON-NLS-1$
+        }
+        IProject extension = ProjectResolver.resolve(projectName);
+        if (extension == null)
+        {
+            return ProjectResolver.notFound(projectName).toJson();
+        }
+        ExtensionCleanup.Session session = ExtensionCleanup.session(extension, baseProjectName);
+        ExtensionCleanup.Outcome outcome = ExtensionCleanup.apply(session, expectedPlanDigest,
+            work -> UiSync.call(work));
+        ToolResult result;
+        if ("applied".equals(outcome.status)) //$NON-NLS-1$
+        {
+            result = ToolResult.success()
+                .put("operation", "apply_cleanup") //$NON-NLS-1$ //$NON-NLS-2$
+                .put("projectName", projectName) //$NON-NLS-1$
+                .put("status", outcome.status) //$NON-NLS-1$
+                .put("deleted", outcome.deleted) //$NON-NLS-1$
+                .put("deletedCount", outcome.deleted.size()) //$NON-NLS-1$
+                .put("failed", outcome.failed) //$NON-NLS-1$
+                .put("remaining", outcome.remaining) //$NON-NLS-1$
+                .put("pointId", outcome.pointId) //$NON-NLS-1$
+                .put("warning", ExtensionCleanup.INFOBASE_WARNING) //$NON-NLS-1$
+                .put("note", "All cleanup candidates were deleted. The restore point covers " //$NON-NLS-1$
+                    + "project files only; the infobase was not rolled back. " //$NON-NLS-1$
+                    + ExtensionCleanup.RESTORE_HINT + " pointId=" + outcome.pointId); //$NON-NLS-1$
+        }
+        else if ("partial".equals(outcome.status)) //$NON-NLS-1$
+        {
+            result = ToolResult.error(outcome.error)
+                .put("operation", "apply_cleanup") //$NON-NLS-1$ //$NON-NLS-2$
+                .put("projectName", projectName) //$NON-NLS-1$
+                .put("status", "partial") //$NON-NLS-1$ //$NON-NLS-2$
+                .put("reason", outcome.reason) //$NON-NLS-1$
+                .put("deleted", outcome.deleted) //$NON-NLS-1$
+                .put("deletedCount", outcome.deleted.size()) //$NON-NLS-1$
+                .put("failed", outcome.failed) //$NON-NLS-1$
+                .put("remaining", outcome.remaining) //$NON-NLS-1$
+                .put("failureReasons", outcome.failureReasons) //$NON-NLS-1$
+                .put("pointId", outcome.pointId) //$NON-NLS-1$
+                .put("warning", ExtensionCleanup.INFOBASE_WARNING) //$NON-NLS-1$
+                .put("note", "The restore point covers project files only; the infobase was " //$NON-NLS-1$
+                    + "not rolled back."); //$NON-NLS-1$
+        }
+        else
+        {
+            result = ToolResult.error(outcome.error)
+                .put("operation", "apply_cleanup") //$NON-NLS-1$ //$NON-NLS-2$
+                .put("projectName", projectName) //$NON-NLS-1$
+                .put("status", "refused") //$NON-NLS-1$ //$NON-NLS-2$
+                .put("reason", outcome.reason) //$NON-NLS-1$
+                .put("newPreviewRequired", outcome.newPreviewRequired) //$NON-NLS-1$
+                .put("deleted", outcome.deleted) //$NON-NLS-1$
+                .put("failed", outcome.failed) //$NON-NLS-1$
+                .put("remaining", outcome.remaining); //$NON-NLS-1$
+            if (!outcome.failureReasons.isEmpty())
+            {
+                result.put("failureReasons", outcome.failureReasons); //$NON-NLS-1$
+            }
+        }
+        return result.toJson();
+    }
+
     /** One review of an extension's borrowed things: rows, their summary, what was not read. */
     private static final class Review
     {
@@ -1713,6 +1873,15 @@ public class ExtensionWorkshopTool implements IMcpTool
                 + "unresolved, counted }\n"); //$NON-NLS-1$
             sb.append("- borrow_module - borrow a specific module of an object\n"); //$NON-NLS-1$
             sb.append("- list_borrowed - report the discovered adopt API and a hint\n"); //$NON-NLS-1$
+            sb.append("- preview_cleanup - read-only plan of borrowed objects that have no " //$NON-NLS-1$
+                + "difference from the current base: candidates, exclusion reasons, both project " //$NON-NLS-1$
+                + "states and planDigest. Writes nothing. " //$NON-NLS-1$
+                + ExtensionCleanup.INFOBASE_WARNING + "\n"); //$NON-NLS-1$
+            sb.append("- apply_cleanup - apply a preview_cleanup plan; requires expectedPlanDigest, " //$NON-NLS-1$
+                + "refuses on a stale digest or a busy EDT model, checks every candidate before " //$NON-NLS-1$
+                + "the first write, returns pointId and a precise partial report on failure. " //$NON-NLS-1$
+                + "The point is restored by pointId only with git operation=restore_merge_point. " //$NON-NLS-1$
+                + ExtensionCleanup.INFOBASE_WARNING + "\n"); //$NON-NLS-1$
             sb.append("- update_borrowed - how far the borrowed objects drifted from the " //$NON-NLS-1$
                 + "updated base, and with apply=true align the controlled types (base's exact " //$NON-NLS-1$
                 + "type, or AnyRef when the base went composite with references) and update the " //$NON-NLS-1$
@@ -1832,6 +2001,11 @@ public class ExtensionWorkshopTool implements IMcpTool
                         text = text + "\nincludeChildren applies only to borrow_object and " //$NON-NLS-1$
                             + "preview_borrow; this operation does not read it.\n"; //$NON-NLS-1$
                     }
+                    if ("preview_cleanup".equals(operation) || "apply_cleanup".equals(operation)) //$NON-NLS-1$ //$NON-NLS-2$
+                    {
+                        text = text + "\n" + ExtensionCleanup.INFOBASE_WARNING + " " //$NON-NLS-1$
+                            + ExtensionCleanup.RESTORE_HINT + "\n"; //$NON-NLS-1$
+                    }
                     return ToolResult.success().put("topic", topic).put("text", text).toJson(); //$NON-NLS-1$ //$NON-NLS-2$
                 }
                 return ToolResult.error("Unknown topic: " + topic).toJson(); //$NON-NLS-1$
@@ -1873,6 +2047,7 @@ public class ExtensionWorkshopTool implements IMcpTool
             "create_extension_project", //$NON-NLS-1$
             "borrow_object", "preview_borrow", "borrow_objects", "borrow_child", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
             "borrow_form_item", "borrow_module", "list_borrowed", "update_borrowed", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            "preview_cleanup", "apply_cleanup", //$NON-NLS-1$ //$NON-NLS-2$
             "borrow_form_resources", //$NON-NLS-1$
             "install_extension", "uninstall_extension", "list_extension", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             "export_extension", "extension_lifecycle", "extension_diff", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$

@@ -315,7 +315,9 @@ public class TheToolListHasAWeightBudgetTest
     // Raised to 196163 for the root Configuration synonym property on project_admin and
     // extension_workshop (177 + 228 descriptions plus 45 + 45 of JSON = 495) and the language
     // sentence on external_object_workshop (+181): +676 bytes.
-    private static final int DOCUMENT_BUDGET = 196163;
+    // Raised to 196467 for expectedPlanDigest on extension_workshop and the cleanup operation
+    // names in its operation catalogue (+304 schema bytes), and the pointId wording on git (+34).
+    private static final int DOCUMENT_BUDGET = 196467;
 
     private LiveServer server;
 
@@ -511,7 +513,9 @@ public class TheToolListHasAWeightBudgetTest
         // blockingWindows (title, texts, buttons, imageFile) and does not ask to raise the
         // deadline. Measured 29.09: 7834.
         BUDGETS.put("vanessa", Integer.valueOf(7834)); //$NON-NLS-1$
-        BUDGETS.put("extension_workshop", Integer.valueOf(5402)); //$NON-NLS-1$
+        // Raised from 5402 to 5672 for expectedPlanDigest and the two cleanup operation names
+        // in the operation catalogue: +270 schema bytes.
+        BUDGETS.put("extension_workshop", Integer.valueOf(5672)); //$NON-NLS-1$
         // Raised from 5400 for startupOption: the startup string is how an object opened at
         // startup receives its parameters, and the test runners already pass theirs the same way.
         // Raised by 1073 for runMode and clientType on launch, the same two arguments start_client

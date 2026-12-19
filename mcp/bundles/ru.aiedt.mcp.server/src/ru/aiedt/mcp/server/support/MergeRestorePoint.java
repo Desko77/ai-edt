@@ -259,12 +259,18 @@ public final class MergeRestorePoint
      * Puts the project files back to a recorded point. The infobase is not touched.
      *
      * @param project the project to restore
-     * @param pointId the point, or {@code null} or blank for the latest point of this project
+     * @param pointId the point to put back, required; the latest point is not picked for you
      * @return what was restored, or why nothing more was written
      */
     public static synchronized Restored restore(IProject project, String pointId)
     {
         Restored restored = new Restored();
+        if (pointId == null || pointId.isBlank())
+        {
+            restored.error = "restore_merge_point requires pointId - the point to restore. " //$NON-NLS-1$
+                + "The latest point is not picked for you here: name what goes back. Nothing was written."; //$NON-NLS-1$
+            return restored;
+        }
         if (project == null || !project.isAccessible() || project.getLocation() == null)
         {
             restored.error = "the project is not accessible. Nothing was written."; //$NON-NLS-1$
@@ -299,7 +305,7 @@ public final class MergeRestorePoint
      * Puts the project files back and renders the answer a git call returns.
      *
      * @param project the project to restore
-     * @param pointId the point, or {@code null} or blank for the latest point of this project
+     * @param pointId the point to put back, required; the latest point is not picked for you
      * @return the answer JSON
      */
     public static String restoreJson(IProject project, String pointId)
@@ -813,30 +819,30 @@ public final class MergeRestorePoint
     }
 
     /**
-     * The point a restore should use: the named one when it belongs to this project, otherwise the
-     * latest.
+     * The point a restore or a delete should use: the named one when it belongs to this project.
+     * There is no fallback to the latest point: a caller names the point it means to touch.
      *
      * @param projectName the project
-     * @param pointId the requested id, or blank for the latest
+     * @param pointId the requested id, required
      * @return the record, or {@code null} when there is nothing to restore
      * @throws IOException when the index cannot be read
      */
     private static Record resolve(String projectName, String pointId) throws IOException
     {
-        if (pointId != null && !pointId.isBlank())
+        if (pointId == null || pointId.isBlank())
         {
-            if (!safeId(pointId.trim()))
-            {
-                return null;
-            }
-            Record record = readRecord(pointId.trim());
-            if (record == null || !projectName.equals(record.projectName))
-            {
-                return null;
-            }
-            return record;
+            return null;
         }
-        return latest(projectName);
+        if (!safeId(pointId.trim()))
+        {
+            return null;
+        }
+        Record record = readRecord(pointId.trim());
+        if (record == null || !projectName.equals(record.projectName))
+        {
+            return null;
+        }
+        return record;
     }
 
     /**
