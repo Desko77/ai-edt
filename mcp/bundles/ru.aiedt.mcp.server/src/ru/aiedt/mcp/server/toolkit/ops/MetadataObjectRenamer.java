@@ -35,6 +35,7 @@ import org.eclipse.emf.common.util.EList;
 import org.eclipse.emf.common.util.URI;
 import org.eclipse.emf.ecore.EClass;
 import org.eclipse.emf.ecore.EObject;
+import org.eclipse.emf.ecore.EReference;
 import org.eclipse.emf.ecore.EStructuralFeature;
 import org.eclipse.emf.ecore.util.EcoreUtil;
 import org.eclipse.ltk.core.refactoring.Change;
@@ -51,7 +52,9 @@ import com._1c.g5.v8.dt.core.platform.IConfigurationProvider;
 import com._1c.g5.v8.dt.md.refactoring.core.IMdRefactoringService;
 import com._1c.g5.v8.dt.metadata.mdclass.Configuration;
 import com._1c.g5.v8.dt.metadata.mdclass.MdObject;
+import com._1c.g5.v8.dt.metadata.mdclass.ObjectBelonging;
 import com._1c.g5.v8.dt.refactoring.core.CleanReferenceProblem;
+import com._1c.g5.v8.dt.refactoring.core.EditingForbiddenProblem;
 import com._1c.g5.v8.dt.refactoring.core.INativeChangeRefactoringItem;
 import com._1c.g5.v8.dt.refactoring.core.IRefactoring;
 import com._1c.g5.v8.dt.refactoring.core.IRefactoringItem;
@@ -65,13 +68,16 @@ import ru.aiedt.mcp.server.wire.SchemaComposer;
 import ru.aiedt.mcp.server.wire.JsonUtils;
 import ru.aiedt.mcp.server.toolkit.IMcpTool;
 import ru.aiedt.mcp.server.support.BmDcsHelper;
+import ru.aiedt.mcp.server.support.BmObjectHelper;
 import ru.aiedt.mcp.server.support.ExternalProjectResolver;
+import ru.aiedt.mcp.server.support.MetadataGuards;
 import ru.aiedt.mcp.server.support.MetadataTypeCatalog;
+import ru.aiedt.mcp.server.support.ModelEditabilityGuard;
 import ru.aiedt.mcp.server.support.ProjectResolver;
 
 /**
- * Rename a metadata object (top-level or nested attribute / tabular section / dimension / resource) with
- * full cascade refactoring across BSL modules, forms and metadata.
+ * Rename a metadata object (top-level or nested attribute / tabular section / dimension / resource /
+ * form / template / command) with full cascade refactoring across BSL modules, forms and metadata.
  * <p>
  * Runs in two phases: a non-mutating preview that lists every change point with file / line / column /
  * method context, and a confirm pass that performs the rename. The change list merges three pipelines:
@@ -101,12 +107,16 @@ public class MetadataObjectRenamer implements IMcpTool
     public String getDescription()
     {
         return "Back-compat alias of `edit_metadata` `operation=rename_metadata_object`; prefer the facade for new prompts. " //$NON-NLS-1$
-            + "Change the name of a metadata object or one of its attributes, cascading the update. " //$NON-NLS-1$
+            + "Change the name of a metadata object or one of its children (Attribute, TabularSection, " //$NON-NLS-1$
+            + "Dimension, Resource, Form, Template, Command), cascading the update. " //$NON-NLS-1$
             + "Every usage across BSL code, forms, and nearby metadata is rewritten to match. " //$NON-NLS-1$
-            + "WORKFLOW: 1) Call without confirm to receive a dry run listing each change point and its index. " //$NON-NLS-1$
+            + "WORKFLOW: 1) Call without confirm (or with dryRun=true) to receive a dry run listing each change point and its index. " //$NON-NLS-1$
             + "2) Look over the dry run - each entry carries an index, a file, a description, and an on/off flag. " //$NON-NLS-1$
             + "3) Call again with confirm=true. Optionally add disableIndices to leave chosen change points alone. " //$NON-NLS-1$
-            + "Accepts FQNs like 'Catalog.Products', 'Document.SalesOrder.Attribute.Amount'. " //$NON-NLS-1$
+            + "Accepts FQNs like 'Catalog.Products', 'Document.SalesOrder.Attribute.Amount', " //$NON-NLS-1$
+            + "'Catalog.Nomenclature.Template.PrintForm', 'Document.Order.Form.OrderForm' or " //$NON-NLS-1$
+            + "'Document.Order.Command.DoSomething'. A child address must carry the owner, the child type " //$NON-NLS-1$
+            + "and the child name; it never renames the owner. " //$NON-NLS-1$
             + "Type names in Russian work too. When confirmed it also sweeps BSL modules for " //$NON-NLS-1$
             + "leftover plain-text traces of the former name that the refactoring leaves alone " //$NON-NLS-1$
             + "(scanLeftovers, default true)."; //$NON-NLS-1$
@@ -119,11 +129,15 @@ public class MetadataObjectRenamer implements IMcpTool
             .stringProperty("projectName", "Name of the EDT project (required)", true) //$NON-NLS-1$ //$NON-NLS-2$
             .stringProperty("objectFqn", //$NON-NLS-1$
                 "FQN of the object you want to rename " //$NON-NLS-1$
-                    + "(for example 'Catalog.Products', 'Document.SalesOrder.Attribute.Amount'). " //$NON-NLS-1$
-                    + "Names in Russian are accepted.", true) //$NON-NLS-1$
+                    + "(for example 'Catalog.Products', 'Document.SalesOrder.Attribute.Amount', " //$NON-NLS-1$
+                    + "'Catalog.Nomenclature.Template.PrintForm', 'Document.Order.Form.OrderForm', " //$NON-NLS-1$
+                    + "'Document.Order.Command.DoSomething'). " //$NON-NLS-1$
+                    + "Names in Russian are accepted; a child address carries the owner, the child type and the child name.", true) //$NON-NLS-1$
             .stringProperty("newName", "The name to give the object (required)", true) //$NON-NLS-1$ //$NON-NLS-2$
             .booleanProperty("confirm", //$NON-NLS-1$
-                "Pass true to carry out the rename. Defaults to false, which only builds the dry run.") //$NON-NLS-1$
+                "Pass true to carry out the rename. Defaults to false, which only builds the dry run. Ignored when dryRun=true.") //$NON-NLS-1$
+            .booleanProperty("dryRun", //$NON-NLS-1$
+                "Preview only: list the change points without writing, even when confirm=true. Default false.") //$NON-NLS-1$
             .stringProperty("disableIndices", //$NON-NLS-1$
                 "Indices of change points to leave out, comma-separated (taken from the dry-run list). " //$NON-NLS-1$
                     + "Only skippable changes may be turned off. Example: '2,3,5'") //$NON-NLS-1$
@@ -159,7 +173,9 @@ public class MetadataObjectRenamer implements IMcpTool
         String projectName = JsonUtils.extractStringArgument(params, "projectName"); //$NON-NLS-1$
         String objectFqn = JsonUtils.extractStringArgument(params, "objectFqn"); //$NON-NLS-1$
         String newName = JsonUtils.extractStringArgument(params, "newName"); //$NON-NLS-1$
-        boolean confirm = JsonUtils.extractBooleanArgument(params, "confirm", false); //$NON-NLS-1$ //$NON-NLS-2$
+        boolean confirmRequested = JsonUtils.extractBooleanArgument(params, "confirm", false); //$NON-NLS-1$ //$NON-NLS-2$
+        boolean dryRun = JsonUtils.extractBooleanArgument(params, "dryRun", false); //$NON-NLS-1$ //$NON-NLS-2$
+        final boolean confirm = appliesRename(confirmRequested, dryRun);
         String disableIndicesStr = JsonUtils.extractStringArgument(params, "disableIndices"); //$NON-NLS-1$
         int maxResults = Math.max(0, JsonUtils.extractIntArgument(params, "maxResults", 20)); //$NON-NLS-1$ //$NON-NLS-2$
         boolean scanLeftovers = JsonUtils.extractBooleanArgument(params, "scanLeftovers", true); //$NON-NLS-1$ //$NON-NLS-2$
@@ -237,6 +253,19 @@ public class MetadataObjectRenamer implements IMcpTool
     }
 
     /**
+     * Whether a call writes or previews. A preview is the default, and an explicit {@code dryRun=true}
+     * wins over {@code confirm=true} so a caller who asks for a preview never gets a write.
+     *
+     * @param confirm whether the caller passed confirm=true
+     * @param dryRun whether the caller passed dryRun=true
+     * @return {@code true} only when the rename may be applied
+     */
+    static boolean appliesRename(boolean confirm, boolean dryRun)
+    {
+        return confirm && !dryRun;
+    }
+
+    /**
      * UI-thread entry point. Resolves the target object, builds EDT's rename refactoring collection, then
      * branches to preview or execute.
      */
@@ -277,21 +306,64 @@ public class MetadataObjectRenamer implements IMcpTool
         }
 
         objectFqn = MetadataTypeCatalog.normalizeFqn(objectFqn);
-        MdObject targetObject = resolveObject(config, objectFqn);
+        Resolution resolution = resolveObject(config, objectFqn);
+        MdObject targetObject = resolution.object;
         if (targetObject == null)
         {
-            return "Error: No such object: " + objectFqn + ". " //$NON-NLS-1$ //$NON-NLS-2$
-                + "Verify the FQN shape: 'Type.Name' for top-level objects (e.g. 'Catalog.Products'), " //$NON-NLS-1$
-                + "'Type.Name.ChildType.ChildName' for a child (e.g. 'Document.Order.Attribute.Amount'). " //$NON-NLS-1$
-                + "Recognized child types: Attribute, TabularSection, Dimension, Resource."; //$NON-NLS-1$
+            return "Error: " + resolution.error; //$NON-NLS-1$
+        }
+
+        String targetRefusal = targetRefusal(project, config, targetObject, objectFqn, newName);
+        if (targetRefusal != null)
+        {
+            return "Error: " + targetRefusal; //$NON-NLS-1$
         }
 
         // Returns a COLLECTION because renaming a base object also renames in extension projects.
-        Collection<IRefactoring> refactorings =
-            refactoringService.createMdObjectRenameRefactoring(targetObject, newName);
-        if (refactorings == null || refactorings.isEmpty())
+        Collection<IRefactoring> refactorings;
+        try
         {
+            refactorings = refactoringService.createMdObjectRenameRefactoring(targetObject, newName);
+        }
+        catch (RuntimeException | LinkageError failure)
+        {
+            if (isNewChildKind(resolution.kind))
+            {
+                return "Error: " + unsupportedRefactoring(resolution.kind, objectFqn, //$NON-NLS-1$
+                    failure.getMessage() != null ? failure.getMessage() : failure.getClass().getSimpleName());
+            }
+            throw failure;
+        }
+        boolean built = refactorings != null && !refactorings.isEmpty();
+        if (built && isNewChildKind(resolution.kind))
+        {
+            // A child kind is supported only when the service actually produced a refactoring with
+            // work in it; a returned-but-empty refactoring would rename nothing.
+            built = false;
+            for (IRefactoring refactoring : refactorings)
+            {
+                Collection<IRefactoringItem> items = refactoring.getItems();
+                if (items != null && !items.isEmpty())
+                {
+                    built = true;
+                    break;
+                }
+            }
+        }
+        if (!built)
+        {
+            if (isNewChildKind(resolution.kind))
+            {
+                return "Error: " + unsupportedRefactoring(resolution.kind, objectFqn, //$NON-NLS-1$
+                    "the EDT refactoring service returned no rename refactoring for it"); //$NON-NLS-1$
+            }
             return "Error: Could not build the rename refactoring for: " + objectFqn; //$NON-NLS-1$
+        }
+
+        List<String> forbidden = editingForbiddenObjects(refactorings);
+        if (!forbidden.isEmpty())
+        {
+            return "Error: " + editingForbiddenRefusal(objectFqn, forbidden); //$NON-NLS-1$
         }
 
         if (!confirm)
@@ -336,7 +408,6 @@ public class MetadataObjectRenamer implements IMcpTool
 
         // Pipeline C: EDT refactoring service items + problems.
         List<ChangePoint> allChanges = new ArrayList<>();
-        List<String> allProblems = new ArrayList<>();
         int[] indexCounter = {0};
         for (IRefactoring refactoring : refactorings)
         {
@@ -363,48 +434,8 @@ public class MetadataObjectRenamer implements IMcpTool
                     }
                 }
             }
-            RefactoringStatus status = refactoring.getStatus();
-            if (status != null)
-            {
-                Collection<IRefactoringProblem> problems = status.getProblems();
-                if (problems != null)
-                {
-                    for (IRefactoringProblem problem : problems)
-                    {
-                        StringBuilder pb = new StringBuilder();
-                        if (problem instanceof CleanReferenceProblem crp)
-                        {
-                            if (crp.getReferencingObject() instanceof IBmObject bmObj)
-                            {
-                                String topFqn = safeTopFqn(bmObj);
-                                if (topFqn != null)
-                                {
-                                    pb.append(topFqn);
-                                }
-                            }
-                            EStructuralFeature feat = crp.getReference();
-                            if (feat != null)
-                            {
-                                pb.append(" → ").append(feat.getName()); //$NON-NLS-1$
-                            }
-                        }
-                        if (problem.getObject() instanceof IBmObject bmObj)
-                        {
-                            if (pb.length() > 0)
-                            {
-                                pb.append(" | "); //$NON-NLS-1$
-                            }
-                            String topFqn = safeTopFqn(bmObj);
-                            if (topFqn != null)
-                            {
-                                pb.append(topFqn);
-                            }
-                        }
-                        allProblems.add(pb.toString());
-                    }
-                }
-            }
         }
+        List<String> allProblems = collectUnresolvedReferences(refactorings);
 
         // Merge: overlay pipeline-B line/column/context/method onto pipeline-C bslRef entries when they
         // line up 1:1 positionally.
@@ -422,6 +453,7 @@ public class MetadataObjectRenamer implements IMcpTool
         sb.append("totalChanges: ").append(allChanges.size()).append('\n');
         sb.append("enabledChanges: ").append(enabledCount).append('\n');
         sb.append("problems: ").append(allProblems.size()).append('\n');
+        sb.append("unresolvedReferences: ").append(allProblems.size()).append('\n');
         sb.append("debugExactMatches: ").append(exactMatches.size()).append('\n');
         sb.append("---\n"); //$NON-NLS-1$
 
@@ -496,7 +528,7 @@ public class MetadataObjectRenamer implements IMcpTool
 
         if (!allProblems.isEmpty())
         {
-            sb.append("## Issues\n\n"); //$NON-NLS-1$
+            sb.append("## Unresolved References\n\n"); //$NON-NLS-1$
             for (String problem : allProblems)
             {
                 sb.append("- ").append(problem).append('\n'); //$NON-NLS-1$
@@ -516,6 +548,10 @@ public class MetadataObjectRenamer implements IMcpTool
     private String performRename(String objectFqn, String newName, Collection<IRefactoring> refactorings,
         Set<Integer> disableIndices)
     {
+        // Capture what the refactoring could not resolve before applying it: after a partial apply
+        // the status would not say any more which references stayed behind.
+        List<String> unresolved = collectUnresolvedReferences(refactorings);
+
         // Apply disableIndices BEFORE perform() - shared index counter, same traversal as the preview.
         if (!disableIndices.isEmpty())
         {
@@ -575,6 +611,7 @@ public class MetadataObjectRenamer implements IMcpTool
         sb.append("disabledCount: ").append(disableIndices.size()).append('\n');
         sb.append("performedCount: ").append(performed.size()).append('\n');
         sb.append("errors: ").append(errors.size()).append('\n');
+        sb.append("unresolvedReferences: ").append(unresolved.size()).append('\n');
         sb.append("---\n"); //$NON-NLS-1$
 
         sb.append("# Rename Done: `").append(objectFqn).append("` → `").append(newName) //$NON-NLS-1$ //$NON-NLS-2$
@@ -595,6 +632,15 @@ public class MetadataObjectRenamer implements IMcpTool
             for (String error : errors)
             {
                 sb.append("- ").append(error).append('\n'); //$NON-NLS-1$
+            }
+            sb.append('\n');
+        }
+        if (!unresolved.isEmpty())
+        {
+            sb.append("## Unresolved References\n\n"); //$NON-NLS-1$
+            for (String reference : unresolved)
+            {
+                sb.append("- ").append(reference).append('\n'); //$NON-NLS-1$
             }
             sb.append('\n');
         }
@@ -2191,92 +2237,554 @@ public class MetadataObjectRenamer implements IMcpTool
 
     // -- FQN resolution --
 
-    private MdObject resolveObject(Configuration config, String fqn)
+    /** The child kinds this tool can rename, in the canonical English spelling. */
+    private static final Set<String> RENAMABLE_CHILD_KINDS = Set.of(
+        "Attribute", "TabularSection", "Dimension", "Resource", "Form", "Template", "Command"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$ //$NON-NLS-7$
+
+    /** Child kinds added by this task whose rename depends on EDT's refactoring service. */
+    private static final Set<String> SERVICE_CHECKED_CHILD_KINDS = Set.of("Form", "Template", "Command"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+
+    /**
+     * A resolved address: the target object and its canonical child kind (null for a top-level
+     * object), or the reason the address was refused.
+     */
+    static final class Resolution
     {
-        if (fqn == null || fqn.isEmpty())
+        final MdObject object;
+
+        final String kind;
+
+        final String error;
+
+        private Resolution(MdObject object, String kind, String error)
         {
-            return null;
+            this.object = object;
+            this.kind = kind;
+            this.error = error;
         }
-        String[] segments = fqn.split("\\."); //$NON-NLS-1$
-        if (segments.length < 2)
+
+        static Resolution found(MdObject object, String kind)
         {
-            return null;
+            return new Resolution(object, kind, null);
         }
-        MdObject topObject = MetadataTypeCatalog.findObject(config, segments[0], segments[1]);
-        if (topObject == null || segments.length == 2)
+
+        static Resolution refused(String error)
         {
-            return topObject;
+            return new Resolution(null, null, error);
         }
-        MdObject current = topObject;
-        for (int i = 2; i + 1 < segments.length; i += 2)
-        {
-            current = findChild(current, segments[i], segments[i + 1]);
-            if (current == null)
-            {
-                return null;
-            }
-        }
-        return current;
     }
 
     /**
-     * Finds a named child of a parent metadata object by its collection type. Supports only the 4 child
-     * types this tool renames: Attribute, TabularSection, Dimension, Resource.
+     * Resolves a {@code Type.Name} or {@code Type.Name.ChildType.ChildName} address.
+     * <p>
+     * A child address must carry the owner, the child type and the child name. An address with an
+     * odd number of segments or with an empty segment is refused instead of falling back to the
+     * owner - a caller who forgets the child name must not rename the owner object. The child is
+     * looked up only in the collection the resolved owner exposes for that kind, so same-named
+     * children of different owners or kinds never mix.
+     * </p>
+     *
+     * @param config the configuration to resolve in
+     * @param fqn the normalized address
+     * @return the target and its child kind, or the refusal with its reason
      */
-    @SuppressWarnings("unchecked")
-    private MdObject findChild(MdObject parent, String childType, String childName)
+    static Resolution resolveObject(Configuration config, String fqn)
     {
-        String type = childType.toLowerCase(Locale.ROOT);
-        String getterName;
-        switch (type)
+        if (fqn == null || fqn.isEmpty())
         {
-            case "attribute": //$NON-NLS-1$
-            case "attributes": //$NON-NLS-1$
-            case "реквизит": // реквизит
-            case "реквизиты": // реквизиты
-                getterName = "getAttributes"; //$NON-NLS-1$
-                break;
-            case "tabularsection": //$NON-NLS-1$
-            case "tabularsections": //$NON-NLS-1$
-            case "табличнаячасть": // табличнаячасть
-            case "табличныечасти": // табличныечасти
-                getterName = "getTabularSections"; //$NON-NLS-1$
-                break;
-            case "dimension": //$NON-NLS-1$
-            case "dimensions": //$NON-NLS-1$
-            case "измерение": // измерение
-            case "измерения": // измерения
-                getterName = "getDimensions"; //$NON-NLS-1$
-                break;
-            case "resource": //$NON-NLS-1$
-            case "resources": //$NON-NLS-1$
-            case "ресурс": // ресурс
-            case "ресурсы": // ресурсы
-                getterName = "getResources"; //$NON-NLS-1$
-                break;
-            default:
-                return null;
+            return Resolution.refused("objectFqn must be supplied"); //$NON-NLS-1$
         }
-        try
+        String[] segments = fqn.split("\\.", -1); //$NON-NLS-1$
+        for (String segment : segments)
         {
-            Method method = parent.getClass().getMethod(getterName);
-            Object result = method.invoke(parent);
-            if (result instanceof EList)
+            if (segment.isEmpty())
             {
-                EList<? extends MdObject> children = (EList<? extends MdObject>)result;
-                for (MdObject child : children)
+                return Resolution.refused("Incomplete address '" + fqn + "': every segment must be " //$NON-NLS-1$ //$NON-NLS-2$
+                    + "filled in. A child address is Type.Name.ChildType.ChildName (for example " //$NON-NLS-1$
+                    + "'Document.Order.Form.OrderForm')."); //$NON-NLS-1$
+            }
+        }
+        if (segments.length < 2)
+        {
+            return Resolution.refused("Incomplete address '" + fqn + "': use Type.Name for an object " //$NON-NLS-1$ //$NON-NLS-2$
+                + "(for example 'Catalog.Products') or Type.Name.ChildType.ChildName for a child " //$NON-NLS-1$
+                + "(for example 'Document.Order.Form.OrderForm')."); //$NON-NLS-1$
+        }
+        MdObject current = MetadataTypeCatalog.findObject(config, segments[0], segments[1]);
+        if (current == null)
+        {
+            return Resolution.refused(noSuchObject(fqn));
+        }
+        if (segments.length == 2)
+        {
+            return Resolution.found(current, null);
+        }
+        if ((segments.length % 2) != 0)
+        {
+            return Resolution.refused("Incomplete address '" + fqn + "': a child is written as " //$NON-NLS-1$ //$NON-NLS-2$
+                + "Type.Name.ChildType.ChildName with the owner, the child type and the child name " //$NON-NLS-1$
+                + "(for example 'Document.Order.Form.OrderForm'). The owner object is renamed only by " //$NON-NLS-1$
+                + "its two-segment address 'Type.Name' and is not renamed through a child address."); //$NON-NLS-1$
+        }
+        String kind = null;
+        for (int i = 2; i + 1 < segments.length; i += 2)
+        {
+            String childType = segments[i];
+            String childName = segments[i + 1];
+            kind = renamableChildKind(childType);
+            if (kind == null)
+            {
+                return Resolution.refused("Unsupported child type '" + childType + "' in objectFqn '" //$NON-NLS-1$ //$NON-NLS-2$
+                    + fqn + "'. This tool renames top-level objects and the child types Attribute, " //$NON-NLS-1$
+                    + "TabularSection, Dimension, Resource, Form, Template and Command. Write a child " //$NON-NLS-1$
+                    + "address as Type.Name.ChildType.ChildName (for example 'Document.Order.Form.OrderForm')."); //$NON-NLS-1$
+            }
+            // The collection is the one the EDT model exposes on this owner for the kind; an owner
+            // that has no such collection has no child of this kind.
+            EList<? extends EObject> children = BmObjectHelper.getChildListByKind(current, kind);
+            List<MdObject> matches = new ArrayList<>();
+            if (children != null)
+            {
+                for (EObject child : children)
                 {
-                    if (childName.equalsIgnoreCase(child.getName()))
+                    if (child instanceof MdObject mdObject && childName.equalsIgnoreCase(mdObject.getName()))
                     {
-                        return child;
+                        matches.add(mdObject);
                     }
                 }
             }
+            if (matches.isEmpty())
+            {
+                return Resolution.refused(noSuchObject(fqn));
+            }
+            if (matches.size() > 1)
+            {
+                return Resolution.refused("Ambiguous address '" + fqn + "': " + matches.size() //$NON-NLS-1$ //$NON-NLS-2$
+                    + " children of type '" + childType + "' are named '" + childName //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                    + "'. The address must name exactly one child; nothing was renamed."); //$NON-NLS-1$
+            }
+            current = matches.get(0);
         }
-        catch (Exception e)
+        return Resolution.found(current, kind);
+    }
+
+    /**
+     * The canonical child kind an FQN type token names, or {@code null} when this tool cannot rename
+     * that kind. Singular spellings come from the one child-kind table the server already keeps;
+     * the plural forms are accepted here the way the old four kinds accepted them.
+     *
+     * @param childType the type token from the address
+     * @return the canonical English kind, or {@code null}
+     */
+    static String renamableChildKind(String childType)
+    {
+        if (childType == null || childType.isEmpty())
         {
-            Activator.logError("Could not find child " + childType + "." + childName, e); //$NON-NLS-1$ //$NON-NLS-2$
+            return null;
+        }
+        String canonical = BmObjectHelper.canonicalChildKind(childType);
+        if (canonical != null && RENAMABLE_CHILD_KINDS.contains(canonical))
+        {
+            return canonical;
+        }
+        switch (childType.toLowerCase(Locale.ROOT))
+        {
+            case "attributes": //$NON-NLS-1$
+            case "реквизиты":
+                return "Attribute"; //$NON-NLS-1$
+            case "tabularsections": //$NON-NLS-1$
+            case "табличныечасти":
+                return "TabularSection"; //$NON-NLS-1$
+            case "dimensions": //$NON-NLS-1$
+            case "измерения":
+                return "Dimension"; //$NON-NLS-1$
+            case "resources": //$NON-NLS-1$
+            case "ресурсы":
+                return "Resource"; //$NON-NLS-1$
+            case "forms": //$NON-NLS-1$
+            case "формы":
+                return "Form"; //$NON-NLS-1$
+            case "templates": //$NON-NLS-1$
+            case "макеты":
+                return "Template"; //$NON-NLS-1$
+            case "commands": //$NON-NLS-1$
+            case "команды":
+                return "Command"; //$NON-NLS-1$
+            default:
+                return null;
+        }
+    }
+
+    /** Whether the child kind is one whose rename was added by F110. */
+    private static boolean isNewChildKind(String kind)
+    {
+        return kind != null && SERVICE_CHECKED_CHILD_KINDS.contains(kind);
+    }
+
+    /**
+     * The refusal text for an address whose object or child does not resolve; the message tells
+     * the caller the address shape and the child types the tool accepts.
+     *
+     * @param fqn the requested address
+     * @return the message without the leading "Error: "
+     */
+    private static String noSuchObject(String fqn)
+    {
+        return "No such object: " + fqn + ". " //$NON-NLS-1$
+            + "Verify the FQN shape: 'Type.Name' for top-level objects (e.g. 'Catalog.Products'), " //$NON-NLS-1$
+            + "'Type.Name.ChildType.ChildName' for a child (e.g. 'Document.Order.Attribute.Amount', " //$NON-NLS-1$
+            + "'Document.Order.Form.OrderForm', 'Catalog.Nomenclature.Template.PrintForm' or " //$NON-NLS-1$
+            + "'Document.Order.Command.DoSomething'). Recognized child types: Attribute, " //$NON-NLS-1$
+            + "TabularSection, Dimension, Resource, Form, Template, Command."; //$NON-NLS-1$
+    }
+
+    /**
+     * The refusal text when the installed EDT refactoring service cannot rename a child kind.
+     *
+     * @param kind the canonical child kind
+     * @param fqn the requested address
+     * @param reason what the service answered
+     * @return the message without the leading "Error: "
+     */
+    private static String unsupportedRefactoring(String kind, String fqn, String reason)
+    {
+        return "Unsupported rename for " + kind + " '" + fqn + "': the installed EDT refactoring " //$NON-NLS-1$ //$NON-NLS-2$
+            + "service did not provide a rename refactoring for this child type (" + reason //$NON-NLS-1$
+            + "). Nothing was changed."; //$NON-NLS-1$
+    }
+
+    /**
+     * The checks that refuse a rename before anything is built or written: a borrowed object, a
+     * name already taken in the target's own collection, and an object closed for editing.
+     *
+     * @param project the project being written to
+     * @param config the project configuration
+     * @param target the object to rename
+     * @param fqn the object's address
+     * @param newName the requested name
+     * @return the refusal, or {@code null} when the rename may proceed
+     */
+    private static String targetRefusal(IProject project, Configuration config, MdObject target, String fqn,
+        String newName)
+    {
+        String borrowed = borrowedRefusal(target, fqn);
+        if (borrowed != null)
+        {
+            return borrowed;
+        }
+        String conflict = nameConflict(config, target, newName, fqn);
+        if (conflict != null)
+        {
+            return conflict;
+        }
+        MetadataGuards.Verdict editability = ModelEditabilityGuard.checkObject(project, target);
+        if (editability.blocked)
+        {
+            String message = editability.error != null ? editability.error : "the object cannot be edited"; //$NON-NLS-1$
+            if (editability.hint != null && !editability.hint.isEmpty())
+            {
+                message = message + " - " + editability.hint; //$NON-NLS-1$
+            }
+            return message;
         }
         return null;
+    }
+
+    /**
+     * Whether the target is borrowed into an extension configuration. A borrowed object keeps the
+     * base configuration's name, so renaming it is forbidden.
+     *
+     * @param target the object to rename
+     * @return {@code true} when its object belonging is ADOPTED
+     */
+    static boolean isBorrowed(MdObject target)
+    {
+        return target != null && target.getObjectBelonging() == ObjectBelonging.ADOPTED;
+    }
+
+    /**
+     * The refusal for a borrowed object, or {@code null} when the object belongs to this
+     * configuration.
+     *
+     * @param target the object to rename
+     * @param fqn the object's address
+     * @return the refusal text, or {@code null}
+     */
+    static String borrowedRefusal(MdObject target, String fqn)
+    {
+        if (!isBorrowed(target))
+        {
+            return null;
+        }
+        return "Rename refused: '" + fqn + "' is adopted (borrowed) from the base configuration, " //$NON-NLS-1$ //$NON-NLS-2$
+            + "so its name cannot be changed in an extension project. Rename the base object instead, " //$NON-NLS-1$
+            + "or build the extension object under the new name. Nothing was changed."; //$NON-NLS-1$
+    }
+
+    /**
+     * Checks the requested name against the other objects in the same collection - the same owner
+     * and the same child kind for a contained child, or the configuration list that holds a
+     * top-level object. Top-level metadata objects are resource roots, not EMF-contained children,
+     * so their collection is found through the configuration. Names are compared ignoring case, the
+     * way 1C compares metadata names.
+     *
+     * @param config the project configuration
+     * @param target the object to rename
+     * @param newName the requested name
+     * @param fqn the object's address
+     * @return the refusal text, or {@code null} when the name is free
+     */
+    static String nameConflict(Configuration config, MdObject target, String newName, String fqn)
+    {
+        if (target == null || newName == null || newName.isEmpty())
+        {
+            return null;
+        }
+        EObject container = target.eContainer();
+        EStructuralFeature feature = target.eContainingFeature();
+        if (container != null && feature != null)
+        {
+            Object siblings = container.eGet(feature);
+            if (siblings instanceof Collection<?>)
+            {
+                return conflictIn((Collection<?>)siblings, target, newName, fqn);
+            }
+            return null;
+        }
+        if (config == null)
+        {
+            return null;
+        }
+        for (EReference reference : config.eClass().getEAllReferences())
+        {
+            if (!reference.isMany())
+            {
+                continue;
+            }
+            Object value;
+            try
+            {
+                value = config.eGet(reference, false);
+            }
+            catch (RuntimeException notReadable)
+            {
+                continue;
+            }
+            if (!(value instanceof Collection<?>))
+            {
+                continue;
+            }
+            Collection<?> siblings = (Collection<?>)value;
+            boolean holdsTarget = false;
+            for (Object sibling : siblings)
+            {
+                if (sibling == target)
+                {
+                    holdsTarget = true;
+                    break;
+                }
+            }
+            if (!holdsTarget)
+            {
+                continue;
+            }
+            String conflict = conflictIn(siblings, target, newName, fqn);
+            if (conflict != null)
+            {
+                return conflict;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Looks for another metadata object of one collection whose name equals the requested one
+     * ignoring case.
+     *
+     * @param siblings the objects of the collection the target belongs to
+     * @param target the object being renamed
+     * @param newName the requested name
+     * @param fqn the object's address
+     * @return the refusal text, or {@code null} when no sibling carries the name
+     */
+    private static String conflictIn(Collection<?> siblings, MdObject target, String newName, String fqn)
+    {
+        for (Object sibling : siblings)
+        {
+            if (sibling == target || !(sibling instanceof MdObject))
+            {
+                continue;
+            }
+            MdObject other = (MdObject)sibling;
+            if (other.getName() != null && newName.equalsIgnoreCase(other.getName()))
+            {
+                return "Rename conflict: another object named '" + other.getName() //$NON-NLS-1$
+                    + "' already exists in the same collection as '" + fqn + "'. Names in a 1C " //$NON-NLS-1$ //$NON-NLS-2$
+                    + "metadata collection are case-insensitive; choose a different newName. " //$NON-NLS-1$
+                    + "Nothing was changed."; //$NON-NLS-1$
+            }
+        }
+        return null;
+    }
+
+    /**
+     * The references EDT's refactoring status could not resolve, in a form fit for the answer.
+     *
+     * @param refactorings the refactorings the service built
+     * @return one line per unresolved reference
+     */
+    private static List<String> collectUnresolvedReferences(Collection<IRefactoring> refactorings)
+    {
+        List<String> references = new ArrayList<>();
+        for (IRefactoring refactoring : refactorings)
+        {
+            RefactoringStatus status = refactoring.getStatus();
+            if (status == null || status.getProblems() == null)
+            {
+                continue;
+            }
+            for (IRefactoringProblem problem : status.getProblems())
+            {
+                // A forbidden edit is refused before the preview or the apply, not listed as a
+                // reference that simply stayed behind.
+                if (problem instanceof EditingForbiddenProblem)
+                {
+                    continue;
+                }
+                references.add(describeProblem(problem));
+            }
+        }
+        return references;
+    }
+
+    /**
+     * The objects the refactoring reports as forbidden to edit - for example a borrowed object a
+     * rename would have to touch. Their presence refuses the rename before any write.
+     *
+     * @param refactorings the refactorings the service built
+     * @return the addresses of the forbidden objects
+     */
+    private static List<String> editingForbiddenObjects(Collection<IRefactoring> refactorings)
+    {
+        List<String> forbidden = new ArrayList<>();
+        for (IRefactoring refactoring : refactorings)
+        {
+            RefactoringStatus status = refactoring.getStatus();
+            if (status == null || status.getProblems() == null)
+            {
+                continue;
+            }
+            for (IRefactoringProblem problem : status.getProblems())
+            {
+                if (problem instanceof EditingForbiddenProblem)
+                {
+                    forbidden.add(objectFqn(problem.getObject()));
+                }
+            }
+        }
+        return forbidden;
+    }
+
+    /**
+     * The refusal text for a rename that would touch a forbidden object.
+     *
+     * @param fqn the requested address
+     * @param forbidden the addresses reported as forbidden
+     * @return the message without the leading "Error: "
+     */
+    private static String editingForbiddenRefusal(String fqn, List<String> forbidden)
+    {
+        return "Rename refused: changing '" + fqn + "' would modify borrowed or non-editable " //$NON-NLS-1$ //$NON-NLS-2$
+            + "objects reported by the EDT refactoring: " + String.join(", ", forbidden) //$NON-NLS-1$
+            + ". Nothing was changed."; //$NON-NLS-1$
+    }
+
+    /**
+     * Describes one refactoring problem with the address of the object it concerns.
+     *
+     * @param problem the EDT problem
+     * @return the description line
+     */
+    private static String describeProblem(IRefactoringProblem problem)
+    {
+        StringBuilder description = new StringBuilder();
+        if (problem instanceof CleanReferenceProblem clean)
+        {
+            addFqn(description, clean.getReferencingObject());
+            EStructuralFeature reference = clean.getReference();
+            if (reference != null)
+            {
+                if (description.length() > 0)
+                {
+                    description.append(" → "); //$NON-NLS-1$
+                }
+                description.append(reference.getName());
+            }
+        }
+        EObject object = problem.getObject();
+        if (object != null)
+        {
+            if (description.length() > 0)
+            {
+                description.append(" | "); //$NON-NLS-1$
+            }
+            description.append(objectFqn(object));
+        }
+        if (description.length() == 0)
+        {
+            description.append(problem.getClass().getSimpleName());
+        }
+        return description.toString();
+    }
+
+    /**
+     * Appends the address of an object when it can be named.
+     *
+     * @param out the description being built
+     * @param object the object
+     */
+    private static void addFqn(StringBuilder out, EObject object)
+    {
+        if (object == null)
+        {
+            return;
+        }
+        String fqn = objectFqn(object);
+        if (fqn != null && !fqn.isEmpty())
+        {
+            out.append(fqn);
+        }
+    }
+
+    /**
+     * Names a metadata object for a problem line: its BM address when the runtime provides one,
+     * otherwise the model type and its name.
+     *
+     * @param object the object to name
+     * @return the address, never empty
+     */
+    private static String objectFqn(EObject object)
+    {
+        if (object == null)
+        {
+            return "unknown object"; //$NON-NLS-1$
+        }
+        if (object instanceof IBmObject bmObject)
+        {
+            String fqn = safeTopFqn(bmObject);
+            if (fqn != null && !fqn.isEmpty())
+            {
+                return fqn;
+            }
+        }
+        if (object instanceof MdObject mdObject)
+        {
+            String fqn = ModelEditabilityGuard.fqnOf(mdObject);
+            if (fqn != null && !fqn.isEmpty())
+            {
+                return fqn;
+            }
+        }
+        return object.eClass().getName();
     }
 }
