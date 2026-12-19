@@ -103,6 +103,20 @@ public class ExportExtensionTool implements IMcpTool
             {
                 err.put(r.failureKind, Boolean.TRUE);
             }
+            if (r.outputNotProven)
+            {
+                err.put("exportVerified", Boolean.FALSE) //$NON-NLS-1$
+                    .put("exportDisposition", r.exportDisposition) //$NON-NLS-1$
+                    .put("outputPath", outputPath); //$NON-NLS-1$
+                if (r.sizeBytes > 0)
+                {
+                    err.put("sizeBytes", r.sizeBytes); //$NON-NLS-1$
+                }
+                if (r.modifiedAt != null)
+                {
+                    err.put("modifiedAt", r.modifiedAt); //$NON-NLS-1$
+                }
+            }
             return err.toJson();
         }
 
@@ -113,6 +127,9 @@ public class ExportExtensionTool implements IMcpTool
             .put("extensionName", extensionName) //$NON-NLS-1$
             .put("outputPath", outputPath) //$NON-NLS-1$
             .put("sizeBytes", r.sizeBytes) //$NON-NLS-1$
+            .put("exportVerified", r.exportVerified) //$NON-NLS-1$
+            .put("exportDisposition", r.exportDisposition) //$NON-NLS-1$
+            .put("modifiedAt", r.modifiedAt) //$NON-NLS-1$
             .toJson();
     }
 }
