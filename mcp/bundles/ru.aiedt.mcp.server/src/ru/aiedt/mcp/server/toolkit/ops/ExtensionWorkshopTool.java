@@ -2144,7 +2144,7 @@ public class ExtensionWorkshopTool implements IMcpTool
      * The rules the one-sentence schema description of includeChildren no longer carries.
      *
      * @param operation the operation being described
-     * @return parameter name to those rules, empty for every operation but borrow_object
+     * @return parameter name to those rules, empty except for borrow_object and export_extension
      */
     private static Map<String, String> includeChildrenDetail(String operation)
     {
@@ -2167,19 +2167,19 @@ public class ExtensionWorkshopTool implements IMcpTool
         }
         if ("export_extension".equals(operation)) //$NON-NLS-1$
         {
-            // Kept in the help topic rather than in the published schema: tools/list is weighed
-            // against a ceiling, and the source of the .cfe belongs with the operation's help.
+            // Kept in the operation's help rather than repeated in the published schema, which is
+            // sent with every tools/list: the source of the .cfe belongs with the operation help.
             detail.put("extensionName", //$NON-NLS-1$
                 "export_extension reads it from the project's infobase, not from the project " //$NON-NLS-1$
-                    + "model: the file holds what the infobase holds now, and changes that exist " //$NON-NLS-1$
-                    + "only in the project model are not exported. update_database for the " //$NON-NLS-1$
-                    + "extension project is the update call; its answer warns that the ordinary " //$NON-NLS-1$
-                    + "update also covers the base configuration."); //$NON-NLS-1$
+                    + "model: changes that exist only in the project model are not in the file. " //$NON-NLS-1$
+                    + "update_database for the extension project is the update call; its answer warns " //$NON-NLS-1$
+                    + "that the ordinary update also applies the base configuration and updates " //$NON-NLS-1$
+                    + "dependent extension projects."); //$NON-NLS-1$
             detail.put("outputPath", //$NON-NLS-1$
-                "To bring the infobase up to date, run update_database for the extension project " //$NON-NLS-1$
-                    + "first; the .cfe is dumped from the project's infobase (not from the project " //$NON-NLS-1$
-                    + "model). This export does not update the infobase and does not check that it " //$NON-NLS-1$
-                    + "matches the project."); //$NON-NLS-1$
+                "Absolute path of the .cfe to write. To bring the infobase up to date, run " //$NON-NLS-1$
+                    + "update_database for the extension project first; the file is dumped from the " //$NON-NLS-1$
+                    + "project's infobase (not from the project model). The export does not update the " //$NON-NLS-1$
+                    + "infobase and does not check that it matches the project."); //$NON-NLS-1$
         }
         return detail;
     }

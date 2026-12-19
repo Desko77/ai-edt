@@ -38,8 +38,9 @@ public class ExportExtensionTool implements IMcpTool
             + "infobase holds now: changes that exist only in the project model are not exported. " //$NON-NLS-1$
             + "Bring the extension into the infobase before exporting (update_database for the " //$NON-NLS-1$
             + "extension project is the update call; its answer warns that the ordinary update also " //$NON-NLS-1$
-            + "covers the base configuration through the base project), or export a base that is " //$NON-NLS-1$
-            + "already current. This tool does not update the infobase and does not check that the " //$NON-NLS-1$
+            + "applies the base configuration through the base project and updates the dependent " //$NON-NLS-1$
+            + "extension projects), or export when the infobase already holds the current extension. " //$NON-NLS-1$
+            + "This tool does not update the infobase and does not check that the " //$NON-NLS-1$
             + "project and the infobase agree. Pass projectName, extensionName " //$NON-NLS-1$
             + "(exact, from list_extension), and outputPath (the .cfe to write); " //$NON-NLS-1$
             + "applicationId is optional when the project has one infobase application. " //$NON-NLS-1$
