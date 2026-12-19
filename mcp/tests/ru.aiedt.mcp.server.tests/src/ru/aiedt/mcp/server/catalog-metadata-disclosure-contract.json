@@ -587,7 +587,7 @@
     "value": "set_role_right: grant (true) or revoke (false) the right on targetFqn. Default true.",
     "cascadeDependencies": "set_role_right: also grant required rights.",
     "condition": "set_restriction_template: RLS template; set_role_restriction: row-level condition; other role content is preserved.",
-    "objectFqn": "delete_metadata_object: object or child to remove; alias of targetFqn for adopt_*.",
+    "objectFqn": "delete_metadata_object / rename_metadata_object: object or child to remove or rename; Type.Name or Type.Name.ChildType.ChildName (Document.Order.Form.OrderForm) including Form, Template and Command. Alias of targetFqn for adopt_*.",
     "childKind": "Child kind for adopt_child: Form / Attribute / TabularSection / Template / Command / Dimension / Resource.",
     "containerFqn": "remove_item, move_item: the form, alias of formFqn.",
     "parentPath": "add_settings_group: the group to nest the new one inside, as dot-separated group names.",
@@ -618,7 +618,7 @@
     "autoGenerateColumns": "add_table with dataPath: create a column per attribute.",
     "overwriteModel": "repair_report_schema: replace a differing schema (a backup is written first).",
     "dryRun": "Preview the operation without applying it. Default false. Existing preset gates still apply.",
-    "confirm": "remove_object / delete_metadata_object only: applies the deletion rather than returning a preview; explicit dryRun=true keeps it a preview.",
+    "confirm": "remove_object / delete_metadata_object / rename_metadata_object: carries out the operation instead of returning a preview; explicit dryRun=true keeps it a preview. rename_metadata_object also previews when confirm is false.",
     "cascadeForms": "Removing an attribute, tabular section or column: also remove the form items bound to it.",
     "batch": "Run several operations in one call, each in its own transaction; a bad name stops the batch before anything runs.",
     "stopOnError": "batch only: stop at the first failing operation instead of running the rest.",
@@ -677,6 +677,17 @@
     ],
     "standardCommand": [
       "PostAndClose / Write / Refresh"
+    ],
+    "objectFqn": [
+      "Type.Name.ChildType.ChildName",
+      "Document.Order.Form.OrderForm",
+      "never renames or deletes the owner"
+    ],
+    "confirm": [
+      "rename_metadata_object",
+      "dryRun=true",
+      "rename_metadata_object follows the same rule",
+      "never acts on the owner"
     ]
   }
 }

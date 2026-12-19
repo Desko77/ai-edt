@@ -602,7 +602,7 @@ public class EditMetadataTool implements IMcpTool
                 "set_role_right: grant (true) or revoke (false) the right on targetFqn. Default true.") //$NON-NLS-1$
             .booleanProperty("cascadeDependencies", "set_role_right: also grant required rights.") //$NON-NLS-1$
             .stringProperty("condition", "set_restriction_template: RLS template; set_role_restriction: row-level condition; other role content is preserved.") //$NON-NLS-1$ //$NON-NLS-1$
-            .stringProperty("objectFqn", "delete_metadata_object: object or child to remove; alias of targetFqn for adopt_*.") //$NON-NLS-1$
+            .stringProperty("objectFqn", "delete_metadata_object / rename_metadata_object: object or child to remove or rename; Type.Name or Type.Name.ChildType.ChildName (Document.Order.Form.OrderForm) including Form, Template and Command. Alias of targetFqn for adopt_*.") //$NON-NLS-1$
             .stringProperty("childKind", //$NON-NLS-1$
                 "Child kind for adopt_child: Form / Attribute / TabularSection / Template " //$NON-NLS-1$
                     + "/ Command / Dimension / Resource.") //$NON-NLS-1$
@@ -658,8 +658,9 @@ public class EditMetadataTool implements IMcpTool
             .booleanProperty("dryRun", //$NON-NLS-1$
                 "Preview the operation without applying it. Default false. Existing preset gates still apply.") //$NON-NLS-1$
             .booleanProperty("confirm", //$NON-NLS-1$
-                "remove_object / delete_metadata_object only: applies the deletion rather than " //$NON-NLS-1$
-                    + "returning a preview; explicit dryRun=true keeps it a preview.") //$NON-NLS-1$
+                "remove_object / delete_metadata_object / rename_metadata_object: carries out the operation " //$NON-NLS-1$
+                    + "instead of returning a preview; explicit dryRun=true keeps it a preview. " //$NON-NLS-1$
+                    + "rename_metadata_object also previews when confirm is false.") //$NON-NLS-1$
             .booleanProperty("cascadeForms", //$NON-NLS-1$
                 "Removing an attribute, tabular section or column: also remove the form items bound " //$NON-NLS-1$
                     + "to it.") //$NON-NLS-1$
@@ -3138,11 +3139,11 @@ public class EditMetadataTool implements IMcpTool
         reg(m, "sync_export", "Objects", "", p -> specializedOps.opSyncExport(p));
         reg(m, "set_help", "Objects", "author Help/<lang>.html + <help> ref; format=html|markdown|text", p -> specializedOps.opSetHelp(p, false));
         reg(m, "remove_help", "Objects", "", p -> specializedOps.opSetHelp(p, true));
-        reg(m, "delete_metadata_object", "Objects", "delegates to the standalone delete_metadata_object (preset-gated)", p -> {
+        reg(m, "delete_metadata_object", "Objects", "remove an object or a child; Form, Template and Command take the full Type.Name.ChildType.ChildName address; dryRun previews, confirm applies; preset-gated", p -> {
             String gate = ToolGate.gateOrNull("delete_metadata_object");
             return gate != null ? gatedRejectJson("delete_metadata_object", gate) : new MetadataObjectDeleter().execute(p);
         });
-        reg(m, "rename_metadata_object", "Objects", "delegates to the standalone rename_metadata_object (preset-gated)", p -> {
+        reg(m, "rename_metadata_object", "Objects", "rename a top-level object or a child (Attribute, TabularSection, Dimension, Resource, Form, Template, Command) by Type.Name or Type.Name.ChildType.ChildName; without confirm or with dryRun it previews and writes nothing; preset-gated", p -> {
             String gate = ToolGate.gateOrNull("rename_metadata_object");
             return gate != null ? gatedRejectJson("rename_metadata_object", gate)
                 : convertRenamerMarkdownToJson(new MetadataObjectRenamer().execute(p), "rename_metadata_object");
@@ -3337,12 +3338,16 @@ public class EditMetadataTool implements IMcpTool
         sb.append("### condition\n\n"); //$NON-NLS-1$
         sb.append("set_restriction_template: the RLS restriction-template condition body (referenced by object RLS via #<templateName>(...)). set_role_restriction: the ROW-LEVEL RLS condition written on targetFqn's <right> (<restrictionByCondition><condition>). Ignored by the remove_* variants. Other role content is preserved.\n\n"); //$NON-NLS-1$
         sb.append("### confirm\n\n"); //$NON-NLS-1$
-        sb.append("remove_object / delete_metadata_object only: applies the deletion rather than " //$NON-NLS-1$
-            + "returning a preview. Call once without confirm, or with dryRun=true, to see what " //$NON-NLS-1$
-            + "would be affected. Explicit dryRun=true wins over confirm=true, including when " //$NON-NLS-1$
-            + "inherited by a batch entry. Call with confirm=true and without dryRun=true to carry " //$NON-NLS-1$
-            + "it out. Existing preset gates still apply to both operation names. Ignored by every " //$NON-NLS-1$
-            + "other operation.\n\n"); //$NON-NLS-1$
+        sb.append("remove_object / delete_metadata_object / rename_metadata_object: carries out the " //$NON-NLS-1$
+            + "operation rather than returning a preview. Call once without confirm, or with " //$NON-NLS-1$
+            + "dryRun=true, to see what would be affected. Explicit dryRun=true wins over " //$NON-NLS-1$
+            + "confirm=true, including when inherited by a batch entry. rename_metadata_object follows " //$NON-NLS-1$
+            + "the same rule: without confirm=true, or with dryRun=true, it returns a dry-run preview " //$NON-NLS-1$
+            + "and writes nothing. Both delete_metadata_object and rename_metadata_object accept a " //$NON-NLS-1$
+            + "full child address Type.Name.ChildType.ChildName (for example " //$NON-NLS-1$
+            + "Document.Order.Form.OrderForm); a child address never acts on the owner. Existing " //$NON-NLS-1$
+            + "preset gates still apply to all three operation names. Ignored by every other " //$NON-NLS-1$
+            + "operation.\n\n"); //$NON-NLS-1$
         sb.append("### currentPerformer\n\n"); //$NON-NLS-1$
         sb.append("set_task_addressing: the SessionParameter the current performer of the Task comes from (текущий исполнитель), as an FQN - SessionParameter.<Name>. One of the four arguments of set_task_addressing.\n\n"); //$NON-NLS-1$
         sb.append("### containerFqn\n\n"); //$NON-NLS-1$
@@ -3389,6 +3394,17 @@ public class EditMetadataTool implements IMcpTool
         sb.append("### indexing\n\n"); //$NON-NLS-1$
         sb.append("addObjectAttribute / addTabularSectionAttribute / addRegisterField: index " //$NON-NLS-1$
             + "mode. DontIndex | Index | IndexWithAdditionalOrder. Optional.\n\n"); //$NON-NLS-1$
+        sb.append("### objectFqn\n\n"); //$NON-NLS-1$
+        sb.append("objectFqn addresses the object to delete or rename. A top-level object is " //$NON-NLS-1$
+            + "Type.Name (Catalog.Products); a child is Type.Name.ChildType.ChildName - the owner, " //$NON-NLS-1$
+            + "the child type and the child name (Document.Order.Form.OrderForm, " //$NON-NLS-1$
+            + "Catalog.Nomenclature.Template.PrintForm, Document.Order.Command.DoSomething, " //$NON-NLS-1$
+            + "Document.SalesOrder.Attribute.Amount). rename_metadata_object accepts Attribute, " //$NON-NLS-1$
+            + "TabularSection, Dimension, Resource, Form, Template and Command, in English or Russian " //$NON-NLS-1$
+            + "spellings; delete_metadata_object accepts its documented child types, including the " //$NON-NLS-1$
+            + "nested Form, Template and Command. A child address never renames or deletes the owner: " //$NON-NLS-1$
+            + "an address that stops after the child type, or carries an extra trailing segment, is " //$NON-NLS-1$
+            + "refused before anything is changed. For adopt_* it is an alias of targetFqn.\n\n"); //$NON-NLS-1$
         sb.append("### operations\n\n"); //$NON-NLS-1$
         sb.append("batch=true payload: a JSON array of operation objects, each {\"operation\":<name>, ...that op's params}. Per-item params override the inherited projectName / ownerFqn / formFqn / dryRun. Numbers may be JSON numbers or strings. Example - a whole Catalog in one call with outer ownerFqn=Catalog.X: [{\"operation\":\"create_object\",\"objectType\":\"Catalog\",\"name\":\"X\"},{\"operation\":\"add_object_attribute\",\"name\":\"Сумма\",\"type\":\"Number\",\"precision\":15,\"fractionDigits\":2,\"fillChecking\":\"ShowError\"},{\"operation\":\"add_tabular_section\",\"name\":\"Строки\"},{\"operation\":\"add_tabular_section_attribute\",\"tabularSectionName\":\"Строки\",\"name\":\"Товар\",\"type\":\"CatalogRef.Номенклатура\"},{\"operation\":\"create_form\",\"purpose\":\"ListForm\",\"formName\":\"ФормаСписка\"}].\n\n"); //$NON-NLS-1$
         sb.append("### order\n\n"); //$NON-NLS-1$
@@ -3657,10 +3673,11 @@ public class EditMetadataTool implements IMcpTool
 
     /**
      * The operations whose existing preset gate applies even to a call carrying {@code dryRun}.
-     * {@code sync_export} and {@code rename_metadata_object} have no preview. {@code remove_object}
-     * and {@code delete_metadata_object} honor an explicit dry run after the gate, but deliberately
-     * remain here so this fix does not grant their previews access under a preset that refused the
-     * operation before.
+     * {@code sync_export} has no preview. {@code remove_object}, {@code delete_metadata_object} and
+     * {@code rename_metadata_object} do honor a dry run as a preview without writing - rename also
+     * previews when {@code confirm} is omitted - but they deliberately remain here so a
+     * write-blocking preset keeps refusing them (previews included), as it refused the operation
+     * before. The set decides the gate, not whether the operation itself has a preview.
      */
     static final Set<String> WRITES_WITHOUT_PREVIEW = Set.of(
         "sync_export", //$NON-NLS-1$

@@ -282,8 +282,8 @@
 
 | Инструмент | Режим | Назначение |
 |---|---|---|
-| `rename_metadata_object` | Изменение | Переименовывает объект или вложенный элемент с каскадным refactoring. |
-| `delete_metadata_object` | Опасно | Удаляет объект или вложенный элемент после preview/confirm. Явный `dryRun=true` всегда оставляет вызов предпросмотром, даже с `confirm=true`, и не обходит ограничения пресета. |
+| `rename_metadata_object` | Изменение | Переименовывает объект или вложенный элемент (Attribute, TabularSection, Dimension, Resource, Form, Template, Command) по полному адресу с каскадным refactoring. Без `confirm=true` или с `dryRun=true` возвращает предпросмотр и ничего не пишет. |
+| `delete_metadata_object` | Опасно | Удаляет объект или вложенный элемент, включая вложенные Form, Template и Command по полному адресу, после preview/confirm. Адрес без типа или имени дочернего элемента отвергается до записи и не удаляет владельца. Явный `dryRun=true` всегда оставляет вызов предпросмотром, даже с `confirm=true`, и не обходит ограничения пресета. |
 | `add_metadata_attribute` | Изменение | Добавляет реквизит поддерживаемому объекту метаданных. |
 | `copy_object` | Изменение | Копирует объект в другой проект как собственный (не заимствованный) - формы, модули и оформление едут вместе. |
 
@@ -791,10 +791,16 @@
 `edit_metadata_writes` и отвергаются до чтения проекта; батч с пишущими операциями не стартует
 целиком, заблокированные записи названы в `presetBlocked`. Чтения (`help`, `get_template_content`,
 `get_route_map`, `list_pictures`, `list_form_appearance_rules`) и обычные `dryRun` работают. У
-`sync_export` и `rename_metadata_object` предпросмотра нет: они отвергаются и с `dryRun=true`.
-`remove_object` и `delete_metadata_object` теперь принимают явный `dryRun=true` как предпросмотр,
-даже с `confirm=true`, но их прежний запрет в этих пресетах сохраняется и к предпросмотру тоже.
-Отказ называет фасад и пресет.
+`sync_export` предпросмотра нет: он отвергается и с `dryRun=true`. `remove_object`,
+`delete_metadata_object` и `rename_metadata_object` принимают явный `dryRun=true` как предпросмотр,
+даже с `confirm=true`; `rename_metadata_object` без `confirm=true` тоже возвращает предпросмотр и
+ничего не пишет. Их прежний запрет в этих пресетах сохраняется и к предпросмотру тоже.
+`rename_metadata_object` принимает полный адрес вложенного объекта `Type.Name.ChildType.ChildName`
+для Attribute, TabularSection, Dimension, Resource, Form, Template и Command (например,
+`Document.Order.Form.OrderForm`); адрес ребёнка никогда не переименовывает владельца.
+`delete_metadata_object` принимает такой же полный адрес, включая вложенные Form, Template и
+Command; адрес без типа или имени дочернего элемента отвергается до записи и никогда не удаляет
+владельца. Отказ называет фасад и пресет.
 
 Содержит около 160 операций, разбитых на домены:
 
