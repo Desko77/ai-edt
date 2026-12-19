@@ -30,6 +30,7 @@ import com._1c.g5.v8.dt.metadata.mdclass.Configuration;
 import com._1c.g5.v8.dt.metadata.mdclass.MdObject;
 
 import ru.aiedt.mcp.server.Activator;
+import ru.aiedt.mcp.server.toolkit.ops.EditMetadataTool;
 
 /**
  * DCS schema operations for {@code dcs_workshop}. Reflection-based to stay
@@ -1242,6 +1243,23 @@ public final class BmDcsHelper
     public static Result createSchemaOnObject(IProject project, String objectFqn,
         String templateName, boolean dryRun)
     {
+        return createSchemaOnObject(project, objectFqn, templateName, null, dryRun);
+    }
+
+    /**
+     * Same as {@link #createSchemaOnObject(IProject, String, String, boolean)}, with an explicit
+     * synonym for the Template the schema lives in.
+     *
+     * @param project the project
+     * @param objectFqn owner FQN
+     * @param templateName the template name; default follows the configuration
+     * @param synonym explicit synonym of the template, or <code>null</code> to generate one
+     * @param dryRun preview inside a rolled-back transaction
+     * @return the result
+     */
+    public static Result createSchemaOnObject(IProject project, String objectFqn,
+        String templateName, String synonym, boolean dryRun)
+    {
         Result r = new Result();
         r.dryRun = dryRun;
         if (!isAvailable())
@@ -1293,6 +1311,7 @@ public final class BmDcsHelper
         }
 
         final String finalTemplateName = templateName;
+        final EditMetadataTool.SynonymResult[] synonymOut = { null };
         try
         {
             // EDT 2026.1 top-object attach pattern (mirrors create_object's C1 fix):
@@ -1331,6 +1350,8 @@ public final class BmDcsHelper
                                 + "lookup both unavailable on this EDT runtime."); //$NON-NLS-1$
                         }
                         template.setName(finalTemplateName);
+                        synonymOut[0] = EditMetadataTool.applyMdObjectSynonymToConfiguration(
+                            template, synonym, finalTemplateName, config);
                         BmObjectHelper.setProperty(template,
                             "templateType", "DataCompositionSchema"); //$NON-NLS-1$ //$NON-NLS-2$
                         // Create a minimal DCS schema and set it as Template.template.
@@ -1443,6 +1464,10 @@ public final class BmDcsHelper
                 Throwable cause = e.getCause() != null ? e.getCause() : e;
                 r.error = cause.getMessage();
             }
+        }
+        if (r.ok)
+        {
+            EditMetadataTool.addSynonymTags(r.tags, synonymOut[0]);
         }
         return r;
     }

@@ -126,7 +126,10 @@ public class ExternalDataSourceWorkshopTool implements IMcpTool
                 "add_field/remove_field: table name (with dataSourceName, alternative to ownerFqn)") //$NON-NLS-1$
             .stringProperty("name", //$NON-NLS-1$
                 "Name of the table / field / function to add or remove") //$NON-NLS-1$
-            .stringProperty("synonym", "Synonym (localized, stored under ru)") //$NON-NLS-1$ //$NON-NLS-2$
+            .stringProperty("synonym", //$NON-NLS-1$
+                "Synonym of the new table / field / function. When omitted it is generated from " //$NON-NLS-1$
+                    + "the name in the configuration default language (namePrefix stripped, acronyms " //$NON-NLS-1$
+                    + "kept). A JSON object of language codes sets several languages.") //$NON-NLS-1$
             .stringProperty("nameInDataSource", //$NON-NLS-1$
                 "add_table/add_field: name of the object in the external DB (default = name)") //$NON-NLS-1$
             .stringProperty("tableType", //$NON-NLS-1$
@@ -250,6 +253,7 @@ public class ExternalDataSourceWorkshopTool implements IMcpTool
         final String edsFqn = edsFqn(edsName);
         final String tableFqn = edsFqn + ".Table." + name; //$NON-NLS-1$
         final boolean[] created = { false };
+        final EditMetadataTool.SynonymResult[] synonymOut = { null };
 
         String txErr = runInTx(c.bmModel, "eds.add_table", dryRun, tx -> { //$NON-NLS-1$
             Object ownerObj = tx.getTopObjectByFqn(edsFqn);
@@ -272,7 +276,7 @@ public class ExternalDataSourceWorkshopTool implements IMcpTool
                 throw new RuntimeException("MdClassFactory.createTable() unavailable on this EDT runtime"); //$NON-NLS-1$
             }
             table.setName(name);
-            putSynonym(table, synonym, name);
+            synonymOut[0] = EditMetadataTool.applyMdObjectSynonym(table, synonym, name, c.project);
             table.setNameInDataSource(nameInDataSource != null && !nameInDataSource.isEmpty()
                 ? nameInDataSource : name);
             if (expression != null && !expression.isEmpty())
@@ -309,6 +313,7 @@ public class ExternalDataSourceWorkshopTool implements IMcpTool
             // time (was log-only) - surface it so the agent can re-drive it.
             r.put("diskFlushPending", Boolean.TRUE); //$NON-NLS-1$
         }
+        putSynonymOutcome(r, synonymOut[0]);
         return r.toJson();
     }
 
@@ -354,6 +359,7 @@ public class ExternalDataSourceWorkshopTool implements IMcpTool
         final List<String> unresolvedTypes = new ArrayList<>();
         final boolean[] created = { false };
         final boolean[] typeApplied = { false };
+        final EditMetadataTool.SynonymResult[] synonymOut = { null };
 
         String txErr = runInTx(c.bmModel, "eds.add_field", dryRun, tx -> { //$NON-NLS-1$
             Object ownerObj = tx.getTopObjectByFqn(tableFqn);
@@ -376,7 +382,7 @@ public class ExternalDataSourceWorkshopTool implements IMcpTool
                 throw new RuntimeException("MdClassFactory.createField() unavailable on this EDT runtime"); //$NON-NLS-1$
             }
             field.setName(name);
-            putSynonym(field, synonym, name);
+            synonymOut[0] = EditMetadataTool.applyMdObjectSynonym(field, synonym, name, project);
             field.setNameInDataSource(nameInDataSource != null && !nameInDataSource.isEmpty()
                 ? nameInDataSource : name);
             table.getTableFields().add(field);
@@ -437,6 +443,7 @@ public class ExternalDataSourceWorkshopTool implements IMcpTool
             }
             r.put("typeApplication", typeApply); //$NON-NLS-1$
         }
+        putSynonymOutcome(r, synonymOut[0]);
         return r.toJson();
     }
 
@@ -481,6 +488,7 @@ public class ExternalDataSourceWorkshopTool implements IMcpTool
         final String functionFqn = edsFqn + ".Function." + name; //$NON-NLS-1$
         final boolean[] created = { false };
         final boolean[] typeApplied = { false };
+        final EditMetadataTool.SynonymResult[] synonymOut = { null };
 
         String txErr = runInTx(c.bmModel, "eds.add_function", dryRun, tx -> { //$NON-NLS-1$
             Object ownerObj = tx.getTopObjectByFqn(edsFqn);
@@ -503,7 +511,7 @@ public class ExternalDataSourceWorkshopTool implements IMcpTool
                 throw new RuntimeException("MdClassFactory.createFunction() unavailable on this EDT runtime"); //$NON-NLS-1$
             }
             fn.setName(name);
-            putSynonym(fn, synonym, name);
+            synonymOut[0] = EditMetadataTool.applyMdObjectSynonym(fn, synonym, name, project);
             if (expression != null && !expression.isEmpty())
             {
                 fn.setExpressionInDataSource(expression);
@@ -548,6 +556,7 @@ public class ExternalDataSourceWorkshopTool implements IMcpTool
             // time (was log-only) - surface it so the agent can re-drive it.
             r.put("diskFlushPending", Boolean.TRUE); //$NON-NLS-1$
         }
+        putSynonymOutcome(r, synonymOut[0]);
         return r.toJson();
     }
 
@@ -1017,13 +1026,17 @@ public class ExternalDataSourceWorkshopTool implements IMcpTool
         return "ExternalDataSource." + edsName; //$NON-NLS-1$
     }
 
-    private static void putSynonym(MdObject obj, String synonym, String fallbackName)
+    /**
+     * Adds the synonym outcome to an answer when the call created something. An idempotent call
+     * that found the element exists had no outcome and changes nothing - the existing element and
+     * its synonym are left alone.
+     *
+     * @param r the answer being built
+     * @param sr the outcome from the creating transaction, or <code>null</code>
+     */
+    private static void putSynonymOutcome(ToolResult r, EditMetadataTool.SynonymResult sr)
     {
-        String value = synonym != null && !synonym.isEmpty() ? synonym : fallbackName;
-        if (value != null && !value.isEmpty() && obj.getSynonym() != null)
-        {
-            obj.getSynonym().put("ru", value); //$NON-NLS-1$
-        }
+        EditMetadataTool.putSynonymTags(r, sr);
     }
 
     private static ExternalDataSourceTableType parseTableType(String s)

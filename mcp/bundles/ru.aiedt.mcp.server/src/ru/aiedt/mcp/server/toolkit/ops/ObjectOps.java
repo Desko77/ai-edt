@@ -709,6 +709,10 @@ final class ObjectOps
         if (sr.applied)
         {
             ok.put("synonym", sr.value).put("synonymApplied", true); //$NON-NLS-1$ //$NON-NLS-2$
+            if (sr.source != null)
+            {
+                ok.put("synonymSource", sr.source); //$NON-NLS-1$
+            }
         }
         else if (sr.error != null)
         {
@@ -1042,7 +1046,8 @@ final class ObjectOps
                     if (propertyValue == null || propertyValue.trim().isEmpty())
                     {
                         md.getSynonym().clear();
-                        synonymOut[0] = EditMetadataTool.SynonymResult.ok("<cleared>"); //$NON-NLS-1$
+                        synonymOut[0] = EditMetadataTool.SynonymResult.ok("<cleared>", //$NON-NLS-1$
+                            EditMetadataTool.SYNONYM_SOURCE_EXPLICIT);
                         return "synonym=<cleared>"; //$NON-NLS-1$
                     }
                     EditMetadataTool.SynonymResult sr = EditMetadataTool.applyMdObjectSynonym(md,

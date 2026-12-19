@@ -309,7 +309,10 @@ public class TheToolListHasAWeightBudgetTest
     // grows by the same measured 12 bytes, counted off the edited text with no other entry
     // touched; the whole document was not weighed again, so this is the entry's growth and not a
     // measurement of the document.
-    private static final int DOCUMENT_BUDGET = 194801;
+    // Raised to 195487 for the synonym argument of mxl_workshop, dcs_workshop and
+    // external_object_workshop and the rewritten synonym sentence of external_data_source_workshop:
+    // the four entries grew by 177 + 175 + 151 + 183 = 686 bytes, counted off the edited schemas.
+    private static final int DOCUMENT_BUDGET = 195487;
 
     private LiveServer server;
 

@@ -89,6 +89,7 @@ final class ServiceOps
         String projectName = JsonUtils.extractStringArgument(params, "projectName"); //$NON-NLS-1$
         String ownerFqn = JsonUtils.extractStringArgument(params, "ownerFqn"); //$NON-NLS-1$
         String name = JsonUtils.extractStringArgument(params, "name"); //$NON-NLS-1$
+        final String synonym = JsonUtils.extractStringArgument(params, "synonym"); //$NON-NLS-1$
         // urlTemplate is the canonical param (shared with create_http_service);
         // template is the legacy alias for older call sites. Accept both, with
         // urlTemplate taking precedence when both are supplied.
@@ -121,6 +122,7 @@ final class ServiceOps
         }
         final IV8Project v8Project = BmObjectHelper.v8ProjectOf(project);
         final String[] defaultsLost = { null };
+        final EditMetadataTool.SynonymResult[] synOut = { null };
         BmObjectHelper.Result r = BmObjectHelper.executeWriteOnObject(project, ownerFqn, dryRun,
             (tx, owner) -> {
                 String ecName = owner.eClass().getName();
@@ -160,6 +162,7 @@ final class ServiceOps
                         + "lookup both unavailable on this EDT runtime."); //$NON-NLS-1$
                 }
                 newTemplate.setName(name);
+                synOut[0] = EditMetadataTool.applyMdObjectSynonym(newTemplate, synonym, name, project);
                 EditMetadataTool.applyOptionalString(newTemplate, "setTemplate", template); //$NON-NLS-1$
                 templates.add(newTemplate);
                 return name + " (" + template + ")"; //$NON-NLS-1$ //$NON-NLS-2$
@@ -168,6 +171,7 @@ final class ServiceOps
         {
             r.tags.put("defaultsWarning", defaultsLost[0]); //$NON-NLS-1$
         }
+        EditMetadataTool.addSynonymTags(r, synOut[0]);
         return EditMetadataTool.formatResult(r, "add_url_template"); //$NON-NLS-1$
     }
 
@@ -177,6 +181,7 @@ final class ServiceOps
         String ownerFqn = JsonUtils.extractStringArgument(params, "ownerFqn"); //$NON-NLS-1$
         String templateName = JsonUtils.extractStringArgument(params, "templateName"); //$NON-NLS-1$
         String name = JsonUtils.extractStringArgument(params, "name"); //$NON-NLS-1$
+        final String synonym = JsonUtils.extractStringArgument(params, "synonym"); //$NON-NLS-1$
         String httpMethod = JsonUtils.extractStringArgument(params, "httpMethod"); //$NON-NLS-1$
         String handlerParam = JsonUtils.extractStringArgument(params, "handler"); //$NON-NLS-1$
         boolean dryRun = JsonUtils.extractBooleanArgument(params, "dryRun", false); //$NON-NLS-1$
@@ -211,6 +216,7 @@ final class ServiceOps
         }
         final IV8Project v8Project = BmObjectHelper.v8ProjectOf(project);
         final String[] defaultsLost = { null };
+        final EditMetadataTool.SynonymResult[] synOut = { null };
         BmObjectHelper.Result r = BmObjectHelper.executeWriteOnObject(project, ownerFqn, dryRun,
             (tx, owner) -> {
                 String ecName2 = owner.eClass().getName();
@@ -257,6 +263,7 @@ final class ServiceOps
                         + "lookup both unavailable on this EDT runtime."); //$NON-NLS-1$
                 }
                 method.setName(name);
+                synOut[0] = EditMetadataTool.applyMdObjectSynonym(method, synonym, name, project);
                 EditMetadataTool.applyOptionalString(method, "setHandler", resolvedHandler); //$NON-NLS-1$
                 applyHttpMethodValue(method, httpMethodFinal);
                 methods.add(method);
@@ -306,6 +313,7 @@ final class ServiceOps
         {
             r.tags.put("defaultsWarning", defaultsLost[0]); //$NON-NLS-1$
         }
+        EditMetadataTool.addSynonymTags(r, synOut[0]);
         return EditMetadataTool.formatResult(r, "add_url_template_method"); //$NON-NLS-1$
     }
 
@@ -424,6 +432,7 @@ final class ServiceOps
         String projectName = JsonUtils.extractStringArgument(params, "projectName"); //$NON-NLS-1$
         String name = JsonUtils.extractStringArgument(params, "name"); //$NON-NLS-1$
         String namespace = JsonUtils.extractStringArgument(params, "namespace"); //$NON-NLS-1$
+        String synonym = JsonUtils.extractStringArgument(params, "synonym"); //$NON-NLS-1$
         boolean dryRun = JsonUtils.extractBooleanArgument(params, "dryRun", false); //$NON-NLS-1$
 
         String err = EditMetadataTool.requireNonEmpty(projectName, "projectName") //$NON-NLS-1$
@@ -496,6 +505,8 @@ final class ServiceOps
         // other: the platform refuses to load a service whose operation returns nothing.
         final boolean[] initRetApplied = { false };
         final List<String> initRetWarn = new ArrayList<>();
+        final EditMetadataTool.SynonymResult[] serviceSynOut = { null };
+        final EditMetadataTool.SynonymResult[] operationSynOut = { null };
         StringBuilder finalErr = new StringBuilder();
         try
         {
@@ -515,7 +526,8 @@ final class ServiceOps
                         return null;
                     }
                     service.setName(name);
-                    EditMetadataTool.applyMdObjectSynonym(service, null, name, project);
+                    serviceSynOut[0] = EditMetadataTool.applyMdObjectSynonym(service, synonym, name,
+                        project);
                     EditMetadataTool.applyOptionalString(service, "setNamespace", fNamespace); //$NON-NLS-1$
                     // Some EDT builds expose the property as URL instead of Namespace.
                     EditMetadataTool.applyOptionalString(service, "setURL", fNamespace); //$NON-NLS-1$
@@ -546,6 +558,8 @@ final class ServiceOps
                             return null;
                         }
                         op.setName(fOperationName);
+                        operationSynOut[0] = EditMetadataTool.applyMdObjectSynonym(op, null,
+                            fOperationName, project);
                         EditMetadataTool.applyOptionalString(op, "setProcedureName", handler); //$NON-NLS-1$
                         if (fTransactional != null)
                         {
@@ -625,6 +639,11 @@ final class ServiceOps
             .put("operation_name", operationName) //$NON-NLS-1$
             .put("handler", handler) //$NON-NLS-1$
             .put("dryRun", dryRun); //$NON-NLS-1$
+        EditMetadataTool.putSynonymTags(result, serviceSynOut[0]);
+        if (operationSynOut[0] != null && operationSynOut[0].applied)
+        {
+            result.put("operationSynonym", operationSynOut[0].value); //$NON-NLS-1$
+        }
         if (defaultsLost[0] != null)
         {
             result.put("defaultsWarning", defaultsLost[0]); //$NON-NLS-1$
@@ -655,6 +674,7 @@ final class ServiceOps
         String projectName = JsonUtils.extractStringArgument(params, "projectName"); //$NON-NLS-1$
         String ownerFqn = JsonUtils.extractStringArgument(params, "ownerFqn"); //$NON-NLS-1$
         String name = JsonUtils.extractStringArgument(params, "name"); //$NON-NLS-1$
+        final String synonym = JsonUtils.extractStringArgument(params, "synonym"); //$NON-NLS-1$
         String handlerParam = JsonUtils.extractStringArgument(params, "handler"); //$NON-NLS-1$
         Boolean transactional = JsonUtils.extractBooleanArgumentNullable(params, "transactional"); //$NON-NLS-1$
         boolean dryRun = JsonUtils.extractBooleanArgument(params, "dryRun", false); //$NON-NLS-1$
@@ -682,6 +702,7 @@ final class ServiceOps
         }
         final IV8Project v8Project = BmObjectHelper.v8ProjectOf(project);
         final String[] defaultsLost = { null };
+        final EditMetadataTool.SynonymResult[] synOut = { null };
         BmObjectHelper.Result r = BmObjectHelper.executeWriteOnObject(project, ownerFqn, dryRun,
             (tx, owner) -> {
                 String ecName = owner.eClass().getName();
@@ -715,6 +736,7 @@ final class ServiceOps
                     throw new RuntimeException("Cannot create WebServiceOperation - factory unavailable."); //$NON-NLS-1$
                 }
                 op.setName(name);
+                synOut[0] = EditMetadataTool.applyMdObjectSynonym(op, synonym, name, project);
                 EditMetadataTool.applyOptionalString(op, "setProcedureName", resolvedHandler); //$NON-NLS-1$
                 if (fTransactional != null)
                 {
@@ -771,6 +793,7 @@ final class ServiceOps
         {
             r.tags.put("defaultsWarning", defaultsLost[0]); //$NON-NLS-1$
         }
+        EditMetadataTool.addSynonymTags(r, synOut[0]);
         return EditMetadataTool.formatResult(r, "add_web_service_operation"); //$NON-NLS-1$
     }
 
@@ -827,6 +850,7 @@ final class ServiceOps
         String ownerFqn = JsonUtils.extractStringArgument(params, "ownerFqn"); //$NON-NLS-1$
         String operationName = JsonUtils.extractStringArgument(params, "operationName"); //$NON-NLS-1$
         String name = JsonUtils.extractStringArgument(params, "name"); //$NON-NLS-1$
+        final String synonym = JsonUtils.extractStringArgument(params, "synonym"); //$NON-NLS-1$
         String valueType = JsonUtils.extractStringArgument(params, "valueType"); //$NON-NLS-1$
         String valueTypeNs = JsonUtils.extractStringArgument(params, "valueTypeNs"); //$NON-NLS-1$
         String direction = JsonUtils.extractStringArgument(params, "transferDirection"); //$NON-NLS-1$
@@ -855,6 +879,7 @@ final class ServiceOps
 
         final IV8Project v8Project = BmObjectHelper.v8ProjectOf(project);
         final String[] defaultsLost = { null };
+        final EditMetadataTool.SynonymResult[] synOut = { null };
         BmObjectHelper.Result r = BmObjectHelper.executeWriteOnObject(project, ownerFqn, dryRun,
             (tx, owner) -> {
                 String ecName = owner.eClass().getName();
@@ -899,6 +924,7 @@ final class ServiceOps
                         + "MdClassFactory.createParameter() unavailable on this EDT runtime."); //$NON-NLS-1$
                 }
                 param.setName(name);
+                synOut[0] = EditMetadataTool.applyMdObjectSynonym(param, synonym, name, project);
                 if (qn != null)
                 {
                     Object qname = BmDefinedTypeHelper.createQName(qn[0], qn[1]);
@@ -965,6 +991,7 @@ final class ServiceOps
         {
             r.tags.put("defaultsWarning", defaultsLost[0]); //$NON-NLS-1$
         }
+        EditMetadataTool.addSynonymTags(r, synOut[0]);
         return EditMetadataTool.formatResult(r, "add_operation_parameter"); //$NON-NLS-1$
     }
 
@@ -972,6 +999,7 @@ final class ServiceOps
     {
         String projectName = JsonUtils.extractStringArgument(params, "projectName"); //$NON-NLS-1$
         String name = JsonUtils.extractStringArgument(params, "name"); //$NON-NLS-1$
+        String synonym = JsonUtils.extractStringArgument(params, "synonym"); //$NON-NLS-1$
         boolean dryRun = JsonUtils.extractBooleanArgument(params, "dryRun", false); //$NON-NLS-1$
 
         String err = EditMetadataTool.requireNonEmpty(projectName, "projectName") //$NON-NLS-1$
@@ -1119,6 +1147,9 @@ final class ServiceOps
 
         final IV8Project v8Project = BmObjectHelper.v8ProjectOf(project);
         final String[] defaultsLost = { null };
+        final EditMetadataTool.SynonymResult[] serviceSynOut = { null };
+        final EditMetadataTool.SynonymResult[] urlTemplateSynOut = { null };
+        final EditMetadataTool.SynonymResult[] methodSynOut = { null };
         StringBuilder finalErr = new StringBuilder();
         try
         {
@@ -1138,7 +1169,8 @@ final class ServiceOps
                         return null;
                     }
                     service.setName(name);
-                    EditMetadataTool.applyMdObjectSynonym(service, null, name, project);
+                    serviceSynOut[0] = EditMetadataTool.applyMdObjectSynonym(service, synonym, name,
+                        project);
                     EditMetadataTool.applyOptionalString(service, "setRootURL", fRootURL); //$NON-NLS-1$
                     EditMetadataTool.applyOptionalString(service, "setAliases", fAliases); //$NON-NLS-1$
                     // HTTPService.setReuseSessions takes the SessionReuseMode enum (Use/DontUse/AutoUse),
@@ -1185,6 +1217,8 @@ final class ServiceOps
                             return null;
                         }
                         tmpl.setName(fUrlTemplateName);
+                        urlTemplateSynOut[0] = EditMetadataTool.applyMdObjectSynonym(tmpl, null,
+                            fUrlTemplateName, project);
                         EditMetadataTool.applyOptionalString(tmpl, "setTemplate", fUrlTemplate); //$NON-NLS-1$
                         templates.add(tmpl);
                         // Method
@@ -1199,6 +1233,8 @@ final class ServiceOps
                             return null;
                         }
                         m.setName(fMethodName);
+                        methodSynOut[0] = EditMetadataTool.applyMdObjectSynonym(m, null,
+                            fMethodName, project);
                         EditMetadataTool.applyOptionalString(m, "setHandler", fHandler); //$NON-NLS-1$
                         applyHttpMethodValue(m, fHttpMethod);
                         methods.add(m);
@@ -1275,6 +1311,15 @@ final class ServiceOps
             .put("method", //$NON-NLS-1$
                 methodName + " " + httpMethod + " -> " + handler) //$NON-NLS-1$ //$NON-NLS-2$
             .put("dryRun", dryRun); //$NON-NLS-1$
+        EditMetadataTool.putSynonymTags(result, serviceSynOut[0]);
+        if (urlTemplateSynOut[0] != null && urlTemplateSynOut[0].applied)
+        {
+            result.put("urlTemplateSynonym", urlTemplateSynOut[0].value); //$NON-NLS-1$
+        }
+        if (methodSynOut[0] != null && methodSynOut[0].applied)
+        {
+            result.put("methodSynonym", methodSynOut[0].value); //$NON-NLS-1$
+        }
         if (defaultsLost[0] != null)
         {
             result.put("defaultsWarning", defaultsLost[0]); //$NON-NLS-1$

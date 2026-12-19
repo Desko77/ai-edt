@@ -105,6 +105,7 @@ public class MxlWorkshopTool implements IMcpTool
             .stringProperty("ownerFqn", "Template owner FQN (Catalog.X / Document.X) or CommonTemplate.X.") //$NON-NLS-1$
             .stringProperty("templateName", "Template name.") //$NON-NLS-1$ //$NON-NLS-2$
             .stringProperty("templateType", "create_template: type (default SpreadsheetDocument); the other types are in help topic=workflow.") //$NON-NLS-1$
+            .stringProperty("synonym", "create_template: synonym of the new Template. Omitted - generated from the name like the EDT wizard; explicit text is kept as given.") //$NON-NLS-1$ //$NON-NLS-2$
             .integerProperty("row", "Cell row (1-based) for set_cell / format_cells; draw uses row in layout. insert_rows puts new rows before it; delete_rows removes from it.") //$NON-NLS-1$
             .integerProperty("col", "Cell column (1-based) for set_cell / format_cells; draw uses col in layout. insert_columns puts new columns before it; delete_columns removes from it.") //$NON-NLS-1$
             .stringProperty("text", "Cell text.") //$NON-NLS-1$ //$NON-NLS-2$
@@ -827,6 +828,7 @@ public class MxlWorkshopTool implements IMcpTool
         String ownerFqn = JsonUtils.extractStringArgument(params, "ownerFqn"); //$NON-NLS-1$
         String templateName = JsonUtils.extractStringArgument(params, "templateName"); //$NON-NLS-1$
         String templateType = JsonUtils.extractStringArgument(params, "templateType"); //$NON-NLS-1$
+        final String synonym = JsonUtils.extractStringArgument(params, "synonym"); //$NON-NLS-1$
         boolean dryRun = JsonUtils.extractBooleanArgument(params, "dryRun", false); //$NON-NLS-1$
 
         if (projectName == null || ownerFqn == null || templateName == null)
@@ -857,9 +859,10 @@ public class MxlWorkshopTool implements IMcpTool
         if (commonTemplateAddress(ownerFqn, templateName) != null)
         {
             return createCommonTemplate(projectName, project, ownerFqn, templateName,
-                canonicalType, dryRun);
+                canonicalType, synonym, dryRun);
         }
         final String[] modelOwnerRef = { null };
+        final EditMetadataTool.SynonymResult[] synonymOut = { null };
         BmObjectHelper.Result r = executeTemplateWrite(project, ownerFqn, dryRun,
             (tx, owner) -> {
                 // The empty Template.mxlx is written after the commit, where the resolved owner is
@@ -886,6 +889,8 @@ public class MxlWorkshopTool implements IMcpTool
                         + "lookup both unavailable on this EDT runtime."); //$NON-NLS-1$
                 }
                 template.setName(templateName);
+                synonymOut[0] = EditMetadataTool.applyMdObjectSynonym(template, synonym,
+                    templateName, project);
                 String setErr = BmObjectHelper.setProperty(template, "templateType", //$NON-NLS-1$
                     canonicalType);
                 if (setErr != null)
@@ -919,6 +924,7 @@ public class MxlWorkshopTool implements IMcpTool
                 r.tags.put("templateContentInitWarning", mxlxErr); //$NON-NLS-1$
             }
         }
+        EditMetadataTool.addSynonymTags(r, synonymOut[0]);
         return formatResult(r, "create_template"); //$NON-NLS-1$
     }
 
@@ -936,11 +942,12 @@ public class MxlWorkshopTool implements IMcpTool
      * @param ownerFqn {@code CommonTemplate.<Name>}
      * @param templateName the same name
      * @param canonicalType the template type to set
+     * @param synonym the explicit synonym the caller gave, or <code>null</code> to generate one
      * @param dryRun whether the create is rolled back
      * @return the {@code create_template} answer
      */
     private String createCommonTemplate(String projectName, IProject project, String ownerFqn,
-        String templateName, String canonicalType, boolean dryRun)
+        String templateName, String canonicalType, String synonym, boolean dryRun)
     {
         String refusal = BmTemplateHelper.templateDirRefusal(ownerFqn, templateName);
         if (refusal != null)
@@ -962,6 +969,10 @@ public class MxlWorkshopTool implements IMcpTool
         create.put("projectName", projectName); //$NON-NLS-1$
         create.put("objectType", "CommonTemplate"); //$NON-NLS-1$ //$NON-NLS-2$
         create.put("name", templateName); //$NON-NLS-1$
+        if (synonym != null && !synonym.trim().isEmpty())
+        {
+            create.put("synonym", synonym); //$NON-NLS-1$
+        }
         create.put("dryRun", Boolean.toString(dryRun)); //$NON-NLS-1$
         JsonObject properties = new JsonObject();
         properties.addProperty("templateType", canonicalType); //$NON-NLS-1$

@@ -32,6 +32,7 @@ import ru.aiedt.mcp.oform.layout.MainAttributes;
 import ru.aiedt.mcp.server.Activator;
 import ru.aiedt.mcp.server.support.BmObjectHelper;
 import ru.aiedt.mcp.server.support.DefaultLanguage;
+import ru.aiedt.mcp.server.support.MetadataSynonym;
 import ru.aiedt.mcp.server.support.MetadataTypeCatalog;
 import ru.aiedt.mcp.server.support.UiSync;
 
@@ -165,6 +166,12 @@ public final class OrdinaryFormCreation
         }
         Map<String, String> args = new LinkedHashMap<>(params);
         args.put("language", language); //$NON-NLS-1$
+        if (text(args, "synonym") == null)
+        {
+            // The same generator every metadata constructor calls, including the configuration's
+            // namePrefix rule. The seam below falls back to the generator without a configuration.
+            args.put("synonym", MetadataSynonym.generatedFromName(name, project)); //$NON-NLS-1$
+        }
         if (text(args, "purpose") == null) //$NON-NLS-1$
         {
             args.put("purpose", purpose.name()); //$NON-NLS-1$
@@ -367,27 +374,7 @@ public final class OrdinaryFormCreation
      */
     static String synonymOf(String name)
     {
-        StringBuilder out = new StringBuilder();
-        char previous = 0;
-        for (int i = 0; i < name.length(); i++)
-        {
-            char c = name.charAt(i);
-            if (c == '_')
-            {
-                c = ' ';
-            }
-            if (i > 0 && Character.isUpperCase(c) && (Character.isLowerCase(previous) || Character.isDigit(previous)))
-            {
-                out.append(' ');
-                out.append(Character.toLowerCase(c));
-            }
-            else
-            {
-                out.append(i == 0 ? c : Character.isUpperCase(c) && Character.isUpperCase(previous) ? c : Character.toLowerCase(c));
-            }
-            previous = c;
-        }
-        return out.toString();
+        return MetadataSynonym.generatedFromName(name);
     }
 
     @SuppressWarnings("unchecked")

@@ -161,6 +161,9 @@ final class FormCreateOps
         // is derived from the owner metadata type and the form name (see
         // deriveFormPurpose). Captured into the lambda below.
         final String purposeRaw = JsonUtils.extractStringArgument(params, "purpose"); //$NON-NLS-1$
+        // The metadata form wrapper supports a synonym of its own. It is independent of a form
+        // title (the ordinary form's title parameter means its caption, not this synonym).
+        final String synonym = JsonUtils.extractStringArgument(params, "synonym"); //$NON-NLS-1$
         boolean setAsDefault = JsonUtils.extractBooleanArgument(params, "setAsDefault", false); //$NON-NLS-1$
         boolean dryRun = JsonUtils.extractBooleanArgument(params, "dryRun", false); //$NON-NLS-1$
 
@@ -254,6 +257,9 @@ final class FormCreateOps
         // post-commit forceExport (step C). All are best-effort - failures are
         // logged + tagged, never fatal.
         AtomicReference<String> mainAttrAddedRef = new AtomicReference<>(null);
+        // Synonym outcome of the newly created metadata Form wrapper.
+        AtomicReference<EditMetadataTool.SynonymResult> formSynonymRef =
+            new AtomicReference<>(EditMetadataTool.SynonymResult.skipped());
         AtomicReference<Boolean> autoCmdBarAddedRef = new AtomicReference<>(Boolean.FALSE);
         AtomicReference<Object> innerFormModelRef = new AtomicReference<>(null);
         // True once the inner Form was successfully registered as a BM
@@ -292,6 +298,8 @@ final class FormCreateOps
                         + "MdClassPackage EClass lookup)."); //$NON-NLS-1$
                 }
                 form.setName(formName);
+                formSynonymRef.set(EditMetadataTool.applyMdObjectSynonym(form, synonym, formName,
+                    project));
                 if (formType != null && !formType.isEmpty())
                 {
                     String setErr = BmObjectHelper.setProperty(form, "formType", formType); //$NON-NLS-1$
@@ -789,6 +797,7 @@ final class FormCreateOps
             // generator was never asked.
             r.tags.put("formLayout", "empty"); //$NON-NLS-1$ //$NON-NLS-2$
         }
+        EditMetadataTool.addSynonymTags(r, formSynonymRef.get());
         EditMetadataTool.applyTags(result, r.tags);
         return result.toJson();
     }
