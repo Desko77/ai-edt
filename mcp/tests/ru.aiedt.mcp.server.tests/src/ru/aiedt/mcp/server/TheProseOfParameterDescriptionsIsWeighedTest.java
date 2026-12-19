@@ -251,7 +251,8 @@ public class TheProseOfParameterDescriptionsIsWeighedTest
         // 1854 for the line endings revert_file names, the editor note on dryRun and the file limit
         // of show_file_changes, and 143 more for pointId of restore_merge_point.
         // 2085 measured 06.10: pointId names delete_merge_restore_point beside the restore.
-        PROSE.put("git", Integer.valueOf(1804));
+        // Remeasured on the merged sprint/1.5 tree at 763b2775: 1809 bytes (was 1804).
+        PROSE.put("git", Integer.valueOf(1809));
         // cluster_admin: one sentence per argument of six operations - the tree the read answers,
         // the two places a create hangs a cluster, the move's model check and collection rule, and
         // the dry run that still passes the write door (measured 30.09: 1590).
@@ -329,7 +330,8 @@ public class TheProseOfParameterDescriptionsIsWeighedTest
         // test client's top window drawn into the file by the add-in, not the whole screen with
         // that window in front.
         PROSE.put("vanessa", Integer.valueOf(3846));
-        PROSE.put("extension_workshop", Integer.valueOf(2636));
+        // Remeasured on the merged sprint/1.5 tree at 763b2775: 2853 bytes (was 2636).
+        PROSE.put("extension_workshop", Integer.valueOf(2853));
         // Raised from 2710 for three arguments the debugger gained in 0.2.49, each of which a
         // caller cannot reach without being told it exists: the debug server port (on a
         // machine with several environments the default one is taken and the launch is
@@ -773,7 +775,9 @@ public class TheProseOfParameterDescriptionsIsWeighedTest
     // Raised to 109493 for the topic help argument declared by xdto_workshop and
     // external_data_source_workshop: the measured schema descriptions grew by 56 + 56 = 112 bytes.
     // First measurement on HEAD 253e6b40 before the F32 diet: the parameter descriptions weighed
-    // 97096 UTF-8 bytes. After the diet (same runtime, 2026-12-19): 95724 bytes. Per-tool prose
-    // budgets below are the after measurements, lowered from the recorded values above.
-    private static final int DOCUMENT_PROSE = 95724;
+    // 97096 UTF-8 bytes. After the diet on the F32 branch (same runtime, 2026-12-19): 95724 bytes.
+    // Per-tool prose budgets below were the after measurements on that branch, lowered from the
+    // recorded values above. Remeasured on the merged sprint/1.5 tree at 763b2775 after F1 and
+    // F7 joined (2026-12-19): 95946 UTF-8 bytes; the per-tool budgets are those measurements.
+    private static final int DOCUMENT_PROSE = 95946;
 }

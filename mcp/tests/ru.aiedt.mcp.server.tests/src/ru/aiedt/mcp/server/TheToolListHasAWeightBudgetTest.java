@@ -327,10 +327,12 @@ public class TheToolListHasAWeightBudgetTest
     // First measurement on HEAD 253e6b40 before the F32 diet, in compact UTF-8 bytes of the
     // tools/list entries: 52 tools, 177722 bytes in total; argument-description prose 97096;
     // structure (everything else: names, types, required flags, tool descriptions, JSON) 80626.
-    // After the diet (same runtime, 2026-12-19): 52 tools, 175056 bytes; prose 95724;
-    // structure 78922. Per-tool budgets below are the after measurements, lowered from the
-    // values the history above records; the history stays as evidence of earlier measurements.
-    private static final int DOCUMENT_BUDGET = 175056;
+    // After the diet on the F32 branch (same runtime, 2026-12-19): 52 tools, 175056 bytes;
+    // prose 95724; structure 79332. Per-tool budgets below were the after measurements on that
+    // branch, lowered from the values the history above records; the history stays as evidence
+    // of earlier measurements. Remeasured on the merged sprint/1.5 tree at 763b2775 after F1 and
+    // F7 joined (2026-12-19): 52 tools, 175363 bytes; prose 95946; structure 79417.
+    private static final int DOCUMENT_BUDGET = 175363;
 
     /**
      * The sum of the readable text of every contract-bearing {@code operation=help topic=<operation>}
@@ -340,24 +342,26 @@ public class TheToolListHasAWeightBudgetTest
      * live contract of one operation on request. A prose cut that only moves sentences from
      * {@code tools/list} into that help saves nothing - the client pays for the operation help the
      * moment it asks - so the two halves are held together by this budget. The answer is measured
-     * after unwrapping the tool-result envelope, which is what the model reads; the raw execute()
-     * return, including the JSON envelope, was 2578519 bytes at the first measurement (2578519
-     * after the diet) and the embedded contract JSON 1043602 bytes (1043602 after).
+     * after unwrapping the tool-result envelope, which is what the model reads.
      * </p>
      * <p>
-     * First measurement on HEAD 253e6b40, before the F32 diet: 381 contract-bearing operation
-     * answers, 1921702 bytes of text. After the diet: 381 answers, 1921702 bytes (measured
-     * 2026-12-19 on the same runtime; the cap follows that measurement).
+     * The earlier record here claimed the sum was 1921702 bytes both before and after the diet.
+     * That comparison is not reliable: the contracts of the in-place operations of infobase_admin
+     * print descriptions from the facade schema, and the diet changed them. No "before"
+     * measurement of the contracts sum was taken on this branch. The only measurement known is
+     * the "after" one on the merged sprint/1.5 tree at 763b2775 (2026-12-19, same runtime):
+     * 383 contract-bearing operation answers, 1926749 bytes of text. The cap and the count follow
+     * that measurement.
      * </p>
      */
-    private static final int HELP_CONTRACTS_BUDGET = 1921702;
+    private static final int HELP_CONTRACTS_BUDGET = 1926749;
 
     /**
-     * The number of operation topics that answered with a structured contract at the first
+     * The number of operation topics that answered with a structured contract in the merged-tree
      * measurement. A cut in this number means a contract was withdrawn rather than shortened, and
      * the sum above would drop without anything having become cheaper for a caller who asks.
      */
-    private static final int HELP_CONTRACTS = 381;
+    private static final int HELP_CONTRACTS = 383;
 
     private LiveServer server;
 
@@ -396,7 +400,8 @@ public class TheToolListHasAWeightBudgetTest
             }
         }
         assertTrue(String.join("\n", grown), grown.isEmpty()); //$NON-NLS-1$
-        assertTrue("tools/list weighs " + document + " bytes, past " + DOCUMENT_BUDGET, //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue("tools/list weighs " + document + " bytes, past " + DOCUMENT_BUDGET //$NON-NLS-1$ //$NON-NLS-2$
+            + "; per tool: " + new TreeMap<>(weights), //$NON-NLS-1$
             document <= DOCUMENT_BUDGET);
     }
 
@@ -512,7 +517,8 @@ public class TheToolListHasAWeightBudgetTest
             assertTrue("the operation help sweep judged " + contracts + " contracts, fewer than the "
                 + HELP_CONTRACTS + " measured; a withdrawn contract is not a cheaper one", //$NON-NLS-1$ //$NON-NLS-2$
                 contracts >= HELP_CONTRACTS);
-            assertTrue("the per-operation help contracts weigh " + bytes + " UTF-8 bytes of text, past "
+            assertTrue("the per-operation help contracts weigh " + bytes + " UTF-8 bytes of text in "
+                + contracts + " contracts, past "
                 + HELP_CONTRACTS_BUDGET + "; per tool: " + perTool, bytes <= HELP_CONTRACTS_BUDGET); //$NON-NLS-1$
         }
         finally
@@ -619,7 +625,8 @@ public class TheToolListHasAWeightBudgetTest
         // Grown to 4040 for show_file_changes and revert_file (the file path, the two revisions,
         // the line-or-method granularity, the dry-run flag, the file limit, the line endings) and
         // for create_merge_restore_point and restore_merge_point with pointId (measured 29.09: 4040).
-        BUDGETS.put("git", Integer.valueOf(3736)); //$NON-NLS-1$
+        // Remeasured on the merged sprint/1.5 tree at 763b2775: 3770 bytes (was 3736).
+        BUDGETS.put("git", Integer.valueOf(3770)); //$NON-NLS-1$
         // Cut from 10227 by the tools/list prose pass. Measured 31.10: 5571.
         BUDGETS.put("compare_three_way", Integer.valueOf(5571)); //$NON-NLS-1$
         // Measured: insights occupies 8998 UTF-8 bytes.
@@ -672,7 +679,8 @@ public class TheToolListHasAWeightBudgetTest
         // blockingWindows (title, texts, buttons, imageFile) and does not ask to raise the
         // deadline. Measured 29.09: 7834.
         BUDGETS.put("vanessa", Integer.valueOf(6366)); //$NON-NLS-1$
-        BUDGETS.put("extension_workshop", Integer.valueOf(4427)); //$NON-NLS-1$
+        // Remeasured on the merged sprint/1.5 tree at 763b2775: 4700 bytes (was 4427).
+        BUDGETS.put("extension_workshop", Integer.valueOf(4700)); //$NON-NLS-1$
         // Raised from 5400 for startupOption: the startup string is how an object opened at
         // startup receives its parameters, and the test runners already pass theirs the same way.
         // Raised by 1073 for runMode and clientType on launch, the same two arguments start_client
