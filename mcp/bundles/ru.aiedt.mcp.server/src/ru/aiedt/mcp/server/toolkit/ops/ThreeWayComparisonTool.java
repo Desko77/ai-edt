@@ -829,6 +829,7 @@ public class ThreeWayComparisonTool
         }
         return result.put("mergeRestorePoint", pointId) //$NON-NLS-1$
             .put("mergeRestoreNote", "Project files can be put back with git operation " //$NON-NLS-1$ //$NON-NLS-2$
-                + "restore_merge_point. " + MergeRestorePoint.INFOBASE_NOT_ROLLED_BACK); //$NON-NLS-1$
+                + "restore_merge_point and pointId=<mergeRestorePoint>; pointId is required. " //$NON-NLS-1$
+                + MergeRestorePoint.INFOBASE_NOT_ROLLED_BACK); //$NON-NLS-1$
     }
 }

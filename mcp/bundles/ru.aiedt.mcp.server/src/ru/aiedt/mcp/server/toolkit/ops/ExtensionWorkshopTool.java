@@ -14,6 +14,8 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
 
 import org.eclipse.core.resources.IProject;
@@ -1192,14 +1194,26 @@ public class ExtensionWorkshopTool implements IMcpTool
             return ProjectResolver.notFound(projectName).toJson();
         }
         ExtensionCleanup.Plan plan = ExtensionCleanup.preview(extension, baseProjectName);
+        return cleanupPreviewJson(projectName, plan);
+    }
+
+    /**
+     * Renders one cleanup plan, including the warnings that say what the checks do not cover.
+     *
+     * @param projectName the requested project name
+     * @param plan the plan or its refusal
+     * @return the answer JSON
+     */
+    static String cleanupPreviewJson(String projectName, ExtensionCleanup.Plan plan)
+    {
         if (plan.error != null)
         {
-            ToolResult refused = ToolResult.error(plan.error)
+            return ToolResult.error(plan.error)
                 .put("operation", "preview_cleanup") //$NON-NLS-1$ //$NON-NLS-2$
                 .put("projectName", projectName) //$NON-NLS-1$
                 .put("reason", plan.reason) //$NON-NLS-1$
-                .put("notChecked", plan.notChecked); //$NON-NLS-1$
-            return refused.toJson();
+                .put("notChecked", plan.notChecked) //$NON-NLS-1$
+                .toJson();
         }
         List<Map<String, Object>> excluded = new ArrayList<>();
         for (ExtensionCleanup.Excluded row : plan.excluded)
@@ -1264,7 +1278,92 @@ public class ExtensionWorkshopTool implements IMcpTool
         }
         ExtensionCleanup.Session session = ExtensionCleanup.session(extension, baseProjectName);
         ExtensionCleanup.Outcome outcome = ExtensionCleanup.apply(session, expectedPlanDigest,
-            work -> UiSync.call(work));
+            work -> runCleanupOnUi(work));
+        return cleanupOutcomeJson(projectName, outcome);
+    }
+
+    /**
+     * Runs cleanup on the UI thread, but if the wait is interrupted after the work started, waits
+     * for that same work to finish and returns its actual outcome instead of a refusal that hides
+     * possible deletions. A busy refusal that never started the work still propagates.
+     *
+     * @param work the cleanup work
+     * @return the actual outcome of the work
+     */
+    static ExtensionCleanup.Outcome runCleanupOnUi(Supplier<ExtensionCleanup.Outcome> work)
+    {
+        AtomicReference<ExtensionCleanup.Outcome> outcome = new AtomicReference<>();
+        AtomicReference<Throwable> failure = new AtomicReference<>();
+        CountDownLatch done = new CountDownLatch(1);
+        try
+        {
+            return UiSync.call(() ->
+            {
+                try
+                {
+                    ExtensionCleanup.Outcome result = work.get();
+                    outcome.set(result);
+                    return result;
+                }
+                catch (RuntimeException | Error problem)
+                {
+                    failure.set(problem);
+                    throw problem;
+                }
+                finally
+                {
+                    done.countDown();
+                }
+            });
+        }
+        catch (UiSync.UiOutcomeUnknownException unknown)
+        {
+            boolean interrupted = false;
+            while (true)
+            {
+                try
+                {
+                    done.await();
+                    break;
+                }
+                catch (InterruptedException e)
+                {
+                    interrupted = true;
+                }
+            }
+            if (interrupted)
+            {
+                Thread.currentThread().interrupt();
+            }
+            Throwable failed = failure.get();
+            if (failed instanceof RuntimeException runtime)
+            {
+                throw runtime;
+            }
+            if (failed instanceof Error error)
+            {
+                throw error;
+            }
+            ExtensionCleanup.Outcome actual = outcome.get();
+            if (actual != null)
+            {
+                return actual;
+            }
+            throw unknown;
+        }
+    }
+
+    /**
+     * Renders one cleanup apply outcome. An outcome whose work may still be running on the UI
+     * thread has its own status and carries only the lists and pointId actually known; it never
+     * borrows the refusal shape with empty deletion lists.
+     *
+     * @param projectName the requested project name
+     * @param outcome the outcome
+     * @return the answer JSON
+     */
+    static String cleanupOutcomeJson(String projectName, ExtensionCleanup.Outcome outcome)
+    {
         ToolResult result;
         if ("applied".equals(outcome.status)) //$NON-NLS-1$
         {
@@ -1298,6 +1397,42 @@ public class ExtensionWorkshopTool implements IMcpTool
                 .put("warning", ExtensionCleanup.INFOBASE_WARNING) //$NON-NLS-1$
                 .put("note", "The restore point covers project files only; the infobase was " //$NON-NLS-1$
                     + "not rolled back."); //$NON-NLS-1$
+        }
+        else if ("outcomeUnknown".equals(outcome.status)) //$NON-NLS-1$
+        {
+            result = ToolResult.error(outcome.error)
+                .put("operation", "apply_cleanup") //$NON-NLS-1$ //$NON-NLS-2$
+                .put("projectName", projectName) //$NON-NLS-1$
+                .put("status", "outcomeUnknown") //$NON-NLS-1$ //$NON-NLS-2$
+                .put("reason", outcome.reason) //$NON-NLS-1$
+                .put("mayStillBeRunning", true) //$NON-NLS-1$
+                .put("warning", ExtensionCleanup.INFOBASE_WARNING); //$NON-NLS-1$
+            if (outcome.pointId != null && !outcome.pointId.isBlank())
+            {
+                result.put("pointId", outcome.pointId); //$NON-NLS-1$
+            }
+            if (!outcome.deleted.isEmpty())
+            {
+                result.put("deleted", outcome.deleted) //$NON-NLS-1$
+                    .put("deletedCount", outcome.deleted.size()); //$NON-NLS-1$
+            }
+            if (!outcome.failed.isEmpty())
+            {
+                result.put("failed", outcome.failed); //$NON-NLS-1$
+            }
+            if (!outcome.remaining.isEmpty())
+            {
+                result.put("remaining", outcome.remaining); //$NON-NLS-1$
+            }
+            if (!outcome.failureReasons.isEmpty())
+            {
+                result.put("failureReasons", outcome.failureReasons); //$NON-NLS-1$
+            }
+            result.put("note", "The cleanup work already started on the EDT UI thread; it may " //$NON-NLS-1$
+                + "still be running. Do not retry blindly: call preview_cleanup to see the current " //$NON-NLS-1$
+                + "plan" + (outcome.pointId != null && !outcome.pointId.isBlank()
+                    ? ", and restore the created point by pointId=" + outcome.pointId + "." //$NON-NLS-1$ //$NON-NLS-2$
+                    : "; no restore point was recorded yet.")); //$NON-NLS-1$
         }
         else
         {
@@ -1876,12 +2011,16 @@ public class ExtensionWorkshopTool implements IMcpTool
             sb.append("- preview_cleanup - read-only plan of borrowed objects that have no " //$NON-NLS-1$
                 + "difference from the current base: candidates, exclusion reasons, both project " //$NON-NLS-1$
                 + "states and planDigest. Writes nothing. " //$NON-NLS-1$
-                + ExtensionCleanup.INFOBASE_WARNING + "\n"); //$NON-NLS-1$
+                + ExtensionCleanup.INFOBASE_WARNING + " " //$NON-NLS-1$
+                + ExtensionCleanup.REFERENCE_SCOPE_WARNING + " " //$NON-NLS-1$
+                + ExtensionCleanup.COMPARISON_SCOPE_WARNING + "\n"); //$NON-NLS-1$
             sb.append("- apply_cleanup - apply a preview_cleanup plan; requires expectedPlanDigest, " //$NON-NLS-1$
                 + "refuses on a stale digest or a busy EDT model, checks every candidate before " //$NON-NLS-1$
                 + "the first write, returns pointId and a precise partial report on failure. " //$NON-NLS-1$
                 + "The point is restored by pointId only with git operation=restore_merge_point. " //$NON-NLS-1$
-                + ExtensionCleanup.INFOBASE_WARNING + "\n"); //$NON-NLS-1$
+                + ExtensionCleanup.INFOBASE_WARNING + " " //$NON-NLS-1$
+                + ExtensionCleanup.REFERENCE_SCOPE_WARNING + " " //$NON-NLS-1$
+                + ExtensionCleanup.COMPARISON_SCOPE_WARNING + "\n"); //$NON-NLS-1$
             sb.append("- update_borrowed - how far the borrowed objects drifted from the " //$NON-NLS-1$
                 + "updated base, and with apply=true align the controlled types (base's exact " //$NON-NLS-1$
                 + "type, or AnyRef when the base went composite with references) and update the " //$NON-NLS-1$
@@ -2003,8 +2142,11 @@ public class ExtensionWorkshopTool implements IMcpTool
                     }
                     if ("preview_cleanup".equals(operation) || "apply_cleanup".equals(operation)) //$NON-NLS-1$ //$NON-NLS-2$
                     {
-                        text = text + "\n" + ExtensionCleanup.INFOBASE_WARNING + " " //$NON-NLS-1$
-                            + ExtensionCleanup.RESTORE_HINT + "\n"; //$NON-NLS-1$
+                        for (String warning : ExtensionCleanup.planWarnings())
+                        {
+                            text = text + "\n" + warning; //$NON-NLS-1$
+                        }
+                        text = text + "\n"; //$NON-NLS-1$
                     }
                     return ToolResult.success().put("topic", topic).put("text", text).toJson(); //$NON-NLS-1$ //$NON-NLS-2$
                 }

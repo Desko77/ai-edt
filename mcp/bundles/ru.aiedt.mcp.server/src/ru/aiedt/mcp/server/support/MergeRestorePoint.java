@@ -1068,27 +1068,6 @@ public final class MergeRestorePoint
     }
 
     /**
-     * The newest point for a project.
-     *
-     * @param projectName the project
-     * @return the record, or {@code null} when the project has none
-     * @throws IOException when the index cannot be read
-     */
-    private static Record latest(String projectName) throws IOException
-    {
-        Record best = null;
-        for (Record record : readAll(projectName))
-        {
-            if (best == null || record.epoch > best.epoch
-                || (record.epoch == best.epoch && record.pointId.compareTo(best.pointId) > 0))
-            {
-                best = record;
-            }
-        }
-        return best;
-    }
-
-    /**
      * The points directory when it already exists.
      *
      * @return the directory, or {@code null} when there is nowhere to look

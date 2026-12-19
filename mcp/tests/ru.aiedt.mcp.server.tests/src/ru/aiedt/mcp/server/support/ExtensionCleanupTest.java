@@ -170,8 +170,7 @@ public class ExtensionCleanupTest
         Configuration base = configuration(baseWithAttribute(null));
         Configuration ext = configuration(cleanBorrowed());
         ExtensionCleanup.Assessment assessment = ExtensionCleanup.assessModel(ext, base);
-        ExtensionCleanup.applyDependencies(assessment, Set.of("Catalog.Products"), //$NON-NLS-1$
-            (fqn, name) -> List.of());
+        ExtensionCleanup.applyDependencies(assessment, Set.of("Catalog.Products"), null); //$NON-NLS-1$
         assertTrue(assessment.candidates.isEmpty());
         assertEquals("interceptor", excludedFor(assessment, "Catalog.Products").reason); //$NON-NLS-1$ //$NON-NLS-2$
     }
@@ -195,18 +194,51 @@ public class ExtensionCleanupTest
 
     /** A reference outside the candidate's own directory excludes it; own files do not count. */
     @Test
-    public void aReferenceInAnotherExtensionFileExcludesTheCandidate()
+    public void aReferenceInAnotherExtensionFileExcludesTheCandidate() throws Exception
     {
         Configuration base = configuration(baseWithAttribute(null));
         Configuration ext = configuration(cleanBorrowed());
         ExtensionCleanup.Assessment assessment = ExtensionCleanup.assessModel(ext, base);
-        ExtensionCleanup.applyDependencies(assessment, Set.of(), (fqn, name) ->
-            "Catalog.Products".equals(fqn) //$NON-NLS-1$
-                ? List.of("CommonModules/Use/Module.bsl") : List.of()); //$NON-NLS-1$
+        Path root = Files.createTempDirectory("aiedt-cleanup-dependency"); //$NON-NLS-1$
+        try
+        {
+            Path src = root.resolve("src"); //$NON-NLS-1$
+            Files.createDirectories(src.resolve("Catalogs/Products")); //$NON-NLS-1$
+            Files.writeString(src.resolve("Catalogs/Products/Products.mdo"), //$NON-NLS-1$
+                "<name>Products</name>\n", StandardCharsets.UTF_8); //$NON-NLS-1$
+            Files.createDirectories(src.resolve("CommonModules/Use")); //$NON-NLS-1$
+            Files.writeString(src.resolve("CommonModules/Use/Module.bsl"), //$NON-NLS-1$
+                "// uses Catalog.Products\n", StandardCharsets.UTF_8); //$NON-NLS-1$
+            ExtensionCleanup.SourceIndex index = ExtensionCleanup.readSourceIndex(src);
+            assertNull(index.error);
+            ExtensionCleanup.applyDependencies(assessment, Set.of(), index);
+            assertTrue(assessment.candidates.isEmpty());
+            ExtensionCleanup.Excluded excluded = excludedFor(assessment, "Catalog.Products"); //$NON-NLS-1$
+            assertEquals("referencedByExtensionSource", excluded.reason); //$NON-NLS-1$
+            assertTrue(excluded.details.contains("CommonModules/Use/Module.bsl")); //$NON-NLS-1$
+        }
+        finally
+        {
+            deleteTree(root);
+        }
+    }
+
+    /** A child linked by UUID but not marked adopted is not accepted as a borrowed child. */
+    @Test
+    public void aChildLinkedByUuidButNotAdoptedExcludesItsOwner()
+    {
+        Configuration base = configuration(baseWithAttribute(null));
+        Catalog borrowed = cleanBorrowed();
+        CatalogAttribute child = borrowedAttribute("Price", EXT_ATTR_UUID, BASE_ATTR_UUID, null); //$NON-NLS-1$
+        child.setObjectBelonging(ObjectBelonging.NATIVE);
+        borrowed.getAttributes().clear();
+        borrowed.getAttributes().add(child);
+        ExtensionCleanup.Assessment assessment =
+            ExtensionCleanup.assessModel(configuration(borrowed), base);
         assertTrue(assessment.candidates.isEmpty());
         ExtensionCleanup.Excluded excluded = excludedFor(assessment, "Catalog.Products"); //$NON-NLS-1$
-        assertEquals("referencedByExtensionSource", excluded.reason); //$NON-NLS-1$
-        assertTrue(excluded.details.contains("CommonModules/Use/Module.bsl")); //$NON-NLS-1$
+        assertNotNull(excluded);
+        assertEquals("childNotAdopted", excluded.reason); //$NON-NLS-1$
     }
 
     /** A borrowed attribute with a recorded override excludes its owner. */
@@ -413,6 +445,58 @@ public class ExtensionCleanupTest
         assertEquals(List.of("Catalog.B", "Catalog.C"), session.candidates); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
+    /** A RuntimeException midway still gives exact partial lists and the created pointId. */
+    @Test
+    public void aRuntimeExceptionMidwayReportsExactPartialListsAndPointId()
+    {
+        FakeSession session = new FakeSession("Catalog.A", "Catalog.B", "Catalog.C"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        session.throwRuntime.add("Catalog.B"); //$NON-NLS-1$
+        ExtensionCleanup.Outcome outcome = ExtensionCleanup.apply(session, session.plan().planDigest,
+            work -> work.get());
+        assertEquals("partial", outcome.status); //$NON-NLS-1$
+        assertEquals(List.of("Catalog.A"), outcome.deleted); //$NON-NLS-1$
+        assertEquals(List.of("Catalog.B"), outcome.failed); //$NON-NLS-1$
+        assertEquals(List.of("Catalog.C"), outcome.remaining); //$NON-NLS-1$
+        assertEquals("point-1", outcome.pointId); //$NON-NLS-1$
+        assertTrue(outcome.failureReasons.get("Catalog.B").contains("runtime failure in delete")); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    /** An Error midway is caught by the deletion loop and still reports exact partial lists. */
+    @Test
+    public void anErrorMidwayReportsExactPartialListsAndPointId()
+    {
+        FakeSession session = new FakeSession("Catalog.A", "Catalog.B", "Catalog.C"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        session.throwError.add("Catalog.B"); //$NON-NLS-1$
+        ExtensionCleanup.Outcome outcome = ExtensionCleanup.apply(session, session.plan().planDigest,
+            work -> work.get());
+        assertEquals("partial", outcome.status); //$NON-NLS-1$
+        assertEquals(List.of("Catalog.A"), outcome.deleted); //$NON-NLS-1$
+        assertEquals(List.of("Catalog.B"), outcome.failed); //$NON-NLS-1$
+        assertEquals(List.of("Catalog.C"), outcome.remaining); //$NON-NLS-1$
+        assertEquals("point-1", outcome.pointId); //$NON-NLS-1$
+        assertTrue(outcome.failureReasons.get("Catalog.B").contains("error in delete")); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    /** A wait interrupted after the work started is not a refusal with empty deletion lists. */
+    @Test
+    public void anInterruptedWaitAfterTheWorkStartedReportsOutcomeUnknownWithPointId()
+    {
+        FakeSession session = new FakeSession("Catalog.A", "Catalog.B"); //$NON-NLS-1$ //$NON-NLS-2$
+        String digest = session.plan().planDigest;
+        ExtensionCleanup.Outcome outcome = ExtensionCleanup.apply(session, digest, work ->
+        {
+            work.get(); // the started work runs to completion and records its progress
+            throw new UiSync.UiOutcomeUnknownException(
+                "Interrupted while the work was already running on the EDT UI thread; it may still apply"); //$NON-NLS-1$
+        });
+        assertEquals("outcomeUnknown", outcome.status); //$NON-NLS-1$
+        assertEquals("applyOutcomeUnknown", outcome.reason); //$NON-NLS-1$
+        assertEquals("point-1", outcome.pointId); //$NON-NLS-1$
+        assertEquals(List.of("Catalog.A", "Catalog.B"), outcome.deleted); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(outcome.failed.isEmpty());
+        assertTrue(outcome.remaining.isEmpty());
+    }
+
     private static void deleteTree(Path root) throws Exception
     {
         if (root == null || !Files.exists(root))
@@ -444,6 +528,10 @@ public class ExtensionCleanupTest
 
         final Set<String> failDelete = new LinkedHashSet<>();
 
+        final Set<String> throwRuntime = new LinkedHashSet<>();
+
+        final Set<String> throwError = new LinkedHashSet<>();
+
         final Map<String, String> precheck = new LinkedHashMap<>();
 
         boolean pointCalled;
@@ -470,10 +558,10 @@ public class ExtensionCleanupTest
         }
 
         @Override
-        public Map<String, String> removalProblems(List<String> list)
+        public Map<String, String> removalProblems(ExtensionCleanup.Plan plan)
         {
             Map<String, String> problems = new LinkedHashMap<>();
-            for (String fqn : list)
+            for (String fqn : plan.candidates)
             {
                 if (precheck.containsKey(fqn))
                 {
@@ -497,6 +585,14 @@ public class ExtensionCleanupTest
         public boolean deleteObject(String fqn, StringBuilder reason)
         {
             deleteCalls++;
+            if (throwRuntime.contains(fqn))
+            {
+                throw new RuntimeException("runtime failure in delete"); //$NON-NLS-1$
+            }
+            if (throwError.contains(fqn))
+            {
+                throw new AssertionError("error in delete"); //$NON-NLS-1$
+            }
             if (failDelete.contains(fqn))
             {
                 reason.append("the delete refactoring refused"); //$NON-NLS-1$

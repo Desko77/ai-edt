@@ -94,6 +94,29 @@ public final class ExtensionCleanup
         "Restore project files only by the returned pointId with git operation=restore_merge_point. " //$NON-NLS-1$
             + "The latest point is not selected for you."; //$NON-NLS-1$
 
+    /** What the textual reference check can and cannot see. */
+    public static final String REFERENCE_SCOPE_WARNING =
+        "References are checked only as static text under the extension's src/ directory: the " //$NON-NLS-1$
+            + "candidate name or FQN as a whole identifier, case-insensitive. Names assembled at " //$NON-NLS-1$
+            + "run time in code and references not written by name are not found."; //$NON-NLS-1$
+
+    /** What the comparison with the base actually reads. */
+    public static final String COMPARISON_SCOPE_WARNING =
+        "Comparison with the base uses the extension block and the borrowed children, not every " //$NON-NLS-1$
+            + "raw property value. A field of the block whose value equals its EMF default is read " //$NON-NLS-1$
+            + "as absence of an override."; //$NON-NLS-1$
+
+    /**
+     * The warnings every plan and every cleanup help answer carries.
+     *
+     * @return the warnings in a stable order
+     */
+    public static List<String> planWarnings()
+    {
+        return List.of(INFOBASE_WARNING, RESTORE_HINT, REFERENCE_SCOPE_WARNING,
+            COMPARISON_SCOPE_WARNING);
+    }
+
     /** How deep a borrowed child walk may go before it stops trusting itself. */
     private static final int MAX_CHILD_DEPTH = 12;
 
@@ -222,17 +245,6 @@ public final class ExtensionCleanup
         }
     }
 
-    /** Supplies the paths in the extension that mention a candidate. */
-    public interface ReferenceOracle
-    {
-        /**
-         * @param fqn candidate FQN
-         * @param name candidate short name
-         * @return extension-relative paths that mention it
-         */
-        List<String> referencesTo(String fqn, String name);
-    }
-
     /** Result of one textual reference sweep. */
     public static final class SourceScan
     {
@@ -241,6 +253,38 @@ public final class ExtensionCleanup
 
         /** Why the sweep could not be trusted. Null when it ran. */
         public String error;
+    }
+
+    /** One read of the extension source tree, reused for every candidate of a plan. */
+    public static final class SourceIndex
+    {
+        /** The extension src directory. */
+        final Path root;
+
+        /** Regular files read once, in relative-path order. */
+        final List<IndexedFile> files = new ArrayList<>();
+
+        /** Why the tree could not be read. Null when it was read. */
+        String error;
+
+        SourceIndex(Path root)
+        {
+            this.root = root;
+        }
+    }
+
+    /** One text file already read into the source index. */
+    private static final class IndexedFile
+    {
+        final String relative;
+
+        final String text;
+
+        IndexedFile(String relative, String text)
+        {
+            this.relative = relative;
+            this.text = text;
+        }
     }
 
     /** A point created before deletions. */
@@ -253,10 +297,24 @@ public final class ExtensionCleanup
         public String error;
     }
 
+    /** Progress visible after the UI work has started but its caller no longer waits for it. */
+    static final class Progress
+    {
+        String pointId;
+
+        final List<String> deleted = new ArrayList<>();
+
+        final List<String> failed = new ArrayList<>();
+
+        final List<String> remaining = new ArrayList<>();
+
+        final Map<String, String> failureReasons = new LinkedHashMap<>();
+    }
+
     /** What an apply did, or why it refused before writing. */
     public static final class Outcome
     {
-        /** One of {@code applied}, {@code partial}, {@code refused}. */
+        /** One of {@code applied}, {@code partial}, {@code refused}, {@code outcomeUnknown}. */
         public String status;
 
         /** The refusal or partial-failure text. */
@@ -293,8 +351,15 @@ public final class ExtensionCleanup
         /** Builds a fresh plan from the live model; never writes. */
         Plan plan();
 
-        /** Re-checks, before any write, that every candidate can still be removed. */
-        Map<String, String> removalProblems(List<String> candidates);
+        /**
+         * Re-checks, before any write, that every candidate of the already built plan can still
+         * be removed. The plan itself is the single read of the live model and sources; this
+         * hook exists for callers that need an extra precondition without rebuilding it.
+         *
+         * @param plan the fresh plan just built in this UI run
+         * @return FQN to refusal reason, empty when every candidate may proceed
+         */
+        Map<String, String> removalProblems(Plan plan);
 
         /** Creates the restore point that covers project files. */
         Point createRestorePoint();
@@ -400,42 +465,87 @@ public final class ExtensionCleanup
     }
 
     /**
-     * Applies the lightweight dependency filters to model candidates: an interceptor owned by the
-     * object and a reference to its name or FQN in extension sources both exclude it.
+     * Applies the dependency filters to model candidates: an interceptor owner, a missing source
+     * directory, unexpected source files of the object or a textual mention of its name/FQN
+     * elsewhere in {@code src/} all exclude it. This is the single filter used by preview and by
+     * the model tests.
      *
      * @param assessment model assessment to filter in place
      * @param interceptorOwners FQNs of objects owning at least one interceptor
-     * @param references reference oracle
+     * @param sourceIndex one read of the extension {@code src/} tree, or null when the candidates
+     *            are expected to be excluded by an interceptor before the source check
      */
     public static void applyDependencies(Assessment assessment, Set<String> interceptorOwners,
-        ReferenceOracle references)
+        SourceIndex sourceIndex)
     {
         List<String> kept = new ArrayList<>();
         List<Excluded> added = new ArrayList<>();
         for (String fqn : assessment.candidates)
         {
-            String name = shortName(fqn);
-            if (interceptorOwners != null && ownsInterceptor(interceptorOwners, fqn))
+            Excluded problem = dependencyProblem(fqn, interceptorOwners, sourceIndex);
+            if (problem != null)
             {
-                added.add(new Excluded(fqn, "interceptor")); //$NON-NLS-1$
+                added.add(problem);
             }
             else
             {
-                List<String> hits = references == null ? null : references.referencesTo(fqn, name);
-                if (hits != null && !hits.isEmpty())
-                {
-                    added.add(new Excluded(fqn, "referencedByExtensionSource").details(hits)); //$NON-NLS-1$
-                }
-                else
-                {
-                    kept.add(fqn);
-                }
+                kept.add(fqn);
             }
         }
         assessment.candidates.clear();
         assessment.candidates.addAll(kept);
         assessment.excluded.addAll(added);
         sortExcluded(assessment.excluded);
+    }
+
+    /**
+     * Checks the dependencies of one model candidate against the already read source index.
+     *
+     * @param fqn candidate FQN
+     * @param interceptorOwners FQNs of objects owning an interceptor
+     * @param sourceIndex source index, or null when the source checks cannot run
+     * @return the exclusion, or null when the candidate passes
+     */
+    private static Excluded dependencyProblem(String fqn, Set<String> interceptorOwners,
+        SourceIndex sourceIndex)
+    {
+        String name = shortName(fqn);
+        if (interceptorOwners != null && ownsInterceptor(interceptorOwners, fqn))
+        {
+            return new Excluded(fqn, "interceptor") //$NON-NLS-1$
+                .detail("the object owns an interceptor in an extension module"); //$NON-NLS-1$
+        }
+        String type = typeOf(fqn);
+        String directory = MetadataTypeCatalog.getDirectoryName(type);
+        if (directory == null)
+        {
+            return new Excluded(fqn, "sourceDirectoryUnknown") //$NON-NLS-1$
+                .detail("type " + type + " has no source directory mapping"); //$NON-NLS-1$
+        }
+        if (sourceIndex == null)
+        {
+            return new Excluded(fqn, "sourceScanUnavailable"); //$NON-NLS-1$
+        }
+        if (sourceIndex.error != null)
+        {
+            return new Excluded(fqn, "sourceScanUnavailable").detail(sourceIndex.error); //$NON-NLS-1$
+        }
+        String objectDir = directory + "/" + name; //$NON-NLS-1$
+        List<String> sourceProblems = objectSourceProblems(sourceIndex, objectDir, name);
+        if (!sourceProblems.isEmpty())
+        {
+            return new Excluded(fqn, "objectSourceHasExtraOrMissingFiles").details(sourceProblems); //$NON-NLS-1$
+        }
+        SourceScan references = scanIndex(sourceIndex, fqn, name, objectDir);
+        if (references.error != null)
+        {
+            return new Excluded(fqn, "sourceScanUnavailable").detail(references.error); //$NON-NLS-1$
+        }
+        if (!references.matches.isEmpty())
+        {
+            return new Excluded(fqn, "referencedByExtensionSource").details(references.matches); //$NON-NLS-1$
+        }
+        return null;
     }
 
     /**
@@ -525,7 +635,6 @@ public final class ExtensionCleanup
             return plan;
         }
         Set<String> interceptorOwners = new HashSet<>();
-        Set<String> interceptorModules = new HashSet<>();
         for (Map<String, Object> hit : scan.hits)
         {
             String module = String.valueOf(hit.get("module")); //$NON-NLS-1$
@@ -539,7 +648,6 @@ public final class ExtensionCleanup
                 return plan;
             }
             interceptorOwners.add(owner);
-            interceptorModules.add(module);
             Object fits = hit.get("signatureFits"); //$NON-NLS-1$
             Object targetExists = hit.get("targetExists"); //$NON-NLS-1$
             if (Boolean.FALSE.equals(fits) || Boolean.FALSE.equals(targetExists))
@@ -564,7 +672,6 @@ public final class ExtensionCleanup
         }
 
         Assessment assessment = assessModel(extConfig, baseConfig);
-        List<Excluded> excluded = new ArrayList<>(assessment.excluded);
         Path srcRoot = extension.getLocation() == null ? null
             : extension.getLocation().toFile().toPath().resolve("src"); //$NON-NLS-1$
         if (srcRoot == null || !Files.isDirectory(srcRoot))
@@ -574,54 +681,20 @@ public final class ExtensionCleanup
             plan.reason = "sourceScanUnavailable"; //$NON-NLS-1$
             return plan;
         }
-        List<String> kept = new ArrayList<>();
-        for (String fqn : assessment.candidates)
+        SourceIndex sourceIndex = readSourceIndex(srcRoot);
+        if (sourceIndex.error != null)
         {
-            if (ownsInterceptor(interceptorOwners, fqn))
-            {
-                excluded.add(new Excluded(fqn, "interceptor").detail("interceptor modules: " //$NON-NLS-1$
-                    + String.join(", ", interceptorModules))); //$NON-NLS-1$
-                continue;
-            }
-            String type = typeOf(fqn);
-            String name = shortName(fqn);
-            String directory = MetadataTypeCatalog.getDirectoryName(type);
-            if (directory == null)
-            {
-                excluded.add(new Excluded(fqn, "sourceDirectoryUnknown") //$NON-NLS-1$
-                    .detail("type " + type + " has no source directory mapping")); //$NON-NLS-1$
-                continue;
-            }
-            String objectDir = directory + "/" + name; //$NON-NLS-1$
-            List<String> sourceProblems = objectSourceProblems(srcRoot, objectDir, name);
-            if (!sourceProblems.isEmpty())
-            {
-                excluded.add(new Excluded(fqn, "objectSourceHasExtraOrMissingFiles") //$NON-NLS-1$
-                    .details(sourceProblems));
-                continue;
-            }
-            SourceScan references = scanReferences(srcRoot, fqn, name, objectDir);
-            if (references.error != null)
-            {
-                plan.error = "Extension source references could not be checked: " //$NON-NLS-1$
-                    + references.error + ". Nothing was planned."; //$NON-NLS-1$
-                plan.reason = "referenceScanUnverified"; //$NON-NLS-1$
-                return plan;
-            }
-            if (!references.matches.isEmpty())
-            {
-                excluded.add(new Excluded(fqn, "referencedByExtensionSource") //$NON-NLS-1$
-                    .details(references.matches));
-                continue;
-            }
-            kept.add(fqn);
+            plan.error = "Extension source references could not be checked: " //$NON-NLS-1$
+                + sourceIndex.error + ". Nothing was planned."; //$NON-NLS-1$
+            plan.reason = "referenceScanUnverified"; //$NON-NLS-1$
+            return plan;
         }
-        Collections.sort(kept);
-        sortExcluded(excluded);
-        plan.candidates.addAll(kept);
-        plan.excluded.addAll(excluded);
-        plan.warnings.add(INFOBASE_WARNING);
-        plan.warnings.add(RESTORE_HINT);
+        applyDependencies(assessment, interceptorOwners, sourceIndex);
+        Collections.sort(assessment.candidates);
+        sortExcluded(assessment.excluded);
+        plan.candidates.addAll(assessment.candidates);
+        plan.excluded.addAll(assessment.excluded);
+        plan.warnings.addAll(planWarnings());
 
         try
         {
@@ -672,37 +745,78 @@ public final class ExtensionCleanup
             return refused("expectedPlanDigest is required - call preview_cleanup first. " //$NON-NLS-1$
                 + "Nothing was deleted.", "missingPlanDigest"); //$NON-NLS-1$
         }
+        Progress progress = new Progress();
         try
         {
-            return runner.run(() -> applyOnUi(session, expectedDigest.trim()));
+            return runner.run(() -> applyOnUi(session, expectedDigest.trim(), progress));
+        }
+        catch (UiSync.UiOutcomeUnknownException unknown)
+        {
+            // The work was already running when the wait was interrupted. It may still be
+            // deleting on the UI thread, so the answer must not read as a refusal with empty
+            // deletion lists. Report the partial progress and the already created point.
+            return outcomeUnknown(unknown.getMessage(), progress);
         }
         catch (UiSync.UiBusyException busy)
         {
             Outcome out = new Outcome();
             out.status = "refused"; //$NON-NLS-1$
-            if (busy instanceof UiSync.UiOutcomeUnknownException)
-            {
-                // The work was already running when the wait was interrupted: it may still
-                // apply, so this is not a retryable busy refusal.
-                out.reason = "applyOutcomeUnknown"; //$NON-NLS-1$
-                out.error = busy.getMessage() + "; check the project before retrying."; //$NON-NLS-1$
-                return out;
-            }
             out.reason = "edtModelBusy"; //$NON-NLS-1$
-            out.error = busy.getMessage() != null && busy.getMessage().contains("Nothing was changed") //$NON-NLS-1$
-                ? busy.getMessage() : busy.getMessage() + " Nothing was deleted."; //$NON-NLS-1$
+            String message = busy.getMessage();
+            out.error = message != null && message.toLowerCase(java.util.Locale.ROOT)
+                .contains("nothing was changed") ? message //$NON-NLS-1$
+                    : (message == null ? "The EDT UI thread is busy." : message) //$NON-NLS-1$
+                        + " Nothing was deleted."; //$NON-NLS-1$
             return out;
         }
-        catch (RuntimeException failure)
+        catch (Throwable failure)
         {
+            if (progress.pointId != null || !progress.deleted.isEmpty() || !progress.failed.isEmpty())
+            {
+                return outcomeUnknown("Cleanup was interrupted by " + messageOf(failure) + ".", //$NON-NLS-1$
+                    progress);
+            }
             Outcome out = new Outcome();
             out.status = "refused"; //$NON-NLS-1$
             out.reason = "applyFailed"; //$NON-NLS-1$
-            String detail = failure.getMessage() == null ? failure.getClass().getSimpleName()
-                : failure.getMessage();
-            out.error = "Cleanup could not run (" + detail + "). Nothing else was deleted."; //$NON-NLS-1$ //$NON-NLS-2$
+            out.error = "Cleanup could not run (" + messageOf(failure) //$NON-NLS-1$
+                + "). Nothing was deleted."; //$NON-NLS-1$
             return out;
         }
+    }
+
+    /**
+     * Builds the answer for work whose outcome was not received by its caller. Lists contain only
+     * what was actually recorded before the answer was formed; an empty list is not invented for a
+     * status that says the work may still be running.
+     *
+     * @param detail the interruption or failure text
+     * @param progress what the started work has recorded so far
+     * @return an outcome with {@code status=outcomeUnknown}
+     */
+    private static Outcome outcomeUnknown(String detail, Progress progress)
+    {
+        Outcome out = new Outcome();
+        out.status = "outcomeUnknown"; //$NON-NLS-1$
+        out.reason = "applyOutcomeUnknown"; //$NON-NLS-1$
+        String base = detail == null || detail.isBlank() ? "The cleanup outcome is unknown." : detail; //$NON-NLS-1$
+        out.error = base + " The deletion may still be running on the EDT UI thread; do not retry " //$NON-NLS-1$
+            + "blindly; call preview_cleanup to see the current plan." //$NON-NLS-1$
+            + (progress.pointId != null
+                ? " The restore point already created is pointId=" + progress.pointId + "." //$NON-NLS-1$ //$NON-NLS-2$
+                : " No restore point has been created yet."); //$NON-NLS-1$
+        out.pointId = progress.pointId;
+        out.deleted.addAll(progress.deleted);
+        out.failed.addAll(progress.failed);
+        out.remaining.addAll(progress.remaining);
+        out.failureReasons.putAll(progress.failureReasons);
+        return out;
+    }
+
+    private static String messageOf(Throwable failure)
+    {
+        return failure.getMessage() == null || failure.getMessage().isBlank()
+            ? failure.getClass().getSimpleName() : failure.getMessage();
     }
 
     /**
@@ -710,18 +824,19 @@ public final class ExtensionCleanup
      *
      * @param session live session
      * @param expectedDigest the expected plan digest
+     * @param progress mutable progress visible if the caller stops waiting while this work runs
      * @return the outcome
      */
-    private static Outcome applyOnUi(Session session, String expectedDigest)
+    private static Outcome applyOnUi(Session session, String expectedDigest, Progress progress)
     {
         Plan plan;
         try
         {
             plan = session.plan();
         }
-        catch (RuntimeException failure)
+        catch (Throwable failure)
         {
-            return refused("The plan could not be read (" + failure.getMessage() //$NON-NLS-1$
+            return refused("The plan could not be read (" + messageOf(failure) //$NON-NLS-1$
                 + "). Nothing was deleted.", "planFailed"); //$NON-NLS-1$ //$NON-NLS-2$
         }
         if (plan == null)
@@ -751,17 +866,16 @@ public final class ExtensionCleanup
             return out;
         }
 
-        // All candidates are checked once more before the first write.
+        // The plan just built in this UI run is the single pre-write model and source check.
         Map<String, String> problems;
         try
         {
-            problems = session.removalProblems(new ArrayList<>(plan.candidates));
+            problems = session.removalProblems(plan);
         }
-        catch (RuntimeException failure)
+        catch (Throwable failure)
         {
             problems = new LinkedHashMap<>();
-            problems.put("*", failure.getMessage() == null ? failure.getClass().getSimpleName() //$NON-NLS-1$
-                : failure.getMessage());
+            problems.put("*", messageOf(failure)); //$NON-NLS-1$
         }
         if (problems != null && !problems.isEmpty())
         {
@@ -778,11 +892,10 @@ public final class ExtensionCleanup
         {
             point = session.createRestorePoint();
         }
-        catch (RuntimeException failure)
+        catch (Throwable failure)
         {
             point = new Point();
-            point.error = failure.getMessage() == null ? failure.getClass().getSimpleName()
-                : failure.getMessage();
+            point.error = messageOf(failure);
         }
         if (point == null || point.pointId == null || point.pointId.isBlank())
         {
@@ -797,6 +910,7 @@ public final class ExtensionCleanup
         Outcome out = new Outcome();
         out.plan = plan;
         out.pointId = point.pointId;
+        progress.pointId = point.pointId;
         List<String> candidates = new ArrayList<>(plan.candidates);
         for (int i = 0; i < candidates.size(); i++)
         {
@@ -807,22 +921,26 @@ public final class ExtensionCleanup
             {
                 ok = session.deleteObject(fqn, why);
             }
-            catch (RuntimeException failure)
+            catch (Throwable failure)
             {
                 ok = false;
-                why.append(failure.getMessage() == null ? failure.getClass().getSimpleName()
-                    : failure.getMessage());
+                why.append(messageOf(failure));
             }
             if (ok)
             {
                 out.deleted.add(fqn);
+                progress.deleted.add(fqn);
                 continue;
             }
+            String failureText = why.length() == 0 ? "deletion failed" : why.toString(); //$NON-NLS-1$
             out.failed.add(fqn);
-            out.failureReasons.put(fqn, why.length() == 0 ? "deletion failed" : why.toString());
+            out.failureReasons.put(fqn, failureText);
+            progress.failed.add(fqn);
+            progress.failureReasons.put(fqn, failureText);
             for (int j = i + 1; j < candidates.size(); j++)
             {
                 out.remaining.add(candidates.get(j));
+                progress.remaining.add(candidates.get(j));
             }
             break;
         }
@@ -863,34 +981,12 @@ public final class ExtensionCleanup
             }
 
             @Override
-            public Map<String, String> removalProblems(List<String> candidates)
+            public Map<String, String> removalProblems(Plan plan)
             {
-                Map<String, String> problems = new LinkedHashMap<>();
-                // Re-read the live plan before the first write: a candidate that stopped being
-                // removable after the digest check aborts the whole apply, before the point.
-                Plan fresh = preview(extension, baseProjectName);
-                if (fresh.error != null)
-                {
-                    problems.put("*", fresh.error); //$NON-NLS-1$
-                    return problems;
-                }
-                for (String fqn : candidates)
-                {
-                    if (!fresh.candidates.contains(fqn))
-                    {
-                        String reason = "not a candidate"; //$NON-NLS-1$
-                        for (Excluded excluded : fresh.excluded)
-                        {
-                            if (fqn.equals(excluded.fqn))
-                            {
-                                reason = excluded.reason;
-                                break;
-                            }
-                        }
-                        problems.put(fqn, reason);
-                    }
-                }
-                return problems;
+                // The plan was just built in this same UI run; re-reading the model and all src/
+                // files here would only double the cost of apply. Its candidate assessment is the
+                // pre-write removability check.
+                return new LinkedHashMap<>();
             }
 
             @Override
@@ -1024,6 +1120,10 @@ public final class ExtensionCleanup
                     if (link == null)
                     {
                         return new Excluded(fqn, "ownChildNotAllowed").detail(childFqn); //$NON-NLS-1$
+                    }
+                    if (!isAdopted(child))
+                    {
+                        return new Excluded(fqn, "childNotAdopted").detail(childFqn); //$NON-NLS-1$
                     }
                     MdObject baseChild = findChildByUuid(base, reference, link);
                     if (baseChild == null)
@@ -1348,6 +1448,46 @@ public final class ExtensionCleanup
     }
 
     /**
+     * Reads every regular file under the extension {@code src} once. The same index serves every
+     * candidate of the plan and the object-source checks.
+     *
+     * @param srcRoot extension {@code src} directory
+     * @return the index, with {@link SourceIndex#error} set when the tree is unavailable or a file
+     *         cannot be read reliably
+     */
+    static SourceIndex readSourceIndex(Path srcRoot)
+    {
+        SourceIndex index = new SourceIndex(srcRoot);
+        if (srcRoot == null || !Files.isDirectory(srcRoot))
+        {
+            index.error = "the extension source directory is not available"; //$NON-NLS-1$
+            return index;
+        }
+        try (Stream<Path> walk = Files.walk(srcRoot))
+        {
+            for (Path file : walk.filter(Files::isRegularFile).sorted().toList())
+            {
+                String relative = srcRoot.relativize(file).toString().replace('\\', '/');
+                if (Files.size(file) > MAX_SCANNED_FILE_BYTES)
+                {
+                    index.error = "the file is too large to scan reliably: " + relative; //$NON-NLS-1$
+                    index.files.clear();
+                    return index;
+                }
+                String text = new String(Files.readAllBytes(file), StandardCharsets.UTF_8);
+                index.files.add(new IndexedFile(relative, text));
+            }
+        }
+        catch (IOException e)
+        {
+            index.error = "the extension sources could not be read (" + e.getMessage() + ")"; //$NON-NLS-1$ //$NON-NLS-2$
+            index.files.clear();
+        }
+        index.files.sort(Comparator.comparing(file -> file.relative));
+        return index;
+    }
+
+    /**
      * Returns whether an object's source directory holds only its own {@code .mdo}.
      *
      * @param srcRoot extension {@code src} directory
@@ -1357,37 +1497,52 @@ public final class ExtensionCleanup
      */
     static List<String> objectSourceProblems(Path srcRoot, String objectDir, String name)
     {
+        SourceIndex index = readSourceIndex(srcRoot);
+        if (index.error != null)
+        {
+            return List.of(index.error);
+        }
+        return objectSourceProblems(index, objectDir, name);
+    }
+
+    /**
+     * Returns whether an object's source directory holds only its own {@code .mdo}, from the
+     * already read source index.
+     *
+     * @param index the source index
+     * @param objectDir project-relative object directory
+     * @param name object name
+     * @return problems, empty when the directory is exactly as expected
+     */
+    private static List<String> objectSourceProblems(SourceIndex index, String objectDir, String name)
+    {
         List<String> problems = new ArrayList<>();
-        Path directory = srcRoot.resolve(objectDir);
-        if (!Files.isDirectory(directory))
+        String prefix = objectDir + "/"; //$NON-NLS-1$
+        List<String> files = new ArrayList<>();
+        for (IndexedFile file : index.files)
+        {
+            if (file.relative.startsWith(prefix))
+            {
+                files.add(file.relative.substring(prefix.length()));
+            }
+        }
+        if (files.isEmpty())
         {
             problems.add("the object source directory is missing: " + objectDir); //$NON-NLS-1$
             return problems;
         }
         String expected = name + ".mdo"; //$NON-NLS-1$
-        try (Stream<Path> walk = Files.walk(directory))
+        Collections.sort(files);
+        if (!files.contains(expected))
         {
-            List<String> files = new ArrayList<>();
-            for (Path file : walk.filter(Files::isRegularFile).toList())
-            {
-                files.add(directory.relativize(file).toString().replace('\\', '/'));
-            }
-            Collections.sort(files);
-            if (!files.contains(expected))
-            {
-                problems.add("the object source file is missing: " + objectDir + "/" + expected); //$NON-NLS-1$ //$NON-NLS-2$
-            }
-            for (String file : files)
-            {
-                if (!expected.equals(file))
-                {
-                    problems.add("unexpected object source file: " + objectDir + "/" + file); //$NON-NLS-1$ //$NON-NLS-2$
-                }
-            }
+            problems.add("the object source file is missing: " + objectDir + "/" + expected); //$NON-NLS-1$ //$NON-NLS-2$
         }
-        catch (IOException e)
+        for (String file : files)
         {
-            problems.add("object source files could not be listed (" + e.getMessage() + ")"); //$NON-NLS-1$ //$NON-NLS-2$
+            if (!expected.equals(file))
+            {
+                problems.add("unexpected object source file: " + objectDir + "/" + file); //$NON-NLS-1$ //$NON-NLS-2$
+            }
         }
         return problems;
     }
@@ -1395,7 +1550,9 @@ public final class ExtensionCleanup
     /**
      * Searches every file under the extension {@code src} except the candidate's own directory for
      * a whole-identifier mention of its name or FQN. Plain object declaration lines in
-     * {@code Configuration.mdo} are structural lists, not references, and are ignored.
+     * {@code Configuration.mdo} are structural lists, not references, and are ignored. This
+     * convenience entry reads the tree once for a single candidate; a plan uses one
+     * {@link SourceIndex} for every candidate.
      *
      * @param srcRoot extension {@code src} directory
      * @param fqn candidate FQN
@@ -1405,52 +1562,51 @@ public final class ExtensionCleanup
      */
     public static SourceScan scanReferences(Path srcRoot, String fqn, String name, String objectDir)
     {
-        SourceScan result = new SourceScan();
-        if (srcRoot == null || !Files.isDirectory(srcRoot))
+        SourceIndex index = readSourceIndex(srcRoot);
+        if (index.error != null)
         {
-            result.error = "the extension source directory is not available"; //$NON-NLS-1$
+            SourceScan result = new SourceScan();
+            result.error = index.error;
             return result;
         }
+        return scanIndex(index, fqn, name, objectDir);
+    }
+
+    /**
+     * Searches the already read source index for one candidate.
+     *
+     * @param index the source index
+     * @param fqn candidate FQN
+     * @param name candidate short name
+     * @param objectDir candidate project-relative object directory
+     * @return matches or the reason the scan is not trustworthy
+     */
+    private static SourceScan scanIndex(SourceIndex index, String fqn, String name, String objectDir)
+    {
+        SourceScan result = new SourceScan();
+        String ownPrefix = objectDir + "/"; //$NON-NLS-1$
         Pattern byName = identifierPattern(name);
         Pattern byFqn = identifierPattern(fqn);
-        Path own = srcRoot.resolve(objectDir).normalize();
-        try (Stream<Path> walk = Files.walk(srcRoot))
+        for (IndexedFile file : index.files)
         {
-            for (Path file : walk.filter(Files::isRegularFile).sorted().toList())
+            if (file.relative.equals(objectDir) || file.relative.startsWith(ownPrefix))
             {
-                Path normalized = file.normalize();
-                if (normalized.startsWith(own))
+                continue;
+            }
+            boolean configuration = "Configuration/Configuration.mdo".equals(file.relative); //$NON-NLS-1$
+            String[] lines = file.text.split("\\r?\\n|\\r", -1); //$NON-NLS-1$
+            for (String line : lines)
+            {
+                if (configuration && isPlainDeclaration(line, fqn))
                 {
                     continue;
                 }
-                long size = Files.size(normalized);
-                if (size > MAX_SCANNED_FILE_BYTES)
+                if (byName.matcher(line).find() || byFqn.matcher(line).find())
                 {
-                    result.error = "the file is too large to scan reliably: " //$NON-NLS-1$
-                        + srcRoot.relativize(normalized).toString().replace('\\', '/');
-                    return result;
-                }
-                String text = new String(Files.readAllBytes(normalized), StandardCharsets.UTF_8);
-                String relative = srcRoot.relativize(normalized).toString().replace('\\', '/');
-                boolean configuration = "Configuration/Configuration.mdo".equals(relative); //$NON-NLS-1$
-                String[] lines = text.split("\\r?\\n|\\r", -1); //$NON-NLS-1$
-                for (String line : lines)
-                {
-                    if (configuration && isPlainDeclaration(line, fqn))
-                    {
-                        continue;
-                    }
-                    if (byName.matcher(line).find() || byFqn.matcher(line).find())
-                    {
-                        result.matches.add(relative);
-                        break;
-                    }
+                    result.matches.add(file.relative);
+                    break;
                 }
             }
-        }
-        catch (IOException e)
-        {
-            result.error = "the extension sources could not be read (" + e.getMessage() + ")"; //$NON-NLS-1$ //$NON-NLS-2$
         }
         return result;
     }
