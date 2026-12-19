@@ -235,6 +235,33 @@ public class FormResourceBorrowTest
     }
 
     /**
+     * A candidate whose attachment could not be read is not proven fresh. If the attempt finds it
+     * already attached, the object was in the extension before the call - the attempt may only have
+     * settled its link - so it is already borrowed, not added.
+     */
+    @Test
+    public void anUnprovenCandidateFoundAttachedIsAlreadyBorrowedNotAdded()
+    {
+        FormResourceBorrow.Request request = request(PICTURE);
+        FakeState state = new FakeState();
+        state.attachments.put(PICTURE, BmExtensionHelper.Attachment.UNKNOWN);
+        FormResourceBorrow.Plan plan = FormResourceBorrow.plan(request, state,
+            FormResourceBorrow.Flavour.EIGHT_FIVE, "8.5.1"); //$NON-NLS-1$
+        assertEquals(Set.of(PICTURE), flatten(plan.candidates));
+
+        FormResourceBorrow.Outcome outcome = FormResourceBorrow.run(plan,
+            fqn -> ChildBorrow.Attempted.alreadyThere());
+
+        JsonObject answer = json(FormResourceBorrow.answer("borrow_object", FORM, borrowed(), //$NON-NLS-1$
+            plan, outcome, null));
+        JsonObject resources = answer.getAsJsonObject("formResources"); //$NON-NLS-1$
+        assertTrue("an unproven candidate found attached is not an addition: " + answer, //$NON-NLS-1$
+            resources.getAsJsonObject("added").entrySet().isEmpty()); //$NON-NLS-1$
+        assertEquals(Set.of(PICTURE), flatten(resources.getAsJsonObject("alreadyBorrowed"))); //$NON-NLS-1$
+        assertCounts(resources, 1, 0, 1);
+    }
+
+    /**
      * A resource attached before the call stays in alreadyBorrowed, while the resources this call
      * places are added. The counters agree with both lists and cover every resolved resource.
      */
@@ -322,6 +349,37 @@ public class FormResourceBorrowTest
         assertEquals(Set.of(STYLE), flatten(resources.getAsJsonObject("added"))); //$NON-NLS-1$
         assertEquals(Set.of(PICTURE), flatten(resources.getAsJsonObject("alreadyBorrowed"))); //$NON-NLS-1$
         assertCounts(resources, 2, 1, 1);
+    }
+
+    /**
+     * A form borrow that failed returns the refusal answer and borrows neither a resource nor a
+     * child; the read-only plan does not change that.
+     */
+    @Test
+    public void aRefusedFormBorrowReturnsItsAnswerAndBorrowsNoResource()
+    {
+        FormResourceBorrow.Request request = request(PICTURE);
+        FakeState state = new FakeState();
+        BmExtensionHelper.BorrowResult root = new BmExtensionHelper.BorrowResult();
+        root.ok = false;
+        root.error = "the form is on support"; //$NON-NLS-1$
+        boolean[] childrenAsked = new boolean[1];
+        String answer = FormResourceBorrow.borrow("borrow_object", FORM, //$NON-NLS-1$
+            () -> FormResourceBorrow.plan(request, state,
+                FormResourceBorrow.Flavour.EIGHT_FIVE, "8.5.1"), //$NON-NLS-1$
+            () -> root,
+            refused -> "refused: " + (refused == null ? "null" : refused.error), //$NON-NLS-1$ //$NON-NLS-2$
+            fqn -> {
+                fail("a refused form borrow must not borrow a resource: " + fqn); //$NON-NLS-1$
+                return ChildBorrow.Attempted.placed();
+            },
+            () -> {
+                childrenAsked[0] = true;
+                return new ChildBorrow.Outcome();
+            });
+
+        assertEquals("refused: the form is on support", answer); //$NON-NLS-1$
+        assertFalse("a refused form borrow must not walk its children", childrenAsked[0]); //$NON-NLS-1$
     }
 
     /**
