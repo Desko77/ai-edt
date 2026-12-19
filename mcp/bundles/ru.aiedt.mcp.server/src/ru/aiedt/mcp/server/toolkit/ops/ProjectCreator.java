@@ -53,6 +53,10 @@ public class ProjectCreator implements IMcpTool
             .stringProperty("version", //$NON-NLS-1$
                 "Platform runtime version 'major.minor.micro', e.g. '8.3.21'. Optional - defaults " //$NON-NLS-1$
                     + "to the latest version this EDT installation supports.") //$NON-NLS-1$
+            .stringProperty("synonym", //$NON-NLS-1$
+                "Synonym of the new root Configuration. Omitted - generated from the project " //$NON-NLS-1$
+                    + "name; the new configuration has no default language yet, so a generated " //$NON-NLS-1$
+                    + "synonym is stored under ru. Explicit text is kept as given.") //$NON-NLS-1$
             .build();
     }
 
@@ -67,6 +71,7 @@ public class ProjectCreator implements IMcpTool
     {
         String projectName = JsonUtils.extractStringArgument(params, "projectName"); //$NON-NLS-1$
         String version = JsonUtils.extractStringArgument(params, "version"); //$NON-NLS-1$
+        String synonym = JsonUtils.extractStringArgument(params, "synonym"); //$NON-NLS-1$
 
         if (projectName == null || projectName.isEmpty())
         {
@@ -74,7 +79,7 @@ public class ProjectCreator implements IMcpTool
         }
 
         BmConfigurationProjectHelper.CreateResult r =
-            BmConfigurationProjectHelper.createConfigurationProject(projectName, version);
+            BmConfigurationProjectHelper.createConfigurationProject(projectName, version, synonym);
 
         if (r.alreadyExists)
         {
@@ -104,11 +109,21 @@ public class ProjectCreator implements IMcpTool
             return err.toJson();
         }
 
-        return ToolResult.success()
+        ToolResult answer = ToolResult.success()
             .put("operation", NAME) //$NON-NLS-1$
             .put("projectName", r.createdProjectName) //$NON-NLS-1$
             .put("created", Boolean.TRUE) //$NON-NLS-1$
-            .put("version", r.version) //$NON-NLS-1$
-            .toJson();
+            .put("version", r.version); //$NON-NLS-1$
+        if (r.synonym != null)
+        {
+            EditMetadataTool.putSynonymTags(answer,
+                EditMetadataTool.SynonymResult.ok(r.synonym, r.synonymSource));
+        }
+        else if (r.synonymError != null)
+        {
+            EditMetadataTool.putSynonymTags(answer,
+                EditMetadataTool.SynonymResult.error(r.synonymError));
+        }
+        return answer.toJson();
     }
 }

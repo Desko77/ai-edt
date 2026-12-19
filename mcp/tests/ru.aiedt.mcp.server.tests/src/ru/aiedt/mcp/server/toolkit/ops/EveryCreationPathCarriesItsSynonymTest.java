@@ -16,8 +16,12 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 
 import org.junit.Test;
+
+import ru.aiedt.mcp.server.support.ArgumentVocabulary;
+import ru.aiedt.mcp.server.support.UnreadArguments;
 
 /**
  * Every creation path that makes an MdObject with a synonym map asks the shared writer for the
@@ -28,6 +32,38 @@ import org.junit.Test;
  * {@link SynonymFromNameTest}; this class pins the wiring of every path to it, so a path that
  * creates a form, a template, a service element or an external data source element without a
  * synonym fails here even though no workspace can be opened to notice it otherwise.
+ * </p>
+ * <p><b>Creation-path census (B24).</b> Writer = {@code EditMetadataTool.applyMdObjectSynonym*}
+ * through the shared {@code MetadataSynonym} generator. Paths that already wrote a synonym and
+ * keep doing so: {@code create_object} and the {@code add_*_attribute}/{@code add_tabular_section}
+ * operations in ObjectOps, {@code add_metadata_attribute} (AttributeAdder),
+ * {@code add_register_field}/{@code add_addressing_attribute}/{@code add_accounting_flag}/
+ * {@code add_ext_dimension_accounting_flag}/{@code add_recalculation}/{@code add_recalculation_dimension}/
+ * {@code add_enum_value} (SpecializedOps). Paths B24 added: the nested managed form
+ * (FormCreateOps), templates (TemplateOps, MxlWorkshopTool, BmDcsHelper via dcs_workshop create_schema /
+ * edit_metadata create_report_schema), commands (create_object_command), URL templates/methods,
+ * WebServiceOperation/Parameter and HTTPService URLTemplate/Method (ServiceOps), the root of a new
+ * base project (BmConfigurationProjectHelper/create_project), the root of a new extension
+ * (BmExtensionProjectHelper/extension_workshop create_extension_project), ExternalDataSource
+ * Table/Field/Function (ExternalDataSourceWorkshopTool), the root ExternalDataProcessor/Report
+ * (BmExternalObjectProjectHelper/external_object_workshop create), addressing attributes created by
+ * set_task_addressing (SpecializedOps), and ordinary forms (ru.aiedt.mcp.oform
+ * OrdinaryFormCreation). {@code add_predefined_item} has no synonym map: its presentation
+ * {@code description} uses the same generator rule and keeps an explicit value.
+ * </p>
+ * <p><b>Excluded because the model element has no synonym.</b> Content link records in ContentOps
+ * (ContainedObject and the subsystem/exchange-plan/functional-option content entries); command
+ * interface fragments and StandardCommandGroup/AdjustableBoolean/ForRoleType in
+ * BmCommandInterfaceHelper and the Form* helpers; form-model attributes, commands, items and titles
+ * (BmFormHelper, FormItemsOps, FormAppearanceOps, FormBaseSetup, FormCreateOps inner-attribute
+ * fallback) - those are not metadata MdObjects and a form title is not a synonym; XDTO package
+ * content (BmXdtoHelper); DCS schema items/settings (DcsWorkshopTool/BmDcsHelper beyond its
+ * Template); spreadsheet cells/areas (MxlWorkshopTool/BmTemplateHelper); flowchart route points
+ * (RouteMapOps); role rights and RLS templates (RoleOps); the predefined-item container,
+ * ExtDimensionType and StandardAttribute materialisation (PredefinedOps/BmObjectHelper); the inner
+ * form.model.Form of a CommonForm (BmCommonFormPostCreate, not an MdObject; the CommonForm wrapper
+ * is covered by create_object). Project/extension Configuration roots are covered above as
+ * MdObjects. Infobase references, launch configurations, markers and clusters are not metadata.
  * </p>
  */
 public class EveryCreationPathCarriesItsSynonymTest
@@ -227,6 +263,88 @@ public class EveryCreationPathCarriesItsSynonymTest
             assertFalse(file + " writes the synonym map directly", //$NON-NLS-1$
                 source(file).contains("getSynonym().put(")); //$NON-NLS-1$
         }
+    }
+
+    /**
+     * The facade gate accepts the synonym argument on every edit_metadata operation whose handler
+     * reads it. Without the regenerated operation-parameter map the answer is the refusal
+     * "Argument synonym is not read by ...".
+     */
+    @Test
+    public void theSynonymArgumentPassesTheFacadeGateForEveryOperation()
+    {
+        List<String> operations = List.of(
+            "create_form", //$NON-NLS-1$
+            "add_template", //$NON-NLS-1$
+            "add_url_template", //$NON-NLS-1$
+            "add_url_template_method", //$NON-NLS-1$
+            "add_web_service_operation", //$NON-NLS-1$
+            "add_operation_parameter", //$NON-NLS-1$
+            "create_web_service", //$NON-NLS-1$
+            "create_http_service", //$NON-NLS-1$
+            "create_object_command"); //$NON-NLS-1$
+        List<String> refused = new ArrayList<>();
+        for (String operation : operations)
+        {
+            List<String> unread = UnreadArguments.of("EditMetadataTool", operation, //$NON-NLS-1$
+                Map.of("synonym", "x")); //$NON-NLS-1$ //$NON-NLS-2$
+            if (!unread.isEmpty())
+            {
+                refused.add(operation + " -> " + unread); //$NON-NLS-1$
+            }
+        }
+        assertTrue("synonym is refused by the operation map: " + refused, refused.isEmpty()); //$NON-NLS-1$
+    }
+
+    /** The synonym arguments added to the project and workshop tools pass their own gates too. */
+    @Test
+    public void theNewSynonymArgumentsPassTheOtherToolGates()
+    {
+        List<String> refused = new ArrayList<>();
+        Map<String, String> extensionCall = Map.of("projectName", "Probe", "baseProjectName", "Base", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            "synonym", "x"); //$NON-NLS-1$ //$NON-NLS-2$
+        List<String> extensionUnread = UnreadArguments.of("ExtensionWorkshopTool", //$NON-NLS-1$
+            "create_extension_project", extensionCall); //$NON-NLS-1$
+        if (!extensionUnread.isEmpty())
+        {
+            refused.add("ExtensionWorkshopTool.create_extension_project -> " + extensionUnread); //$NON-NLS-1$
+        }
+        Map<String, String> projectCall = Map.of("projectName", "Probe", "synonym", "x"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        List<String> projectUnread = UnreadArguments.of("ProjectAdminFacadeTool", "create_project", //$NON-NLS-1$ //$NON-NLS-2$
+            projectCall);
+        if (!projectUnread.isEmpty())
+        {
+            refused.add("ProjectAdminFacadeTool.create_project -> " + projectUnread); //$NON-NLS-1$
+        }
+        Map<String, String> plainCall = Map.of("operation", "create", "projectName", "Probe", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            "synonym", "x"); //$NON-NLS-1$ //$NON-NLS-2$
+        if (!ArgumentVocabulary.read("mxl_workshop", new MxlWorkshopTool(), //$NON-NLS-1$
+            Map.of("operation", "create_template", "synonym", "x")).unknown().isEmpty()) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        {
+            refused.add("mxl_workshop.create_template"); //$NON-NLS-1$
+        }
+        if (!ArgumentVocabulary.read("dcs_workshop", new DcsWorkshopTool(), //$NON-NLS-1$
+            Map.of("operation", "create_schema", "synonym", "x")).unknown().isEmpty()) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        {
+            refused.add("dcs_workshop.create_schema"); //$NON-NLS-1$
+        }
+        if (!ArgumentVocabulary.read("external_object_workshop", new ExternalObjectWorkshopTool(), //$NON-NLS-1$
+            plainCall).unknown().isEmpty())
+        {
+            refused.add("external_object_workshop.create"); //$NON-NLS-1$
+        }
+        if (!ArgumentVocabulary.read("external_data_source_workshop", //$NON-NLS-1$
+            new ExternalDataSourceWorkshopTool(), Map.of("operation", "add_table", "synonym", "x")) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+                .unknown().isEmpty())
+        {
+            refused.add("external_data_source_workshop.add_table"); //$NON-NLS-1$
+        }
+        if (!ArgumentVocabulary.read("create_project", new ProjectCreator(), //$NON-NLS-1$
+            Map.of("projectName", "Probe", "synonym", "x")).unknown().isEmpty()) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        {
+            refused.add("create_project"); //$NON-NLS-1$
+        }
+        assertTrue("synonym is refused by a tool gate: " + refused, refused.isEmpty()); //$NON-NLS-1$
     }
 
     /** An omitted synonym is generated by the shared helper, never left for the model default. */

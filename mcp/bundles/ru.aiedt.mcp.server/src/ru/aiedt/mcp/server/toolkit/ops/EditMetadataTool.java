@@ -2136,9 +2136,9 @@ public class EditMetadataTool implements IMcpTool
     }
 
     /** The source of a synonym the caller stated explicitly (plain text or language map). */
-    static final String SYNONYM_SOURCE_EXPLICIT = "explicit"; //$NON-NLS-1$
+    public static final String SYNONYM_SOURCE_EXPLICIT = MetadataSynonym.SOURCE_EXPLICIT;
     /** The source of a synonym formed from the object's name. */
-    static final String SYNONYM_SOURCE_GENERATED = "generated"; //$NON-NLS-1$
+    public static final String SYNONYM_SOURCE_GENERATED = MetadataSynonym.SOURCE_GENERATED;
 
     /**
      * Outcome of {@link #applyMdObjectSynonym}: exposes to the caller what
@@ -2314,6 +2314,28 @@ public class EditMetadataTool implements IMcpTool
     public static SynonymResult applyMdObjectSynonymToConfiguration(MdObject mdObject,
         String explicitSynonym, String name, Configuration configuration)
     {
+        return applyMdObjectSynonymToConfiguration(mdObject, explicitSynonym, name, configuration,
+            true);
+    }
+
+    /**
+     * Same as {@link #applyMdObjectSynonymToConfiguration(MdObject, String, String, Configuration)},
+     * with the choice whether the configuration's {@code namePrefix} is removed from the start of
+     * the name before generation. The extension root uses the base configuration for its default
+     * language while generating from the new extension name without stripping any prefix.
+     *
+     * @param mdObject the object whose synonym is written.
+     * @param explicitSynonym the synonym the caller passed, plain text or a JSON object of
+     *     language codes; <code>null</code> or empty generates one from the name.
+     * @param name the object's name, for the generated synonym.
+     * @param configuration the configuration, for its default language and (when
+     *     {@code stripNamePrefix}) name prefix; may be <code>null</code>.
+     * @param stripNamePrefix whether the configuration's own namePrefix is removed from the name
+     * @return what was written, that nothing was, or why the synonym was refused
+     */
+    public static SynonymResult applyMdObjectSynonymToConfiguration(MdObject mdObject,
+        String explicitSynonym, String name, Configuration configuration, boolean stripNamePrefix)
+    {
         String trimmed = (explicitSynonym != null) ? explicitSynonym.trim() : null;
         // Multi-language synonym: a JSON object {"ru":"...","en":"..."} REPLACES the whole synonym
         // map (one entry per language code). It is read whole before the map is touched: a value
@@ -2352,8 +2374,10 @@ public class EditMetadataTool implements IMcpTool
         {
             // Configuration.namePrefix (an extension prefix like "Расш_") is removed from the
             // front of the name before generation when text remains; the name itself is never
-            // changed.
-            synonymValue = generateSynonymFromName(name, configuration);
+            // changed. A caller that generates from a name with the language of another
+            // configuration (the extension root) passes false and names no prefix.
+            synonymValue = stripNamePrefix ? generateSynonymFromName(name, configuration)
+                : generateSynonymFromName(name);
             source = SYNONYM_SOURCE_GENERATED;
         }
         if (synonymValue == null || synonymValue.isEmpty())
@@ -3338,7 +3362,7 @@ public class EditMetadataTool implements IMcpTool
         sb.append("### subsystems\n\n"); //$NON-NLS-1$
         sb.append("set_subsystems_order: comma-separated top-level Subsystem FQNs/names in the desired leading order (e.g. Subsystem.Sales,Subsystem.Purchases). Participating subsystems (includeInCommandInterface=true) not listed are appended in configuration order so the written order is complete.\n\n"); //$NON-NLS-1$
         sb.append("### synonym\n\n"); //$NON-NLS-1$
-        sb.append("Synonym for a newly created metadata element: create_object, add_object_attribute, add_tabular_section, add_tabular_section_attribute, create_object_command, add_register_field, add_addressing_attribute, add_accounting_flag, add_ext_dimension_accounting_flag, add_recalculation, add_recalculation_dimension, add_enum_value, add_url_template, add_url_template_method, create_web_service, add_web_service_operation, add_operation_parameter, create_http_service, create_form (the managed form), add_template, create_report_schema. When omitted it is generated from the name like the EDT wizard (СуммаДокумента -> 'Сумма документа', АдресЭП -> 'Адрес ЭП', ФормаСписка -> 'Форма списка'). Configuration.namePrefix is removed from the start of the name only when text remains after it (Расш_ФормаСписка -> 'Форма списка'); a prefix of another configuration, an empty one or none leaves the name whole. The object's name is never changed. Answers that report a synonym also report synonymSource: explicit when the caller gave one, generated when formed from the name. MULTI-LANGUAGE: pass a JSON object keyed by language code to set several languages at once - {\"ru\":\"Контрагент\",\"en\":\"Counterparty\"}. The object REPLACES the whole synonym map (one entry per code). A plain string sets the default language only.\n\n"); //$NON-NLS-1$
+        sb.append("Synonym for a newly created metadata element: create_object, add_object_attribute, add_tabular_section, add_tabular_section_attribute, create_object_command, add_register_field, add_addressing_attribute, add_accounting_flag, add_ext_dimension_accounting_flag, add_recalculation, add_recalculation_dimension, add_enum_value, add_url_template, add_url_template_method, create_web_service, add_web_service_operation, add_operation_parameter, create_http_service, create_form (the managed form), add_template, create_report_schema. When omitted it is generated from the name like the EDT wizard (СуммаДокумента -> 'Сумма документа', АдресЭП -> 'Адрес ЭП', ФормаСписка -> 'Форма списка'). Configuration.namePrefix is removed from the start of the name only when text remains after it (Расш_ФормаСписка -> 'Форма списка'); a prefix of another configuration, an empty one or none leaves the name whole. The object's name is never changed. Explicit synonym is applied only to the element the operation names; nested elements created by create_web_service/create_http_service get their own generated synonym from their names and report operationSynonymSource/urlTemplateSynonymSource/methodSynonymSource; set an explicit one afterwards with set_object_property propertyName=synonym. Answers that report a synonym also report synonymSource: explicit when the caller gave one, generated when formed from the name. MULTI-LANGUAGE: pass a JSON object keyed by language code to set several languages at once - {\"ru\":\"Контрагент\",\"en\":\"Counterparty\"}. The object REPLACES the whole synonym map (one entry per code). A plain string sets the default language only.\n\n"); //$NON-NLS-1$
         sb.append("### targetFqn\n\n"); //$NON-NLS-1$
         sb.append("Full child-FQN for adopt_* operations (alias of objectFqn). Examples: Catalog.Users, Catalog.Users.Form.UserForm, Document.Order.Attribute.Total. When omitted, adopt_child / adopt_form_item compose the FQN from ownerFqn + childKind + name. Also: set_role_right / set_role_restriction - the metadata object the right / RLS condition is set on (e.g. Catalog.Goods).\n\n"); //$NON-NLS-1$
         sb.append("### transitions\n\n"); //$NON-NLS-1$

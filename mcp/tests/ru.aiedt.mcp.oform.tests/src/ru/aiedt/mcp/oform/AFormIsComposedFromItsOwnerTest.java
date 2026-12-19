@@ -409,6 +409,30 @@ public class AFormIsComposedFromItsOwnerTest
         assertFalse(String.valueOf(answer), String.valueOf(answer).matches("(?s).*[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-.*")); //$NON-NLS-1$
     }
 
+    /** The answer says whether the synonym was generated or came from the caller. */
+    @Test
+    public void theAnswerNamesTheSynonymSource()
+    {
+        Map<String, Object> generated = OrdinaryFormCreation.create(catalog(), args("ItemForm"), //$NON-NLS-1$
+            new Files(), new Model(), new Marker());
+        assertEquals(Boolean.TRUE, generated.get("success")); //$NON-NLS-1$
+        assertEquals("generated", generated.get("synonymSource")); //$NON-NLS-1$ //$NON-NLS-2$
+        @SuppressWarnings("unchecked")
+        Map<String, Object> generatedModel = (Map<String, Object>)generated.get("model"); //$NON-NLS-1$
+        assertEquals("generated", generatedModel.get("synonymSource")); //$NON-NLS-1$ //$NON-NLS-2$
+
+        Map<String, String> params = args("ItemForm"); //$NON-NLS-1$
+        params.put("synonym", "Мой список"); //$NON-NLS-1$ //$NON-NLS-2$
+        Map<String, Object> explicit = OrdinaryFormCreation.create(catalog(), params, //$NON-NLS-1$
+            new Files(), new Model(), new Marker());
+        assertEquals(Boolean.TRUE, explicit.get("success")); //$NON-NLS-1$
+        assertEquals("explicit", explicit.get("synonymSource")); //$NON-NLS-1$ //$NON-NLS-2$
+        @SuppressWarnings("unchecked")
+        Map<String, Object> explicitModel = (Map<String, Object>)explicit.get("model"); //$NON-NLS-1$
+        assertEquals("explicit", explicitModel.get("synonymSource")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("Мой список", explicitModel.get("synonym")); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
     /** The second call after a rolled-back transaction is the one that writes. */
     @Test
     public void aSecondCallAfterRollbackPassesPreflight()

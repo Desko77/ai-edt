@@ -643,6 +643,10 @@ final class ServiceOps
         if (operationSynOut[0] != null && operationSynOut[0].applied)
         {
             result.put("operationSynonym", operationSynOut[0].value); //$NON-NLS-1$
+            if (operationSynOut[0].source != null)
+            {
+                result.put("operationSynonymSource", operationSynOut[0].source); //$NON-NLS-1$
+            }
         }
         if (defaultsLost[0] != null)
         {
@@ -1315,10 +1319,18 @@ final class ServiceOps
         if (urlTemplateSynOut[0] != null && urlTemplateSynOut[0].applied)
         {
             result.put("urlTemplateSynonym", urlTemplateSynOut[0].value); //$NON-NLS-1$
+            if (urlTemplateSynOut[0].source != null)
+            {
+                result.put("urlTemplateSynonymSource", urlTemplateSynOut[0].source); //$NON-NLS-1$
+            }
         }
         if (methodSynOut[0] != null && methodSynOut[0].applied)
         {
             result.put("methodSynonym", methodSynOut[0].value); //$NON-NLS-1$
+            if (methodSynOut[0].source != null)
+            {
+                result.put("methodSynonymSource", methodSynOut[0].source); //$NON-NLS-1$
+            }
         }
         if (defaultsLost[0] != null)
         {

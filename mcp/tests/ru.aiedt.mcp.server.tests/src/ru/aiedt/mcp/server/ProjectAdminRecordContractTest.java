@@ -83,7 +83,7 @@ public class ProjectAdminRecordContractTest
 
     /** The seventeen arguments in the order the facade declares them. */
     private static final List<String> PROPERTY_ORDER = List.of(
-        "operation", "button", "topic", "find", "projectName", "version", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$
+        "operation", "button", "topic", "find", "projectName", "version", "synonym", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$ //$NON-NLS-7$
         "deleteContent", "objects", "action", "delayMs", "type", "nameFilter", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$
         "includeContent", "limit", "refresh", "waitTimeoutMs", "language"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
 
@@ -101,6 +101,7 @@ public class ProjectAdminRecordContractTest
             + "\"operation\":{\"type\":\"string\"},\"button\":{\"type\":\"string\"}," //$NON-NLS-1$
             + "\"topic\":{\"type\":\"string\"},\"find\":{\"type\":\"string\"}," //$NON-NLS-1$
             + "\"projectName\":{\"type\":\"string\"},\"version\":{\"type\":\"string\"}," //$NON-NLS-1$
+            + "\"synonym\":{\"type\":\"string\"}," //$NON-NLS-1$
             + "\"deleteContent\":{\"type\":\"boolean\"},\"objects\":{\"type\":\"array\"," //$NON-NLS-1$
             + "\"items\":{\"type\":\"string\"}},\"action\":{\"type\":\"string\"}," //$NON-NLS-1$
             + "\"delayMs\":{\"type\":\"integer\"},\"type\":{\"type\":\"string\"}," //$NON-NLS-1$
@@ -1002,6 +1003,7 @@ public class ProjectAdminRecordContractTest
         types.put("find", "string"); //$NON-NLS-1$ //$NON-NLS-2$
         types.put("projectName", "string"); //$NON-NLS-1$ //$NON-NLS-2$
         types.put("version", "string"); //$NON-NLS-1$ //$NON-NLS-2$
+        types.put("synonym", "string"); //$NON-NLS-1$ //$NON-NLS-2$
         types.put("deleteContent", "boolean"); //$NON-NLS-1$ //$NON-NLS-2$
         types.put("objects", "array"); //$NON-NLS-1$ //$NON-NLS-2$
         types.put("action", "string"); //$NON-NLS-1$ //$NON-NLS-2$
@@ -1045,6 +1047,9 @@ public class ProjectAdminRecordContractTest
         checks.add(new PropertyCheck("version", "version", //$NON-NLS-1$ //$NON-NLS-2$
             List.of("create_project", "major.minor.micro", "optional", "default", "latest", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
                 "EDT"), //$NON-NLS-1$
+            List.of()));
+        checks.add(new PropertyCheck("synonym", "synonym", //$NON-NLS-1$ //$NON-NLS-2$
+            List.of("create_project", "generated", "stored under ru", "explicit"), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
             List.of()));
         checks.add(new PropertyCheck("deleteContent", "deleteContent", //$NON-NLS-1$ //$NON-NLS-2$
             List.of("delete_project", "from disk", "default false", "keep", "workspace"), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$

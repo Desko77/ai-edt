@@ -86,6 +86,7 @@ public class SynonymFromNameTest
         assertEquals("Сумма НДС", EditMetadataTool.generateSynonymFromName("СуммаНДС")); //$NON-NLS-1$ //$NON-NLS-2$
         assertEquals("Адрес ЭП", EditMetadataTool.generateSynonymFromName("АдресЭП")); //$NON-NLS-1$ //$NON-NLS-2$
         assertEquals("Проба2 формы", EditMetadataTool.generateSynonymFromName("Проба2Формы")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("Мой_Отчет", EditMetadataTool.generateSynonymFromName("Мой_Отчет")); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     /**
@@ -197,6 +198,14 @@ public class SynonymFromNameTest
         Configuration absentPrefix = configuration(null, "ru"); //$NON-NLS-1$
         assertEquals("Расш_Форма списка", //$NON-NLS-1$
             EditMetadataTool.generateSynonymFromName("Расш_ФормаСписка", absentPrefix)); //$NON-NLS-1$
+
+        // A name shorter than the prefix is not cut; a whitespace-only prefix is no prefix at all.
+        assertEquals("Р", EditMetadataTool.nameWithoutNamePrefix("Р", prefixed)); //$NON-NLS-1$ //$NON-NLS-2$
+        Configuration whitespacePrefix = configuration("   ", "ru"); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("ФормаСписка", //$NON-NLS-1$
+            EditMetadataTool.nameWithoutNamePrefix("ФормаСписка", whitespacePrefix)); //$NON-NLS-1$
+        assertEquals("   ФормаСписка", //$NON-NLS-1$
+            EditMetadataTool.nameWithoutNamePrefix("   ФормаСписка", whitespacePrefix)); //$NON-NLS-1$
     }
 
     /**

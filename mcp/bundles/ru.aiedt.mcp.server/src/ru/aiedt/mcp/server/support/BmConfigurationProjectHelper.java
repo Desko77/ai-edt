@@ -23,6 +23,7 @@ import com._1c.g5.v8.dt.metadata.mdclass.MdClassFactory;
 import com._1c.g5.v8.dt.platform.version.IRuntimeVersionSupport;
 import com._1c.g5.v8.dt.platform.version.Version;
 import ru.aiedt.mcp.server.Activator;
+import ru.aiedt.mcp.server.toolkit.ops.EditMetadataTool;
 
 /**
  * Creates a base 1C:Configuration DT project for {@code create_project}.
@@ -69,6 +70,12 @@ public final class BmConfigurationProjectHelper
         public String createdProjectName;
         /** Resolved platform version, e.g. {@code 8.3.27}. */
         public String version;
+        /** The synonym the new root Configuration carries; <code>null</code> when none was set. */
+        public String synonym;
+        /** {@code explicit} or {@code generated}, matching the other creation answers. */
+        public String synonymSource;
+        /** Why the synonym was not set, when the write failed. */
+        public String synonymError;
     }
 
     /**
@@ -80,6 +87,24 @@ public final class BmConfigurationProjectHelper
      * @return structured {@link CreateResult}
      */
     public static CreateResult createConfigurationProject(String name, String versionStr)
+    {
+        return createConfigurationProject(name, versionStr, null);
+    }
+
+    /**
+     * Same as {@link #createConfigurationProject(String, String)}, with an explicit synonym for
+     * the new root Configuration. A generated synonym uses the fallback language {@code ru}: at
+     * this point the new configuration has no languages yet, so there is no default language to
+     * ask; no namePrefix exists either.
+     *
+     * @param name new project (and Configuration) name; must not already exist
+     * @param versionStr optional platform version, e.g. {@code 8.3.21}; {@code null}/blank
+     *     selects the latest version this EDT installation supports
+     * @param synonym explicit synonym of the root Configuration, or <code>null</code> to generate
+     * @return structured {@link CreateResult}
+     */
+    public static CreateResult createConfigurationProject(String name, String versionStr,
+        String synonym)
     {
         CreateResult r = new CreateResult();
         if (name == null || name.trim().isEmpty())
@@ -121,7 +146,9 @@ public final class BmConfigurationProjectHelper
         try
         {
             IProgressMonitor monitor = new NullProgressMonitor();
-            IProject created = mgr.create(name, version, newConfigurationShell(name, version), monitor);
+            EditMetadataTool.SynonymResult[] synonymOut = { null };
+            IProject created = mgr.create(name, version,
+                newConfigurationShell(name, version, synonym, synonymOut), monitor);
             if (created == null)
             {
                 created = ResourcesPlugin.getWorkspace().getRoot().getProject(name);
@@ -139,6 +166,15 @@ public final class BmConfigurationProjectHelper
             r.createdProjectName = created.getName();
             r.version = version.toString();
             r.ok = true;
+            if (synonymOut[0] != null && synonymOut[0].applied)
+            {
+                r.synonym = synonymOut[0].value;
+                r.synonymSource = synonymOut[0].source;
+            }
+            else if (synonymOut[0] != null && synonymOut[0].error != null)
+            {
+                r.synonymError = synonymOut[0].error;
+            }
         }
         catch (Exception t)
         {
@@ -163,10 +199,33 @@ public final class BmConfigurationProjectHelper
      */
     static Configuration newConfigurationShell(String name, Version version)
     {
+        return newConfigurationShell(name, version, null, null);
+    }
+
+    /**
+     * Builds the detached root with its synonym already written. The root is an MdObject whose
+     * synonym map is part of the model; a generated synonym falls back to {@code ru} because the
+     * new configuration has no default language at this point, and no namePrefix is removed.
+     *
+     * @param name the configuration name
+     * @param version the platform version, or <code>null</code>
+     * @param synonym explicit synonym, or <code>null</code> to generate
+     * @param synonymOut receives the outcome when non-<code>null</code>
+     * @return the shell, detached
+     */
+    static Configuration newConfigurationShell(String name, Version version, String synonym,
+        EditMetadataTool.SynonymResult[] synonymOut)
+    {
         // createProject fills an empty name from the project name, but set it explicitly the way
         // the New Project wizard does.
         Configuration configuration = MdClassFactory.eINSTANCE.createConfiguration();
         configuration.setName(name);
+        EditMetadataTool.SynonymResult syn = EditMetadataTool.applyMdObjectSynonymToConfiguration(
+            configuration, synonym, name, (Configuration) null);
+        if (synonymOut != null)
+        {
+            synonymOut[0] = syn;
+        }
         // Without a uuid md-legacy-emf-check reports the root Configuration as incomplete, and a
         // compatibility mode left at the model default outranks the runtime version written to
         // DT-INF/PROJECT.PMF - a configuration that claims 8.5.1 on an 8.3.x runtime resolves no

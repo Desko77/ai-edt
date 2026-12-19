@@ -26,20 +26,26 @@ import ru.aiedt.mcp.server.Activator;
  */
 public final class MetadataSynonym
 {
+    /** The source of a synonym the caller stated explicitly; the shared answer vocabulary. */
+    public static final String SOURCE_EXPLICIT = "explicit"; //$NON-NLS-1$
+    /** The source of a synonym formed from the object's name; the shared answer vocabulary. */
+    public static final String SOURCE_GENERATED = "generated"; //$NON-NLS-1$
+
     private MetadataSynonym()
     {
         // Read through the static entry points.
     }
 
     /**
-     * Generates a synonym from a metadata identifier the way the EDT attribute wizard does: split
-     * CamelCase into words, keep the first word as-is, lowercase the first letter of each following
-     * ordinary word, and preserve acronyms (runs of capitals such as "ЭП" / "НДС"). Examples:
+     * Generates a synonym from a metadata identifier: split CamelCase into words at a small letter
+     * or a digit, keep the first word as-is, lowercase the first letter of each following ordinary
+     * word, and preserve acronyms (runs of capitals such as "ЭП" / "НДС"). Examples:
      * "СуммаДокумента" -> "Сумма документа", "АдресЭП" -> "Адрес ЭП",
      * "НомерТелефонаБезКодов" -> "Номер телефона без кодов", "ФормаСписка" -> "Форма списка",
-     * "СуммаНДС" -> "Сумма НДС".
-     * <p>Limitation (same as the EDT wizard): two adjacent acronyms cannot be
-     * separated without a dictionary - e.g. "НДСЭП" stays "НДСЭП".
+     * "СуммаНДС" -> "Сумма НДС". The digit boundary is the ordinary-form generator's long-standing
+     * rule, kept here so both bundles agree; the EDT wizard's own digit behaviour is not asserted.
+     * <p>Limitation: two adjacent acronyms cannot be separated without a dictionary - e.g.
+     * "НДСЭП" stays "НДСЭП". Underscores are kept as written.
      */
     public static String generatedFromName(String name)
     {
@@ -110,7 +116,8 @@ public final class MetadataSynonym
     /**
      * The name a synonym is generated from: the name with the configuration's own
      * {@code namePrefix} removed when the name starts with it and text remains. Any other prefix -
-     * another configuration's, an empty one, none - is kept verbatim.
+     * another configuration's, an empty or whitespace-only one, none - is kept verbatim; a name
+     * shorter than the prefix is kept whole.
      *
      * @param name the metadata identifier; may be <code>null</code>
      * @param configuration the configuration holding {@code namePrefix}; may be <code>null</code>
@@ -123,7 +130,7 @@ public final class MetadataSynonym
             return name;
         }
         String prefix = configuration.getNamePrefix();
-        if (prefix == null || prefix.isEmpty())
+        if (prefix == null || prefix.trim().isEmpty())
         {
             return name;
         }

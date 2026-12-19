@@ -312,7 +312,10 @@ public class TheToolListHasAWeightBudgetTest
     // Raised to 195487 for the synonym argument of mxl_workshop, dcs_workshop and
     // external_object_workshop and the rewritten synonym sentence of external_data_source_workshop:
     // the four entries grew by 177 + 175 + 151 + 183 = 686 bytes, counted off the edited schemas.
-    private static final int DOCUMENT_BUDGET = 195487;
+    // Raised to 196163 for the root Configuration synonym property on project_admin and
+    // extension_workshop (177 + 228 descriptions plus 45 + 45 of JSON = 495) and the language
+    // sentence on external_object_workshop (+181): +676 bytes.
+    private static final int DOCUMENT_BUDGET = 196163;
 
     private LiveServer server;
 

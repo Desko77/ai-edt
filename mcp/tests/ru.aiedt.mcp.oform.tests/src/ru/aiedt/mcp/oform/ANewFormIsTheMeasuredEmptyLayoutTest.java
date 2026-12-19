@@ -112,6 +112,8 @@ public class ANewFormIsTheMeasuredEmptyLayoutTest
         assertEquals("Форма списка", OrdinaryFormCreation.synonymOf("ФормаСписка")); //$NON-NLS-1$ //$NON-NLS-2$
         assertEquals("Сумма НДС", OrdinaryFormCreation.synonymOf("СуммаНДС")); //$NON-NLS-1$ //$NON-NLS-2$
         assertEquals("Адрес ЭП", OrdinaryFormCreation.synonymOf("АдресЭП")); //$NON-NLS-1$ //$NON-NLS-2$
+        // Underscores are kept as written, as in the shared metadata generator.
+        assertEquals("Мой_Отчет", OrdinaryFormCreation.synonymOf("Мой_Отчет")); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     /** A new layout takes an element, a page and a handler of the form; the main attribute's events land in the block of the kind. */

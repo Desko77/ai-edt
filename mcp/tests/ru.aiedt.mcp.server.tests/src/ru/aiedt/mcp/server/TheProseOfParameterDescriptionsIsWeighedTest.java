@@ -768,5 +768,7 @@ public class TheProseOfParameterDescriptionsIsWeighedTest
     // Raised to 108795 for the synonym argument of mxl_workshop, dcs_workshop and
     // external_object_workshop and the rewritten synonym sentence of external_data_source_workshop:
     // their parameter prose grew by 132 + 130 + 106 + 183 = 551 bytes, counted off the edited text.
-    private static final int DOCUMENT_PROSE = 108795;
+    // Raised to 109381 for the root Configuration synonym of project_admin and extension_workshop
+    // (+177 and +228) and the language sentence of external_object_workshop (+181): +586 bytes.
+    private static final int DOCUMENT_PROSE = 109381;
 }
