@@ -2006,7 +2006,11 @@ public class ExtensionWorkshopTool implements IMcpTool
             sb.append("- install_extension - install a .cfe (inputPath) as an extension\n"); //$NON-NLS-1$
             sb.append("- uninstall_extension - remove a named extension (extensionName)\n"); //$NON-NLS-1$
             sb.append("- list_extension - list installed extensions\n"); //$NON-NLS-1$
-            sb.append("- export_extension - extract a named extension to a .cfe (outputPath)\n"); //$NON-NLS-1$
+            sb.append("- export_extension - export a named extension FROM THE PROJECT'S INFOBASE, not " //$NON-NLS-1$
+                + "from the EDT project model, to a .cfe (outputPath). Call update_database for the " //$NON-NLS-1$
+                + "extension project first to bring the infobase up to date (its answer warns that the " //$NON-NLS-1$
+                + "ordinary update also covers the base configuration); this export does not update " //$NON-NLS-1$
+                + "the infobase and does not check that it matches the project\n"); //$NON-NLS-1$
             sb.append("Inspection:\n"); //$NON-NLS-1$
             sb.append("- extension_lifecycle - guided probe / adopt / generate / revalidate\n"); //$NON-NLS-1$
             sb.append("- extension_diff - what an extension changes vs the base configuration; " //$NON-NLS-1$
@@ -2160,6 +2164,22 @@ public class ExtensionWorkshopTool implements IMcpTool
                     + "snapshot could not be taken), and their children are not borrowed. A root " //$NON-NLS-1$
                     + "that is already borrowed stays a success and the children are still walked. " //$NON-NLS-1$
                     + "borrow_objects does not read this argument."); //$NON-NLS-1$
+        }
+        if ("export_extension".equals(operation)) //$NON-NLS-1$
+        {
+            // Kept in the help topic rather than in the published schema: tools/list is weighed
+            // against a ceiling, and the source of the .cfe belongs with the operation's help.
+            detail.put("extensionName", //$NON-NLS-1$
+                "export_extension reads it from the project's infobase, not from the project " //$NON-NLS-1$
+                    + "model: the file holds what the infobase holds now, and changes that exist " //$NON-NLS-1$
+                    + "only in the project model are not exported. update_database for the " //$NON-NLS-1$
+                    + "extension project is the update call; its answer warns that the ordinary " //$NON-NLS-1$
+                    + "update also covers the base configuration."); //$NON-NLS-1$
+            detail.put("outputPath", //$NON-NLS-1$
+                "To bring the infobase up to date, run update_database for the extension project " //$NON-NLS-1$
+                    + "first; the .cfe is dumped from the project's infobase (not from the project " //$NON-NLS-1$
+                    + "model). This export does not update the infobase and does not check that it " //$NON-NLS-1$
+                    + "matches the project."); //$NON-NLS-1$
         }
         return detail;
     }

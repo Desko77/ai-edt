@@ -326,6 +326,12 @@ public class InfobaseAdminFacadeTool implements IMcpTool
         rules.put("infobaseName", "get_applications and list_registered_infobases show the " //$NON-NLS-1$
             + "names."); //$NON-NLS-1$
         rules.put("fullUpdate", "Falls back to an incremental update otherwise."); //$NON-NLS-1$
+        rules.put("extensionOnly", "update_database only. Request an update of only the named extension " //$NON-NLS-1$
+            + "project's extension, leaving the base configuration and other extensions unchanged. On " //$NON-NLS-1$
+            + "an extension project this build refuses before anything is started: no supported EDT path " //$NON-NLS-1$
+            + "for that scope is confirmed, and the ordinary call goes through the base project's " //$NON-NLS-1$
+            + "application (the base configuration and the other extension projects in this workspace " //$NON-NLS-1$
+            + "are covered too, named in scopeWarning). The refusal names what to do instead."); //$NON-NLS-1$
         rules.put("autoRestructure", "Applied only when the platform requires restructuring."); //$NON-NLS-1$
         return Collections.unmodifiableMap(rules);
     }
@@ -383,6 +389,11 @@ public class InfobaseAdminFacadeTool implements IMcpTool
             .stringProperty("waitForEndpoint", "start_client: wait for this URL to answer (<500, at most five redirects); a client that never answers is not stopped.") //$NON-NLS-1$
             .integerProperty("endpointTimeoutSeconds", "start_client: wait in seconds for waitForEndpoint (default 20, max 50); refused without waitForEndpoint.") //$NON-NLS-1$
             .booleanProperty("fullUpdate", "update_database: full reload instead of incremental (default false).") //$NON-NLS-1$
+            .booleanProperty("extensionOnly", //$NON-NLS-1$
+                "update_database: request an update of ONLY this extension project's extension, leaving " //$NON-NLS-1$
+                    + "the base configuration and other extensions unchanged. Refused before anything " //$NON-NLS-1$
+                    + "is started: no supported EDT path for that scope is confirmed. Omit it for the " //$NON-NLS-1$
+                    + "ordinary update, which warns in scopeWarning what it covered through the base project.") //$NON-NLS-1$
             .booleanProperty("verifyInfobaseContent", "update_database: refuse an incremental update whose infobase ConfigDumpInfo differs (default false).") //$NON-NLS-1$
             .booleanProperty("autoRestructure", "update_database: apply restructuring automatically (default true).")
             .booleanProperty("protectData", "update_database: compare baseline and model before starting; a data-loss difference stops the call with confirmationRequired and dataLossTables (default true).")
@@ -647,7 +658,11 @@ public class InfobaseAdminFacadeTool implements IMcpTool
                 + "acceptDataLoss=true carries it through. The platform's active-flow flag is " //$NON-NLS-1$
                 + "read for the infobase under the claim: an active synchronization flow of this EDT refuses " //$NON-NLS-1$
                 + "with busy naming the infobase, and a flow begun after that read does not " //$NON-NLS-1$
-                + "stop the update.\n"); //$NON-NLS-1$
+                + "stop the update. For an extension project the ordinary update goes through the base " //$NON-NLS-1$
+                + "project and covers the base configuration and every extension project depending on it " //$NON-NLS-1$
+                + "in this workspace; the answer names that in scopeWarning. extensionOnly=true requests " //$NON-NLS-1$
+                + "an update of only the extension and is refused before anything is started - no " //$NON-NLS-1$
+                + "supported path for that scope is confirmed.\n"); //$NON-NLS-1$
             sb.append("- **inspect_database_sync** - read what stands between a project and its " //$NON-NLS-1$
                 + "infobase: the update state, the restructure-confirmation preference, and the " //$NON-NLS-1$
                 + "data an update now would delete (pendingDataLoss). Read-only - starts " //$NON-NLS-1$
