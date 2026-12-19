@@ -12,6 +12,8 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Function;
+import java.util.function.Supplier;
 
 import ru.aiedt.mcp.server.wire.ToolResult;
 
@@ -32,7 +34,10 @@ import ru.aiedt.mcp.server.wire.ToolResult;
  * an extension at all, and whether it is fresh; {@link #run} places the fresh ones and records how
  * each attempt ended. The preview and the borrow both go through {@link #plan}, which is what makes
  * the preview's list and the borrow's list the same list - counted the same way, so a caller can
- * compare them.
+ * compare them. The plan of a borrow is read before the form itself is borrowed: adopting a form
+ * may attach the resources it names in the same call, and a plan read afterwards would see them
+ * already attached and call them already borrowed. {@link #borrow} keeps that order for every form
+ * borrow.
  * </p>
  * <p>
  * One kind exists only from platform 8.5.1: a palette colour. The model says so itself - the
@@ -264,6 +269,13 @@ public final class FormResourceBorrow
         /** Kind to the addresses the extension already holds. */
         public final Map<String, List<String>> alreadyAttached = new LinkedHashMap<>();
 
+        /**
+         * Addresses in {@link #candidates} whose attachment could not be read ({@code UNKNOWN}).
+         * They are not proven fresh: an attempt that finds one already attached is reporting a
+         * pre-existing object, not one this call added.
+         */
+        public final Set<String> unproven = new LinkedHashSet<>();
+
         /** Resolved resources that are not borrowed, each {@code fqn}, {@code kind}, {@code reason}. */
         public final List<Map<String, String>> notAdopted = new ArrayList<>();
 
@@ -311,10 +323,20 @@ public final class FormResourceBorrow
     /** What the borrows did, grouped the way the answer writes them. */
     public static final class Outcome
     {
-        /** Kind to the resources this call placed. */
+        /**
+         * Kind to the resources this call placed. A candidate the plan proved absent ({@code ABSENT})
+         * and the attempt finds already attached belongs here too: the form's own adopt attached it
+         * in this call. An unproven candidate the attempt actually places belongs here as well; only
+         * an unproven candidate the attempt finds already attached is reported under
+         * {@link #alreadyBorrowed} instead.
+         */
         public final Map<String, List<String>> added = new LinkedHashMap<>();
 
-        /** Kind to the resources that were already in the extension. */
+        /**
+         * Kind to the resources the plan could not prove fresh ({@link Plan#unproven}) and the
+         * attempt found already attached. They were in the extension before the call; the attempt
+         * may only have settled a missing link, not added the object.
+         */
         public final Map<String, List<String>> alreadyBorrowed = new LinkedHashMap<>();
 
         /** Resources the adopt service refused, each {@code fqn}, {@code kind}, {@code reason}. */
@@ -431,11 +453,18 @@ public final class FormResourceBorrow
             }
             else
             {
-                // An address whose attachment could not be read is not an attached one and not a
-                // proven fresh one either. Attempting it is the only way to learn, and the attempt
-                // reports what happened: an adopt that finds it already there answers already
-                // borrowed, and a refusal carries the platform's own words into notAdded.
+                // An address whose attachment could not be read (UNKNOWN) is not attached and not
+                // proven fresh either. Attempting it is the only way to learn, and the plan keeps
+                // it unproven so the outcome can report what the attempt found: a proven-fresh
+                // candidate found attached after the form's own adopt was added by this call, while
+                // an unproven one found already there was in the extension before the call and is
+                // reported as already borrowed. A refusal carries the platform's own words into
+                // notAdded.
                 add(plan.candidates, reference.kind, reference.fqn);
+                if (attachment != BmExtensionHelper.Attachment.ABSENT)
+                {
+                    plan.unproven.add(reference.fqn);
+                }
             }
         }
         return plan;
@@ -443,8 +472,16 @@ public final class FormResourceBorrow
 
     /**
      * Places every fresh resource of the plan and records how each attempt ended.
+     * <p>
+     * The plan is the state before the call. A candidate the plan proved absent ({@code ABSENT})
+     * that the attempt finds attached is an addition of this call: the form's own adoption may
+     * have pulled it in during the same call. A candidate whose attachment was unknown was not
+     * proven fresh, so if the attempt finds it already there the object was in the extension before
+     * the call and belongs to {@link Outcome#alreadyBorrowed}, not to {@link Outcome#added}. The
+     * plan's attached resources are already borrowed without an attempt.
+     * </p>
      *
-     * @param plan the plan {@link #plan} returned
+     * @param plan the plan {@link #plan} returned before the form was borrowed
      * @param attempt the borrow the form itself used
      * @return the outcome, never <code>null</code>
      */
@@ -460,7 +497,8 @@ public final class FormResourceBorrow
             for (String fqn : group.getValue())
             {
                 ChildBorrow.Attempted attempted = attempt == null ? null : attempt.borrow(fqn);
-                if (attempted != null && attempted.placed && attempted.alreadyBorrowed)
+                if (attempted != null && attempted.placed && attempted.alreadyBorrowed
+                    && plan.unproven.contains(fqn))
                 {
                     add(outcome.alreadyBorrowed, group.getKey(), fqn);
                 }
@@ -484,17 +522,56 @@ public final class FormResourceBorrow
     }
 
     /**
+     * Borrows a form and the resources it names, with the resource plan read before the form's own
+     * borrow.
+     * <p>
+     * This is the one order both form-borrow entry points use. The preview and the borrow share
+     * {@link #plan}, and a plan read after the form's adopt would already see the resources that
+     * adopt pulled as attached. Read before it, those resources are fresh candidates, and the
+     * outcome reports every one of them this call placed as added. What the plan found attached
+     * before the call stays {@code alreadyBorrowed} in the answer, and so does an unproven candidate
+     * the attempt finds already attached.
+     * </p>
+     *
+     * @param operation the operation name
+     * @param formFqn the form's address
+     * @param before the resource plan, read before the form is borrowed
+     * @param borrowForm the form's own borrow
+     * @param refused builds the answer when the form's borrow did not succeed; never
+     *        <code>null</code>
+     * @param attempt borrows one planned resource
+     * @param children the child walk, evaluated after the form's borrow, or <code>null</code>
+     * @return the JSON answer
+     */
+    public static String borrow(String operation, String formFqn, Supplier<Plan> before,
+        Supplier<BmExtensionHelper.BorrowResult> borrowForm,
+        Function<BmExtensionHelper.BorrowResult, String> refused,
+        ChildBorrow.Attempt attempt, Supplier<ChildBorrow.Outcome> children)
+    {
+        Plan plan = before == null ? null : before.get();
+        BmExtensionHelper.BorrowResult root = borrowForm == null ? null : borrowForm.get();
+        if (root == null || !root.ok)
+        {
+            return refused.apply(root);
+        }
+        ChildBorrow.Outcome childWalk = children == null ? null : children.get();
+        return answer(operation, formFqn, root, plan, run(plan, attempt), childWalk);
+    }
+
+    /**
      * The resource half of an answer, as the one map both the preview and the borrow write.
      * <p>
      * {@code resources} holds the fresh addresses - the ones a borrow would place - so the preview
      * and the executed borrow name the same list. {@code added} holds what a borrow placed; a
      * plan-only answer carries it as an empty map rather than leaving the key out, so the block a
      * preview shows has the same shape as the block the write returns and a client reads one shape
-     * for both. Everything the plan refuses, and every reference it could not address, is beside
-     * them rather than left to be inferred from a shorter list.
+     * for both. {@code alreadyBorrowed} holds what the plan found attached before the call and the
+     * unproven candidates the attempt found already there. Everything the plan refuses, and every
+     * reference it could not address, is beside them rather than left to be inferred from a shorter
+     * list.
      * </p>
      *
-     * @param plan the plan
+     * @param plan the plan read before the call
      * @param outcome what the borrows did, or <code>null</code> for a plan-only answer
      * @return the fields the answer carries under {@code formResources}
      */
@@ -515,7 +592,15 @@ public final class FormResourceBorrow
         // different shape from the borrow's, and a client that reads added would find nothing where
         // a borrow answers {}.
         summary.put("added", outcome == null ? new LinkedHashMap<>() : outcome.added); //$NON-NLS-1$
-        Map<String, List<String>> already = new LinkedHashMap<>(plan.alreadyAttached);
+        // What the plan found attached before the call, plus unproven candidates the attempt found
+        // already there. A proven-fresh candidate the form's adopt pulled is an addition of this
+        // call, not a pre-existing one. Copy every list: merging the outcome into a shallow copy
+        // would append to a list of the plan and counted would then count that address twice.
+        Map<String, List<String>> already = new LinkedHashMap<>();
+        for (Map.Entry<String, List<String>> group : plan.alreadyAttached.entrySet())
+        {
+            already.put(group.getKey(), new ArrayList<>(group.getValue()));
+        }
         if (outcome != null)
         {
             for (Map.Entry<String, List<String>> group : outcome.alreadyBorrowed.entrySet())
@@ -558,19 +643,26 @@ public final class FormResourceBorrow
     }
 
     /**
-     * How the two lists are counted, stated in the answer so the caller can compare them.
+     * How the resources are counted, stated in the answer so the caller can compare the lists.
+     * <p>
+     * {@code resources} counts every adoptable resource the plan resolved, fresh or already
+     * attached, so {@code added} and {@code alreadyBorrowed} are one partition of it: a resource is
+     * in exactly one of the two, including an unproven candidate the attempt found already there.
+     * A resource whose attempt failed is listed under {@code notAdded} and accounts for the
+     * difference between that total and the two placed categories.
+     * </p>
      *
-     * @param plan the plan
+     * @param plan the plan read before the call
      * @param outcome what the borrows did, or <code>null</code>
      * @return the counters
      */
     private static Map<String, Object> counted(Plan plan, Outcome outcome)
     {
         Map<String, Object> counted = new LinkedHashMap<>();
-        counted.put("resources", total(plan.candidates)); //$NON-NLS-1$
+        int already = total(plan.alreadyAttached) + (outcome == null ? 0 : total(outcome.alreadyBorrowed));
+        counted.put("resources", total(plan.candidates) + total(plan.alreadyAttached)); //$NON-NLS-1$
         counted.put("added", outcome == null ? 0 : total(outcome.added)); //$NON-NLS-1$
-        counted.put("alreadyBorrowed", total(plan.alreadyAttached) //$NON-NLS-1$
-            + (outcome == null ? 0 : total(outcome.alreadyBorrowed)));
+        counted.put("alreadyBorrowed", already); //$NON-NLS-1$
         counted.put("notAdopted", plan.notAdopted.size()); //$NON-NLS-1$
         counted.put("unresolved", plan.unresolved.size()); //$NON-NLS-1$
         return counted;

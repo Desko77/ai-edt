@@ -541,20 +541,27 @@ public class ExtensionWorkshopTool implements IMcpTool
         {
             return MiscOps.noFormNamed(objectFqn, params);
         }
-        BmExtensionHelper.BorrowResult r = BmExtensionHelper.attemptBorrow(project,
-            baseProjectName, borrowFqn, childKind);
-        if (r.ok && namesAForm(borrowFqn))
+        if (namesAForm(borrowFqn))
         {
             // A borrowed form is not one object: it shows pictures, draws with style items and
             // palette colours, reads a settings storage and may show a document journal. Those are
-            // borrowed one at a time, from the same base, in the same call.
-            ChildBorrow.Outcome children = includeChildren
-                ? ChildBorrow.outcome(project, baseProjectName, borrowFqn,
-                    fqn -> ChildBorrow.fromBorrow(BmExtensionHelper.attemptBorrow(project,
-                        baseProjectName, fqn, null)))
-                : null;
-            return borrowedForm(op, borrowFqn, project, baseProjectName, r, children);
+            // borrowed one at a time, from the same base, in the same call. The plan is read before
+            // the form's own borrow, because adopting the form can pull those resources in by
+            // itself; a plan read afterwards would see them already attached.
+            IProject base = baseProjectOf(project, baseProjectName);
+            String resourceBase = base == null ? baseProjectName : base.getName();
+            ChildBorrow.Attempt attempt = fqn -> ChildBorrow.fromBorrow(
+                BmExtensionHelper.attemptBorrow(project, resourceBase, fqn, null));
+            return FormResourceBorrow.borrow(op, borrowFqn,
+                () -> planFormResources(borrowFqn, project, base),
+                () -> BmExtensionHelper.attemptBorrow(project, baseProjectName, borrowFqn, childKind),
+                root -> formatResult(root, op, borrowFqn),
+                attempt,
+                includeChildren ? () -> ChildBorrow.outcome(project, resourceBase, borrowFqn,
+                    attempt) : null);
         }
+        BmExtensionHelper.BorrowResult r = BmExtensionHelper.attemptBorrow(project,
+            baseProjectName, borrowFqn, childKind);
         if (includeChildren && r.ok)
         {
             return ChildBorrow.finish(op, borrowFqn, r, project, baseProjectName,
@@ -562,36 +569,6 @@ public class ExtensionWorkshopTool implements IMcpTool
                     baseProjectName, fqn, null)));
         }
         return formatResult(r, op, borrowFqn);
-    }
-
-    /**
-     * Borrows the resources one form needs, and answers with what the call placed.
-     * <p>
-     * The form itself is borrowed by the caller; this is the composition that rides with it. The
-     * resources are the addresses the form names outside itself, each borrowed the way the form was
-     * borrowed, and the answer reports them under {@code formResources}: what was placed, what was
-     * already there, what the platform refuses and what the form names without an address. The same
-     * fields are what {@code preview_borrow} shows before anything is written, so the two lists are
-     * comparable.
-     * </p>
-     *
-     * @param operation the operation the caller used
-     * @param formFqn the form's address
-     * @param extension the extension the form was borrowed into
-     * @param baseProjectName the base configuration, or empty to derive it
-     * @param root the form's own borrow, already successful
-     * @param children the caller's child walk, or <code>null</code> when none was asked for
-     * @return the JSON answer
-     */
-    private String borrowedForm(String operation, String formFqn, IProject extension,
-        String baseProjectName, BmExtensionHelper.BorrowResult root, ChildBorrow.Outcome children)
-    {
-        IProject base = baseProjectOf(extension, baseProjectName);
-        FormResourceBorrow.Plan plan = planFormResources(formFqn, extension, base);
-        FormResourceBorrow.Outcome outcome = FormResourceBorrow.run(plan,
-            fqn -> ChildBorrow.fromBorrow(BmExtensionHelper.attemptBorrow(extension,
-                base == null ? baseProjectName : base.getName(), fqn, null)));
-        return FormResourceBorrow.answer(operation, formFqn, root, plan, outcome, children);
     }
 
     /**
@@ -715,14 +692,16 @@ public class ExtensionWorkshopTool implements IMcpTool
         }
         // The form has to be in the extension before what it refers to can be: a resource adopted
         // into an extension whose form is not there would be an object nothing in the extension
-        // uses. The borrow is idempotent, so an already borrowed form is not an error.
-        BmExtensionHelper.BorrowResult root = BmExtensionHelper.attemptBorrow(extension,
-            base.getName(), objectFqn, "Form"); //$NON-NLS-1$
-        if (!root.ok)
-        {
-            return formatResult(root, "borrow_form_resources", objectFqn); //$NON-NLS-1$
-        }
-        return borrowedForm("borrow_form_resources", objectFqn, extension, base.getName(), root, null); //$NON-NLS-1$
+        // uses. The borrow is idempotent, so an already borrowed form is not an error. The resource
+        // plan is read before that borrow: adopting the form can attach resources in the same call,
+        // and a plan read afterwards would see them already attached.
+        ChildBorrow.Attempt attempt = fqn -> ChildBorrow.fromBorrow(
+            BmExtensionHelper.attemptBorrow(extension, base.getName(), fqn, null));
+        return FormResourceBorrow.borrow("borrow_form_resources", objectFqn, //$NON-NLS-1$
+            () -> planFormResources(objectFqn, extension, base),
+            () -> BmExtensionHelper.attemptBorrow(extension, base.getName(), objectFqn, "Form"), //$NON-NLS-1$
+            root -> formatResult(root, "borrow_form_resources", objectFqn), //$NON-NLS-1$
+            attempt, null);
     }
 
     /**
