@@ -22,6 +22,7 @@ import org.eclipse.swt.widgets.Composite;
 import org.eclipse.swt.widgets.Control;
 import org.eclipse.swt.widgets.Display;
 import org.eclipse.swt.widgets.Event;
+import org.eclipse.swt.widgets.Label;
 import org.eclipse.swt.widgets.Shell;
 import org.eclipse.swt.widgets.Text;
 import org.eclipse.swt.widgets.Tree;
@@ -55,6 +56,8 @@ final class AToolsTabOnAShell implements AutoCloseable
 
     private final IPreferenceStore store;
 
+    private final ToolSettingsStore toolStore;
+
     private final Map<String, String> before = new LinkedHashMap<>();
 
     /**
@@ -65,6 +68,26 @@ final class AToolsTabOnAShell implements AutoCloseable
      */
     static AToolsTabOnAShell open(String... keyValuePairs)
     {
+        return open(null, keyValuePairs);
+    }
+
+    /**
+     * Opens a tab whose tool settings see an explicit session environment value, instead of the
+     * process environment the real service reads.
+     *
+     * @param environmentValue the value of the session preset variable, or <code>null</code>
+     * @param keyValuePairs keys to set before the tab is built, each followed by its value
+     * @return the tab, to be closed by the caller
+     */
+    static AToolsTabOnAShell openWithSessionPreset(String environmentValue, String... keyValuePairs)
+    {
+        return open(new ToolSettingsStore(environmentValue, warning -> {
+            // The notice is what this test reads; the warning itself is pinned without SWT.
+        }), keyValuePairs);
+    }
+
+    private static AToolsTabOnAShell open(ToolSettingsStore sessionStore, String... keyValuePairs)
+    {
         // A widget can only be built by the thread that owns a display. The default display is made
         // on this thread when the harness has none, which is what happens under the test runtime;
         // one already owned elsewhere leaves nothing to build on, and the test says so instead of
@@ -72,16 +95,17 @@ final class AToolsTabOnAShell implements AutoCloseable
         Display display = Display.getDefault();
         assumeTrue("this test builds widgets, so it needs the thread that owns a display", //$NON-NLS-1$
             display.getThread() == Thread.currentThread());
-        return new AToolsTabOnAShell(display, keyValuePairs);
+        return new AToolsTabOnAShell(display, sessionStore, keyValuePairs);
     }
 
-    private AToolsTabOnAShell(Display display, String[] keyValuePairs)
+    private AToolsTabOnAShell(Display display, ToolSettingsStore sessionStore, String[] keyValuePairs)
     {
         if (keyValuePairs.length % 2 != 0)
         {
             throw new IllegalArgumentException("a key without a value: " + keyValuePairs.length); //$NON-NLS-1$
         }
         store = Activator.getDefault().getPreferenceStore();
+        toolStore = sessionStore != null ? sessionStore : ToolSettingsStore.getInstance();
         for (String key : WRITTEN)
         {
             before.put(key, store.getString(key));
@@ -91,7 +115,7 @@ final class AToolsTabOnAShell implements AutoCloseable
             store.setValue(keyValuePairs[i], keyValuePairs[i + 1]);
         }
         shell = new Shell(display, SWT.NONE);
-        tab = new ToolsPrefTab(new CTabFolder(shell, SWT.NONE));
+        tab = new ToolsPrefTab(new CTabFolder(shell, SWT.NONE), toolStore);
     }
 
     /** Puts the selection back to the shipped one, the way Restore Defaults does. */
@@ -124,6 +148,38 @@ final class AToolsTabOnAShell implements AutoCloseable
     IPreferenceStore store()
     {
         return store;
+    }
+
+    /**
+     * The tool settings service the tab was built with.
+     *
+     * @return the store that resolves the session preset and reads the saved settings
+     */
+    ToolSettingsStore toolStore()
+    {
+        return toolStore;
+    }
+
+    /**
+     * The text of the first label that contains a fragment.
+     *
+     * @param fragment the text to look for
+     * @return the label text, or <code>null</code> when no label carries the fragment
+     */
+    String labelTextContaining(String fragment)
+    {
+        for (Control control : fields())
+        {
+            if (control instanceof Label)
+            {
+                String text = ((Label)control).getText();
+                if (text != null && text.contains(fragment))
+                {
+                    return text;
+                }
+            }
+        }
+        return null;
     }
 
     /**
