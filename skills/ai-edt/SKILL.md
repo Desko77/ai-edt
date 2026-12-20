@@ -239,9 +239,11 @@ unlisted sets behind `tools/list` and the call gate for the whole run and never 
 selection. The Tools tab announces the preset in effect and labels the editable control
 `Saved preset:`; edits saved there apply at the next EDT start, not to the running session. A
 blank value is the same as no variable: the saved choice applies. An unknown non-blank value,
-including `CUSTOM`, is ignored: the saved choice stays in force, one warning names the accepted
-IDs, and the tab announces the ignored value. Read `aiedt://guidance` or the refusal instead of
-guessing why a tool is missing; the effective preset can differ from the saved one.
+including `CUSTOM`, is ignored: the saved choice stays in force, and the tab announces the ignored
+value. One warning names the rejected value and separately lists the allowed IDs: `ALL_TOOLS`,
+`CANONICAL`, `READ_ONLY`, `EDITING`, `DEBUG_AND_TEST`, `CODE_REVIEW`; `CUSTOM` is not in that
+list. Read `aiedt://guidance` or the refusal instead of guessing why a tool is missing; the
+effective preset can differ from the saved one.
 
 ## Rules that are not optional
 
