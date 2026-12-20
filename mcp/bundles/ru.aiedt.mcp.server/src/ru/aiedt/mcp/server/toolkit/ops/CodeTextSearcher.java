@@ -72,6 +72,28 @@ public class CodeTextSearcher
      */
     private static final int MATCH_CLOCK_STRIDE = 1 << 12;
 
+    /**
+     * A checkpoint called before each scan pass. Production passes a no-op; a test may raise the
+     * cancellation flag or throw at a chosen pass without building a pattern that exhausts the
+     * stack.
+     */
+    @FunctionalInterface
+    interface PassProbe
+    {
+        /**
+         * @param pass 1 for the initial scan, 2 for the flexible-whitespace retry
+         */
+        void beforePass(int pass);
+    }
+
+    /** What the flexible-whitespace retry produced, filled by the guarded worker. */
+    private static final class RetryRun
+    {
+        SearchCollector collector;
+
+        boolean interrupted;
+    }
+
     @Override
     public String getName()
     {
@@ -155,6 +177,22 @@ public class CodeTextSearcher
     @Override
     public String execute(Map<String, String> params)
     {
+        return execute(params, Pattern::compile, pass -> { });
+    }
+
+    /**
+     * Runs a search with the compiler and pass probe the caller supplies. Production uses
+     * {@link Pattern#compile} and a no-op probe; the test seam throws a stack overflow or raises
+     * cancellation at a chosen pass without a hostile pattern or input.
+     *
+     * @param params the tool arguments
+     * @param patternCompiler builds the search patterns
+     * @param passProbe called before each scan pass
+     * @return the answer
+     */
+    String execute(Map<String, String> params, RegexStackGuard.PatternCompiler patternCompiler,
+        PassProbe passProbe)
+    {
         String projectName = JsonUtils.extractStringArgument(params, "projectName"); //$NON-NLS-1$
         String query = JsonUtils.extractStringArgument(params, "query"); //$NON-NLS-1$
 
@@ -228,28 +266,40 @@ public class CodeTextSearcher
             }
         }
 
-        Pattern pattern;
-        try
+        // The text is scanned as a whole, so a match may span lines; MULTILINE keeps ^ and $
+        // meaning the start and the end of each line, as they did when lines were scanned
+        // one at a time.
+        int flags = Pattern.UNICODE_CHARACTER_CLASS | Pattern.MULTILINE;
+        if (!caseSensitive)
         {
-            // The text is scanned as a whole, so a match may span lines; MULTILINE keeps ^ and $
-            // meaning the start and the end of each line, as they did when lines were scanned
-            // one at a time.
-            int flags = Pattern.UNICODE_CHARACTER_CLASS | Pattern.MULTILINE;
-            if (!caseSensitive)
-            {
-                flags |= Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE;
-            }
-            String effective = isRegex ? query : Pattern.quote(query);
-            if (wholeWord)
-            {
-                effective = "\\b(?:" + effective + ")\\b"; //$NON-NLS-1$ //$NON-NLS-2$
-            }
-            pattern = Pattern.compile(effective, flags);
+            flags |= Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE;
         }
-        catch (PatternSyntaxException e)
+        String effective = isRegex ? query : Pattern.quote(query);
+        if (wholeWord)
         {
+            effective = "\\b(?:" + effective + ")\\b"; //$NON-NLS-1$ //$NON-NLS-2$
+        }
+        // Compilation can recurse in the pattern parser too, so it runs on the guarded worker like
+        // matching. A stack overflow becomes the same refusal; a syntax error keeps its message.
+        final String expression = effective;
+        final int patternFlags = flags;
+        RegexStackGuard.Outcome<Pattern> compiled = RegexStackGuard.run("aiedt-code-search-compile", //$NON-NLS-1$
+            () -> patternCompiler.compile(expression, patternFlags));
+        if (compiled.failure instanceof StackOverflowError)
+        {
+            return RegexStackGuard.stackOverflowRefusal("query", null, //$NON-NLS-1$
+                "projectName, metadataType or fileMask"); //$NON-NLS-1$
+        }
+        if (compiled.failure instanceof PatternSyntaxException)
+        {
+            PatternSyntaxException e = (PatternSyntaxException)compiled.failure;
             return "Error: failed to compile the regex pattern '" + query + "': " + e.getMessage(); //$NON-NLS-1$ //$NON-NLS-2$
         }
+        if (compiled.failure != null)
+        {
+            throw RegexStackGuard.unchecked(compiled.failure);
+        }
+        Pattern pattern = compiled.value;
 
         String metadataFolderPrefix = null;
         if (metadataType != null && !metadataType.isEmpty())
@@ -267,8 +317,8 @@ public class CodeTextSearcher
 
         boolean collectDetails = "full".equals(outputMode); //$NON-NLS-1$
         long deadline = System.nanoTime() + timeoutSeconds * 1_000_000_000L;
-        // The scan runs inline on the worker thread, so the call's scope is present here and the
-        // visitor can watch its cancellation flag to bail out early when the operator cancels.
+        // The scan runs on a worker thread, which has no ThreadLocal call scope; capture the
+        // cancellation flag here and hand it to the visitor so an operator cancel still stops it.
         ToolCallScope scope = ToolCallScope.current();
         ToolCallScope.Cancellation cancellation = scope != null ? scope.cancellation() : null;
         SearchCollector collector = new SearchCollector(pattern, fileMask, metadataFolderPrefix,
@@ -295,6 +345,7 @@ public class CodeTextSearcher
         final SearchCollector firstPass = collector;
         RegexStackGuard.Outcome<Void> scanned = RegexStackGuard.run("aiedt-code-search", () -> //$NON-NLS-1$
         {
+            passProbe.beforePass(1);
             // One collector across every root, so the result ceiling and the time budget mean the
             // same thing whether one project was searched or eight.
             for (IResource src : roots)
@@ -332,15 +383,34 @@ public class CodeTextSearcher
         if (collector.totalMatches == 0 && !collector.cancelled && !isRegex && !wholeWord
             && hasFlexibleWhitespace(query))
         {
-            Pattern relaxed = buildWhitespaceFlexPattern(query, caseSensitive);
-            if (relaxed != null)
+            // The retry is driven by a regex too: \s+ between quoted tokens can recurse on a long
+            // whitespace run. Run its pattern build and scan on a guarded worker, keeping the same
+            // cancellation, partial-result and cut-short bookkeeping as before.
+            final RetryRun retried = new RetryRun();
+            final String retryFileMask = fileMask;
+            final String retryMetadataFolderPrefix = metadataFolderPrefix;
+            final boolean retryCollectDetails = collectDetails;
+            final int retryMaxResults = maxResults;
+            final int retryLinesBefore = linesBefore;
+            final int retryLinesAfter = linesAfter;
+            final long retryDeadline = deadline;
+            final ToolCallScope.Cancellation retryCancellation = cancellation;
+            final List<IResource> retryRoots = roots;
+            RegexStackGuard.Outcome<Void> retryOutcome = RegexStackGuard.run("aiedt-code-search-retry", () -> //$NON-NLS-1$
             {
-                SearchCollector retry = new SearchCollector(relaxed, fileMask, metadataFolderPrefix,
-                    collectDetails, maxResults, linesBefore, linesAfter, deadline, cancellation);
-                boolean retryInterrupted = false;
+                passProbe.beforePass(2);
+                Pattern relaxed = buildWhitespaceFlexPattern(query, caseSensitive, patternCompiler);
+                if (relaxed == null)
+                {
+                    return null;
+                }
+                SearchCollector retry = new SearchCollector(relaxed, retryFileMask, retryMetadataFolderPrefix,
+                    retryCollectDetails, retryMaxResults, retryLinesBefore, retryLinesAfter, retryDeadline,
+                    retryCancellation);
+                retried.collector = retry;
                 try
                 {
-                    for (IResource src : roots)
+                    for (IResource src : retryRoots)
                     {
                         src.accept(retry);
                         retry.scanProvided(src.getProject());
@@ -348,8 +418,24 @@ public class CodeTextSearcher
                 }
                 catch (OperationCanceledException | CoreException e)
                 {
-                    retryInterrupted = true;
+                    retried.interrupted = true;
                 }
+                return null;
+            });
+            if (retryOutcome.failure instanceof StackOverflowError)
+            {
+                SearchCollector retry = retried.collector;
+                return RegexStackGuard.stackOverflowRefusal("query", //$NON-NLS-1$
+                    retry != null ? retry.scanningModule : null,
+                    "projectName, metadataType or fileMask"); //$NON-NLS-1$
+            }
+            if (retryOutcome.failure != null)
+            {
+                throw RegexStackGuard.unchecked(retryOutcome.failure);
+            }
+            SearchCollector retry = retried.collector;
+            if (retry != null)
+            {
                 if (retry.totalMatches > 0)
                 {
                     collector = retry;
@@ -360,7 +446,7 @@ public class CodeTextSearcher
                     // Cancelled mid-retry: surface the cancel banner, not a time-budget one.
                     collector.cancelled = true;
                 }
-                else if (retry.timedOut || retryInterrupted)
+                else if (retry.timedOut || retried.interrupted)
                 {
                     // Retry found nothing but did not finish - a plain "no matches" would hide
                     // that the flexible-whitespace pass was cut short by the time budget.
@@ -437,7 +523,8 @@ public class CodeTextSearcher
      * with {@code \s+} so any run of whitespace (spaces, tabs, line breaks) between tokens matches.
      * Returns {@code null} for a single-token query or a malformed pattern.
      */
-    private static Pattern buildWhitespaceFlexPattern(String query, boolean caseSensitive)
+    private static Pattern buildWhitespaceFlexPattern(String query, boolean caseSensitive,
+        RegexStackGuard.PatternCompiler patternCompiler)
     {
         String[] parts = query.trim().split("\\s+"); //$NON-NLS-1$
         if (parts.length < 2)
@@ -460,7 +547,7 @@ public class CodeTextSearcher
         }
         try
         {
-            return Pattern.compile(sb.toString(), flags);
+            return patternCompiler.compile(sb.toString(), flags);
         }
         catch (PatternSyntaxException e)
         {

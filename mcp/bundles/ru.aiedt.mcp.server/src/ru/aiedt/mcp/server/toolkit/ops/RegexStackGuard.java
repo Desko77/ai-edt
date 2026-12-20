@@ -7,6 +7,7 @@
 package ru.aiedt.mcp.server.toolkit.ops;
 
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.regex.Pattern;
 
 /**
  * Runs work driven by a caller-supplied regular expression on a worker thread with a bounded stack,
@@ -70,6 +71,22 @@ final class RegexStackGuard
          * @throws Exception when the work fails
          */
         T run() throws Exception;
+    }
+
+    /**
+     * Compiles a search pattern. The tools run it through {@link #run} like matching, so a stack
+     * overflow in the pattern parser is caught at the same boundary. A test can pass a compiler
+     * that throws the error without building a pattern that exhausts the stack.
+     */
+    @FunctionalInterface
+    interface PatternCompiler
+    {
+        /**
+         * @param expression the regular-expression text
+         * @param flags the pattern flags
+         * @return the compiled pattern
+         */
+        Pattern compile(String expression, int flags);
     }
 
     /**
