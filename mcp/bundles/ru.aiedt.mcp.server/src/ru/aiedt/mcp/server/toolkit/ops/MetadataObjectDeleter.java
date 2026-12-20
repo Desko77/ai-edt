@@ -233,6 +233,7 @@ public class MetadataObjectDeleter implements IMcpTool
         {
             if (hasItsOwnResource(objectFqn))
             {
+                Activator.logError("Could not build the delete refactoring for " + objectFqn, failure); //$NON-NLS-1$
                 return ToolResult.error(deleteRefactoringFailure(objectFqn, failure)).toJson();
             }
             throw failure;
@@ -299,6 +300,12 @@ public class MetadataObjectDeleter implements IMcpTool
     /**
      * Reports a failed refactoring build for a child with a resource of its own without calling
      * every failure unsupported: only a missing EDT class or method is an unsupported child type.
+     * <p>
+     * A LinkageError is treated as that missing API - it covers NoSuchMethodError,
+     * NoClassDefFoundError and AbstractMethodError. The family is broader than a missing method:
+     * ExceptionInInitializerError, UnsatisfiedLinkError and ClassCircularityError also extend it,
+     * and those rare failures are accepted under this label.
+     * </p>
      *
      * @param fqn the child address
      * @param failure what the service threw
@@ -306,7 +313,7 @@ public class MetadataObjectDeleter implements IMcpTool
      */
     static String deleteRefactoringFailure(String fqn, Throwable failure)
     {
-        String reason = failure.getMessage() != null ? failure.getMessage() : failure.getClass().getSimpleName();
+        String reason = TextSuggest.safeMessage(failure);
         if (failure instanceof LinkageError)
         {
             return unsupportedDeleteRefusal(fqn, reason);
@@ -550,20 +557,6 @@ public class MetadataObjectDeleter implements IMcpTool
     }
 
     /**
-     * Kinds of child that live in a file of their own, as opposed to inside the owner's {@code .mdo}.
-     * <p>
-     * The split decides what "gone" can be asked about. A form, a template, a command and a
-     * scheduled-job-like child each have a folder or a file under the owner; an attribute, a tabular
-     * section or a dimension is a few lines inside the owner's own file, and asking the disk about
-     * those would answer "the owner is still there" - which is true and says nothing about the
-     * child. Those are confirmed by reading the owner back, not by looking at the disk.
-     * </p>
-     */
-    private static final java.util.Set<String> OWN_RESOURCE_KINDS =
-        java.util.Collections.unmodifiableSet(new java.util.HashSet<>(java.util.Arrays.asList(
-            "Form", "Template", "Command", "Форма", "Макет", "Команда"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$
-
-    /**
      * Whether the address names a child that has a resource of its own on disk.
      * <p>
      * A form, a template and a command each own a folder under the owner; an attribute, a tabular
@@ -582,7 +575,28 @@ public class MetadataObjectDeleter implements IMcpTool
             return false;
         }
         String[] parts = objectFqn.split("\\."); //$NON-NLS-1$
-        return parts.length == 4 && OWN_RESOURCE_KINDS.contains(parts[2]);
+        return parts.length == 4 && ownResourceCollection(parts[2]) != null;
+    }
+
+    /**
+     * The collection getter of a child kind that lives in a file of its own, or {@code null}.
+     * <p>
+     * Uses the same kind table as {@link #findChild}, so a spelling or alias the resolver accepts
+     * (forms, формы, ФОРМА, templates, commands) is classified here too. Comparing the raw segment
+     * with a fixed set would send an alias to the generic path and lose the precise refusal.
+     * </p>
+     *
+     * @param childType the child-type token from the address
+     * @return getForms, getTemplates, getCommands, or {@code null}
+     */
+    private static String ownResourceCollection(String childType)
+    {
+        String getter = childCollectionGetter(childType);
+        if ("getForms".equals(getter) || "getTemplates".equals(getter) || "getCommands".equals(getter)) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        {
+            return getter;
+        }
+        return null;
     }
 
     /**
@@ -622,22 +636,21 @@ public class MetadataObjectDeleter implements IMcpTool
     /**
      * The folder a kind of child sits in, in the spelling the export uses.
      *
-     * @param kind the kind as the caller wrote it, in either language
+     * @param kind the kind as the caller wrote it, in either language or number
      * @return the English plural folder name
      */
     static String englishKindFolder(String kind)
     {
-        switch (kind)
+        String getter = ownResourceCollection(kind);
+        if ("getForms".equals(getter)) //$NON-NLS-1$
         {
-        case "Форма": //$NON-NLS-1$
-        case "Form": //$NON-NLS-1$
             return "Forms"; //$NON-NLS-1$
-        case "Макет": //$NON-NLS-1$
-        case "Template": //$NON-NLS-1$
-            return "Templates"; //$NON-NLS-1$
-        default:
-            return "Commands"; //$NON-NLS-1$
         }
+        if ("getTemplates".equals(getter)) //$NON-NLS-1$
+        {
+            return "Templates"; //$NON-NLS-1$
+        }
+        return "Commands"; //$NON-NLS-1$
     }
 
     /**

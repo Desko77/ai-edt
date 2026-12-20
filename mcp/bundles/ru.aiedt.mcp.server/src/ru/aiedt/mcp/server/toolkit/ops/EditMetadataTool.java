@@ -3653,9 +3653,16 @@ public class EditMetadataTool implements IMcpTool
         }
         if (markdown.startsWith("Error")) //$NON-NLS-1$
         {
-            return ToolResult.error(markdown)
-                .put("operation", op) //$NON-NLS-1$
-                .toJson();
+            ToolResult error = ToolResult.error(markdown)
+                .put("operation", op); //$NON-NLS-1$
+            // A rename refusal that carries the supportLock text line gets the same structured
+            // field the form and module write answers already hold.
+            Map<String, Object> supportLock = ModelEditabilityGuard.parseSupportLockLine(markdown);
+            if (supportLock != null)
+            {
+                error.put(ErrorTags.SUPPORT_LOCK.wire(), supportLock);
+            }
+            return error.toJson();
         }
         return ToolResult.success()
             .put("operation", op) //$NON-NLS-1$
