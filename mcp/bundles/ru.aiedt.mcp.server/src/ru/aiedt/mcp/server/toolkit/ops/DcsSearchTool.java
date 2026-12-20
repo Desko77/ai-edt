@@ -97,6 +97,19 @@ public class DcsSearchTool implements IMcpTool
     @Override
     public String execute(Map<String, String> params)
     {
+        return execute(params, Pattern::compile);
+    }
+
+    /**
+     * Runs a search with the supplied pattern compiler. Production uses {@link Pattern#compile};
+     * the test seam throws a stack overflow during compilation without a hostile pattern.
+     *
+     * @param params the tool arguments
+     * @param patternCompiler builds the search pattern
+     * @return the answer
+     */
+    String execute(Map<String, String> params, RegexStackGuard.PatternCompiler patternCompiler)
+    {
         String projectName = JsonUtils.extractStringArgument(params, "projectName"); //$NON-NLS-1$
         String query = JsonUtils.extractStringArgument(params, "query"); //$NON-NLS-1$
         boolean caseSensitive = JsonUtils.extractBooleanArgument(params, "caseSensitive", false); //$NON-NLS-1$
@@ -120,15 +133,25 @@ public class DcsSearchTool implements IMcpTool
             return "Error: " + ProjectResolver.describeNotFound(projectName); //$NON-NLS-1$
         }
 
-        Pattern pattern;
-        try
+        // Compilation can recurse in the pattern parser too, so it runs on the guarded worker like
+        // schema matching. A stack overflow becomes the same refusal; a syntax error keeps its
+        // message. This guard covers compilation only: DCS still has no time budget or cancel.
+        RegexStackGuard.Outcome<Pattern> compiled = RegexStackGuard.run("aiedt-dcs-compile", //$NON-NLS-1$
+            () -> compile(query, isRegex, caseSensitive, patternCompiler));
+        if (compiled.failure instanceof StackOverflowError)
         {
-            pattern = compile(query, isRegex, caseSensitive);
+            return RegexStackGuard.stackOverflowRefusal("query", null, "projectName or pathFilter"); //$NON-NLS-1$ //$NON-NLS-2$
         }
-        catch (PatternSyntaxException e)
+        if (compiled.failure instanceof PatternSyntaxException)
         {
+            PatternSyntaxException e = (PatternSyntaxException)compiled.failure;
             return "Error: Invalid regex pattern '" + query + "': " + TextSuggest.safeMessage(e); //$NON-NLS-1$ //$NON-NLS-2$
         }
+        if (compiled.failure != null)
+        {
+            throw RegexStackGuard.unchecked(compiled.failure);
+        }
+        Pattern pattern = compiled.value;
 
         Collector collector = new Collector(pattern, pathFilter, maxResults);
         IResource srcFolder = project.findMember("src"); //$NON-NLS-1$
@@ -177,12 +200,28 @@ public class DcsSearchTool implements IMcpTool
      */
     static Pattern compile(String query, boolean isRegex, boolean caseSensitive)
     {
+        return compile(query, isRegex, caseSensitive, Pattern::compile);
+    }
+
+    /**
+     * Compiles the query through the supplied compiler, with the same flags as the ordinary entry.
+     *
+     * @param query the text or regular expression
+     * @param isRegex whether the query is a regular expression
+     * @param caseSensitive whether case must match
+     * @param patternCompiler builds the pattern
+     * @return the pattern
+     * @throws PatternSyntaxException when a regular expression does not compile
+     */
+    static Pattern compile(String query, boolean isRegex, boolean caseSensitive,
+        RegexStackGuard.PatternCompiler patternCompiler)
+    {
         int flags = Pattern.UNICODE_CHARACTER_CLASS | Pattern.MULTILINE;
         if (!caseSensitive)
         {
             flags |= Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE;
         }
-        return Pattern.compile(isRegex ? query : Pattern.quote(query), flags);
+        return patternCompiler.compile(isRegex ? query : Pattern.quote(query), flags);
     }
 
     /**
