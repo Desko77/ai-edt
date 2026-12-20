@@ -526,7 +526,7 @@
 <summary><code>self_upkeep</code> - обновление самого плагина</summary>
 
 Инструмент сверяет сборку плагина с update site, настроенным в
-**EDT Preferences > AI-EDT > General > Updates**, и по явному подтверждению устанавливает более
+**EDT Preferences > AI-EDT > Workbench > Updates**, и по явному подтверждению устанавливает более
 новую версию. Канонический путь - `project_admin operation=self_upkeep`; самостоятельное имя
 `self_upkeep` пресет Canonical скрывает из `tools/list`, но прямым вызовом оно доступно и
 принимает те же доводы. Действие задается доводом `action` (не `operation`): `status` (по
