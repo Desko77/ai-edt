@@ -915,7 +915,8 @@ Not every tool belongs to a facade. These are called by name.
 Three more are reached through a facade rather than by name, because the Canonical preset hides
 them: `extension_workshop operation=list_interceptors`, `project_admin operation=self_upkeep` and
 `project_admin operation=answer_dialog`. `list_interceptors` reads the annotation only where it is
-declared: an annotation commented out (`// &Перед(...)`) is not an interceptor.
+declared: an annotation commented out (`// &Перед(...)`) is not an interceptor. The contract of
+`self_upkeep` is in "Plugin self-update" below.
 
 Debug & Test switches off the destructive members of the applications group by name, so these are
 refused under it both as a direct call and as the facade operation: `update_database`,
@@ -924,6 +925,62 @@ refused under it both as a direct call and as the facade operation: `update_data
 `uninstall_extension`, `set_infobase_credentials`, `register_infobase`, `branch_infobase`,
 `create_launch_config`, `sync_control`, `resync_to_disk`, `restart_edt`, `answer_dialog`,
 `self_upkeep`.
+
+## Plugin self-update
+
+`project_admin operation=self_upkeep` is the Canonical route to the standalone `self_upkeep` tool;
+the standalone name stays callable and takes the same arguments. The action argument is `action`,
+not `operation`: `status` (default), `check`, `install` or `help`; an unknown action is refused with
+the accepted list. Switching `self_upkeep` off in the tool settings also switches off the facade
+operation: the facade checks the gate and refuses rather than bypassing it.
+
+`status` reports what is already known without touching the network. `check` asks the saved update
+site now, ignoring the daily throttle and the background lookup switch, and blocks the call until
+the site answers or its 60-second network deadline expires. Neither issues a `runKey`. The answer
+carries `state`, `updateAvailable`, `canInstall`, `managed`, `watcherRunning` and `nextStep`, and,
+when known, `site`, `installedVersion`, `offeredVersion`, `checkedAtMillis` and `note`. In
+`restart_pending` the version awaiting the next start is `pendingVersion` instead of
+`offeredVersion`. `check_failed`, `cancelled` and `timed_out` are errors (`success: false`), with
+the reason in `note` when present and the next step in `nextStep`.
+
+`install` requires `confirm=true` and `version` set to the `offeredVersion` from the `status` or
+`check` answer shown to the user. Only boolean `true` confirms; a missing `confirm`, `false` or a
+non-boolean string is refused. A missing, blank, malformed or mismatching version is refused too, as
+is an install with no offer on the table or while another update operation is already running;
+nothing is queued in any of these cases. It installs the named version, not whatever the site holds
+when the job runs. If the offer changed after the user saw it, the refusal names the version shown
+and the new one, and the newer offer stays on the table. `ReleaseSweep.installNow` checks the
+approved version against the current offer again before provisioning starts; a mismatch ends the
+attempt as `check_failed` with the reason in `note` and installs nothing. The saved update site is
+compared with the site the offer came from as well: editing the address does not redirect an
+approved install to another site.
+
+A successful `install` does not wait for p2 or hold the call: it returns at once with
+`state=installing` and starts the single shared `ReleaseJobs` background job (the same runner the
+settings page and the status bar use). There is no `runKey` to remember or pass: poll
+`action=status`. While the job runs, `status` answers `installing`, and another `install` is refused
+with `Another AI-EDT update operation is already running` without starting a second job. When the
+job settles, `status` reports `restart_pending` on success, or one of the error states
+`check_failed`, `cancelled` and `timed_out`.
+
+`restart` applies to `install` only and defaults to `true`. When the background install finishes in
+`restart_pending`, the tool runs `restart_edt action=restart`; the MCP connection drops because the
+server runs inside EDT, so reconnect once `/health` answers again. With `restart=false` the profile
+stays updated and the old code keeps running until the next EDT start. An invalid `restart` value is
+refused before the install. While the state is `restart_pending`, no new check or install starts:
+the restart comes first.
+
+Limits. A fresh or unconfigured installation is `dormant`: with no saved update site nothing goes
+to the network until one is saved in EDT Preferences > AI-EDT > General > Updates. The site must be
+`https`; plain `http` is refused and `file:` is allowed only with **Allow a local site** enabled.
+Updating from a site requires an installation p2 manages: with `managed=false` (a PDE launch,
+dropins or another profile) there is nothing to update. Until releases are signed, p2 cannot verify
+what it downloads and may show EDT's own trust prompt; only a person at the keyboard can answer it.
+An install through the tool runs in the background and may wait on that prompt for its 15-minute
+deadline; expiry ends as `timed_out`, and a user cancel in the Eclipse progress view ends as
+`cancelled`. The site is not fetched again during install. Whoever controls the configured address
+decides what code would enter the IDE; the tool neither answers the trust prompt for the user nor
+changes the signature policy. Read-only, Debug & Test and Code Review switch `self_upkeep` off.
 
 ### Vanessa observation deadline and ownership
 
