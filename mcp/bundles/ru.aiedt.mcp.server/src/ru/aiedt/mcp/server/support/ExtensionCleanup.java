@@ -335,7 +335,7 @@ public final class ExtensionCleanup
         /** Candidates whose deletion was attempted and failed. */
         public final List<String> failed = new ArrayList<>();
 
-        /** Candidates not attempted after the first failure. */
+        /** Candidates not attempted after the first failure or after a cancellation. */
         public final List<String> remaining = new ArrayList<>();
 
         /** Failure text per failed FQN. */
@@ -821,6 +821,15 @@ public final class ExtensionCleanup
 
     /**
      * Runs the destructive half on the UI thread after the plan and digest checks.
+     * <p>
+     * Before every deletion the loop reads the call's cancellation flag, so an operator's cancel
+     * stops the deletions that have not started yet: the outcome is then an exact partial with
+     * the candidates it did not attempt. A refactoring that already started is not taken back.
+     * The restore point id is written to the platform log immediately after the point is created
+     * and before the first deletion. The final outcome is logged once when the deletions finish;
+     * a failure after the point is logged separately with only the known lists and an unknown
+     * status. Both records outlive an answer to the agent that was dropped while this work ran.
+     * </p>
      *
      * @param session live session
      * @param expectedDigest the expected plan digest
@@ -907,14 +916,66 @@ public final class ExtensionCleanup
             return out;
         }
 
+        progress.pointId = point.pointId;
+        try
+        {
+            return applyAfterRestorePoint(session, plan, point.pointId, progress);
+        }
+        catch (Throwable failure)
+        {
+            logInterrupted(plan, point.pointId, progress, failure);
+            if (failure instanceof RuntimeException runtime)
+            {
+                throw runtime;
+            }
+            if (failure instanceof Error error)
+            {
+                throw error;
+            }
+            throw new IllegalStateException(failure);
+        }
+    }
+
+    /**
+     * Runs the deletions once the restore point exists. The point id is recorded before the first
+     * deletion; a failure that escapes this method is logged separately by the caller as an
+     * interrupted outcome, so the ordinary final record is not written twice.
+     *
+     * @param session live session
+     * @param plan the fresh plan already accepted for deletion
+     * @param pointId the created restore point
+     * @param progress what this work has recorded so far
+     * @return the outcome of the deletions
+     */
+    private static Outcome applyAfterRestorePoint(Session session, Plan plan, String pointId, Progress progress)
+    {
+        logRestorePoint(plan, pointId);
         Outcome out = new Outcome();
         out.plan = plan;
-        out.pointId = point.pointId;
-        progress.pointId = point.pointId;
+        out.pointId = pointId;
+        // The call's cancellation flag travels to this thread together with the work
+        // (ToolCallScope.carryCancellation in UiSync.call), so the operator's cancel is readable
+        // between two deletions. The checkpoint goes before every deletion: a cancel that
+        // arrived while the plan was read leaves everything in place.
+        ToolCallScope scope = ToolCallScope.current();
+        ToolCallScope.Cancellation cancellation = scope == null ? null : scope.cancellation();
         List<String> candidates = new ArrayList<>(plan.candidates);
+        String stoppedBy = null;
         for (int i = 0; i < candidates.size(); i++)
         {
             String fqn = candidates.get(i);
+            if (cancellation != null && cancellation.isCancelled())
+            {
+                String given = cancellation.reason();
+                stoppedBy = given == null || given.isBlank() ? "no reason given" : given; //$NON-NLS-1$
+                for (int j = i; j < candidates.size(); j++)
+                {
+                    // Not attempted, so not failed: the candidate goes to the remaining list.
+                    out.remaining.add(candidates.get(j));
+                    progress.remaining.add(candidates.get(j));
+                }
+                break;
+            }
             StringBuilder why = new StringBuilder();
             boolean ok;
             try
@@ -944,13 +1005,7 @@ public final class ExtensionCleanup
             }
             break;
         }
-        if (out.failed.isEmpty())
-        {
-            out.status = "applied"; //$NON-NLS-1$
-            out.reason = null;
-            out.error = null;
-        }
-        else
+        if (!out.failed.isEmpty())
         {
             out.status = "partial"; //$NON-NLS-1$
             out.reason = "deletionFailed"; //$NON-NLS-1$
@@ -959,7 +1014,99 @@ public final class ExtensionCleanup
                 + out.remaining.size() + " remain. Restore point pointId=" + out.pointId //$NON-NLS-1$
                 + " covers project files only; the infobase is not rolled back."; //$NON-NLS-1$
         }
+        else if (stoppedBy != null)
+        {
+            out.status = "partial"; //$NON-NLS-1$
+            out.reason = "cancelled"; //$NON-NLS-1$
+            out.error = "Cleanup stopped on a cancellation request (" + stoppedBy //$NON-NLS-1$
+                + ") after deleting " + out.deleted.size() + " of " + candidates.size() //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                + " candidate(s); " + out.remaining.size() + " remain and were not attempted. " //$NON-NLS-1$ //$NON-NLS-2$
+                + "Restore point pointId=" + out.pointId //$NON-NLS-1$
+                + " covers project files only; the infobase is not rolled back."; //$NON-NLS-1$
+        }
+        else
+        {
+            out.status = "applied"; //$NON-NLS-1$
+            out.reason = null;
+            out.error = null;
+        }
+        logApplied(out);
         return out;
+    }
+
+    /**
+     * Records the restore point immediately after it was created and before the first deletion.
+     * The answer to the agent can be lost while this UI work is still running, and a later failure
+     * must not take the id with it. This is not the final outcome record.
+     *
+     * @param plan the plan being applied
+     * @param pointId the created restore point
+     */
+    private static void logRestorePoint(Plan plan, String pointId)
+    {
+        try
+        {
+            Activator.logInfo("Extension cleanup restore point: project=" + plan.extension //$NON-NLS-1$
+                + " pointId=" + pointId); //$NON-NLS-1$
+        }
+        catch (RuntimeException notLogged)
+        {
+            // Logging is best effort; an unavailable logger must not change the cleanup.
+        }
+    }
+
+    /**
+     * Records an unexpected failure after the restore point exists, when the ordinary final
+     * outcome was not produced or logged. Only the lists recorded before the failure are named,
+     * alongside the unknown status and {@code final=false}; an empty known list is not presented
+     * as an exact result. This path does not write the ordinary final record.
+     *
+     * @param plan the plan being applied
+     * @param pointId the restore point created before the failure
+     * @param progress what the work had recorded before the failure
+     * @param failure what stopped the work
+     */
+    private static void logInterrupted(Plan plan, String pointId, Progress progress, Throwable failure)
+    {
+        try
+        {
+            Activator.logInfo("Extension cleanup apply interrupted: project=" + plan.extension //$NON-NLS-1$
+                + " status=outcomeUnknown pointId=" + pointId //$NON-NLS-1$
+                + " final=false" //$NON-NLS-1$
+                + " deletedKnown=" + progress.deleted + " failedKnown=" + progress.failed //$NON-NLS-1$ //$NON-NLS-2$
+                + " remainingKnown=" + progress.remaining //$NON-NLS-1$
+                + " cause=" + messageOf(failure)); //$NON-NLS-1$
+        }
+        catch (RuntimeException notLogged)
+        {
+            // Logging is best effort; an unavailable logger must not replace the failure.
+        }
+    }
+
+    /**
+     * Leaves one line in the platform log for an apply that reached its deletions. The answer to
+     * the agent can be dropped: an operator signal takes its place, or the server cuts the
+     * exchange at its deadline. The restore point and the exact lists must outlive that, and the
+     * log is where they are found again.
+     *
+     * @param out the outcome of the deletions, with its plan
+     */
+    private static void logApplied(Outcome out)
+    {
+        try
+        {
+            Activator.logInfo("Extension cleanup apply: project=" + out.plan.extension //$NON-NLS-1$
+                + " status=" + out.status //$NON-NLS-1$
+                + (out.reason == null ? "" : " reason=" + out.reason) //$NON-NLS-1$ //$NON-NLS-2$
+                + " pointId=" + out.pointId //$NON-NLS-1$
+                + " deleted=" + out.deleted + " failed=" + out.failed //$NON-NLS-1$ //$NON-NLS-2$
+                + " remaining=" + out.remaining); //$NON-NLS-1$
+        }
+        catch (RuntimeException notLogged)
+        {
+            // The outcome is still the agent's answer. A log that could not be written must not
+            // replace it with a failure.
+        }
     }
 
     /**
