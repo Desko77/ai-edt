@@ -361,7 +361,9 @@ public class TheProseOfParameterDescriptionsIsWeighedTest
         PROSE.put("project_admin", Integer.valueOf(1813));
         PROSE.put("docs_lookup", Integer.valueOf(1556));
         PROSE.put("support_registry", Integer.valueOf(1574));
-        PROSE.put("external_object_workshop", Integer.valueOf(1716));
+        // Remeasured on 5473aa94 (2026-12-20) after the synonym description began naming the
+        // parent configuration language: 1708 bytes (-8).
+        PROSE.put("external_object_workshop", Integer.valueOf(1708));
         PROSE.put("validate_query", Integer.valueOf(1122));
         // Measured 24.11: the module query scanner joined BSL_CODE.
         PROSE.put("validate_module_queries", Integer.valueOf(510));
@@ -796,5 +798,8 @@ public class TheProseOfParameterDescriptionsIsWeighedTest
     // Remeasured on 0a0e48b1 (2026-12-20) after compacting edit_metadata catalogue prose without
     // losing facts: 96463 UTF-8 bytes. edit_metadata prose shrank by 179 bytes
     // (11738 - 179 = 11559); 96642 - 179 = 96463.
-    private static final int DOCUMENT_PROSE = 96463;
+    // Remeasured on 5473aa94 (2026-12-20): 96455 UTF-8 bytes. Only external_object_workshop
+    // changed: its synonym argument description is 8 bytes shorter (1716 - 8 = 1708);
+    // 96463 - 8 = 96455.
+    private static final int DOCUMENT_PROSE = 96455;
 }
