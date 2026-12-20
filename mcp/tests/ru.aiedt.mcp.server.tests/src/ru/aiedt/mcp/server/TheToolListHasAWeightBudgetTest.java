@@ -332,7 +332,13 @@ public class TheToolListHasAWeightBudgetTest
     // branch, lowered from the values the history above records; the history stays as evidence
     // of earlier measurements. Remeasured on the merged sprint/1.5 tree at 763b2775 after F1 and
     // F7 joined (2026-12-19): 52 tools, 175363 bytes; prose 95946; structure 79417.
-    private static final int DOCUMENT_BUDGET = 175363;
+    // Remeasured on the exact sprint/1.5 base 3a26dfc9 (2026-12-20): 52 tools, 175991 bytes;
+    // prose 96522; structure 79469. Only two entries grew after 763b2775: edit_metadata by 232
+    // bytes for the rename preview and nested child addresses (objectFqn, confirm and the
+    // operation descriptions), and infobase_admin by 396 bytes for extensionOnly and the update
+    // scope sentences (the property name, type and JSON account for 52 of them, the prose for
+    // 344). 175363 + 232 + 396 = 175991; 95946 + 232 + 344 = 96522.
+    private static final int DOCUMENT_BUDGET = 175991;
 
     /**
      * The sum of the readable text of every contract-bearing {@code operation=help topic=<operation>}
@@ -348,13 +354,23 @@ public class TheToolListHasAWeightBudgetTest
      * The earlier record here claimed the sum was 1921702 bytes both before and after the diet.
      * That comparison is not reliable: the contracts of the in-place operations of infobase_admin
      * print descriptions from the facade schema, and the diet changed them. No "before"
-     * measurement of the contracts sum was taken on this branch. The only measurement known is
-     * the "after" one on the merged sprint/1.5 tree at 763b2775 (2026-12-19, same runtime):
-     * 383 contract-bearing operation answers, 1926749 bytes of text. The cap and the count follow
-     * that measurement.
+     * measurement of the contracts sum was taken on this branch. The "after" measurement on the
+     * merged sprint/1.5 tree at 763b2775 (2026-12-19, same runtime) was 383 contract-bearing
+     * operation answers, 1926749 bytes of text.
+     * </p>
+     * <p>
+     * Remeasured on the exact sprint/1.5 base 3a26dfc9 (2026-12-20, same runtime): 383
+     * contract-bearing operation answers, 1934518 bytes of text. The count is unchanged; the sum
+     * grew by 7769 bytes from the review follow-ups merged after 763b2775. The edit_metadata help
+     * gained the rename preview and nested child address contract (objectFqn, confirm and the
+     * delete_metadata_object and rename_metadata_object descriptions); the infobase_admin help
+     * gained extensionOnly and the update scope sentences, which also stand in the DatabaseUpdater
+     * schema its contracts print; the extension_workshop help gained the export_extension text
+     * saying the .cfe is read from the project's infobase and how update_database reaches it.
+     * The cap follows that measurement; the count stays 383.
      * </p>
      */
-    private static final int HELP_CONTRACTS_BUDGET = 1926749;
+    private static final int HELP_CONTRACTS_BUDGET = 1934518;
 
     /**
      * The number of operation topics that answered with a structured contract in the merged-tree
@@ -615,7 +631,9 @@ public class TheToolListHasAWeightBudgetTest
 
     static
     {
-        BUDGETS.put("edit_metadata", Integer.valueOf(19412)); //$NON-NLS-1$
+        // Remeasured on 3a26dfc9: 19644 bytes (was 19412, +232) for the rename preview and
+        // nested child address descriptions in the schema.
+        BUDGETS.put("edit_metadata", Integer.valueOf(19644)); //$NON-NLS-1$
         // git: the repository answers inside the IDE through the JGit that EDT ships - status,
         // branches and log carry the work tree, the index and the recent history, so a caller
         // never rebuilds what git already knows from the disk state.
@@ -653,7 +671,9 @@ public class TheToolListHasAWeightBudgetTest
         // for excludeEvents: the declaration on the facade schema and the sentence that says a
         // name or its start may be given and that the exclusion runs before the limit. Measured
         // 14.10: 12789.
-        BUDGETS.put("infobase_admin", Integer.valueOf(10132)); //$NON-NLS-1$
+        // Remeasured on 3a26dfc9: 10528 bytes (was 10132, +396) for extensionOnly, its sentence
+        // and the update scope sentences; 344 of the bytes are parameter prose.
+        BUDGETS.put("infobase_admin", Integer.valueOf(10528)); //$NON-NLS-1$
         // Cut from 6887 by the same pass. Measured 31.10: 5851.
         // Raised from 5851 to 6633 for the copy mode and the snapshot guard: sourceProjectName,
         // sourceModulePath and methodNames declare what a copy names, and expectedRevisionDigest makes

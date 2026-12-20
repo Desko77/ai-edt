@@ -239,7 +239,9 @@ public class TheProseOfParameterDescriptionsIsWeighedTest
         // Raised from 13730 for the route map and task addressing operations, and for
         // reportAffectedSettings: the facade names the removal operations, workshop and its own,
         // that list settings still pointing at what was removed (measured 29.09: 14772).
-        PROSE.put("edit_metadata", Integer.valueOf(11386));
+        // Remeasured on 3a26dfc9: 11618 bytes (was 11386, +232) for the rename preview and nested
+        // child address descriptions (objectFqn, confirm).
+        PROSE.put("edit_metadata", Integer.valueOf(11618));
         // git: operation, projectName and the log's limit are the whole surface a client builds
         // the call from - the repository answers the rest. Grown to 875 for the commit's five
         // arguments (paths by name - there is no add-all - the message, and the author pair a
@@ -310,7 +312,9 @@ public class TheProseOfParameterDescriptionsIsWeighedTest
         // 8538. Raised to 8923 for bypassedCheckIds and skipValidation: the first names the check
         // ids a call lets through, the second says it skips the whole scan and stays the last
         // resort; the two sentences add 385 bytes as written.
-        PROSE.put("infobase_admin", Integer.valueOf(6473));
+        // Remeasured on 3a26dfc9: 6817 bytes (was 6473, +344) for extensionOnly and the update
+        // scope sentences.
+        PROSE.put("infobase_admin", Integer.valueOf(6817));
         // Raised from 3064 for the objects argument of export_infobase_objects - the three
         // address shapes a caller cannot guess - and the sentences outputPath, timeoutSeconds and
         // runKey gained naming that operation (measured 24.09: 3810). And by 924 for
@@ -779,5 +783,10 @@ public class TheProseOfParameterDescriptionsIsWeighedTest
     // Per-tool prose budgets below were the after measurements on that branch, lowered from the
     // recorded values above. Remeasured on the merged sprint/1.5 tree at 763b2775 after F1 and
     // F7 joined (2026-12-19): 95946 UTF-8 bytes; the per-tool budgets are those measurements.
-    private static final int DOCUMENT_PROSE = 95946;
+    // Remeasured on the exact sprint/1.5 base 3a26dfc9 (2026-12-20): 96522 UTF-8 bytes;
+    // structure 79469. Only edit_metadata and infobase_admin grew: edit_metadata's parameter prose
+    // by 232 bytes for the rename preview and nested child addresses (objectFqn, confirm), and
+    // infobase_admin's by 344 for extensionOnly and the update scope sentences.
+    // 95946 + 232 + 344 = 96522.
+    private static final int DOCUMENT_PROSE = 96522;
 }
