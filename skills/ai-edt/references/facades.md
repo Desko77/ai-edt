@@ -305,6 +305,54 @@ Two things worth knowing before the first call:
   object keeps its types in the extension block, and setting a type wrote to a property it does not
   have while answering `applied:true`.
 
+### Synonyms on creation
+
+Creating operations take an optional `synonym`. Omitted or blank on a new metadata element with a
+synonym map, it is generated from the element name: `СуммаДокумента` gives `Сумма документа`,
+`АдресЭП` - `Адрес ЭП`, `ФормаСписка` - `Форма списка`. CamelCase words are split; acronyms
+stay whole, following ordinary words start lowercase, and underscores are kept. The configuration's
+own `namePrefix` is removed from the start only when the name starts with it and text remains after
+it: `Расш_ФормаСписка` with that prefix gives `Форма списка`, while the prefix alone, a foreign
+prefix, or an empty, blank or absent prefix removes nothing from the name. The technical name is never
+changed. The generated text is stored under the configuration's default language code (if that code
+is blank, under the language's name); `ru` is the fallback only when the configuration or its
+default language cannot be read. An explicit `synonym` wins over generation: a plain string is
+trimmed and written under that default language, and a JSON object of language codes replaces the
+whole synonym map. An invalid map is refused whole,
+leaving the map unchanged. `synonymApplied` and `synonymSource` (`explicit` or `generated`) report
+the outcome; a write failure answers `synonymApplied=false` with `synonymNotSet.reason`. An omitted
+`synonym` does not overwrite a non-blank synonym of an existing element; a blank synonym may be
+backfilled on an idempotent add. `synonym` is read by `edit_metadata` creation operations
+(`create_object`, `add_object_attribute`, `add_tabular_section`, `add_tabular_section_attribute`,
+`create_object_command`, `add_register_field`, `add_addressing_attribute`, `add_accounting_flag`,
+`add_ext_dimension_accounting_flag`, `add_recalculation`, `add_recalculation_dimension`,
+`add_enum_value`, `add_url_template`, `add_url_template_method`, `create_web_service`,
+`add_web_service_operation`, `add_operation_parameter`, `create_http_service`, `create_form`,
+`add_template`, `create_report_schema`, `add_metadata_attribute`), and by `dcs_workshop create_schema`,
+`mxl_workshop create_template`, `project_admin operation=create_project` (or `create_project`),
+`extension_workshop create_extension_project`, `external_object_workshop create`,
+`external_data_source_workshop` `add_table` / `add_field` / `add_function`, and
+`ordinary_forms create_form`.
+
+Root exceptions:
+
+- `create_project`: the new configuration has no default language yet, so a generated synonym is
+  stored under `ru`; there is no `namePrefix` to strip.
+- `extension_workshop create_extension_project`: the language is the base configuration's default
+  language (or `ru` when it cannot be read); the text is generated from the new extension name with
+  no `namePrefix` stripped, including one the new extension itself is given.
+- `external_object_workshop create`: the language is the default language of the accessible parent
+  configuration named by `parentProjectName`, otherwise `ru`; no `namePrefix` is stripped. An
+  explicit language map is kept as given.
+- `add_predefined_item` has no synonym map: its presentation `description` uses the same generator
+  when not given explicitly.
+- `ordinary_forms create_form` stores the synonym under `language` (configuration default, `ru`
+  fallback), reports `synonymSource`, and defaults `title` to the synonym; its `model.synonym`
+  carries the text. Unlike the metadata routes above, it does not add `synonymApplied`.
+
+When a synonym is written, the metadata routes report `synonym`, `synonymApplied` and
+`synonymSource`; `ordinary_forms create_form` is the exception described above.
+
 ### Localized object presentations
 
 `edit_metadata operation=set_object_property` writes `objectPresentation`,
@@ -1017,13 +1065,15 @@ The owned Windows launch builds its command line with the JDK `ProcessBuilder` s
 
 Use `cancel=true` with the key for cooperative cancellation. Before launch it prevents mutation; after launch the operation remains tracked until its worker actually exits, and the result can name a residual project. Cancellation never deletes a project. `dialogObservationAvailable=false` is explicit when no authoritative creation-owned dialog handle exists; do not infer authentication failure from elapsed time or a building state. A finished result can be collected once; an unknown or collected key is not a request to create again.
 
+`create_extension_project` takes `synonym` for the new extension root Configuration: omitted, it is generated from the extension name in the base configuration's default language (`ru` fallback) with no `namePrefix` stripped; explicit text is kept as given. When written, the answer carries `synonym`, `synonymApplied` and `synonymSource` (`explicit` or `generated`).
+
 ## Will this delivery break the extension
 
 Two questions, and neither answers the other.
 
 | Ask | Operation | What it reads |
 |---|---|---|
-| what new borrowing may involve | `extension_workshop operation=preview_borrow` | read-only; pass `projectName`, `objectFqn`, optionally `baseProjectName` and `includeChildren=true`. Candidates, already attached and unknown are separate. Does not predict objects EDT pulls in during adoption or bypass the facade's availability. An address that names a form also answers `formResources`, the resources the borrow will add, counted the same way |
+| what new borrowing may involve | `extension_workshop operation=preview_borrow` | read-only; pass `projectName`, `objectFqn`, optionally `baseProjectName` and `includeChildren=true`. Candidates, already attached and unknown are separate. Does not predict objects EDT pulls in during adoption or bypass the facade's availability. An address that names a form also answers `formResources`; its counters and the preview difference are below |
 | what a new delivery breaks in an extension | `extension_workshop operation=check_release_fitness` | declarations in the model: a borrowed object gone, a borrowed field gone, a field whose type moved, and a same-named object or attribute that is not the one adopted - a different `uuid` means a replacement, not the same object renamed. An adopted object or attribute with no adoption link (`objectBelonging=Adopted` and no `extendedConfigurationObject`) has no base to compare with: all of them together are ONE summary finding, `kind=adoption link`, carrying the counts of objects and attributes, a few example addresses and the way forward, and it comes after every real finding; `update_borrowed` lists those addresses under `notChecked` and writes no link, `borrow_object` writes it. A `uuid` or a type that cannot be read on a linked object is a finding saying so and on which side, never a silent agreement. Needs `baseProjectName`, the project the new delivery is loaded as |
 | what drifted in the extension and what apply would write | `extension_workshop operation=update_borrowed` | the extension's own record of what it borrowed, against the base: uuid links, controlled types with qualifiers, form items, handler signatures. `apply=true` aligns the controlled types and updates the borrowed forms; the rest it refuses to touch and says so |
 | whether the handlers still fit their targets | `extension_workshop operation=list_interceptors` with `baseProjectName` | the target's signature from the BSL model, and whether a controlled fragment's text drifted |
@@ -1044,6 +1094,28 @@ would not go in at all", usually the file or the platform version.
 Loading is not applicability: measured, a delivery with the borrowed catalogue deleted still
 answered "Загрузка конфигурации успешно завершена" to the load. The applicability check is a
 separate question the platform only answers when asked.
+
+### Counters of `formResources`
+
+A borrow of a form and `preview_borrow` on a form address both answer the same block shape.
+`resources` lists the plan's fresh candidates (what a borrow would try to place), `added` what an
+executed borrow placed, `alreadyBorrowed` what the plan found attached and, after an executed
+borrow, unproven candidates the attempt found already attached; `notAdded` lists refused attempts
+and is present only after a borrow; `notAdopted` and `unresolved` are counted separately and are not
+part of `counted.resources`. `counted.resources = total(plan.candidates) + total(plan.alreadyAttached)`
+is the sum of fresh candidates and already attached resources the plan saw before the call, not the
+length of `resources`. For an executed borrow,
+`counted.resources = counted.added + counted.alreadyBorrowed +` the number of `notAdded` rows. A
+resource the form's own adoption pulls in during the same call is reported as `added`, never
+`alreadyBorrowed`; a candidate whose attachment could not be read is not proven fresh, and if the
+attempt finds it already attached it goes to `alreadyBorrowed`, not `added`. A `preview_borrow` form
+block is a plan only: `added` is an empty object, `counted.added` is 0,
+`counted.alreadyBorrowed = total(plan.alreadyAttached)`, and `counted.resources` still includes
+every fresh candidate. So a preview's `counted.resources` exceeds
+`counted.added + counted.alreadyBorrowed` while candidates exist, and equals
+`counted.alreadyBorrowed` only when the candidate list is empty. The preview does not promise that
+an apply adds the same resources: an attempt can land in `notAdded`, and objects EDT may pull in
+during adoption are not predicted.
 
 ## Cleaning up borrowings that match the base
 
@@ -1104,9 +1176,16 @@ files only; the infobase is neither copied nor rolled back by the cleanup or the
 | `dcs_workshop` | Data composition schemas. Validates query text and expressions before writing. `repair_schema` (through the facade: `edit_metadata operation=repair_report_schema`) puts the schema a `.dcs` holds back into a model that lost it - the template opens in EDT with the schema unavailable while the file is intact. Arguments `projectName`, `objectName`, `templateName` (by default the owner's main schema, named in the language of the configuration), `overwriteModel`, `dryRun`. The file is never written. `outcome`: `restored` (the model held none), `matched` (the model already serializes to the file, nothing changed), `refused_model_differs` (the model holds another schema - replaced only with `overwriteModel=true`, and then its serialization is written to `backupPath` beside the `.dcs`), `replaced`, `file_changed` (the file changed between the read and the attach - repeat), `no_template`, `no_file`. `success` is true only with `confirmed=true` - the model read back after the commit serializes to the file; otherwise `confirmation` says why. `dryRun=true` decides and answers without changing anything. An Object dataset requires `dataObjectName` on `add_dataset` and on `add_union_item` alike - a non-Object dataset refuses the argument. `add_total` writes `dataPath` from the expression unless `dataPath` is given. `add_appearance` builds a filter from `field` with `conditionValue` (a partial condition is refused with the argument named) and takes `appearance` as `Name=Value;Name=Value` - a JSON object or array is refused, it corrupts the file. The same arguments are on the `edit_metadata operation=add_conditional_appearance` alias. A write to report settings answers `settingsWarnings`: a filter that compares against nothing (`emptyFilterValue`) and a custom period without dates (`emptyPeriod`). Every operation except `help` writes the schema or the settings, and Read-only, Debug & Test and Code Review refuse it by the `dcs_workshop_writes` door before the UI thread is taken; `help` and `dryRun` keep working. |
 | `mxl_workshop` | Spreadsheet templates. Coordinates are 1-based. `check_print_width` answers from the model alone whether the print area fits the sheet by width. The content span is the column set the platform's paginator prints: the document's columns and the sets the rows carry are compared, each counted to its declared size rather than to the last cell, and the widest wins; a columns print area is measured over begin..end with the columns of row 0, not the set stored on the area; a rectangular print area is measured over x..x+width-1, the span the fit-to-width scale uses, and when the platform paginates that rectangle it takes one column more. Column widths follow the platform's inheritance: the column's own format, the format of the set of columns, the document's default format, then the platform's 72 eighths of a character. One character's width is measured in the template font (Arial 8), and `charWidthSource` names where the number came from, because a template near the edge flips its answer with the font the machine has. Page settings the model never set are taken as the platform takes them (A4, portrait, 10 mm margins, 100% scale) and are listed in `assumed`; a paper declared by its own dimensions (code -1 with pageWidth and pageHeight, millimetres) is measured by those, and any other code but A4 is measured as A4 and `assumed` says so. `verdict`: `fits`; `borderline` - over the printable width by no more than 5%, which another font moves back to `fits`; `overflows`; `smallPrint` - with `fitToPage`, the scale the content needs is below `smallScalePercent` (10..100, default 75); `empty` - no cell anywhere in the template. The answer carries `contentWidthMm`, `contentWidthCharUnits`, `printableWidthMm`, `marginMm` and `overflowMm` (one figure and its negation), `orientation`, `paper`, `printScalePercent`, and with `fitToPage` also `requiredScalePercent` and `fontSizeAfterScale`. A print scale stored in the model is reported as `printScalePercent` and is not folded into the width. Nothing is written. Writing operations are refused by Read-only, Debug & Test and Code Review through the `mxl_workshop_writes` door before the project is read; `read_template`, `list_named_areas`, `check_print_width`, `help` and `dryRun` keep working. |
 | `xdto_workshop` | XDTO package schemas. Create the package with `edit_metadata` first. An unavailable API returns a structured hint to `xdto_workshop operation=help`, which reports API availability. Writing operations are refused by Read-only, Debug & Test and Code Review through the `xdto_workshop_writes` door before the project is read; `read`, `help` and `dryRun` keep working. |
-| `extension_workshop` | Extension projects, borrowing objects and members, deployment, comparison, and what a new delivery does to an extension. Borrowing writes the link that makes the extension actually extend, and a borrow that cannot write it fails rather than reporting success; calling borrow again repairs an object left unlinked by an older build. `borrow_module` needs `moduleType` wherever an object has more than one module. `borrow_child` composes the child's FQN from `objectFqn` plus `childKind` and `name` - before that it borrowed the OWNER and answered "borrowed". `borrow_form_item` borrows the FORM that carries the item: a form item has no address of its own, so name the form with `formName` beside the owner or spell it in `objectFqn` (`Catalog.X.Form.ФормаЭлемента`); without a form named the call is refused and nothing is borrowed. A borrowed form brings what it refers to as well: `borrow_form_resources` (`projectName`, `objectFqn` as `CommonForm.X` or `Type.Owner.Form.X`, optional `baseProjectName`) borrows that composition alone, and the same composition rides with every form borrow. Each resource is one object - a common picture, a style item, a palette colour, a settings storage, a command of the command interface, a document journal - and never a cascade: a journal's registered documents are a reference of the journal and are not borrowed. The answer carries `formResources` with `resources`, `added`, `alreadyBorrowed`, `notAdopted` (the platform's refusal, or a palette colour on an 8.3 project, where the model has the kind only from 8.5.1) and `unresolved` (a reference no address follows from, named rather than dropped); `counted` says how both lists were counted. `update_borrowed` (arguments `projectName`, optional `baseProjectName`, optional `objectFqn`, `apply` default false) reviews everything the extension borrowed against the updated base - attributes and tabular-section attributes by uuid and by the controlled type composition (Checked entries, qualifiers included), forms by item names, interceptors by handler signature - and answers one status per row: `inSync`, `baseWider` (base wider, qualifiers unchanged), `typeConflict`, `sourceGone`, `renamedInBase`, `formOutOfDate`, `handlerSignatureChanged`. `apply=true` writes only the type conflicts (the base's exact type with qualifiers, or one `AnyRef` without qualifiers when the base went composite with reference types) and updates borrowed forms through the adopt service after its `isUpdatable`; everything else lands in `notApplied` with the reason, and `stillOutOfSync` is a re-read after the writes. Read-only, Debug & Test and Code Review refuse `apply=true`. `install_extension` loads a `.cfe` into an infobase and, with `updateDatabase` (default true), applies it there (`/UpdateDBCfg -Extension`): `databaseUpdated` is set only when the Designer log confirms the update, `databaseUpdateNote` explains an update that is not confirmed, and errors in that log refuse the call with `databaseUpdateFailed`. |
+| `extension_workshop` | Extension projects, borrowing objects and members, deployment, comparison, and what a new delivery does to an extension. Borrowing writes the link that makes the extension actually extend, and a borrow that cannot write it fails rather than reporting success; calling borrow again repairs an object left unlinked by an older build. `borrow_module` needs `moduleType` wherever an object has more than one module. `borrow_child` composes the child's FQN from `objectFqn` plus `childKind` and `name` - before that it borrowed the OWNER and answered "borrowed". `borrow_form_item` borrows the FORM that carries the item: a form item has no address of its own, so name the form with `formName` beside the owner or spell it in `objectFqn` (`Catalog.X.Form.ФормаЭлемента`); without a form named the call is refused and nothing is borrowed. A borrowed form brings what it refers to as well: `borrow_form_resources` (`projectName`, `objectFqn` as `CommonForm.X` or `Type.Owner.Form.X`, optional `baseProjectName`) borrows that composition alone, and the same composition rides with every form borrow. Each resource is one object - a common picture, a style item, a palette colour, a settings storage, a command of the command interface, a document journal - and never a cascade: a journal's registered documents are a reference of the journal and are not borrowed. The answer carries `formResources` with `resources`, `added`, `alreadyBorrowed`, `notAdopted` (the platform's refusal, or a palette colour on an 8.3 project, where the model has the kind only from 8.5.1) and `unresolved` (a reference no address follows from, named rather than dropped); `formResources.counted` and the preview difference are described below. `update_borrowed` (arguments `projectName`, optional `baseProjectName`, optional `objectFqn`, `apply` default false) reviews everything the extension borrowed against the updated base - attributes and tabular-section attributes by uuid and by the controlled type composition (Checked entries, qualifiers included), forms by item names, interceptors by handler signature - and answers one status per row: `inSync`, `baseWider` (base wider, qualifiers unchanged), `typeConflict`, `sourceGone`, `renamedInBase`, `formOutOfDate`, `handlerSignatureChanged`. `apply=true` writes only the type conflicts (the base's exact type with qualifiers, or one `AnyRef` without qualifiers when the base went composite with reference types) and updates borrowed forms through the adopt service after its `isUpdatable`; everything else lands in `notApplied` with the reason, and `stillOutOfSync` is a re-read after the writes. Read-only, Debug & Test and Code Review refuse `apply=true`. `install_extension` loads a `.cfe` into an infobase and, with `updateDatabase` (default true), applies it there (`/UpdateDBCfg -Extension`): `databaseUpdated` is set only when the Designer log confirms the update, `databaseUpdateNote` explains an update that is not confirmed, and errors in that log refuse the call with `databaseUpdateFailed`. |
 | `external_object_workshop` | External data processor and report projects, which are standalone DT projects rather than configuration objects. `import_external_object` adds an `.epf` / `.erf` to an existing container: `targetProjectName`, `inputPath`, `baseProjectName` (the configuration; the container's parent by default), `applicationId` (when the configuration has several applications - see `get_applications`). The binary is converted through the Designer of that application's infobase, the way `unpack_external_binary` does it: EDT releases the infobase and takes it back; a release that fails refuses the import (`infobaseNotReleased`), a reconnection that fails is named in `reconnectError` whatever the import's own outcome. The answer carries `hostProject` and `infobaseName`. Both operations write the workspace, and Read-only, Debug & Test and Code Review refuse them by the `external_object_workshop_writes` door before the workspace is read; `help` keeps working. |
 | `external_data_source_workshop` | Tables, fields and functions of an external data source. Writing operations are refused by Read-only, Debug & Test and Code Review through the `external_data_source_workshop_writes` door before the project is read; `list`, `help` and `dryRun` keep working. |
+
+`dcs_workshop create_schema`, `mxl_workshop create_template`, `external_object_workshop create` and
+`external_data_source_workshop` `add_table` / `add_field` / `add_function` accept `synonym`;
+omitted, the new object gets the generated synonym described under "Synonyms on creation". The
+external object root takes the parent configuration's default language and strips no prefix. A
+successful creation reports `synonym`, `synonymApplied` and `synonymSource`; an idempotent repeat
+that changes nothing reports no synonym outcome.
 
 `create_object_command` takes `group`: a standard token or friendly alias, or `CommandGroup.<name>`.
 The default is `FormCommandBarImportant`. A command with `commandParameterType` accepts a form

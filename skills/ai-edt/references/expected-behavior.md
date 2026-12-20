@@ -36,6 +36,25 @@ Tools correct callers on their own: a wrong enumeration value comes back with th
 missing required parameter comes back with an example. Read the message instead of guessing the
 next attempt.
 
+## The preset in force for this run
+
+The saved selection on the **Tools** tab is one source of the preset; `AIEDT_TOOL_PRESET=<ID>` in
+the EDT process environment is the other. The variable is read once when the settings service is
+created and is not an MCP argument. Accepted IDs, ignoring case and surrounding whitespace
+(including non-breaking space): `ALL_TOOLS`, `CANONICAL`, `READ_ONLY`, `EDITING`, `DEBUG_AND_TEST`,
+`CODE_REVIEW`. `CUSTOM` is not selectable: it names a hand-picked saved selection.
+
+A valid session preset supplies the disabled and unlisted sets for `tools/list` and the call gate
+for the whole run; it is not written to the saved selection. The **Tools** tab announces
+`Session preset in effect: ...` and labels its editable control `Saved preset:`. Saving a checkbox
+or another preset there changes only what the next EDT start uses; the running session keeps the
+session preset. Without the variable the saved selection applies. A blank value is the same as no
+variable. An unknown non-blank value, including `CUSTOM`, is ignored: the saved choice remains in
+force, one warning with the allowed IDs is logged, and the tab shows the notice that the value was
+ignored. An environment read that is denied is treated as no variable. `aiedt://guidance` reports
+availability under the preset in force, so a tool missing from `tools/list` or refused by the
+preset is not proof that the server lacks it.
+
 ## Stopping instead of looping
 
 One editing cycle is one object or one module until it validates. After two failed attempts at the
@@ -222,6 +241,17 @@ New catalogs carry `inputByString=Code,Description`; new documents carry `inputB
 `properties.inputByString` replaces this list with comma-separated field names. Every requested
 field must resolve; an empty or partially unresolved list refuses creation. Reference properties
 are applied after attachment, before the creating transaction commits.
+
+## Synonyms on creation
+
+An omitted or blank `synonym` on a creating call is not "leave blank": the new element gets a
+synonym generated from its name in the configuration's default language. The configuration's own
+`namePrefix` is removed from the start only when text remains; the name itself is never changed.
+Explicit text or a JSON map of language codes is kept as given. The metadata routes report
+`synonymApplied` and `synonymSource` (`explicit` or `generated`), with `synonymNotSet.reason` when
+the write failed; `ordinary_forms create_form` reports `synonymSource` and stores the text in
+`model.synonym` and `title`. An omitted `synonym` does not overwrite a non-blank existing synonym.
+The full rule and the root-language exceptions are in `facades.md`.
 
 ## Validation that looks wrong but is stale
 
