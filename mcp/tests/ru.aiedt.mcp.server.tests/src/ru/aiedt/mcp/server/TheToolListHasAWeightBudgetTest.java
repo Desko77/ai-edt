@@ -342,7 +342,11 @@ public class TheToolListHasAWeightBudgetTest
     // joined: 52 tools, 176161 bytes; prose 96642; structure 79519. Only edit_metadata grew over
     // the 3a26dfc9 baseline: +170 bytes for auto_borrow's name, type and sentence
     // (19644 + 170 = 19814); 175991 + 170 = 176161. Prose grew by 120 bytes, 96522 + 120 = 96642.
-    private static final int DOCUMENT_BUDGET = 176161;
+    // Remeasured on 0a0e48b1 (2026-12-20, same runtime) after compacting edit_metadata catalogue
+    // prose without losing facts: 52 tools, 175982 bytes; prose 96463; structure 79519. Only
+    // edit_metadata shrank: 19814 -> 19635 (-179); 176161 - 179 = 175982. Its record is now
+    // genuinely below the historical 19690 disclosure baseline (19635 < 19690).
+    private static final int DOCUMENT_BUDGET = 175982;
 
     /**
      * The sum of the readable text of every contract-bearing {@code operation=help topic=<operation>}
@@ -391,8 +395,15 @@ public class TheToolListHasAWeightBudgetTest
      * text to project_admin (+696); 1934870 + 542 + 696 = 1936108. tools/list measured 176161
      * bytes and its parameter prose 96642 bytes on the same tree.
      * </p>
+     * <p>
+     * Remeasured on 0a0e48b1 (2026-12-20, same runtime) after compacting edit_metadata catalogue
+     * prose: 383 contract-bearing operation answers, 1934550 bytes of text. The edit_metadata
+     * contracts shrank by 1558 bytes (774260 -> 772702); 1936108 - 1558 = 1934550. The count
+     * stays 383. tools/list measured 175982 bytes and its parameter prose 96463 bytes on the
+     * same tree.
+     * </p>
      */
-    private static final int HELP_CONTRACTS_BUDGET = 1936108;
+    private static final int HELP_CONTRACTS_BUDGET = 1934550;
 
     /**
      * The number of operation topics that answered with a structured contract in the merged-tree
@@ -655,8 +666,9 @@ public class TheToolListHasAWeightBudgetTest
     {
         // Remeasured on 3a26dfc9: 19644 bytes (was 19412, +232) for the rename preview and
         // nested child address descriptions in the schema. Remeasured on the merged tree
-        // 7956ec3a: 19814 bytes, +170 for auto_borrow's name, type and sentence.
-        BUDGETS.put("edit_metadata", Integer.valueOf(19814)); //$NON-NLS-1$
+        // 7956ec3a: 19814 bytes, +170 for auto_borrow's name, type and sentence. After compacting
+        // the catalogue prose on 0a0e48b1: 19635 bytes (-179), below the historical 19690 baseline.
+        BUDGETS.put("edit_metadata", Integer.valueOf(19635)); //$NON-NLS-1$
         // git: the repository answers inside the IDE through the JGit that EDT ships - status,
         // branches and log carry the work tree, the index and the recent history, so a caller
         // never rebuilds what git already knows from the disk state.

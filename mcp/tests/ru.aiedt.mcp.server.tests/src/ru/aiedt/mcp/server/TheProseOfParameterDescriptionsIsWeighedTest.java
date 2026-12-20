@@ -241,8 +241,9 @@ public class TheProseOfParameterDescriptionsIsWeighedTest
         // that list settings still pointing at what was removed (measured 29.09: 14772).
         // Remeasured on 3a26dfc9: 11618 bytes (was 11386, +232) for the rename preview and nested
         // child address descriptions (objectFqn, confirm). Remeasured on the merged tree
-        // 7956ec3a: 11738 bytes, +120 for auto_borrow's sentence.
-        PROSE.put("edit_metadata", Integer.valueOf(11738));
+        // 7956ec3a: 11738 bytes, +120 for auto_borrow's sentence. After compacting the catalogue
+        // prose on 0a0e48b1: 11559 bytes (-179).
+        PROSE.put("edit_metadata", Integer.valueOf(11559));
         // git: operation, projectName and the log's limit are the whole surface a client builds
         // the call from - the repository answers the rest. Grown to 875 for the commit's five
         // arguments (paths by name - there is no add-all - the message, and the author pair a
@@ -792,5 +793,8 @@ public class TheProseOfParameterDescriptionsIsWeighedTest
     // Remeasured on the merged tree 7956ec3a (2026-12-20): 96642 UTF-8 bytes. Only edit_metadata
     // grew over 3a26dfc9: its parameter prose by 120 bytes for auto_borrow's sentence
     // (11618 + 120 = 11738); 96522 + 120 = 96642.
-    private static final int DOCUMENT_PROSE = 96642;
+    // Remeasured on 0a0e48b1 (2026-12-20) after compacting edit_metadata catalogue prose without
+    // losing facts: 96463 UTF-8 bytes. edit_metadata prose shrank by 179 bytes
+    // (11738 - 179 = 11559); 96642 - 179 = 96463.
+    private static final int DOCUMENT_PROSE = 96463;
 }
