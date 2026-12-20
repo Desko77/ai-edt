@@ -122,8 +122,8 @@ public class TheExtensionOnlyArgumentReachesTheUpdateTest
             text.contains("AiEdtNoSuchProjectForExtensionOnly")); //$NON-NLS-1$
         assertTrue("the extension-only gate has to have answered, not the readiness check: " + text, //$NON-NLS-1$
             text.contains("was refused before anything was started")); //$NON-NLS-1$
-        assertTrue("the missing project is named by the gate's own wording: " + text, //$NON-NLS-1$
-            text.contains("was not found or is not open")); //$NON-NLS-1$
+        assertTrue("the missing project is named by the resolver's own wording: " + text, //$NON-NLS-1$
+            text.contains("Project not found: 'AiEdtNoSuchProjectForExtensionOnly'")); //$NON-NLS-1$
     }
 
     private JsonObject send(String tool, String argumentsJson)

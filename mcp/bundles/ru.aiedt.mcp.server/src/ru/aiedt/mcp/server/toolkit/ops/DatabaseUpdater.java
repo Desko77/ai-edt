@@ -321,6 +321,11 @@ public class DatabaseUpdater implements IMcpTool
      * conflating them is what would let a second updater into a database the first is still
      * writing to.
      * </p>
+     * <p>
+     * When runs were stopped tracking and the workspace still resolves the extension's base, the
+     * answer carries the scope those runs were going through: this is the exit for a caller whose
+     * first answer, the one that named it, never arrived.
+     * </p>
      *
      * @param projectName the project whose runs should stop being tracked.
      * @return the JSON answer
@@ -347,7 +352,14 @@ public class DatabaseUpdater implements IMcpTool
                     + "infobase until it returns." //$NON-NLS-1$
                 : "Nothing was being tracked for this project. A finished result nobody has " //$NON-NLS-1$
                     + "collected is deliberately left in place - ask for it with its runKey."); //$NON-NLS-1$
-        return result.toJson();
+        if (stopped == 0)
+        {
+            return result.toJson();
+        }
+        // Cancelling by project is the exit for a caller whose first answer never arrived, so the
+        // scope that answer carried is said again here. Only what the workspace still resolves:
+        // the base of an extension whose update was being tracked.
+        return withUpdateScope(result.toJson(), projectName, baseOfTracked(projectName));
     }
 
     /** The parameters a status read accepts beside itself and the timeout of the poll it is not. */
@@ -376,6 +388,11 @@ public class DatabaseUpdater implements IMcpTool
      * their receiver collects or TTL evicts them, and "finished, result waiting" is a state a
      * caller has to know, not an absence to hide.
      * </p>
+     * <p>
+     * The row of a tracked extension update carries the scope fields the Pending answer carried,
+     * when the workspace still resolves the extension's base: a caller asking by project may
+     * never have seen that answer. A configuration project adds none.
+     * </p>
      *
      * @param params the call, which may carry projectName to filter by.
      * @return the JSON answer
@@ -394,7 +411,7 @@ public class DatabaseUpdater implements IMcpTool
         PendingWorkRegistry registry = PendingWorkRegistry.UPDATE;
         registry.pruneExpired();
         java.util.List<PendingWorkRegistry.PendingEntry> tracked = registry.trackedOf(WORK_KIND);
-        java.util.List<Map<String, Object>> updates = new java.util.ArrayList<>();
+        List<JsonObject> updates = new ArrayList<>();
         for (PendingWorkRegistry.PendingEntry entry : tracked)
         {
             if (projectName != null && !projectName.isEmpty()
@@ -402,16 +419,21 @@ public class DatabaseUpdater implements IMcpTool
             {
                 continue;
             }
-            Map<String, Object> row = new LinkedHashMap<>();
-            row.put("runKey", entry.runKey); //$NON-NLS-1$
-            row.put("subject", entry.subject); //$NON-NLS-1$
-            row.put("state", entry.isDone() ? "finished" : "running"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            row.put("elapsedMs", entry.elapsedMs()); //$NON-NLS-1$
+            JsonObject row = new JsonObject();
+            row.addProperty("runKey", entry.runKey); //$NON-NLS-1$
+            row.addProperty("subject", entry.subject); //$NON-NLS-1$
+            row.addProperty("state", entry.isDone() ? "finished" : "running"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            row.addProperty("elapsedMs", entry.elapsedMs()); //$NON-NLS-1$
             if (entry.progressNote != null)
             {
-                row.put("progressNote", entry.progressNote); //$NON-NLS-1$
+                row.addProperty("progressNote", entry.progressNote); //$NON-NLS-1$
             }
-            updates.add(row);
+            // The same wrapper as the Pending answer, so a poll by project learns what the run
+            // goes through. Only what the workspace resolves is said.
+            String base = baseOfTracked(entry.subject);
+            updates.add(base == null ? row
+                : com.google.gson.JsonParser.parseString(withUpdateScope(row.toString(), entry.subject, base))
+                    .getAsJsonObject());
         }
         return ToolResult.success()
             .put("operation", NAME) //$NON-NLS-1$
@@ -628,24 +650,56 @@ public class DatabaseUpdater implements IMcpTool
     }
 
     /**
+     * The configuration project an extension project extends, as the platform knows it. A seam
+     * rather than a direct static lookup, so the scope of an update can be followed where no
+     * platform project model is loaded.
+     *
+     * @param project the project to ask about; may be {@code null}
+     * @return the parent configuration project, or {@code null} when this is not an extension
+     *         project or the parent cannot be determined
+     */
+    IProject parentProjectOf(IProject project)
+    {
+        return BmCommonModuleGuards.parentProjectOf(project);
+    }
+
+    /**
      * The base project an extension project extends, by name, or {@code null} when this is not an
      * extension project (or no extension parent can be named).
      *
      * @param project the project to read
      * @return the parent project's name, or {@code null}
      */
-    static String extensionBaseProjectName(IProject project)
+    private String extensionBaseProjectName(IProject project)
     {
         if (project == null)
         {
             return null;
         }
-        IProject parent = BmCommonModuleGuards.parentProjectOf(project);
+        IProject parent = parentProjectOf(project);
         return parent == null ? null : parent.getName();
     }
 
     /**
+     * The base configuration project of a tracked update's subject, when the workspace says so
+     * reliably: the subject resolves, is an extension, and its base is available. Otherwise
+     * {@code null}, and the answer that asked claims no scope.
+     *
+     * @param subject the project the original call named; may be {@code null}
+     * @return the base project's name, or {@code null}
+     */
+    private String baseOfTracked(String subject)
+    {
+        return extensionBaseProjectName(ProjectResolver.resolve(subject));
+    }
+
+    /**
      * The scope warning of an ordinary update that reaches an extension through its base project.
+     * <p>
+     * The dependent extensions are named without one method for both update kinds on purpose:
+     * EDT's orchestration calls {@code updateInfobase} for each of them after an incremental
+     * update and {@code reloadInfobase} after a full one.
+     * </p>
      *
      * @param projectName the extension project the call named
      * @param baseProjectName the base configuration project that owns the infobase
@@ -657,11 +711,11 @@ public class DatabaseUpdater implements IMcpTool
             + "\" has no infobase of its own, so the call goes through base configuration project \"" //$NON-NLS-1$
             + baseProjectName + "\" and its application. That applies what differs between the base " //$NON-NLS-1$
             + "configuration's model and the infobase (a full update reloads it), and EDT then also " //$NON-NLS-1$
-            + "calls updateInfobase for every extension project depending on that base in this " //$NON-NLS-1$
-            + "workspace; the base configuration and those extensions are not preserved or verified " //$NON-NLS-1$
-            + "unchanged. Pass extensionOnly=true to request an extension-only update: this build " //$NON-NLS-1$
-            + "refuses that request before anything is started because no extension-only path in " //$NON-NLS-1$
-            + "EDT's orchestration is confirmed."; //$NON-NLS-1$
+            + "updates every extension project depending on that base in this workspace - by " //$NON-NLS-1$
+            + "updateInfobase, or by reloadInfobase when the update is full; the base configuration " //$NON-NLS-1$
+            + "and those extensions are not preserved or verified unchanged. Pass extensionOnly=true " //$NON-NLS-1$
+            + "to request an extension-only update: this build refuses that request before anything " //$NON-NLS-1$
+            + "is started because no extension-only path in EDT's orchestration is confirmed."; //$NON-NLS-1$
     }
 
     /**
@@ -669,8 +723,9 @@ public class DatabaseUpdater implements IMcpTool
      * <p>
      * One holder is created per call and filled at the one point where the base project is found.
      * Every outcome of that call then passes through {@link #decorate(String)}, so a refusal before
-     * the launch, a data-loss confirmation, a pending wait, an error and a finished update all name
-     * the base configuration and the dependent extension projects the update covers.
+     * the launch, a data-loss confirmation, a pending wait, a failure the update answers (an
+     * exception or a linkage error; any other Error is left to the runtime) and a finished update
+     * all name the base configuration and the dependent extension projects the update covers.
      * </p>
      */
     static final class UpdateScope
@@ -785,18 +840,22 @@ public class DatabaseUpdater implements IMcpTool
         }
         if (!projectFound)
         {
+            // The resolver's own wording, because it knows what happened to the name: a project
+            // that exists but is closed, a name that is close to one that is open, or a short
+            // name that fits several extensions at once. A generic "open the project" sends the
+            // reader of an ambiguous short name the wrong way.
             return ToolResult.error("extensionOnly=true was refused before anything was started: " //$NON-NLS-1$
-                + "project \"" + projectName + "\" was not found or is not open in the workspace. " //$NON-NLS-1$
-                + "Nothing was started: no infobase was claimed, no update was queued and nothing " //$NON-NLS-1$
-                + "was written. Open the project and retry; an extension project needs its base " //$NON-NLS-1$
-                + "configuration project available too.") //$NON-NLS-1$
+                + ProjectResolver.describeNotFound(projectName) + " Nothing was started: no " //$NON-NLS-1$
+                + "infobase was claimed, no update was queued and nothing was written.") //$NON-NLS-1$
                 .put("operation", NAME) //$NON-NLS-1$
                 .put("projectName", projectName) //$NON-NLS-1$
                 .put("extensionOnly", Boolean.TRUE) //$NON-NLS-1$
                 .put("nothingStarted", Boolean.TRUE) //$NON-NLS-1$
                 .put("reason", "projectNotFound") //$NON-NLS-1$ //$NON-NLS-2$
-                .put("nextStep", "Open the project in the workspace and retry; an extension project " //$NON-NLS-1$
-                    + "needs its base configuration project available too.") //$NON-NLS-1$
+                .put("nextStep", "Name the project as project_admin operation=list_projects shows " //$NON-NLS-1$
+                    + "it - for an extension, the full name <base>.<ext> when the short one is " //$NON-NLS-1$
+                    + "ambiguous - or open it in the workspace when it is closed, and retry; an " //$NON-NLS-1$
+                    + "extension project needs its base configuration project available too.") //$NON-NLS-1$
                 .toJson();
         }
         if (!extensionProject)
@@ -1051,9 +1110,18 @@ public class DatabaseUpdater implements IMcpTool
         String pending = buildPendingJson(runKey, entry, null, timeoutMs);
         // The run's subject is the project the original call named; the scope of a Pending poll
         // names the same base project the fresh call's Pending did.
-        String subject = entry.subject;
-        return withUpdateScope(pending, subject,
-            extensionBaseProjectName(ProjectResolver.resolve(subject)));
+        return withUpdateScope(pending, entry.subject, baseOfTracked(entry.subject));
+    }
+
+    /**
+     * The manager of applications the update asks. A seam rather than a direct lookup, so the
+     * worker can be driven against a stand-in manager where no EDT answers.
+     *
+     * @return the service, or {@code null} when EDT does not offer it
+     */
+    IApplicationManager applicationManager()
+    {
+        return Activator.getDefault().getApplicationManager();
     }
 
     /**
@@ -1216,8 +1284,11 @@ public class DatabaseUpdater implements IMcpTool
         }
         catch (Exception | LinkageError cannotRead)
         {
+            // dryRun on this refusal as on the answer beside it: nothing was started here either,
+            // and the scope wrapper reads that field to say so in its warning.
             return ToolResult.error("Could not read what '" + infobaseOwnerName //$NON-NLS-1$
                 + "' holds, so nothing can be said about what an update would face: " + cannotRead) //$NON-NLS-1$
+                .put("dryRun", Boolean.TRUE) //$NON-NLS-1$
                 .toJson();
         }
         ToolResult answer = ToolResult.success()
@@ -1902,10 +1973,11 @@ public class DatabaseUpdater implements IMcpTool
      *            answered on the caller's thread and is not a run
      * @param scope the holder that receives the base project once the update resolves through it;
      *            every return of this method passes through its {@link UpdateScope#decorate}
-     *            wrapper at the call site
+     *            wrapper at the call site, and so does a failure this method answers - an
+     *            exception or a linkage error. Any other Error escapes the wrapper, deliberately
      * @return a JSON result body
      */
-    private String updateDatabase(String projectName, String requestedApplicationId, boolean fullUpdate,
+    String updateDatabase(String projectName, String requestedApplicationId, boolean fullUpdate,
         boolean autoRestructure, boolean autoFreeClients, boolean ignoreBranchBinding,
         boolean skipValidation, List<String> bypassedCheckIds, boolean checkOnly, boolean protectData,
         boolean acceptDataLoss, List<Map<String, Object>> bypassedOut, Map<String, String> params,
@@ -1939,7 +2011,7 @@ public class DatabaseUpdater implements IMcpTool
                 return ProjectResolver.notFound(projectName).toJson();
             }
 
-            IApplicationManager appManager = Activator.getDefault().getApplicationManager();
+            IApplicationManager appManager = applicationManager();
             if (appManager == null)
             {
                 return ToolResult.error("The IApplicationManager service is currently unavailable").toJson(); //$NON-NLS-1$
@@ -1958,7 +2030,7 @@ public class DatabaseUpdater implements IMcpTool
             boolean viaParent = false;
             if (!appOpt.isPresent())
             {
-                IProject parent = BmCommonModuleGuards.parentProjectOf(project);
+                IProject parent = parentProjectOf(project);
                 if (parent != null && parent.exists() && parent.isOpen())
                 {
                     Optional<IApplication> parentApp =
@@ -2372,8 +2444,14 @@ public class DatabaseUpdater implements IMcpTool
             putSyncFlowCheck(errorResult, syncFlow);
             return errorResult.toJson();
         }
-        catch (Exception e)
+        catch (Exception | LinkageError e)
         {
+            // LinkageError as well, as the other reads of this class catch it: a platform bundle
+            // class that failed to link is a state of this runtime the caller can act on, and
+            // left to escape it reached the caller as the registry's bare failedInBackground
+            // answer - without the scope the update had already recorded. Any other Error is not
+            // caught: memory, stack and a failed platform assertion are the runtime's to raise,
+            // and dressed as a tool answer they would hide the one thing the caller could act on.
             Activator.logError("Unhandled exception while updating the database", e); //$NON-NLS-1$
             ToolResult errorResult = ToolResult.error("Unexpected failure: " + e.getMessage()); //$NON-NLS-1$
             putCauseChain(errorResult, e);

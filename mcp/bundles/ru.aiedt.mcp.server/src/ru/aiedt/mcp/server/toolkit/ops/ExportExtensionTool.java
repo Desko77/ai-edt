@@ -55,7 +55,9 @@ public class ExportExtensionTool implements IMcpTool
         return SchemaComposer.object()
             .stringProperty("projectName", //$NON-NLS-1$
                 "Name of the EDT project whose infobase is read; the extension is exported from that " //$NON-NLS-1$
-                    + "infobase, not from the project model.", true) //$NON-NLS-1$
+                    + "infobase, not from the project model. Name the base configuration project the " //$NON-NLS-1$
+                    + "extension depends on, not the extension project: an extension project has no " //$NON-NLS-1$
+                    + "infobase application of its own.", true) //$NON-NLS-1$
             .stringProperty("extensionName", //$NON-NLS-1$
                 "Exact name of the extension to export from the infobase (required; from list_extension). " //$NON-NLS-1$
                     + "The file contains what the infobase holds; update_database is the update call for " //$NON-NLS-1$

@@ -2175,6 +2175,12 @@ public class ExtensionWorkshopTool implements IMcpTool
                     + "update_database for the extension project is the update call; its answer warns " //$NON-NLS-1$
                     + "that the ordinary update also applies the base configuration and updates " //$NON-NLS-1$
                     + "dependent extension projects."); //$NON-NLS-1$
+            // update_database takes the extension project by name; export_extension does not, and
+            // a reader who passes the same name is refused as a project without an infobase.
+            detail.put("projectName", //$NON-NLS-1$
+                "For export_extension pass the base configuration project the extension depends " //$NON-NLS-1$
+                    + "on, the one whose infobase is read - not the extension project, which has no " //$NON-NLS-1$
+                    + "infobase application of its own."); //$NON-NLS-1$
             detail.put("outputPath", //$NON-NLS-1$
                 "Absolute path of the .cfe to write. To bring the infobase up to date, run " //$NON-NLS-1$
                     + "update_database for the extension project first; the file is dumped from the " //$NON-NLS-1$

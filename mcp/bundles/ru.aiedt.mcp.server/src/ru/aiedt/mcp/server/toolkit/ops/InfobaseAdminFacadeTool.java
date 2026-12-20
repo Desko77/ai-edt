@@ -330,7 +330,7 @@ public class InfobaseAdminFacadeTool implements IMcpTool
             + "project's extension, leaving the base configuration and other extensions unchanged. On " //$NON-NLS-1$
             + "an extension project this build refuses before anything is started: no confirmed " //$NON-NLS-1$
             + "extension-only path in EDT's orchestration exists, and the ordinary call runs the base " //$NON-NLS-1$
-            + "project's application first and then calls updateInfobase for every extension project in " //$NON-NLS-1$
+            + "project's application first and then updates every extension project in " //$NON-NLS-1$
             + "this workspace depending on that base (named in scopeWarning). The refusal names what " //$NON-NLS-1$
             + "to do instead. A project that is missing, is not an extension, or has an unavailable " //$NON-NLS-1$
             + "base configuration project gets its own reason and next step. A dry run with " //$NON-NLS-1$
@@ -657,7 +657,7 @@ public class InfobaseAdminFacadeTool implements IMcpTool
                 + "read for the infobase under the claim: an active synchronization flow of this EDT refuses " //$NON-NLS-1$
                 + "with busy naming the infobase, and a flow begun after that read does not " //$NON-NLS-1$
                 + "stop the update. For an extension project the ordinary update runs the base " //$NON-NLS-1$
-                + "project's application first and then calls updateInfobase for every extension project " //$NON-NLS-1$
+                + "project's application first and then updates every extension project " //$NON-NLS-1$
                 + "in this workspace depending on that base; the answer names that in scopeWarning. " //$NON-NLS-1$
                 + "extensionOnly=true requests an update of only the extension and is refused before " //$NON-NLS-1$
                 + "anything is started - no confirmed extension-only path in EDT's orchestration exists.\n"); //$NON-NLS-1$
