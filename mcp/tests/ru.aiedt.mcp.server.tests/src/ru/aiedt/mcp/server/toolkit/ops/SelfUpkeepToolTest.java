@@ -206,6 +206,22 @@ public class SelfUpkeepToolTest
     }
 
     @Test
+    public void theDescriptionHelpAndDormantAdviceNameTheWorkbenchTabOfTheUpdatesSection()
+    {
+        SelfUpkeepTool tool = new SelfUpkeepTool();
+        String help = com.google.gson.JsonParser.parseString(tool.execute(params("help"))) //$NON-NLS-1$
+            .getAsJsonObject().get("help").getAsString(); //$NON-NLS-1$
+        String advice = SelfUpkeepTool.nextStep(ReleaseOffer.State.DORMANT, true);
+        for (String text : new String[] {tool.getDescription(), help, advice})
+        {
+            assertTrue("the Updates section is named on the Workbench tab: " + text, //$NON-NLS-1$
+                text.contains("AI-EDT > Workbench > Updates")); //$NON-NLS-1$
+            assertFalse("General is not the tab holding Updates: " + text, //$NON-NLS-1$
+                text.contains("General > Updates")); //$NON-NLS-1$
+        }
+    }
+
+    @Test
     public void theDescriptionNamesTheDeadlinesAndTheTimedOutState()
     {
         String description = new SelfUpkeepTool().getDescription();

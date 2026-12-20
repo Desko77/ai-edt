@@ -94,7 +94,7 @@ public class SelfUpkeepTool
     public String getDescription()
     {
         return "Whether a newer build of the AI-EDT plugin is published on the update site " //$NON-NLS-1$
-            + "configured in EDT Preferences > AI-EDT > General > Updates. " //$NON-NLS-1$
+            + "configured in EDT Preferences > AI-EDT > Workbench > Updates. " //$NON-NLS-1$
             + "action=status (default) reports what is already known without touching the network; " //$NON-NLS-1$
             + "action=check asks the saved site now, ignoring the daily throttle and the background " //$NON-NLS-1$
             + "lookup switch. It runs only when the saved address is accepted and no restart is " //$NON-NLS-1$
@@ -383,7 +383,7 @@ public class SelfUpkeepTool
             case DORMANT:
                 return "The background lookup is off or no update site is set. In the shipped state " //$NON-NLS-1$
                     + "the lookup is off and the saved site is https://desko77.github.io/ai-edt/. Turn " //$NON-NLS-1$
-                    + "the lookup on in EDT Preferences > AI-EDT > General > Updates for scheduled " //$NON-NLS-1$
+                    + "the lookup on in EDT Preferences > AI-EDT > Workbench > Updates for scheduled " //$NON-NLS-1$
                     + "checks, or use Check for Updates there or action=check to ask the saved site now " //$NON-NLS-1$
                     + "when its address is accepted and no restart is pending. If no site is set, enter " //$NON-NLS-1$
                     + "one on that page. Whoever controls that address controls what the IDE would " //$NON-NLS-1$
@@ -427,7 +427,7 @@ public class SelfUpkeepTool
             + "network), `check` (ask the saved site now, blocking; only when its address is " //$NON-NLS-1$
             + "accepted and no restart is pending), `help`.\n\n" //$NON-NLS-1$
             + "## Settings\n\n" //$NON-NLS-1$
-            + "EDT Preferences > AI-EDT > General > Updates.\n\n" //$NON-NLS-1$
+            + "EDT Preferences > AI-EDT > Workbench > Updates.\n\n" //$NON-NLS-1$
             + "- **Look for a newer AI-EDT on the update site** - off when shipped. While off, " //$NON-NLS-1$
             + "nothing is scheduled in the background; the Check for Updates button on that page, " //$NON-NLS-1$
             + "or action=check, still asks the saved site when its address is accepted and no " //$NON-NLS-1$
@@ -454,7 +454,7 @@ public class SelfUpkeepTool
             + "deadline and the install job has a 15-minute deadline that also covers waiting on " //$NON-NLS-1$
             + "EDT's trust prompt. Until releases are signed, p2 cannot verify what it downloads " //$NON-NLS-1$
             + "and asks through EDT's own trust prompt, so an install may wait for a person.\n\n" //$NON-NLS-1$
-            + "The General > Updates page has the same manual route: **Check for Updates** asks " //$NON-NLS-1$
+            + "The Updates section on the Workbench tab has the same manual route: **Check for Updates** asks " //$NON-NLS-1$
             + "the saved site without the background switch when its address is accepted and no " //$NON-NLS-1$
             + "restart is pending, and **Update Now** confirms the " //$NON-NLS-1$
             + "reported version and installs it with the same deadline. A timeout ends in state " //$NON-NLS-1$
