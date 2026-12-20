@@ -357,9 +357,11 @@ public class TheToolListHasAWeightBudgetTest
      * that measurement. Remeasured on 2026-12-19 after auto_borrow was declared on edit_metadata:
      * 383 contracts, 1927291 bytes (+542, the new argument's sentence in the two attribute
      * operations).
+     * Raised to 1927987 on 2026-12-20 for the version argument of self_upkeep, measured on the
+     * merged tree: 383 contracts, 1927987 bytes (+696, all in project_admin: 16058 -> 16754).
      * </p>
      */
-    private static final int HELP_CONTRACTS_BUDGET = 1927291;
+    private static final int HELP_CONTRACTS_BUDGET = 1927987;
 
     /**
      * The number of operation topics that answered with a structured contract in the merged-tree
