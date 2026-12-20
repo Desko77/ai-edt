@@ -991,15 +991,19 @@ checked before every deletion: an already started deletion is neither interrupte
 unattempted candidates go to `remaining`, and the answer is `status=partial`, `reason=cancelled`
 with `pointId`. When the
 result of the started work cannot be received, the answer is `status=outcomeUnknown`,
-`reason=applyOutcomeUnknown`, `mayStillBeRunning=true`; it carries only the recorded progress -
-`pointId` if the point exists, and non-empty `deleted`, `failed`, `remaining`, `failureReasons`.
-An absent list there is not an empty result. Do not retry blindly: `preview_cleanup` reads the
-current plan. Restore files only with the explicit `pointId` through
-`git operation=restore_merge_point`; if no `pointId` is present, no restore point has been
-created yet. A finished cleanup answers `status=applied` with `deleted`, `deletedCount` and
-`pointId`. The point covers project files only; the infobase is neither copied nor rolled back by
-the cleanup or the restore. See `expected-behavior.md` for the detailed partial and unknown
-answers.
+`reason=applyOutcomeUnknown`, `mayStillBeRunning=true`; it carries only what was recorded when the
+answer was formed - `pointId` if the id had already been recorded, and non-empty `deleted`,
+`failed`, `remaining`, `failureReasons`. An absent list there is not an empty result. An absent
+`pointId` means only that the id had not yet been recorded in the answer when it was formed: the
+work may still be running and a restore point may be created later, so do not conclude that no
+point exists. Wait for the already running work to finish before calling `preview_cleanup` or
+`apply_cleanup` again or restoring anything; check the cleanup log
+(`Extension cleanup restore point:` and `Extension cleanup apply:` records) and the current
+project state. Restore files only with a confirmed explicit `pointId` through
+`git operation=restore_merge_point`. A finished cleanup answers `status=applied` with `deleted`,
+`deletedCount` and `pointId`. The point covers project files only; the infobase is neither copied
+nor rolled back by the cleanup or the restore. See `expected-behavior.md` for the detailed partial
+and unknown answers.
 
 ## Constructors
 

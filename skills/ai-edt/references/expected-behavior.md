@@ -171,11 +171,15 @@ interrupted or undone; unattempted candidates go to `remaining`, and the answer 
 failed candidate in `failed` and its reason in `failureReasons`; candidates after it are
 `remaining`, not failed. When the result of the started work cannot be received, the answer is
 `status=outcomeUnknown`, `reason=applyOutcomeUnknown`, `mayStillBeRunning=true`; it carries only
-the progress recorded so far - `pointId` if the point was already created, and non-empty
-`deleted`, `failed`, `remaining`, `failureReasons`. An absent list there is not an empty result.
-Do not retry blindly: call `preview_cleanup` to read the current plan. If `pointId` is present,
-restore the files with `git operation=restore_merge_point` and that explicit id; if it is absent,
-no restore point has been created yet.
+the progress recorded when the answer was formed - `pointId` if the id had already been recorded,
+and non-empty `deleted`, `failed`, `remaining`, `failureReasons`. An absent list there is not an
+empty result. An absent `pointId` means only that the id had not yet been recorded in the answer
+when it was formed: the work may still be running and a restore point may be created later, so do
+not conclude that no point exists. Wait for the already running work to finish before calling
+`preview_cleanup` or `apply_cleanup` again or restoring anything; check the cleanup log
+(`Extension cleanup restore point:` and `Extension cleanup apply:` records) and the current
+project state. Restore the files with `git operation=restore_merge_point` only with a confirmed
+explicit `pointId`.
 
 **The point and the restore cover project files only. The infobase is not copied and is not rolled
 back.** This holds for the point taken by a merge and for the one taken by `apply_cleanup`. A
