@@ -338,7 +338,11 @@ public class TheToolListHasAWeightBudgetTest
     // operation descriptions), and infobase_admin by 396 bytes for extensionOnly and the update
     // scope sentences (the property name, type and JSON account for 52 of them, the prose for
     // 344). 175363 + 232 + 396 = 175991; 95946 + 232 + 344 = 96522.
-    private static final int DOCUMENT_BUDGET = 175991;
+    // Remeasured on the merged tree 7956ec3a (2026-12-20, same runtime) after fix/review-notes-a
+    // joined: 52 tools, 176161 bytes; prose 96642; structure 79519. Only edit_metadata grew over
+    // the 3a26dfc9 baseline: +170 bytes for auto_borrow's name, type and sentence
+    // (19644 + 170 = 19814); 175991 + 170 = 176161. Prose grew by 120 bytes, 96522 + 120 = 96642.
+    private static final int DOCUMENT_BUDGET = 176161;
 
     /**
      * The sum of the readable text of every contract-bearing {@code operation=help topic=<operation>}
@@ -379,8 +383,16 @@ public class TheToolListHasAWeightBudgetTest
      * count stays 383. tools/list and its parameter prose were measured again on the merged tree
      * and stayed within their existing caps (175991 and 96522 bytes).
      * </p>
+     * <p>
+     * Remeasured on the merged tree 7956ec3a (2026-12-20, same runtime) after
+     * fix/review-notes-a joined: 383 contract-bearing operation answers, 1936108 bytes of text.
+     * The count stays 383. Growth over 1934870 is 1238 bytes: auto_borrow adds its sentence to
+     * the edit_metadata contracts (+542), and self_upkeep's version argument adds its contract
+     * text to project_admin (+696); 1934870 + 542 + 696 = 1936108. tools/list measured 176161
+     * bytes and its parameter prose 96642 bytes on the same tree.
+     * </p>
      */
-    private static final int HELP_CONTRACTS_BUDGET = 1934870;
+    private static final int HELP_CONTRACTS_BUDGET = 1936108;
 
     /**
      * The number of operation topics that answered with a structured contract in the merged-tree
@@ -642,8 +654,9 @@ public class TheToolListHasAWeightBudgetTest
     static
     {
         // Remeasured on 3a26dfc9: 19644 bytes (was 19412, +232) for the rename preview and
-        // nested child address descriptions in the schema.
-        BUDGETS.put("edit_metadata", Integer.valueOf(19644)); //$NON-NLS-1$
+        // nested child address descriptions in the schema. Remeasured on the merged tree
+        // 7956ec3a: 19814 bytes, +170 for auto_borrow's name, type and sentence.
+        BUDGETS.put("edit_metadata", Integer.valueOf(19814)); //$NON-NLS-1$
         // git: the repository answers inside the IDE through the JGit that EDT ships - status,
         // branches and log carry the work tree, the index and the recent history, so a caller
         // never rebuilds what git already knows from the disk state.

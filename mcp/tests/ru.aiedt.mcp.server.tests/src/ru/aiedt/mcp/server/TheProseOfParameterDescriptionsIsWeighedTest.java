@@ -240,8 +240,9 @@ public class TheProseOfParameterDescriptionsIsWeighedTest
         // reportAffectedSettings: the facade names the removal operations, workshop and its own,
         // that list settings still pointing at what was removed (measured 29.09: 14772).
         // Remeasured on 3a26dfc9: 11618 bytes (was 11386, +232) for the rename preview and nested
-        // child address descriptions (objectFqn, confirm).
-        PROSE.put("edit_metadata", Integer.valueOf(11618));
+        // child address descriptions (objectFqn, confirm). Remeasured on the merged tree
+        // 7956ec3a: 11738 bytes, +120 for auto_borrow's sentence.
+        PROSE.put("edit_metadata", Integer.valueOf(11738));
         // git: operation, projectName and the log's limit are the whole surface a client builds
         // the call from - the repository answers the rest. Grown to 875 for the commit's five
         // arguments (paths by name - there is no add-all - the message, and the author pair a
@@ -788,5 +789,8 @@ public class TheProseOfParameterDescriptionsIsWeighedTest
     // by 232 bytes for the rename preview and nested child addresses (objectFqn, confirm), and
     // infobase_admin's by 344 for extensionOnly and the update scope sentences.
     // 95946 + 232 + 344 = 96522.
-    private static final int DOCUMENT_PROSE = 96522;
+    // Remeasured on the merged tree 7956ec3a (2026-12-20): 96642 UTF-8 bytes. Only edit_metadata
+    // grew over 3a26dfc9: its parameter prose by 120 bytes for auto_borrow's sentence
+    // (11618 + 120 = 11738); 96522 + 120 = 96642.
+    private static final int DOCUMENT_PROSE = 96642;
 }
