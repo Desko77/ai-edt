@@ -52,6 +52,12 @@ public final class ExportVerification
     /** How many changed paths a directory result names. */
     private static final int LIST_LIMIT = 50;
 
+    /**
+     * Entries a test makes disappear while a directory is walked, the way a child removed after it
+     * was listed fails the walk. {@code null} reads the file system for real.
+     */
+    static java.util.function.Predicate<Path> vanishedEntryForTest;
+
     private ExportVerification()
     {
         // static utility
@@ -84,6 +90,27 @@ public final class ExportVerification
         long sizeBytes;
         Instant modifiedAt;
         Map<String, FileStamp> files = Collections.emptyMap();
+
+        /**
+         * Whether the state before the export could be captured. A state that could not be read is
+         * no baseline for the comparison.
+         *
+         * @return {@code false} when no baseline exists
+         */
+        public boolean isReadable()
+        {
+            return readable;
+        }
+
+        /**
+         * Why the state before the export could not be captured.
+         *
+         * @return the reason, or {@code null} when the snapshot was taken
+         */
+        public String getReadError()
+        {
+            return readError;
+        }
     }
 
     /** What the requested path looks like after the export ran, and whether it proves the write. */
@@ -175,21 +202,36 @@ public final class ExportVerification
             before.readError = "no output directory path was given"; //$NON-NLS-1$
             return before;
         }
+        BasicFileAttributes attributes;
         try
         {
-            BasicFileAttributes attributes = Files.readAttributes(directory, BasicFileAttributes.class);
-            before.exists = true;
-            if (!attributes.isDirectory())
-            {
-                before.readable = false;
-                before.readError = "outputPath is not a directory"; //$NON-NLS-1$
-                return before;
-            }
-            before.files = readFiles(directory);
+            attributes = Files.readAttributes(directory, BasicFileAttributes.class);
         }
         catch (java.nio.file.NoSuchFileException absent)
         {
+            // Only the root's own absence is an empty baseline. A NoSuchFileException raised while
+            // walking the entries below means the snapshot could not be completed, not that the
+            // directory is not there.
             before.exists = false;
+            return before;
+        }
+        catch (IOException | RuntimeException e)
+        {
+            before.readable = false;
+            before.readError = "the directory state before the export could not be read: " //$NON-NLS-1$
+                + e.getMessage();
+            return before;
+        }
+        before.exists = true;
+        if (!attributes.isDirectory())
+        {
+            before.readable = false;
+            before.readError = "outputPath is not a directory"; //$NON-NLS-1$
+            return before;
+        }
+        try
+        {
+            before.files = readFiles(directory);
         }
         catch (IOException | RuntimeException e)
         {
@@ -376,6 +418,12 @@ public final class ExportVerification
             walk.forEach(path -> {
                 try
                 {
+                    if (vanishedEntryForTest != null && vanishedEntryForTest.test(path))
+                    {
+                        // A child removed after the walk listed it raises the same exception
+                        // Files.readAttributes raises for a path that is no longer there.
+                        throw new java.nio.file.NoSuchFileException(path.toString());
+                    }
                     BasicFileAttributes attributes =
                         Files.readAttributes(path, BasicFileAttributes.class);
                     if (attributes.isRegularFile())
