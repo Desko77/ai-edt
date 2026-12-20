@@ -126,6 +126,35 @@ public class DtSnapshotRunnerTest
     }
 
     /**
+     * A dump whose destination cannot be snapshotted before the export is refused before the
+     * environment is asked to run anything: no infobase claim, no launcher call, no file.
+     */
+    @Test
+    public void aDumpWhoseTargetBaselineCannotBeReadIsRefusedBeforeThePlatform() throws IOException
+    {
+        ProbeIo io = new ProbeIo();
+        Path file = work.resolve("x".repeat(300)); //$NON-NLS-1$
+
+        JsonObject answer = answer(DtSnapshotRunner.dispatchExport(call(), "Проект", null, //$NON-NLS-1$
+            file.toString(), null, false, factory(io), STARTER));
+
+        assertFalse(answer.toString(), answer.get("success").getAsBoolean()); //$NON-NLS-1$
+        assertTrue("the refusal names the output path: " + answer, //$NON-NLS-1$
+            answer.has("invalidOutputPath") && answer.get("invalidOutputPath").getAsBoolean()); //$NON-NLS-1$
+        String error = answer.get("error").getAsString();
+        assertTrue("the reason says the baseline could not be read: " + answer, //$NON-NLS-1$
+            error.contains("The export was not started") //$NON-NLS-1$
+                && error.contains("before the export could not be read")); //$NON-NLS-1$
+        assertTrue("the platform export never ran", io.ran.isEmpty()); //$NON-NLS-1$
+        assertEquals("the infobase was never claimed", 0, io.locks); //$NON-NLS-1$
+        try (Stream<Path> entries = Files.list(work))
+        {
+            assertEquals("the refused call created nothing in the scratch directory", //$NON-NLS-1$
+                0L, entries.count());
+        }
+    }
+
+    /**
      * A dump that runs answers with the operation, the placed path, its size and the infobase it
      * came from, and the file is really there afterwards.
      */

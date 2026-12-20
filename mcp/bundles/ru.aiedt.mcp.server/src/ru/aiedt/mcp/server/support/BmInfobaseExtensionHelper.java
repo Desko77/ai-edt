@@ -1030,6 +1030,15 @@ public final class BmInfobaseExtensionHelper
         // What stood at the destination before this call: the only honest baseline for proving
         // that the call, rather than an earlier one, produced the file found there afterwards.
         ExportVerification.Before before = ExportVerification.captureFile(dest);
+        if (!before.isReadable())
+        {
+            // Without a baseline there is nothing this call's write could be proven against. The
+            // refusal comes before the launcher is resolved and before the platform is called, so
+            // an unreadable state starts neither a write nor a long export.
+            r.error = "The export was not started: " + before.getReadError(); //$NON-NLS-1$
+            r.failureKind = ErrorTags.INVALID_OUTPUT_PATH.wire();
+            return r;
+        }
 
         ThickClientLaunch.LauncherContext ctx = ThickClientLaunch.resolveLauncher(projectName, applicationId);
         if (ctx.error != null)
