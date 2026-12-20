@@ -101,6 +101,45 @@ public class MarkdownWriterTest
     }
 
     @Test
+    public void aCrLfInsideACellBecomesOneSpace()
+    {
+        // A Windows-authored comment carries both characters; the row still has to end once, with a
+        // single space where the line break was.
+        MarkdownWriter writer = new MarkdownWriter();
+
+        writer.row("Comment", "first line\r\nsecond line"); //$NON-NLS-1$ //$NON-NLS-2$
+
+        String out = writer.toString();
+        assertEquals("| Comment | first line second line |\n", out); //$NON-NLS-1$
+        assertEquals("exactly one line was written", 1, out.chars().filter(c -> c == '\n').count()); //$NON-NLS-1$
+    }
+
+    @Test
+    public void aCarriageReturnInsideACellBecomesASpace()
+    {
+        MarkdownWriter writer = new MarkdownWriter();
+
+        writer.row("Comment", "first line\rsecond line"); //$NON-NLS-1$ //$NON-NLS-2$
+
+        String out = writer.toString();
+        assertEquals("| Comment | first line second line |\n", out); //$NON-NLS-1$
+        assertEquals("exactly one line was written", 1, out.chars().filter(c -> c == '\n').count()); //$NON-NLS-1$
+    }
+
+    @Test
+    public void multilineTextKeepsPipeEscapingNullAndTableShape()
+    {
+        MarkdownWriter writer = new MarkdownWriter();
+
+        writer.tableHeader("Name", "Comment"); //$NON-NLS-1$ //$NON-NLS-2$
+        writer.row("Owner", "A|B\r\nsecond line"); //$NON-NLS-1$ //$NON-NLS-2$
+        writer.row("absent", null); //$NON-NLS-1$
+
+        assertEquals("| Name | Comment |\n|---|---|\n| Owner | A\\|B second line |\n| absent | - |\n", //$NON-NLS-1$
+            writer.toString());
+    }
+
+    @Test
     public void aMissingValueAndAnEmptyValueAreNotTheSameCell()
     {
         MarkdownWriter writer = new MarkdownWriter();
