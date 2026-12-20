@@ -99,7 +99,7 @@ message. The name dictionary matches whole identifier words, so `Setting` is not
 The answer carries `statistics.omittedBelowSeverityFilter` for what the severity filter dropped.
 | `docs_lookup` | `get_platform_documentation`, `get_object_help`, `help` |
 | `workspace_marks` | `get_tags`, `get_objects_by_tags`, `get_bookmarks`, `get_tasks`, `help` |
-| `git` | `status`, `branches`, `log`, `commit`, `checkout`, `show_file_changes`, `revert_file`, `create_merge_restore_point`, `restore_merge_point` |
+| `git` | `status`, `branches`, `log`, `commit`, `checkout`, `show_file_changes`, `revert_file`, `create_merge_restore_point`, `restore_merge_point`, `delete_merge_restore_point` |
 | `cluster_admin` | `get_clusters`, `create_cluster`, `update_cluster`, `delete_cluster`, `add_to_cluster`, `remove_from_cluster`, `help` |
 | `tag_admin` | `create_tag`, `update_tag`, `delete_tag`, `assign_tag`, `unassign_tag`, `help` |
 
@@ -867,10 +867,11 @@ answer advises `revalidate_objects`: the model still holds the previous state un
 `create_merge_restore_point` records the project files as a restore point and answers `pointId`,
 `kind` (a commit, or a copy of every file) with `commit` or `copyPath`, `files` and `fileCount`. A
 point that cannot be taken answers `mergeStarted: false` and names the storage directory and the
-reason. `restore_merge_point` takes `pointId`, the project's latest point when it is left out, and
-puts those files back, listing `restoredFiles` with `restoredCount`, the files whose bytes already
-matched in `unchangedFiles`, and the files the point does not hold in `removedFiles`, which name
-only the files that were really removed. A file that already matches the point is not rewritten.
+reason. `restore_merge_point` takes a required `pointId`; a missing or blank id is refused before
+any file is written, and the latest point is not selected for you. It puts those files back,
+listing `restoredFiles` with `restoredCount`, the files whose bytes already matched in
+`unchangedFiles`, and the files the point does not hold in `removedFiles`, which name only the
+files that were really removed. A file that already matches the point is not rewritten.
 A restore that stops halfway still names what it did not put back in `unrestoredFiles`, still
 removes the extras and still refreshes the workspace; an extra that could not be deleted is named
 with its reason in `cleanupFailures`, a failed workspace refresh in `refreshFailure`, and either
@@ -879,7 +880,8 @@ outside git is served from a copy of its directory. `delete_merge_restore_point`
 `pointId` and drops that point - the ref or the copy and the index entry; no project file is
 touched, and a point of another project is refused. A ref or a copy directory that could not be
 deleted is an error with the reason, and the index entry is kept so the point can be deleted
-again. See `expected-behavior.md` for what such a point covers.
+again. The point and the restore cover project files only: the infobase is not copied and is not
+rolled back. See `expected-behavior.md` for the way back from a merge.
 
 The writes `commit`, `checkout`, `revert_file`, `restore_merge_point`, `create_merge_restore_point`
 and `delete_merge_restore_point` are switched by presets under the names `git_commit`,
@@ -966,6 +968,58 @@ would not go in at all", usually the file or the platform version.
 Loading is not applicability: measured, a delivery with the borrowed catalogue deleted still
 answered "Загрузка конфигурации успешно завершена" to the load. The applicability check is a
 separate question the platform only answers when asked.
+
+## Cleaning up borrowings that match the base
+
+`extension_workshop operation=preview_cleanup` is the read-only plan for borrowed objects that no
+longer differ from the current base (`projectName`, optional `baseProjectName`). It answers
+`planDigest`, `candidates` with `candidateCount`, `excluded` with `excludedCount`, both project
+states and `warnings` that state what the comparison and the textual reference sweep do not see.
+Only a top-level adopted object whose link points at the same-named base object with the same
+uuid, without overrides, unrelated sources or interceptors, and with only simple borrowed children
+is a candidate. When `update_borrowed` cannot confirm the borrowings or finds drift, no plan is
+built.
+
+`extension_workshop operation=apply_cleanup` takes `projectName`, optional `baseProjectName` and
+the `expectedPlanDigest` from the preview; a missing or stale digest, a busy EDT model, no
+candidates or any failed pre-write check refuses before any deletion (a stale digest with
+`newPreviewRequired`). Before the first deletion it takes a restore point of the project files and
+answers its id as `pointId`. It then deletes candidates one at a time. The first failed deletion
+gives `status=partial`, `reason=deletionFailed`, with `deleted` and `deletedCount`, `failed` and
+`failureReasons`, and `remaining` for what was not attempted. The call's cancellation flag is
+checked before every deletion: an already started deletion is neither interrupted nor undone;
+unattempted candidates go to `remaining`, and the answer is `status=partial`, `reason=cancelled`
+with `pointId`. When the
+result of the started work cannot be received, the answer is `status=outcomeUnknown`,
+`reason=applyOutcomeUnknown`, `mayStillBeRunning=true`; it carries only what was recorded when the
+answer was formed - `pointId` if the id had already been recorded, and non-empty `deleted`,
+`failed`, `remaining`, `failureReasons`. An absent list there is not an empty result. An absent
+`pointId` means only that the id had not yet been recorded in the answer when it was formed: the
+work may still be running and a restore point may be created later. The `note` and `error` texts
+`no restore point was recorded yet` and `No restore point has been created yet` also describe the
+snapshot when the answer was formed, not a guarantee that no point exists: the point id is recorded
+during the work before the log line and before any deletion, while the answer is formed later. Do
+not read them as proof that the point is absent.
+
+The cleanup log is best effort: writing can fail or the plugin can already be stopped, so the
+absence of any of its lines proves nothing about whether a point exists, whether anything was
+deleted, or whether the work has finished. It has three kinds of records:
+`Extension cleanup restore point:` with `pointId`, `Extension cleanup apply interrupted:` with
+`status=outcomeUnknown`, `final=false`, `pointId` and the known lists `deletedKnown`,
+`failedKnown`, `remainingKnown`, and
+`Extension cleanup apply:` with `status`, `pointId`, the final `deleted`, `failed`, `remaining`
+lists and `reason` when present. Check the log and the project state, but do not treat them as
+guaranteed confirmation.
+
+The `outcomeUnknown` answer itself, an empty log and a successful `preview_cleanup` do not confirm
+that already running work has stopped or finished: `preview_cleanup` only builds the current plan,
+and started UI-thread work may still be running. Wait for confirmation that the work has finished
+before calling `preview_cleanup` or `apply_cleanup` again or restoring anything. If completion
+cannot be confirmed, do not repeat the cleanup and do not restore. Restore files only with a
+confirmed explicit `pointId` through `git operation=restore_merge_point`. A finished cleanup
+answers `status=applied` with `deleted`, `deletedCount` and `pointId`. The point covers project
+files only; the infobase is neither copied nor rolled back by the cleanup or the restore. See
+`expected-behavior.md` for the detailed partial and unknown answers.
 
 ## Constructors
 

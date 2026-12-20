@@ -141,19 +141,67 @@ of the PROJECT FILES before the merge begins and answers `mergeRestorePoint` and
 `mergeRestoreNote`. A point that cannot be taken stops the merge before it starts
 (`mergeStarted: false`) - read that as nothing having happened, not as a partial merge.
 `git operation=create_merge_restore_point` takes such a point on demand, and
-`git operation=restore_merge_point` puts those files back: the answer lists `restoredFiles`,
-`restoredCount`, `unchangedFiles` and `removedFiles` - project files the point does not hold are
-removed, and a file whose bytes already match the point is not rewritten. A restore that stops
-halfway still removes the extras and refreshes the workspace, and names what it did not put back in
-`unrestoredFiles`; an extra that could not be deleted is named with its reason in `cleanupFailures`
-and a failed workspace refresh in `refreshFailure`, and either makes the answer an error.
-`git operation=delete_merge_restore_point` drops a recorded point by its `pointId` - required, and
-only a point of this project - without touching any project file; a ref or a copy directory that
-could not be deleted is an error, and the index entry is kept so the point can be deleted again.
+`git operation=restore_merge_point` puts those files back. The restore takes a required
+`pointId`: a missing or blank id is refused before any file is written, and the latest point is
+not picked for you; pass the id returned by the creation or `mergeRestorePoint`. The answer lists
+`restoredFiles`, `restoredCount`, `unchangedFiles` and `removedFiles` - project files the point
+does not hold are removed, and a file whose bytes already match the point is not rewritten. A
+restore that stops halfway still removes the extras and refreshes the workspace, and names what it
+did not put back in `unrestoredFiles`; an extra that could not be deleted is named with its reason
+in `cleanupFailures` and a failed workspace refresh in `refreshFailure`, and either makes the
+answer an error. `git operation=delete_merge_restore_point` drops a recorded point by its
+`pointId` - required, and only a point of this project - without touching any project file; a ref
+or a copy directory that could not be deleted is an error, and the index entry is kept so the
+point can be deleted again.
+
+`extension_workshop operation=preview_cleanup` builds the read-only plan and `planDigest` for
+borrowed objects that no longer differ from the current base. `apply_cleanup` applies it only with
+the matching `expectedPlanDigest`; a missing or stale digest is refused before any deletion, and a
+stale one asks for a new preview (`newPreviewRequired`). Once the plan and the candidates pass the
+checks, a restore point of the project files is taken before the first deletion and its id is
+returned as `pointId`. A cleanup that deletes every candidate answers `status=applied` with
+`deleted`, `deletedCount` and `pointId`.
+
+`apply_cleanup` deletes candidates one at a time and stops on the first failure or cancellation. The
+call's cancellation flag is checked before every deletion: a withdrawal naming the call or the
+operator's cancel stops candidates that have not started. An already started deletion is not
+interrupted or undone; unattempted candidates go to `remaining`, and the answer is
+`status=partial`, `reason=cancelled`, with the removed ones in `deleted` and the created point in
+`pointId`. A failed deletion gives `status=partial`, `reason=deletionFailed`, with the
+failed candidate in `failed` and its reason in `failureReasons`; candidates after it are
+`remaining`, not failed. When the result of the started work cannot be received, the answer is
+`status=outcomeUnknown`, `reason=applyOutcomeUnknown`, `mayStillBeRunning=true`; it carries only
+the progress recorded when the answer was formed - `pointId` if the id had already been recorded,
+and non-empty `deleted`, `failed`, `remaining`, `failureReasons`. An absent list there is not an
+empty result. An absent `pointId` means only that the id had not yet been recorded in the answer
+when it was formed: the work may still be running and a restore point may be created later. The
+`note` and `error` texts `no restore point was recorded yet` and
+`No restore point has been created yet` also describe the snapshot when the answer was formed, not
+a guarantee that no point exists: the point id is recorded during the work before the log line and
+before any deletion, while the answer is formed later. Do not read them as proof that the point is
+absent.
+
+The cleanup log is best effort: writing can fail or the plugin can already be stopped, so the
+absence of any of its lines proves nothing about whether a point exists, whether anything was
+deleted, or whether the work has finished. It has three kinds of records:
+`Extension cleanup restore point:` with `pointId`, `Extension cleanup apply interrupted:` with
+`status=outcomeUnknown`, `final=false`, `pointId` and the known lists `deletedKnown`,
+`failedKnown`, `remainingKnown`, and
+`Extension cleanup apply:` with `status`, `pointId`, the final `deleted`, `failed`, `remaining`
+lists and `reason` when present. Check the log and the project state, but do not treat them as
+guaranteed confirmation.
+
+The `outcomeUnknown` answer itself, an empty log and a successful `preview_cleanup` do not confirm
+that already running work has stopped or finished: `preview_cleanup` only builds the current plan,
+and started UI-thread work may still be running. Wait for confirmation that the work has finished
+before calling `preview_cleanup` or `apply_cleanup` again or restoring anything. If completion
+cannot be confirmed, do not repeat the cleanup and do not restore. Restore the files with
+`git operation=restore_merge_point` only with a confirmed explicit `pointId`.
 
 **The point and the restore cover project files only. The infobase is not copied and is not rolled
-back.** A merge that reached the base has to be undone in the base by other means; a restore that
-put the files back does not put the data back.
+back.** This holds for the point taken by a merge and for the one taken by `apply_cleanup`. A
+merge that reached the base has to be undone in the base by other means; a restore that put the
+files back does not put the data back.
 
 ## Things that fail early by design
 
