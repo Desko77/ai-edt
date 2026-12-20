@@ -346,7 +346,10 @@ public class TheToolListHasAWeightBudgetTest
     // prose without losing facts: 52 tools, 175982 bytes; prose 96463; structure 79519. Only
     // edit_metadata shrank: 19814 -> 19635 (-179); 176161 - 179 = 175982. Its record is now
     // genuinely below the historical 19690 disclosure baseline (19635 < 19690).
-    private static final int DOCUMENT_BUDGET = 175982;
+    // Remeasured on 5473aa94 (2026-12-20, same runtime): 52 tools, 175974 bytes; prose 96455;
+    // structure 79519. Only external_object_workshop shrank: 2768 -> 2760 (-8);
+    // 175982 - 8 = 175974.
+    private static final int DOCUMENT_BUDGET = 175974;
 
     /**
      * The sum of the readable text of every contract-bearing {@code operation=help topic=<operation>}
@@ -757,7 +760,9 @@ public class TheToolListHasAWeightBudgetTest
         BUDGETS.put("external_data_source_workshop", Integer.valueOf(3144)); //$NON-NLS-1$
         BUDGETS.put("support_registry", Integer.valueOf(2904)); //$NON-NLS-1$
         BUDGETS.put("xdto_workshop", Integer.valueOf(2765)); //$NON-NLS-1$
-        BUDGETS.put("external_object_workshop", Integer.valueOf(2768)); //$NON-NLS-1$
+        // Remeasured on 5473aa94 (2026-12-20): the synonym argument description is 8 bytes
+        // shorter (2768 -> 2760) after it began naming the parent configuration language.
+        BUDGETS.put("external_object_workshop", Integer.valueOf(2760)); //$NON-NLS-1$
         BUDGETS.put("docs_lookup", Integer.valueOf(2540)); //$NON-NLS-1$
         BUDGETS.put("validate_query", Integer.valueOf(2080)); //$NON-NLS-1$
         // Measured 24.11: the module query scanner joined BSL_CODE.
