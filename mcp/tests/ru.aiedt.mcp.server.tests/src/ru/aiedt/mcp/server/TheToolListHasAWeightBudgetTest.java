@@ -405,8 +405,15 @@ public class TheToolListHasAWeightBudgetTest
      * stays 383. tools/list measured 175982 bytes and its parameter prose 96463 bytes on the
      * same tree.
      * </p>
+     * <p>
+     * Remeasured on 3248e751 with the self_upkeep help corrections (2026-12-20, same runtime): 383
+     * contract-bearing operation answers, 1934652 bytes of text. project_admin grew by 102 bytes
+     * (16754 -> 16856) because SelfUpkeepTool's action argument now states the manual-check
+     * preconditions; the other 17 facades are unchanged. tools/list and its parameter prose did
+     * not move.
+     * </p>
      */
-    private static final int HELP_CONTRACTS_BUDGET = 1934550;
+    private static final int HELP_CONTRACTS_BUDGET = 1934652;
 
     /**
      * The number of operation topics that answered with a structured contract in the merged-tree

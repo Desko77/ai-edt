@@ -210,18 +210,22 @@ public final class PrefKeys
     // ---- upkeep --------------------------------------------------------------------------------
     //
     // The plugin can look for a newer build of itself on a p2 update site and install it on command.
-    // The whole feature sleeps until a site is configured, which is why the shipped address is empty:
-    // no schedule, no network, no indicator, nothing to explain to someone who never asked for it.
+    // The background lookup ships off while the update site is already set to this plugin's own
+    // address: nothing is scheduled and no background network is touched, but an explicit check
+    // (the Check for Updates button or action=check) asks the saved site without that switch.
 
-    /** Whether the plugin looks for newer builds of itself at all. */
+    /**
+     * Whether the plugin looks for newer builds of itself in the background. Manual checks do not
+     * depend on it.
+     */
     public static final String PREF_UPKEEP_ENABLED = "mcpUpkeepEnabled"; //$NON-NLS-1$
 
     /**
-     * The p2 update site to read.
+     * The p2 update site to read. Shipped as the plugin's own site; empty means none is configured.
      * <p>
      * Whoever controls this address executes code in this IDE. That is the whole security model,
-     * stated plainly: only <code>https</code> is accepted, and a local directory additionally needs
-     * {@link #PREF_UPKEEP_ALLOW_LOCAL_SITE}.
+     * stated plainly: <code>https</code> is accepted, and a local <code>file:</code> directory
+     * additionally needs {@link #PREF_UPKEEP_ALLOW_LOCAL_SITE}.
      * </p>
      */
     public static final String PREF_UPKEEP_SITE_URL = "mcpUpkeepSiteUrl"; //$NON-NLS-1$
@@ -455,10 +459,11 @@ public final class PrefKeys
     public static final boolean DEFAULT_UPKEEP_ENABLED = false;
 
     /**
-     * Shipped update site: the one this plugin is published to. Filling it in costs nothing while
-     * {@link #DEFAULT_UPKEEP_ENABLED} keeps the check off - the address is read only once someone
-     * turns the check on - and it saves that person from typing a URL they have no reason to know
-     * by heart. Anyone serving their own builds overwrites the field.
+     * Shipped update site: the one this plugin is published to. The background lookup is off, so
+     * nothing is scheduled from it, but the explicit check - the Check for Updates button or
+     * action=check - asks this saved address without the background switch. It saves that person
+     * from typing a URL they have no reason to know by heart. Anyone serving their own builds
+     * overwrites the field.
      */
     public static final String DEFAULT_UPKEEP_SITE_URL = "https://desko77.github.io/ai-edt/"; //$NON-NLS-1$
 

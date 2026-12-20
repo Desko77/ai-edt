@@ -28,13 +28,14 @@ import ru.aiedt.mcp.server.upkeep.ReleaseSweep;
 import ru.aiedt.mcp.server.wire.ArgumentValueRefusedException;
 
 /**
- * Covers what this tool answers when nothing is configured - which is every fresh installation -
- * and the two refusals that have to be told apart.
+ * Covers what this tool answers through status, check, install and help, and the two refusals that
+ * have to be told apart.
  * <p>
  * A withheld action and a misspelt one are different problems with different fixes, and answering
  * both with "unknown action" would send a caller looking for a typo that is not there. The other
- * thing pinned here is that a dormant installation is answered without a single network request:
- * the feature ships off, and a tool that reached for a site anyway would make that promise false.
+ * thing pinned here is that a status answer is issued without a single network request: the
+ * background lookup ships off, and a tool that reached for a site from status would make that
+ * promise false.
  * </p>
  */
 public class SelfUpkeepToolTest
@@ -52,8 +53,9 @@ public class SelfUpkeepToolTest
     @Test
     public void aFreshInstallationIsReportedAsDormantWithoutAskingAnyone()
     {
-        // No site is configured in a test runtime, so this must settle locally. If it ever did
-        // reach for the network, this test would be the one that hangs.
+        // The shipped background lookup is off, so status must settle locally even though an
+        // update site is already set. If it ever did reach for the network, this test would be
+        // the one that hangs.
         String json = new SelfUpkeepTool().execute(params("status")); //$NON-NLS-1$
         assertTrue(json, json.contains("\"state\": \"dormant\"") //$NON-NLS-1$
             || json.contains("\"state\":\"dormant\"")); //$NON-NLS-1$
@@ -210,6 +212,55 @@ public class SelfUpkeepToolTest
         assertTrue(description, description.contains("60")); //$NON-NLS-1$
         assertTrue(description, description.contains("15")); //$NON-NLS-1$
         assertTrue(description, description.contains("timed_out")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void theDescriptionAndHelpNameTheShippedSiteInsteadOfAnEmptyOne()
+    {
+        SelfUpkeepTool tool = new SelfUpkeepTool();
+        String description = tool.getDescription();
+        String help = tool.execute(params("help")); //$NON-NLS-1$
+        for (String text : new String[] {description, help})
+        {
+            assertTrue("the shipped update site is named: " + text, //$NON-NLS-1$
+                text.contains(PrefKeys.DEFAULT_UPKEEP_SITE_URL));
+            assertFalse("the shipped site is not empty: " + text, //$NON-NLS-1$
+                text.contains("empty when shipped")); //$NON-NLS-1$
+            assertFalse("the shipped state sets a site: " + text, //$NON-NLS-1$
+                text.contains("no site set")); //$NON-NLS-1$
+        }
+    }
+
+    @Test
+    public void theDescriptionHelpAndSchemaStateWhenAManualCheckAsksTheSite()
+    {
+        SelfUpkeepTool tool = new SelfUpkeepTool();
+        for (String text : new String[] {tool.getDescription(), //$NON-NLS-1$
+            tool.execute(params("help")), tool.getInputSchema()}) //$NON-NLS-1$
+        {
+            String lower = text.toLowerCase(java.util.Locale.ROOT);
+            assertTrue("a manual check needs an accepted saved address: " + text, //$NON-NLS-1$
+                lower.contains("accepted")); //$NON-NLS-1$
+            assertTrue("a manual check needs no pending restart: " + text, //$NON-NLS-1$
+                lower.contains("restart")); //$NON-NLS-1$
+            assertTrue("a manual check ignores the background switch: " + text, //$NON-NLS-1$
+                lower.contains("background")); //$NON-NLS-1$
+        }
+    }
+
+    @Test
+    public void theHelpNamesTheLocalSiteOptionByItsLabel()
+    {
+        String help = new SelfUpkeepTool().execute(params("help")); //$NON-NLS-1$
+        assertTrue(help, help.contains("Accept a local directory (file:) as the update site")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void theDormantAdviceKnowsTheShippedSiteAndBackgroundSwitch()
+    {
+        String advice = SelfUpkeepTool.nextStep(ReleaseOffer.State.DORMANT, true);
+        assertTrue(advice, advice.contains(PrefKeys.DEFAULT_UPKEEP_SITE_URL));
+        assertTrue(advice, advice.contains("background")); //$NON-NLS-1$
     }
 
     @Test

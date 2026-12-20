@@ -37,7 +37,11 @@ public final class ReleaseOffer
      */
     public enum State
     {
-        /** No update site is configured. The feature is asleep: no schedule, no network, no mark. */
+        /**
+         * The background lookup is off or no update site is configured. Nothing is scheduled; no
+         * background check, network or mark. An explicit check may still run when a site is saved
+         * and accepted.
+         */
         DORMANT,
         /** A site is configured but no answer has been obtained from it yet. */
         NO_DATA,
@@ -80,8 +84,9 @@ public final class ReleaseOffer
     }
 
     /**
-     * The state of an installation that has no update site configured - the shipped default, and
-     * therefore the state most users are in until they choose a source.
+     * The initial state when the background lookup is off or no update site is configured. The
+     * shipped configuration is this state because the lookup is off, even though the default
+     * update site is already set.
      *
      * @return a dormant snapshot
      */

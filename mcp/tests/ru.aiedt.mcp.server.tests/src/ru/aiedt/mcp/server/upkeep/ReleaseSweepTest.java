@@ -237,8 +237,9 @@ public class ReleaseSweepTest
     @Test
     public void startingOnAFreshInstallationSchedulesNothing()
     {
-        // The shipped state: no site, so no job, no network and nothing in the status bar. This is
-        // also what keeps the feature out of the way in a headless runtime like this one.
+        // The shipped configuration keeps the background lookup off, so no job, no background
+        // network and nothing in the status bar. This is also what keeps the feature out of the
+        // way in a headless runtime like this one even though a default update site is set.
         ReleaseSweep sweep = new ReleaseSweep();
         try
         {
