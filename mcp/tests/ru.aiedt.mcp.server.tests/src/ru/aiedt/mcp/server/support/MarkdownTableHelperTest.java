@@ -54,15 +54,27 @@ public class MarkdownTableHelperTest
     }
 
     @Test
-    public void tableEscapeLoneCarriageReturnDropped()
+    public void tableEscapeLoneCarriageReturnBecomesSpace()
     {
-        assertEquals("text", MarkdownTableHelper.escapeForTable("text\r"));
+        // A lone CR used to be dropped, including at the end; now it is one space like every other
+        // line ending, so a trailing CR leaves a trailing space.
+        assertEquals("line1 line2", MarkdownTableHelper.escapeForTable("line1\rline2"));
+        assertEquals("text ", MarkdownTableHelper.escapeForTable("text\r"));
     }
 
     @Test
     public void tableEscapeCrlfCollapsesToOneSpace()
     {
         assertEquals("line1 line2", MarkdownTableHelper.escapeForTable("line1\r\nline2"));
+    }
+
+    @Test
+    public void tableEscapeMultilineTextNormalizesEveryLineEndingToASpace()
+    {
+        String text = "first line\r\nsecond line\nthird line\rfourth line";
+
+        assertEquals("first line second line third line fourth line",
+            MarkdownTableHelper.escapeForTable(text));
     }
 
     @Test

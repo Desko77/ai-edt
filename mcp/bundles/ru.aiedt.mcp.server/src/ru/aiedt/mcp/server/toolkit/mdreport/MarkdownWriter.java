@@ -36,8 +36,8 @@ import ru.aiedt.mcp.server.wire.MarkdownContainment;
  * space; markdown's own metacharacters still survive - an asterisk in a synonym reaches the agent as
  * emphasis. That is the wire as it stands, and widening the escaping here would silently rewrite every
  * comment and synonym in every answer. {@code MarkdownTableHelper.escapeForTable} is close but not
- * the same: it drops a lone carriage return and renders an absent value as nothing, where this turns
- * every line ending into a space and renders an absent value as a dash.
+ * the same: it renders an absent value as nothing, where this renders it as a dash. Both escape a
+ * bar and turn every line ending - CRLF, CR or LF - into one space.
  * </p>
  */
 final class MarkdownWriter
