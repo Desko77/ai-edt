@@ -1624,6 +1624,14 @@ public final class PendingWorkRegistry
             }
             if (cachedResult != null)
             {
+                // The worker sets argumentRefusal before its return value settles cachedResult.
+                // Re-read it here so a refusal published between the first read and this one is
+                // still thrown and its entry dropped, not returned as an ordinary answer.
+                refused = argumentRefusal;
+                if (refused != null)
+                {
+                    throw removeOnRefusal(refused);
+                }
                 return cachedResult;
             }
             try

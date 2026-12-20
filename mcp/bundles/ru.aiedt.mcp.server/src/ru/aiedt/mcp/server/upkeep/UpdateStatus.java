@@ -117,7 +117,7 @@ public final class UpdateStatus
         if (launch == ReleaseJobs.Launch.UNAVAILABLE)
         {
             return "The AI-EDT update operation was not started: no installable update is " //$NON-NLS-1$
-                + "available now or a restart is pending. Check the status above and try again."; //$NON-NLS-1$
+                + "available now or a restart is pending. Check the current state and try again."; //$NON-NLS-1$
         }
         return null;
     }

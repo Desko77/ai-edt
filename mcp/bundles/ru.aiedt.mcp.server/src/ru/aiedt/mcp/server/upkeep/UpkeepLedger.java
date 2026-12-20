@@ -94,6 +94,36 @@ public final class UpkeepLedger
         }
     }
 
+    /** A taken lease together with the snapshot visible immediately before it was taken. */
+    static final class Begin
+    {
+        private final Lease lease;
+
+        private final ReleaseOffer previous;
+
+        private Begin(Lease lease, ReleaseOffer previous)
+        {
+            this.lease = lease;
+            this.previous = previous;
+        }
+
+        /**
+         * @return the lease
+         */
+        Lease lease()
+        {
+            return lease;
+        }
+
+        /**
+         * @return the snapshot visible before the lease was taken
+         */
+        ReleaseOffer previous()
+        {
+            return previous;
+        }
+    }
+
     private final Object monitor = new Object();
 
     private ReleaseOffer current = ReleaseOffer.dormant();
@@ -153,6 +183,20 @@ public final class UpkeepLedger
      */
     public Optional<Lease> begin(Work work)
     {
+        Optional<Begin> begun = beginWithPrevious(work);
+        return begun.isPresent() ? Optional.of(begun.get().lease()) : Optional.empty();
+    }
+
+    /**
+     * Takes the work slot and returns the snapshot visible before it was taken, under one
+     * monitor acquisition. A caller that has to restore the previous snapshot on cancellation
+     * therefore cannot miss a concurrent publication between its read and its claim.
+     *
+     * @param work what the caller intends to do
+     * @return the lease and the previous snapshot, or empty when the slot could not be taken
+     */
+    Optional<Begin> beginWithPrevious(Work work)
+    {
         if (work == null)
         {
             return Optional.empty();
@@ -163,10 +207,11 @@ public final class UpkeepLedger
             {
                 return Optional.empty();
             }
+            ReleaseOffer previous = current;
             Lease lease = new Lease(nextLeaseId++, generation, work);
             active = lease;
             current = work == Work.CHECK ? current.checking() : current.installing();
-            return Optional.of(lease);
+            return Optional.of(new Begin(lease, previous));
         }
     }
 

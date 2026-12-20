@@ -17,6 +17,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 
 import org.eclipse.jface.preference.IPreferenceStore;
 import org.junit.After;
@@ -228,6 +229,72 @@ public class SessionToolPresetFromTheEnvironmentTest
         assertFalse(session.isSessionPresetActive());
         assertEquals(1, warnings.size());
         assertTrue(warnings.get(0).contains("CUSTOM"));
+        assertTrue("CUSTOM is known and only not selectable: " + warnings.get(0), //$NON-NLS-1$
+            warnings.get(0).contains("not a selectable tool preset")); //$NON-NLS-1$
+        assertFalse(warnings.get(0).contains("not a known")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void togglingDuringASessionEditsTheSavedSelectionNotTheSessionSet()
+    {
+        savePreset(ToolProfile.ALL_TOOLS);
+        List<String> warnings = new ArrayList<>();
+        ToolSettingsStore session = new ToolSettingsStore("READ_ONLY", warnings::add);
+        String writer = ToolProfile.READ_ONLY.getDisabledTools().iterator().next();
+        assertFalse("the fixture needs a tool READ_ONLY disables", //$NON-NLS-1$
+            writer.isEmpty());
+
+        session.setToolEnabled(writer, false);
+
+        assertEquals("the saved selection gains only the ticked tool",
+            Set.of(writer), session.getSavedDisabledTools());
+        assertEquals("the session preset still governs this run",
+            ToolProfile.READ_ONLY.getDisabledTools(), session.getDisabledTools());
+        assertEquals(ToolProfile.READ_ONLY, session.getActivePreset());
+        assertTrue(warnings.isEmpty());
+
+        savePreset(ToolProfile.ALL_TOOLS);
+        ToolCategory group = ToolCategory.values()[0];
+        session.setGroupEnabled(group, false);
+
+        assertEquals("the saved selection gains only the group switched off",
+            new java.util.HashSet<>(group.getToolNames()), session.getSavedDisabledTools());
+        assertEquals("the session preset still governs this run after a group edit",
+            ToolProfile.READ_ONLY.getDisabledTools(), session.getDisabledTools());
+        assertEquals(ToolProfile.READ_ONLY, session.getActivePreset());
+        assertTrue(warnings.isEmpty());
+    }
+
+    @Test
+    public void aDeniedEnvironmentReadLeavesTheSavedPresetInForce()
+    {
+        savePreset(ToolProfile.EDITING);
+        String value = ToolSettingsStore.environmentPresetValue(() -> {
+            throw new SecurityException("environment denied"); //$NON-NLS-1$
+        });
+        assertNull("a denied environment read is no session value", value); //$NON-NLS-1$
+
+        List<String> warnings = new ArrayList<>();
+        ToolSettingsStore store = new ToolSettingsStore(value, warnings::add);
+        assertFalse(store.isSessionPresetActive());
+        assertEquals(ToolProfile.EDITING, store.getActivePreset());
+        assertEquals(ToolProfile.EDITING.getDisabledTools(), store.getDisabledTools());
+        assertTrue(warnings.isEmpty());
+    }
+
+    @Test
+    public void aNonBreakingSpaceAroundThePresetIdIsIgnored()
+    {
+        savePreset(ToolProfile.ALL_TOOLS);
+        List<String> warnings = new ArrayList<>();
+        ToolSettingsStore session = new ToolSettingsStore(
+            "\u00A0read_only\u00A0", warnings::add); //$NON-NLS-1$
+
+        assertEquals(ToolProfile.READ_ONLY, session.getActivePreset());
+        assertTrue(session.isSessionPresetActive());
+        assertTrue("a valid id surrounded by non-breaking spaces is not warned about", //$NON-NLS-1$
+            warnings.isEmpty());
+        assertEquals(ToolProfile.READ_ONLY, ToolProfile.fromId("\u00A0read_only\u00A0")); //$NON-NLS-1$
     }
 
     @Test

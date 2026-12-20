@@ -210,9 +210,18 @@ public interface IMcpTool
      * A facade answers from the same map it dispatches by, so there is no second list to drift. A
      * tool that routes nowhere returns <code>null</code>, which is the default here.
      * </p>
+     * <p>
+     * A routing read may throw {@code ArgumentValueRefusedException} when an argument it has to
+     * read carries a value it cannot take; {@code ToolRoad.admit} catches that typed refusal and
+     * returns it as {@code Admission.argumentRefusal()} so the call is answered as the tool's own
+     * {@code isError} result instead of becoming an internal error. Routing therefore must not
+     * swallow the refusal; it may leave an argument it cannot judge to {@code execute}.
+     * </p>
      *
      * @param arguments the call arguments, as the client sent them; may be <code>null</code>
      * @return the name of the tool this call reaches, or <code>null</code> when this tool runs it
+     * @throws ru.aiedt.mcp.server.wire.ArgumentValueRefusedException when a routing read refuses
+     *             a supplied argument; {@code admit} turns it into the call's typed answer
      */
     default String routesTo(Map<String, String> arguments)
     {

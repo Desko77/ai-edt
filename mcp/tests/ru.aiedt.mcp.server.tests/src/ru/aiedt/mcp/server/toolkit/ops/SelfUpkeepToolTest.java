@@ -226,6 +226,79 @@ public class SelfUpkeepToolTest
     }
 
     @Test
+    public void afterCancelOrTimeoutTheNextStepChecksBeforeInstalling()
+    {
+        for (ReleaseOffer.State state : new ReleaseOffer.State[] {ReleaseOffer.State.CANCELLED,
+            ReleaseOffer.State.TIMED_OUT})
+        {
+            String advice = SelfUpkeepTool.nextStep(state, true);
+            assertTrue(state + ": " + advice, advice.contains("action=check")); //$NON-NLS-1$
+            assertTrue(state + ": " + advice, advice.contains("first")); //$NON-NLS-1$
+            assertTrue(state + ": " + advice, advice.contains("action=install")); //$NON-NLS-1$
+            assertTrue(state + ": " + advice, advice.contains("confirm=true")); //$NON-NLS-1$
+            assertTrue(state + ": " + advice, advice.contains("exact version")); //$NON-NLS-1$
+            assertTrue(state + ": " + advice, advice.contains("version=<that exact version>")); //$NON-NLS-1$
+            assertFalse(state + ": " + advice, //$NON-NLS-1$
+                advice.contains("action=check or action=install again"));
+        }
+    }
+
+    @Test
+    public void aCancelledOrTimedOutAttemptIsAnErrorWithItsOwnRecoveryStep()
+    {
+        ReleaseOffer cancelled = ReleaseOffer.cancelled(null, null, null,
+            "The update check was cancelled; nothing was changed.", 1L); //$NON-NLS-1$
+        String cancelledJson = SelfUpkeepTool.report("status", cancelled); //$NON-NLS-1$
+        assertTrue(cancelledJson, cancelledJson.contains("\"success\":false")); //$NON-NLS-1$
+        assertTrue(cancelledJson, cancelledJson.contains("cancelled")); //$NON-NLS-1$
+        com.google.gson.JsonObject cancelledResult = com.google.gson.JsonParser
+            .parseString(cancelledJson).getAsJsonObject();
+        assertTrue(cancelledResult.get("nextStep").getAsString(), //$NON-NLS-1$
+            cancelledResult.get("nextStep").getAsString().contains("action=check")); //$NON-NLS-1$
+
+        ReleaseOffer timedOut = ReleaseOffer.timedOut(null, null, null,
+            "The update check timed out; nothing was changed.", 1L); //$NON-NLS-1$
+        String timedOutJson = SelfUpkeepTool.report("status", timedOut); //$NON-NLS-1$
+        assertTrue(timedOutJson, timedOutJson.contains("\"success\":false")); //$NON-NLS-1$
+        assertTrue(timedOutJson, timedOutJson.contains("timed_out")); //$NON-NLS-1$
+        com.google.gson.JsonObject timedOutResult = com.google.gson.JsonParser
+            .parseString(timedOutJson).getAsJsonObject();
+        assertTrue(timedOutResult.get("nextStep").getAsString(), //$NON-NLS-1$
+            timedOutResult.get("nextStep").getAsString().contains("action=check")); //$NON-NLS-1$
+    }
+
+    /**
+     * The named version is a declared argument, and it reaches the facade operation map too so
+     * the argument vocabulary gateway accepts the same call through both doors.
+     */
+    @Test
+    public void theExactVersionArgumentPassesTheArgumentGateway()
+    {
+        Map<String, String> direct = new HashMap<>();
+        direct.put("action", "install"); //$NON-NLS-1$ //$NON-NLS-2$
+        direct.put("confirm", "true"); //$NON-NLS-1$ //$NON-NLS-2$
+        direct.put("version", "3.2.0.202609011200"); //$NON-NLS-1$ //$NON-NLS-2$
+        ru.aiedt.mcp.server.support.ArgumentVocabulary.Reading reading =
+            ru.aiedt.mcp.server.support.ArgumentVocabulary.read("self_upkeep", //$NON-NLS-1$
+                new SelfUpkeepTool(), direct);
+        assertTrue(reading.established());
+        assertTrue("version must be accepted on the direct run: " + reading.unknown(), //$NON-NLS-1$
+            reading.unknown().isEmpty());
+
+        Map<String, String> facade = new HashMap<>(direct);
+        facade.put("operation", "self_upkeep"); //$NON-NLS-1$ //$NON-NLS-2$
+        ru.aiedt.mcp.server.support.ArgumentVocabulary.Reading throughFacade =
+            ru.aiedt.mcp.server.support.ArgumentVocabulary.read("project_admin", //$NON-NLS-1$
+                new ProjectAdminFacadeTool(), facade);
+        assertTrue(throughFacade.established());
+        assertTrue("the facade operation map must accept version: " + throughFacade.unknown(), //$NON-NLS-1$
+            throughFacade.unknown().isEmpty());
+        assertTrue("the facade operation map must record version", //$NON-NLS-1$
+            ru.aiedt.mcp.server.support.OperationParameters
+                .of("ProjectAdminFacadeTool", "self_upkeep").contains("version")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+    }
+
+    @Test
     public void anUnmanagedInstallationIsToldToStopLooking()
     {
         // Whatever the state says, an installation p2 does not manage cannot act on any of it, so

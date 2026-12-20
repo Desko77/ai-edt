@@ -59,8 +59,9 @@ import ru.aiedt.mcp.server.toolkit.McpToolCatalog;
  * {@link CheckboxTreeViewer} will not tick a child whose group is collapsed, so the widget cannot be
  * trusted to remember. A second buffer holds the unlisted set - the tools a preset hides from
  * <code>tools/list</code> yet leaves callable - which has no per-leaf visual yet, so an
- * unlisted-but-enabled tool still shows as checked. A change to either set restarts the server on OK;
- * changing a spinner does not.
+ * unlisted-but-enabled tool still shows as checked. A change to either set restarts the server on
+ * OK - except while a session preset from the environment is in force, when the save changes only
+ * what the next start uses. Changing a spinner does not restart the server.
  * </p>
  */
 public class ToolsPrefTab
@@ -162,7 +163,8 @@ public class ToolsPrefTab
     /**
      * Tells whether the disabled set or the unlisted set differs from what is stored. Only these - not
      * a changed spinner - count, which is why editing a parameter and pressing OK does not restart the
-     * server.
+     * server. While a session preset from the environment is in force the page still saves a change
+     * for the next start, but does not restart the running server for it.
      *
      * @return <code>true</code> when either the callable or the listed set of tools has changed
      */
@@ -324,7 +326,7 @@ public class ToolsPrefTab
         }));
 
         Label presetLabel = new Label(bar, SWT.NONE);
-        presetLabel.setText(settingsStore.isSessionPresetActive()
+        presetLabel.setText(settingsStore.getSessionPreset() != null
             ? "Saved preset:" : "Preset:"); //$NON-NLS-1$ //$NON-NLS-2$
 
         presetCombo = new Combo(bar, SWT.READ_ONLY);

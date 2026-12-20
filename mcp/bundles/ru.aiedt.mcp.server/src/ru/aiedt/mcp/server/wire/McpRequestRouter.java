@@ -142,7 +142,18 @@ public class McpRequestRouter
      */
     public McpRequestRouter()
     {
-        this.toolRegistry = McpToolCatalog.getInstance();
+        this(McpToolCatalog.getInstance());
+    }
+
+    /**
+     * Builds a handler over a catalogue of its own, so a test can drive {@code tools/list} with a
+     * session preset in force without changing the process environment.
+     *
+     * @param toolRegistry the registry to read; never <code>null</code>
+     */
+    McpRequestRouter(McpToolCatalog toolRegistry)
+    {
+        this.toolRegistry = toolRegistry;
     }
 
     /**

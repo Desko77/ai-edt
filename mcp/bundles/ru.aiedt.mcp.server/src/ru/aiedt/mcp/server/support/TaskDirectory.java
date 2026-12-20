@@ -571,6 +571,13 @@ public final class TaskDirectory
             // by something else - a caller re-issuing the same call with the same arguments produces
             // the same key - or the run was swept for age. Both are worth saying out loud rather
             // than reporting as still working forever.
+            //
+            // A typed argument refusal is a narrow exception: await() drops that entry before
+            // throwing to its caller, so a tasks/get that lands between that drop and settle sees
+            // the generic sentence below rather than the refusal text. The window is a couple of
+            // instructions wide and the task is still failed correctly; a retry with the same
+            // arguments is refused again with the exact reason. Tracking is not kept alive just
+            // for that poll because the entry is the awaiting caller's to drop.
             failure = "The run behind this task is no longer held by the server. Its result was " //$NON-NLS-1$
                 + "either collected by another call with the same parameters, or the run was " //$NON-NLS-1$
                 + "evicted for age. Start the work again."; //$NON-NLS-1$

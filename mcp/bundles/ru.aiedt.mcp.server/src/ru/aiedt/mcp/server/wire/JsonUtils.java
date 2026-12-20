@@ -7,9 +7,13 @@
 package ru.aiedt.mcp.server.wire;
 
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
@@ -481,6 +485,36 @@ public final class JsonUtils
         {
             return;
         }
+        Set<String> booleans = DECLARED_BOOLEAN_ARGUMENTS.get(inputSchema);
+        if (booleans == null)
+        {
+            Set<String> parsed = declaredBooleanArguments(inputSchema);
+            Set<String> raced = DECLARED_BOOLEAN_ARGUMENTS.putIfAbsent(inputSchema, parsed);
+            booleans = raced != null ? raced : parsed;
+        }
+        for (String name : booleans)
+        {
+            if (params.containsKey(name))
+            {
+                extractBooleanArgumentNullable(params, name);
+            }
+        }
+    }
+
+    /** Boolean argument names per schema text, so the hot preflight parses each schema once. */
+    private static final Map<String, Set<String>> DECLARED_BOOLEAN_ARGUMENTS =
+        new ConcurrentHashMap<>();
+
+    /**
+     * Reads the boolean-declared argument names out of one schema. An unreadable schema yields an
+     * empty set: that is the catalogue's problem, not something a call can judge, and the tool's
+     * own reader still refuses what it cannot take.
+     *
+     * @param inputSchema the tool's input schema
+     * @return the boolean argument names in declaration order, never <code>null</code>
+     */
+    private static Set<String> declaredBooleanArguments(String inputSchema)
+    {
         JsonElement parsed;
         try
         {
@@ -488,19 +522,18 @@ public final class JsonUtils
         }
         catch (RuntimeException unreadable)
         {
-            // An unreadable schema is the catalogue's problem, not something a call can judge; the
-            // tool's own reader still refuses what it cannot take.
-            return;
+            return Collections.emptySet();
         }
         if (!parsed.isJsonObject())
         {
-            return;
+            return Collections.emptySet();
         }
         JsonElement properties = parsed.getAsJsonObject().get("properties"); //$NON-NLS-1$
         if (properties == null || !properties.isJsonObject())
         {
-            return;
+            return Collections.emptySet();
         }
+        Set<String> names = new LinkedHashSet<>();
         for (Map.Entry<String, JsonElement> property : properties.getAsJsonObject().entrySet())
         {
             JsonElement declaration = property.getValue();
@@ -514,11 +547,9 @@ public final class JsonUtils
             {
                 continue;
             }
-            if (params.containsKey(property.getKey()))
-            {
-                extractBooleanArgumentNullable(params, property.getKey());
-            }
+            names.add(property.getKey());
         }
+        return Collections.unmodifiableSet(names);
     }
 
     /**

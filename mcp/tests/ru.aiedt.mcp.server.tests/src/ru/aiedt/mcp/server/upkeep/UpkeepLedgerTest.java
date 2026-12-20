@@ -8,6 +8,7 @@ package ru.aiedt.mcp.server.upkeep;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 
 import java.net.URI;
@@ -63,6 +64,23 @@ public class UpkeepLedgerTest
         assertEquals("a check must not blank a known offer", OFFERED, ledger.current().offered()); //$NON-NLS-1$
         assertTrue(ledger.busy());
         assertEquals(Work.CHECK, lease.work());
+    }
+
+    @Test
+    public void claimingTheSlotReportsTheSnapshotVisibleBeforeIt()
+    {
+        UpkeepLedger ledger = new UpkeepLedger();
+        ReleaseOffer available = ReleaseOffer.available(SITE, INSTALLED, OFFERED, CHECKED_AT);
+        ledger.publish(available);
+
+        Optional<UpkeepLedger.Begin> begun = ledger.beginWithPrevious(Work.CHECK);
+
+        assertTrue(begun.isPresent());
+        assertSame("the snapshot returned with the lease is the one visible before the claim",
+            available, begun.get().previous());
+        assertEquals(State.CHECKING, ledger.current().state());
+        ledger.complete(begun.get().lease(), available);
+        assertFalse(ledger.busy());
     }
 
     @Test

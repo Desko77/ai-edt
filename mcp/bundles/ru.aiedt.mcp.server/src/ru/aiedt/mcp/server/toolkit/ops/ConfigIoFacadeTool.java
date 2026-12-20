@@ -563,7 +563,7 @@ public class ConfigIoFacadeTool implements IMcpTool
         // (XDTO/XML defects that pass get_project_errors but crash the platform dump). Read-only scan;
         // opt out with skipValidation=true for a configuration already checked.
         boolean skipValidation =
-            "true".equalsIgnoreCase(JsonUtils.extractStringArgument(params, "skipValidation")); //$NON-NLS-1$ //$NON-NLS-2$
+            JsonUtils.extractBooleanArgument(params, "skipValidation", false); //$NON-NLS-1$
         if (!skipValidation)
         {
             IProject project = ProjectResolver.resolve(projectName);
