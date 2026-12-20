@@ -41,6 +41,14 @@ replace the whole file.
 3. If the batch returns `Pending`, collect it using the same `runKey`; do not resubmit it. Read `batchResults[]`, keep committed entries, and verify the affected model before retrying a failed write whose outcome is uncertain. Correct and submit only the remaining work.
 4. `diagnostics operation=revalidate_objects`, then `get_project_errors` on the new objects.
 
+`synonym` is optional on creating operations: omitted or blank, a new object or child gets a
+generated synonym from its name in the configuration's default language, with the configuration's
+own `namePrefix` removed only from the start and only when text remains; the technical name is
+unchanged. Explicit text or a JSON map of language codes keeps your wording, and `synonymSource`
+reports `explicit` or `generated`. On the metadata routes, `synonymApplied` reports whether the
+write landed; `ordinary_forms create_form` reports `synonymSource` only and puts the text in
+`model.synonym` and `title`. Full rules and root exceptions: `references/facades.md`.
+
 On a freshly created project, validation markers such as unknown `String` or `Number` types are
 stale derived state rather than real type errors. Revalidation does not clear them;
 `diagnostics operation=clean_project` does.

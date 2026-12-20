@@ -108,12 +108,22 @@ See `references/expected-behavior.md` and `references/facades.md` for the exact 
   `borrow_object`), and alone by `borrow_form_resources` (`projectName`, `objectFqn` - a
   `CommonForm.X` or `Type.Owner.Form.X` address, optional `baseProjectName`). A journal is borrowed
   as itself; the documents it registers are a reference of the journal, not a part of it, so they
-  are not borrowed. The answer carries `formResources` with `resources` (what a borrow would add),
-  `added`, `alreadyBorrowed`, `notAdopted` (the platform's refusal - a settings storage is one,
-  extension-available on neither platform flavour - or a palette colour on 8.3, where
-  the model has the kind only from 8.5.1) and `unresolved` (a reference no address follows from -
-  never dropped silently). `preview_borrow` on a form address shows the same fields before
-  anything is written, counted the same way.
+  are not borrowed. The answer carries `formResources`: `resources` (the fresh candidates the plan
+  saw before the call), `added` (what this call placed), `alreadyBorrowed` (what the extension
+  already held and, after a call, unproven candidates the attempt found there), `notAdopted` (the
+  platform's refusal - a settings storage is one, extension-available on neither platform flavour -
+  or a palette colour on 8.3, where the model has the kind only from 8.5.1), `notAdded` (a refused
+  attempt after an executed borrow) and `unresolved` (a reference no address follows from - never
+  dropped silently). `counted.resources` is the sum of the plan's candidates and already attached
+  resources, not the length of `resources`. An executed borrow's count equals
+  `counted.added + counted.alreadyBorrowed +` the rows in `notAdded`; resources the form's own
+  adoption pulls in are `added`, not `alreadyBorrowed`. `preview_borrow` on a form address shows
+  the same block before anything is written, but as a plan only: `added` is empty, `counted.added`
+  is 0, `counted.alreadyBorrowed` is the plan's already attached count, and `counted.resources`
+  still includes every candidate. So for a preview `counted.resources` is not
+  `counted.added + counted.alreadyBorrowed` while candidates exist. The preview does not promise
+  that an apply adds exactly those resources, and does not predict what EDT pulls in during
+  adoption.
 
   To widen the type of something the extension has adopted, use
   `edit_metadata operation=extend_object_type` - **not** `set_object_type`. Setting a type
@@ -219,6 +229,19 @@ If a tool seems to be missing, do not conclude it does not exist and do not hand
 replacement. Look in this order: `tools/list` for the current session, then `operation=help` on
 the relevant facade, then `edit_metadata operation=help topic=availability` for what the current
 EDT runtime supports.
+
+The preset in force for the current session is either the saved selection from the **Tools** tab
+or a preset named for this EDT run by `AIEDT_TOOL_PRESET=<ID>`. The variable is read once at
+startup and is not an MCP argument. Accepted IDs, ignoring case and surrounding whitespace:
+`ALL_TOOLS`, `CANONICAL`, `READ_ONLY`, `EDITING`, `DEBUG_AND_TEST`, `CODE_REVIEW`; `CUSTOM` is
+the hand-picked fallback and is not selectable. A valid session preset supplies the disabled and
+unlisted sets behind `tools/list` and the call gate for the whole run and never rewrites the saved
+selection. The Tools tab announces the preset in effect and labels the editable control
+`Saved preset:`; edits saved there apply at the next EDT start, not to the running session. A
+blank value is the same as no variable: the saved choice applies. An unknown non-blank value,
+including `CUSTOM`, is ignored: the saved choice stays in force, one warning names the accepted
+IDs, and the tab announces the ignored value. Read `aiedt://guidance` or the refusal instead of
+guessing why a tool is missing; the effective preset can differ from the saved one.
 
 ## Rules that are not optional
 
