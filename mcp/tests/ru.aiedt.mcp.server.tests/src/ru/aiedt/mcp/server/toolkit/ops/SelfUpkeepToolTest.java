@@ -18,6 +18,11 @@ import java.util.Set;
 
 import org.eclipse.jface.preference.IPreferenceStore;
 import org.junit.Test;
+import org.osgi.framework.Bundle;
+import org.osgi.framework.FrameworkUtil;
+
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 
 import ru.aiedt.mcp.server.Activator;
 import ru.aiedt.mcp.server.settings.PrefKeys;
@@ -68,6 +73,32 @@ public class SelfUpkeepToolTest
         String explicit = new SelfUpkeepTool().execute(params("status")); //$NON-NLS-1$
         String implied = new SelfUpkeepTool().execute(new HashMap<>());
         assertEquals(explicit, implied);
+    }
+
+    /**
+     * {@code runningVersion} is the version of the bundle this class was loaded from, qualifier
+     * included. It is not the p2 profile version and must not appear under the profile's names.
+     */
+    @Test
+    public void statusNamesTheLoadedBundleVersionWithoutReplacingTheProfileFields()
+    {
+        Bundle bundle = FrameworkUtil.getBundle(SelfUpkeepTool.class);
+        assertNotNull("the OSGi test runtime must expose the loaded plugin bundle", bundle); //$NON-NLS-1$
+        String loaded = bundle.getVersion().toString();
+        assertTrue("the loaded bundle version must keep its qualifier: " + loaded, //$NON-NLS-1$
+            loaded.indexOf('.') != loaded.lastIndexOf('.') && loaded.lastIndexOf('.') < loaded.length() - 1);
+
+        String json = new SelfUpkeepTool().execute(params("status")); //$NON-NLS-1$
+        JsonObject answer = JsonParser.parseString(json).getAsJsonObject();
+
+        assertTrue("status must name the loaded bundle as runningVersion: " + json, //$NON-NLS-1$
+            answer.has("runningVersion")); //$NON-NLS-1$
+        assertEquals(loaded, answer.get("runningVersion").getAsString()); //$NON-NLS-1$
+        // A fresh status is not restart_pending, so the profile's pending name must stay absent.
+        // installedVersion may equal the loaded version when the profile and the process match;
+        // that equality is not a substitution.
+        assertFalse("a dormant status must not publish pendingVersion", //$NON-NLS-1$
+            answer.has("pendingVersion")); //$NON-NLS-1$
     }
 
     @Test
