@@ -171,6 +171,68 @@ public class OperationContractTest
     }
 
     @Test
+    public void aUnionSchemaContractMarksRequiredOnlyWhatTheSchemaRequires()
+    {
+        JsonObject contract = OperationContract.parseFenced(
+            ParameterHelp.renderUnion("facade", SCHEMA, Collections.emptyMap())); //$NON-NLS-1$
+        assertNotNull("the union parameter help must embed a structured contract", contract); //$NON-NLS-1$
+        assertEquals("the union schema contract says where its requiredness came from", //$NON-NLS-1$
+            OperationContract.REQUIREDNESS_UNION_SCHEMA,
+            contract.get("requiredness").getAsString()); //$NON-NLS-1$
+        assertTrue("the union contract says why requiredness is open for an operation", //$NON-NLS-1$
+            contract.has("requirednessNote")); //$NON-NLS-1$
+        JsonArray schemaRequires = contract.getAsJsonArray("schemaRequires"); //$NON-NLS-1$
+        assertNotNull("the union contract lists what the schema requires of the call", schemaRequires); //$NON-NLS-1$
+        assertEquals(2, schemaRequires.size());
+        for (String name : new String[] {"projectName", "limit"}) //$NON-NLS-1$ //$NON-NLS-2$
+        {
+            JsonObject argument = OperationContract.argument(contract, name); //$NON-NLS-1$
+            assertNotNull(argument);
+            assertTrue(name + " must stay required because the schema requires it", //$NON-NLS-1$
+                argument.get("required").getAsBoolean()); //$NON-NLS-1$
+        }
+        for (String name : new String[] {"mode", "tags", "options"}) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        {
+            JsonObject argument = OperationContract.argument(contract, name); //$NON-NLS-1$
+            assertNotNull(argument);
+            assertFalse(name + " must not be marked optional when the schema does not settle it", //$NON-NLS-1$
+                argument.has("required")); //$NON-NLS-1$
+        }
+        assertTrue("the union schema contract still agrees with the schema it came from", //$NON-NLS-1$
+            OperationContract.disagreements(SCHEMA, contract).isEmpty());
+    }
+
+    @Test
+    public void disagreementsStillCheckWhatAUnionSchemaContractClaims()
+    {
+        JsonObject contract = OperationContract.parseFenced(
+            ParameterHelp.renderUnion("facade", SCHEMA, Collections.emptyMap())); //$NON-NLS-1$
+        assertNotNull(contract);
+        OperationContract.argument(contract, "projectName").addProperty("required", false); //$NON-NLS-1$ //$NON-NLS-2$
+        List<String> problems = OperationContract.disagreements(SCHEMA, contract);
+        assertTrue(String.join("\n", problems), problems.stream()
+            .anyMatch(problem -> problem.contains("projectName") //$NON-NLS-1$
+                && problem.contains("optional in the contract"))); //$NON-NLS-1$
+
+        JsonObject missing = OperationContract.parseFenced(
+            ParameterHelp.renderUnion("facade", SCHEMA, Collections.emptyMap())); //$NON-NLS-1$
+        assertNotNull(missing);
+        JsonArray arguments = missing.getAsJsonArray("arguments"); //$NON-NLS-1$
+        for (int i = arguments.size() - 1; i >= 0; i--)
+        {
+            JsonObject entry = arguments.get(i).getAsJsonObject();
+            if ("mode".equals(entry.get("name").getAsString())) //$NON-NLS-1$ //$NON-NLS-2$
+            {
+                arguments.remove(i);
+            }
+        }
+        List<String> absent = OperationContract.disagreements(SCHEMA, missing);
+        assertTrue(String.join("\n", absent), absent.stream()
+            .anyMatch(problem -> problem.contains("mode") //$NON-NLS-1$
+                && problem.contains("absent from the contract"))); //$NON-NLS-1$
+    }
+
+    @Test
     public void aSchemaPropertyMissingFromASchemaContractIsReported()
     {
         JsonObject contract = contract();

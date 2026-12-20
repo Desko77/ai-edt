@@ -75,7 +75,8 @@ public final class ParameterHelp
 
     /**
      * Every parameter of a facade's union schema, where a missing {@code required} mark does not
-     * make one argument optional for any of the operations sharing it.
+     * make one argument optional for any of the operations sharing it. The embedded contract keeps
+     * the schema's explicit required arguments and carries no {@code required} claim for the rest.
      *
      * @param toolName the tool's wire name, for the heading.
      * @param inputSchema the facade's union schema.
@@ -154,9 +155,8 @@ public final class ParameterHelp
             // can read as data rather than only as a sentence it has to parse.
             StringBuilder empty = new StringBuilder("## ").append(heading) //$NON-NLS-1$
                 .append(" - parameters\n\n"); //$NON-NLS-1$
-            JsonObject contract = OperationContract.build(tool, operation, purpose, inputSchema,
-                null, null, detail, schemaOwner + ".getInputSchema()", //$NON-NLS-1$
-                "all properties declared by this schema"); //$NON-NLS-1$
+            JsonObject contract = contractOfSchema(schemaOwner, tool, operation, purpose,
+                inputSchema, detail, !optionalMayBeStated);
             if (contract != null)
             {
                 appendContractBlock(empty, schemaOwner + ".getInputSchema()", //$NON-NLS-1$
@@ -192,9 +192,9 @@ public final class ParameterHelp
                 + "these must be present is not stated below._\n\n"); //$NON-NLS-1$
         }
         JsonObject contract = requirednessKnown
-            ? OperationContract.build(tool, operation, purpose, inputSchema, null, null, detail,
-                schemaOwner + ".getInputSchema()", //$NON-NLS-1$
-                "all properties declared by this schema") : null; //$NON-NLS-1$
+            ? contractOfSchema(schemaOwner, tool, operation, purpose, inputSchema, detail,
+                !optionalMayBeStated)
+            : null;
         if (contract != null)
         {
             appendContractBlock(text, schemaOwner + ".getInputSchema()", //$NON-NLS-1$
@@ -414,6 +414,31 @@ public final class ParameterHelp
             text.append("\n"); //$NON-NLS-1$
         }
         text.append("\n"); //$NON-NLS-1$
+    }
+
+    /**
+     * The contract of a schema rendered whole: a single operation's schema states requiredness for
+     * every argument, a facade's union schema states it only where the schema itself requires it.
+     *
+     * @param schemaOwner the tool whose schema is rendered.
+     * @param tool the wire name of the tool the caller addresses.
+     * @param operation the operation the contract is about.
+     * @param purpose what the operation does, or <code>null</code>.
+     * @param inputSchema the schema being rendered.
+     * @param detail parameter name to the rules the description no longer carries.
+     * @param unionSchema whether this is the facade's whole union schema.
+     * @return the contract, or <code>null</code> when the schema cannot be read as a property schema
+     */
+    private static JsonObject contractOfSchema(String schemaOwner, String tool, String operation,
+        String purpose, String inputSchema, Map<String, String> detail, boolean unionSchema)
+    {
+        String schemaSource = schemaOwner + ".getInputSchema()"; //$NON-NLS-1$
+        String argumentSource = "all properties declared by this schema"; //$NON-NLS-1$
+        return unionSchema
+            ? OperationContract.buildUnion(tool, purpose, inputSchema, detail, schemaSource,
+                argumentSource)
+            : OperationContract.build(tool, operation, purpose, inputSchema, null, null, detail,
+                schemaSource, argumentSource);
     }
 
     /**

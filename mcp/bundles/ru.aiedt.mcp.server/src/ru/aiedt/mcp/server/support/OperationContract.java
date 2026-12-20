@@ -26,11 +26,14 @@ import com.google.gson.JsonParser;
  * The contract of one tool operation, built from the declarations the call is actually checked
  * against rather than from a second prose copy.
  * <p>
- * A contract answers what a caller has to send: each argument with its type, whether the schema
- * makes it required, its declared default and allowed values when the schema carries them, the
- * shape of an array or object, and the rules the one-sentence schema description no longer has
- * room for. Every fact is read from the live schema, the operation-parameter map derived from the
- * source, or the rules held beside the operation; nothing here is maintained as a separate list.
+ * A contract answers what a caller has to send: each argument with its type, its declared default
+ * and allowed values when the schema carries them, the shape of an array or object, and the rules
+ * the one-sentence schema description no longer has room for. Requiredness is either read from the
+ * schema ({@code requiredness: "schema"}) or marked as not derived for the operation
+ * ({@code requiredness: "notDerivedForThisOperation"}); a union-schema contract states only what
+ * the schema itself requires of the call ({@code requiredness: "unionSchema"}). Every fact is read
+ * from the live schema, the operation-parameter map derived from the source, or the rules held
+ * beside the operation; nothing here is maintained as a separate list.
  * </p>
  * <p>
  * The answer has two forms at once. The data structure is stable and machine-readable: the same
@@ -54,6 +57,14 @@ public final class OperationContract
      * handler does not declare per-argument requiredness in a form one derivation can read.
      */
     public static final String REQUIREDNESS_NOT_DERIVED = "notDerivedForThisOperation"; //$NON-NLS-1$
+
+    /**
+     * The requiredness of a contract for a facade's whole union schema. The schema's required list
+     * applies to the call (the selector), not to each operation sharing that schema; arguments the
+     * schema explicitly requires keep {@code required: true}, and the rest carry no {@code required}
+     * claim because the schema does not settle what an operation's handler needs.
+     */
+    public static final String REQUIREDNESS_UNION_SCHEMA = "unionSchema"; //$NON-NLS-1$
 
     /** What opens the embedded structured contract. */
     public static final String FENCE_OPEN = "```json\n"; //$NON-NLS-1$
@@ -98,6 +109,34 @@ public final class OperationContract
     public static JsonObject build(String tool, String operation, String purpose,
         String schemaJson, Collection<String> ownNames, Collection<String> sharedNames,
         Map<String, String> conditions, String schemaSource, String argumentSource)
+    {
+        return build(tool, operation, purpose, schemaJson, ownNames, sharedNames, conditions,
+            schemaSource, argumentSource, false);
+    }
+
+    /**
+     * Builds the contract of a facade's union schema: every property, with requiredness stated only
+     * for the arguments the schema itself requires.
+     *
+     * @param tool the wire name of the facade
+     * @param purpose what the tool does, or <code>null</code>
+     * @param schemaJson the facade's union schema
+     * @param conditions parameter name to the rules the schema description no longer carries
+     * @param schemaSource where the schema came from, named for the caller
+     * @param argumentSource where the set of arguments came from, named for the caller
+     * @return the contract, or <code>null</code> when the schema cannot be read as a property schema
+     */
+    public static JsonObject buildUnion(String tool, String purpose, String schemaJson,
+        Map<String, String> conditions, String schemaSource, String argumentSource)
+    {
+        return build(tool, tool, purpose, schemaJson, null, null, conditions, schemaSource,
+            argumentSource, true);
+    }
+
+    private static JsonObject build(String tool, String operation, String purpose,
+        String schemaJson, Collection<String> ownNames, Collection<String> sharedNames,
+        Map<String, String> conditions, String schemaSource, String argumentSource,
+        boolean unionSchema)
     {
         JsonObject schema;
         Set<String> required;
@@ -187,6 +226,23 @@ public final class OperationContract
                 "The schema's required list applies to the call, not to this operation; " //$NON-NLS-1$
                     + "per-argument requiredness is not derived from the handler."); //$NON-NLS-1$
         }
+        else if (unionSchema)
+        {
+            // The facade's union schema requires the selector for every call and does not say
+            // which further arguments one operation's handler requires. Keep the schema's explicit
+            // requirements and leave the others unstated rather than calling them optional.
+            contract.addProperty("requiredness", REQUIREDNESS_UNION_SCHEMA); //$NON-NLS-1$
+            JsonArray schemaRequires = new JsonArray();
+            for (String name : required)
+            {
+                schemaRequires.add(name);
+            }
+            contract.add("schemaRequires", schemaRequires); //$NON-NLS-1$
+            contract.addProperty("requirednessNote", //$NON-NLS-1$
+                "This is the facade's union schema: its required list applies to the call, not to " //$NON-NLS-1$
+                    + "one operation. Only the arguments it explicitly requires carry required; " //$NON-NLS-1$
+                    + "per-argument requiredness for an operation is not derived here."); //$NON-NLS-1$
+        }
         else
         {
             contract.addProperty("requiredness", REQUIREDNESS_SCHEMA); //$NON-NLS-1$
@@ -204,7 +260,14 @@ public final class OperationContract
             argument.addProperty("type", type); //$NON-NLS-1$
             if (!fromMap)
             {
-                argument.addProperty("required", required.contains(name)); //$NON-NLS-1$
+                if (!unionSchema)
+                {
+                    argument.addProperty("required", required.contains(name)); //$NON-NLS-1$
+                }
+                else if (required.contains(name))
+                {
+                    argument.addProperty("required", true); //$NON-NLS-1$
+                }
             }
             argument.addProperty("scope", own.contains(name) ? "operation" : "shared"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             argument.addProperty("declaredInSchema", declaredInSchema); //$NON-NLS-1$
@@ -507,10 +570,12 @@ public final class OperationContract
                 problems.add(name + " is a " + type + " in the schema and a " + listedType //$NON-NLS-1$ //$NON-NLS-2$
                     + " in the contract"); //$NON-NLS-1$
             }
-            // Requiredness is compared only when the contract says it was read from the schema.
-            // A contract whose argument names came from the operation map does not state it, and
-            // comparing the union schema's list with itself would prove nothing.
-            if (REQUIREDNESS_SCHEMA.equals(requiredness) && argument.has("required")) //$NON-NLS-1$
+            // Requiredness is compared when the contract claims to state what the schema states:
+            // a whole-schema contract says every argument, a union-schema contract says only the
+            // arguments it lists as required, and a contract from the operation map states none.
+            if ((REQUIREDNESS_SCHEMA.equals(requiredness)
+                || REQUIREDNESS_UNION_SCHEMA.equals(requiredness))
+                && argument.has("required")) //$NON-NLS-1$
             {
                 boolean required = declaredRequired.contains(name);
                 boolean listedRequired = booleanOf(argument, "required", false); //$NON-NLS-1$
@@ -537,17 +602,23 @@ public final class OperationContract
 
     /**
      * Whether the contract claims to list every property of the schema. The contract says so in
-     * its own {@code requiredness} member: only a contract built with the whole schema's
-     * properties carries {@link #REQUIREDNESS_SCHEMA}. One built from the operation map carries
-     * {@link #REQUIREDNESS_NOT_DERIVED} and names a subset of the facade's union schema.
+     * its own {@code requiredness} member: a contract built from the whole schema, whether a single
+     * operation's schema or a facade's union schema, names every property; one built from the
+     * operation map carries {@link #REQUIREDNESS_NOT_DERIVED} and names a subset of the facade's
+     * union schema.
      *
      * @param contract the contract
-     * @return true when the contract is the whole schema's contract
+     * @return true when the contract lists every property of its schema
      */
     private static boolean coversItsSchema(JsonObject contract)
     {
-        return contract != null
-            && REQUIREDNESS_SCHEMA.equals(stringOf(contract, "requiredness")); //$NON-NLS-1$
+        if (contract == null)
+        {
+            return false;
+        }
+        String requiredness = stringOf(contract, "requiredness"); //$NON-NLS-1$
+        return REQUIREDNESS_SCHEMA.equals(requiredness)
+            || REQUIREDNESS_UNION_SCHEMA.equals(requiredness);
     }
 
     private static String stringOf(JsonObject object, String key)

@@ -9,13 +9,16 @@ contract of one where the facade offers operation topics. When this file and the
 the server is right. A facade that uses the shared help renderer answers an operation topic with a
 contract whose text says where it came from (`Source: ...`) and embeds the same contract as a fenced
 JSON document: `contractVersion` 1, `tool`, `operation`, `source`, and `arguments` with `name`,
-`type`, `scope`, `declaredInSchema`, `description`, `form`, and `default`, `allowedValues`,
-`conditions` where the schema or the operation declares them; `purpose` is present where the
-catalog names one. Requiredness appears on an argument only when the contract comes directly from
-the schema that declares it: a facade union schema requires only its selector, so a contract built
-from the operation-parameter map carries `requiredness: "notDerivedForThisOperation"` and
-`schemaRequires` and omits `required` from its arguments. Parse that block when a program needs the
-contract; the readable text repeats the readable facts. `edit_form`, `launch_debugger`,
+`type`, `scope`, `declaredInSchema`, `shapeValid`, `description`, `form`, and `default`,
+`allowedValues`, `conditions` where the schema or the operation declares them; `purpose` is present
+where the facade passes one. `requiredness` says how far requiredness was derived: `"schema"` means
+each argument carries `required` as its schema declares it; `"notDerivedForThisOperation"` (with
+`schemaRequires`) is built from the operation-parameter map and omits `required` from every
+argument; `"unionSchema"` (with `schemaRequires`) is the facade's whole union schema, where only
+the arguments the schema itself requires (the selector) carry `required: true` and the rest carry
+no `required` claim. `requirednessNote` explains why requiredness is open where the contract
+carries one. Parse that block when a program needs the contract; the readable text repeats the
+readable facts. `edit_form`, `launch_debugger`,
 `yaxunit_tests`, `naparnik`, `self_upkeep` and `external_object_workshop` keep their older help
 form, and `ordinary_forms` returns its own `operationHelp` shape.
 
