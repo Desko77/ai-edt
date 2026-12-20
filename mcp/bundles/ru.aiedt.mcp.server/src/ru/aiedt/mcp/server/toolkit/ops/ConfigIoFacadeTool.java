@@ -24,6 +24,7 @@ import ru.aiedt.mcp.server.wire.MarkdownContainment;
 import ru.aiedt.mcp.server.wire.ToolResult;
 import ru.aiedt.mcp.server.support.MarkdownTableHelper;
 import ru.aiedt.mcp.server.support.PendingWorkRegistry;
+import ru.aiedt.mcp.server.support.ErrorTags;
 import ru.aiedt.mcp.server.support.GateCheck;
 import ru.aiedt.mcp.server.support.ToolGate;
 import ru.aiedt.mcp.server.toolkit.IMcpTool;
@@ -616,6 +617,10 @@ public class ConfigIoFacadeTool implements IMcpTool
             appendUnverifiedExport(out, "export_configuration_to_cf", res); //$NON-NLS-1$
             return out.toString();
         }
+        if (isInvalidOutputPathFailure(res))
+        {
+            return invalidOutputPathReport("export_configuration_to_cf", res); //$NON-NLS-1$
+        }
         out.append("# export_configuration_to_cf\n\n"); //$NON-NLS-1$
         if (res.ok)
         {
@@ -753,6 +758,10 @@ public class ConfigIoFacadeTool implements IMcpTool
             appendUnverifiedExport(out, operation, res);
             return out.toString();
         }
+        if (isInvalidOutputPathFailure(res))
+        {
+            return invalidOutputPathReport(operation, res);
+        }
         out.append("# ").append(operation).append("\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
         if (res.ok)
         {
@@ -783,6 +792,47 @@ public class ConfigIoFacadeTool implements IMcpTool
             {
                 out.append("- infobase: ").append(MarkdownContainment.data(res.infobaseName)).append("\n"); //$NON-NLS-1$ //$NON-NLS-2$
             }
+        }
+        return out.toString();
+    }
+
+    /**
+     * Whether the export refused its output path before asking the platform to export.
+     *
+     * @param res the export result
+     * @return whether it is the early invalidOutputPath refusal
+     */
+    private static boolean isInvalidOutputPathFailure(BmInfobaseExtensionHelper.ExportResult res)
+    {
+        return !res.ok && ErrorTags.INVALID_OUTPUT_PATH.wire().equals(res.failureKind);
+    }
+
+    /**
+     * Renders the early output-path refusal of a .cf/.cfe export in the wire error shape.
+     * <p>
+     * The report opens with {@code **Error:**} so the router's failure reading marks the answer as
+     * {@code isError} and keeps it as a text block. The operation, the reason and the failure kind
+     * stay in it. It carries no heading, fence or quote line start, so the wire containment pass
+     * leaves the refusal as written.
+     * </p>
+     *
+     * @param operation the operation the report is headed with
+     * @param res the refused export result
+     * @return the MARKDOWN refusal
+     */
+    private static String invalidOutputPathReport(String operation,
+        BmInfobaseExtensionHelper.ExportResult res)
+    {
+        StringBuilder out = new StringBuilder();
+        out.append("**Error:** ").append(operation).append(" - ") //$NON-NLS-1$ //$NON-NLS-2$
+            .append(MarkdownContainment.data(res.error)).append("\n"); //$NON-NLS-1$
+        if (res.failureKind != null)
+        {
+            out.append("- failureKind: ").append(res.failureKind).append("\n"); //$NON-NLS-1$ //$NON-NLS-2$
+        }
+        if (res.infobaseName != null && !res.infobaseName.isEmpty())
+        {
+            out.append("- infobase: ").append(MarkdownContainment.data(res.infobaseName)).append("\n"); //$NON-NLS-1$ //$NON-NLS-2$
         }
         return out.toString();
     }
