@@ -78,7 +78,7 @@ public class ExternalObjectWorkshopTool implements IMcpTool
             .stringProperty("kind", "ExternalDataProcessor | ExternalReport (required for create; Russian " //$NON-NLS-1$ //$NON-NLS-2$
                 + "aliases ВнешняяОбработка / ВнешнийОтчет accepted)") //$NON-NLS-1$
             .stringProperty("name", "New external object and project name (required for create)") //$NON-NLS-1$
-            .stringProperty("synonym", "create: synonym of the new root object. Omitted - generated from the name. An external object has no Configuration of its own, so a generated synonym is stored under ru and no namePrefix is stripped. A JSON object of language codes sets several languages; explicit text is kept as given.") //$NON-NLS-1$
+            .stringProperty("synonym", "create: synonym of the new root object. Omitted - generated from the name. With parentProjectName the parent configuration's default language applies, otherwise ru; no namePrefix is stripped. A JSON object of language codes sets several languages; explicit text is kept as given.") //$NON-NLS-1$
             .stringProperty("parentProjectName", "Optional parent 1C configuration project - supplies the " //$NON-NLS-1$ //$NON-NLS-2$
                 + "platform version and type-resolution context. Omit for a standalone object (the platform " //$NON-NLS-1$
                 + "version is then taken from any open 1C project in the workspace).") //$NON-NLS-1$

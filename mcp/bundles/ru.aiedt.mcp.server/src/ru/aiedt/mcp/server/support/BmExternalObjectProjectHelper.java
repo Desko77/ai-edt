@@ -75,8 +75,8 @@ public final class BmExternalObjectProjectHelper
      * @param name new project and root-object name (must not already exist)
      * @param kind {@code ExternalDataProcessor} / {@code ExternalReport} (English or
      *     the Russian aliases {@code ВнешняяОбработка} / {@code ВнешнийОтчет})
-     * @param parentProject optional parent 1C configuration (version + type context);
-     *     {@code null} for a standalone object
+     * @param parentProject optional parent 1C configuration (version, type context and the
+     *     default language of a synonym); {@code null} for a standalone object
      * @return structured {@link CreateResult}
      */
     public static CreateResult createExternalObjectProject(String name, String kind, IProject parentProject)
@@ -91,7 +91,8 @@ public final class BmExternalObjectProjectHelper
      * @param name new project and root-object name (must not already exist)
      * @param kind {@code ExternalDataProcessor} / {@code ExternalReport} (English or the Russian
      *     aliases)
-     * @param parentProject optional parent 1C configuration; may be <code>null</code>
+     * @param parentProject optional parent 1C configuration, whose default language applies to
+     *     the synonym when available; may be <code>null</code>
      * @param synonym explicit synonym of the root object, or <code>null</code> to generate one
      * @return structured {@link CreateResult}
      */
@@ -153,11 +154,12 @@ public final class BmExternalObjectProjectHelper
                 : MdClassFactory.eINSTANCE.createExternalDataProcessor();
             externalObject.setName(name);
             externalObject.setUuid(UUID.randomUUID());
-            // An external-object project has no Configuration of its own, so the fallback
-            // language applies and no namePrefix is stripped.
+            // An external-object project has no Configuration of its own: when a parent
+            // configuration is available its default language names the synonym, and without
+            // one the fallback language applies. No namePrefix is stripped.
+            Configuration parentConfiguration = resolveParentConfiguration(parentProject);
             EditMetadataTool.SynonymResult syn =
-                EditMetadataTool.applyMdObjectSynonymToConfiguration(
-                    externalObject, synonym, name, (Configuration) null);
+                applyRootSynonym(externalObject, parentConfiguration, name, synonym);
             if (syn.applied)
             {
                 r.synonym = syn.value;
@@ -771,6 +773,49 @@ public final class BmExternalObjectProjectHelper
         {
             Activator.logWarning("Could not clean scratch directory " + root + ": " + e.getMessage()); //$NON-NLS-1$ //$NON-NLS-2$
         }
+    }
+
+    /**
+     * The available parent configuration whose default language the root synonym uses.
+     *
+     * @param parentProject optional parent configuration project; may be <code>null</code>
+     * @return the configuration, or <code>null</code> when the parent is unavailable or names none
+     */
+    private static Configuration resolveParentConfiguration(IProject parentProject)
+    {
+        if (parentProject == null || !parentProject.isAccessible())
+        {
+            return null;
+        }
+        try
+        {
+            return MetadataSynonym.configurationOf(parentProject);
+        }
+        catch (RuntimeException unavailable)
+        {
+            Activator.logDebug("parent configuration unavailable: " + unavailable); //$NON-NLS-1$
+            return null;
+        }
+    }
+
+    /**
+     * Writes the new external object's synonym. The default language comes from the available
+     * parent configuration, falling back to {@code ru} when there is none; an explicit language
+     * map is kept as given. No namePrefix is stripped: the external object project has no
+     * configuration of its own, and a parent's prefix is not its own.
+     *
+     * @param externalObject the new root external object
+     * @param parentConfiguration the parent configuration whose default language applies, or
+     *     <code>null</code>
+     * @param name the new external object name, for a generated synonym
+     * @param synonym the caller's explicit synonym (text or language map), or <code>null</code>
+     * @return the outcome; the caller surfaces its tags in the answer
+     */
+    static EditMetadataTool.SynonymResult applyRootSynonym(MdObject externalObject,
+        Configuration parentConfiguration, String name, String synonym)
+    {
+        return EditMetadataTool.applyMdObjectSynonymToConfiguration(externalObject, synonym, name,
+            parentConfiguration, false);
     }
 
     /** @return {@code Boolean.TRUE} for report, {@code FALSE} for data processor, {@code null} if unknown. */

@@ -191,10 +191,16 @@ public class EveryCreationPathCarriesItsSynonymTest
     {
         String helper = source("support/BmExternalObjectProjectHelper.java");
         assertTrue(helper, helper.contains("applyMdObjectSynonymToConfiguration(")); //$NON-NLS-1$
-        assertTrue(helper, helper.contains("externalObject, synonym, name, (Configuration) null)")); //$NON-NLS-1$
-        int apply = helper.indexOf("applyMdObjectSynonymToConfiguration("); //$NON-NLS-1$
+        assertTrue(helper, helper.contains("MetadataSynonym.configurationOf(parentProject)")); //$NON-NLS-1$
+        assertTrue(helper, helper.contains(
+            "applyRootSynonym(externalObject, parentConfiguration, name, synonym)")); //$NON-NLS-1$
+        assertTrue(helper, helper.contains("parentConfiguration, false)")); //$NON-NLS-1$
+        assertFalse(helper, helper.contains("externalObject, synonym, name, (Configuration) null)")); //$NON-NLS-1$
+        int apply = helper.indexOf("applyRootSynonym(externalObject, parentConfiguration, name, synonym)"); //$NON-NLS-1$
         assertTrue("an existing project returns before the synonym is written",
             helper.indexOf("if (target.exists())") < apply);
+        assertTrue("the synonym is written before the project is created",
+            apply < helper.indexOf("mgr.create("));
         String tool = source("toolkit/ops/ExternalObjectWorkshopTool.java");
         assertTrue(tool, tool.contains("stringProperty(\"synonym\"")); //$NON-NLS-1$
         assertTrue(tool, tool.contains("createExternalObjectProject(name, kind, parent, synonym)")); //$NON-NLS-1$
