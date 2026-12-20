@@ -654,6 +654,84 @@ public class ExtensionCleanupTest
         assertEquals("partial", outcome.status); //$NON-NLS-1$
     }
 
+    /**
+     * The final answer can be lost while the UI work is still running. A failure after the restore
+     * point was created but before any deletion must leave the point id in the platform log on its
+     * own, separate from the ordinary final line. The interrupted record carries only the known
+     * lists and says the outcome is not final, rather than presenting an empty remaining list as
+     * an exact result.
+     */
+    @Test
+    public void aFailureAfterTheRestorePointStillLeavesItsIdAndAnUnknownOutcomeInTheLog()
+    {
+        FakeSession session = new FakeSession("Catalog.A", "Catalog.B"); //$NON-NLS-1$ //$NON-NLS-2$
+        session.breakPlanAfterPoint = true;
+        List<String> logged = new ArrayList<>();
+        ILogListener listener = (status, plugin) ->
+        {
+            synchronized (logged)
+            {
+                logged.add(String.valueOf(status.getMessage()));
+            }
+        };
+        Activator.getDefault().getLog().addLogListener(listener);
+        ExtensionCleanup.Outcome outcome;
+        try
+        {
+            outcome = ExtensionCleanup.apply(session, session.plan().planDigest, work -> work.get());
+        }
+        finally
+        {
+            Activator.getDefault().getLog().removeLogListener(listener);
+        }
+        assertEquals("outcomeUnknown", outcome.status); //$NON-NLS-1$
+        assertEquals("applyOutcomeUnknown", outcome.reason); //$NON-NLS-1$
+        assertEquals("point-1", outcome.pointId); //$NON-NLS-1$
+        assertTrue(outcome.deleted.toString(), outcome.deleted.isEmpty());
+        assertTrue(outcome.failed.toString(), outcome.failed.isEmpty());
+        assertTrue(outcome.remaining.toString(), outcome.remaining.isEmpty());
+        assertEquals("no deletion may start after the plan was broken", 0, session.deleteCalls); //$NON-NLS-1$
+        List<String> pointLines = new ArrayList<>();
+        List<String> interruptedLines = new ArrayList<>();
+        List<String> finalLines = new ArrayList<>();
+        synchronized (logged)
+        {
+            for (String line : logged)
+            {
+                if (line.startsWith("Extension cleanup restore point:")) //$NON-NLS-1$
+                {
+                    pointLines.add(line);
+                }
+                if (line.startsWith("Extension cleanup apply interrupted:")) //$NON-NLS-1$
+                {
+                    interruptedLines.add(line);
+                }
+                if (line.startsWith("Extension cleanup apply:")) //$NON-NLS-1$
+                {
+                    finalLines.add(line);
+                }
+            }
+        }
+        assertEquals(logged.toString(), 1, pointLines.size());
+        String pointLine = pointLines.get(0);
+        assertTrue(pointLine, pointLine.contains("project=Ext")); //$NON-NLS-1$
+        assertTrue(pointLine, pointLine.contains("pointId=point-1")); //$NON-NLS-1$
+        assertEquals(logged.toString(), 1, interruptedLines.size());
+        String line = interruptedLines.get(0);
+        assertTrue(line, line.contains("project=Ext")); //$NON-NLS-1$
+        assertTrue(line, line.contains("pointId=point-1")); //$NON-NLS-1$
+        assertTrue(line, line.contains("status=outcomeUnknown")); //$NON-NLS-1$
+        assertFalse(line, line.contains("status=applied")); //$NON-NLS-1$
+        assertTrue(line, line.contains("final=false")); //$NON-NLS-1$
+        assertTrue(line, line.contains("deletedKnown=[]")); //$NON-NLS-1$
+        assertTrue(line, line.contains("failedKnown=[]")); //$NON-NLS-1$
+        assertTrue(line, line.contains("remainingKnown=[]")); //$NON-NLS-1$
+        assertFalse(line, line.contains("remaining=[]")); //$NON-NLS-1$
+        assertTrue(finalLines.toString(), finalLines.isEmpty());
+        assertTrue("the point was not recorded before the interrupted outcome", //$NON-NLS-1$
+            logged.indexOf(pointLine) < logged.indexOf(line));
+    }
+
     private static void deleteTree(Path root) throws Exception
     {
         if (root == null || !Files.exists(root))
@@ -694,6 +772,11 @@ public class ExtensionCleanupTest
         /** Run after every successful deletion; a test raises the cancel flag from here. */
         Runnable afterDelete;
 
+        /** Break the plan after the restore point exists, to fail the apply before deletion. */
+        boolean breakPlanAfterPoint;
+
+        ExtensionCleanup.Plan lastPlan;
+
         boolean pointCalled;
 
         int pointCalls;
@@ -714,6 +797,7 @@ public class ExtensionCleanupTest
             plan.candidates.addAll(candidates);
             java.util.Collections.sort(plan.candidates);
             plan.planDigest = "digest:" + String.join(",", plan.candidates) + "|" + deleted; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            lastPlan = plan;
             return plan;
         }
 
@@ -736,6 +820,19 @@ public class ExtensionCleanupTest
         {
             pointCalled = true;
             pointCalls++;
+            if (breakPlanAfterPoint)
+            {
+                try
+                {
+                    java.lang.reflect.Field candidates = ExtensionCleanup.Plan.class.getField("candidates"); //$NON-NLS-1$
+                    candidates.setAccessible(true);
+                    candidates.set(lastPlan, null);
+                }
+                catch (ReflectiveOperationException broken)
+                {
+                    throw new AssertionError(broken);
+                }
+            }
             ExtensionCleanup.Point point = new ExtensionCleanup.Point();
             point.pointId = "point-1"; //$NON-NLS-1$
             return point;
