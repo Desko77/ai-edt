@@ -369,8 +369,18 @@ public class TheToolListHasAWeightBudgetTest
      * saying the .cfe is read from the project's infobase and how update_database reaches it.
      * The cap follows that measurement; the count stays 383.
      * </p>
+     * <p>
+     * Raised to 1934870 on the integration of 97f04fde (2026-12-20, same runtime): 383
+     * contract-bearing operation answers, 1934870 bytes of text. The extension_workshop help
+     * gained the export_extension projectName rule (+403 bytes: the base configuration project
+     * whose infobase is read must be named, not the extension project itself). The infobase_admin
+     * help shortened the update scope sentence in its rules and help text (-51 bytes: "updates
+     * every extension project" replaces the updateInfobase call wording). Net +352 bytes; the
+     * count stays 383. tools/list and its parameter prose were measured again on the merged tree
+     * and stayed within their existing caps (175991 and 96522 bytes).
+     * </p>
      */
-    private static final int HELP_CONTRACTS_BUDGET = 1934518;
+    private static final int HELP_CONTRACTS_BUDGET = 1934870;
 
     /**
      * The number of operation topics that answered with a structured contract in the merged-tree
