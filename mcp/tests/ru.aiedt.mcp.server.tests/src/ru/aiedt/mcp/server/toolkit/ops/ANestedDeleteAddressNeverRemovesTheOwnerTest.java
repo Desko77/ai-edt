@@ -12,6 +12,8 @@ import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 
+import java.lang.reflect.InvocationTargetException;
+
 import org.junit.Before;
 import org.junit.Test;
 
@@ -93,6 +95,10 @@ public class ANestedDeleteAddressNeverRemovesTheOwnerTest
         assertSame(amount,
             MetadataObjectDeleter.resolveObject(configuration, "Document.Order.Attribute.Amount")); //$NON-NLS-1$
         assertSame(order, MetadataObjectDeleter.resolveObject(configuration, "Document.Order")); //$NON-NLS-1$
+        assertSame("the English plural names the same form collection", orderForm, //$NON-NLS-1$
+            MetadataObjectDeleter.resolveObject(configuration, "Document.Order.forms.OrderForm")); //$NON-NLS-1$
+        assertSame("the Russian singular names the same form collection", orderForm, //$NON-NLS-1$
+            MetadataObjectDeleter.resolveObject(configuration, "Document.Order.Форма.OrderForm")); //$NON-NLS-1$
     }
 
     /**
@@ -165,6 +171,15 @@ public class ANestedDeleteAddressNeverRemovesTheOwnerTest
         assertTrue(failed, failed.contains("the model is busy")); //$NON-NLS-1$
         assertTrue(failed, failed.endsWith("Nothing was changed.")); //$NON-NLS-1$
         assertFalse(failed, failed.contains("Unsupported")); //$NON-NLS-1$
+
+        String wrapped = MetadataObjectDeleter.deleteRefactoringFailure(
+            "Document.Order.Form.OrderForm", //$NON-NLS-1$
+            new InvocationTargetException(new IllegalStateException("the model is busy"))); //$NON-NLS-1$
+        assertTrue("the reason behind a wrapper is kept: " + wrapped, //$NON-NLS-1$
+            wrapped.contains("EDT refactoring service failed to build the delete")); //$NON-NLS-1$
+        assertTrue("the cause message is named: " + wrapped, //$NON-NLS-1$
+            wrapped.contains("IllegalStateException: the model is busy")); //$NON-NLS-1$
+        assertFalse(wrapped, wrapped.contains("Unsupported")); //$NON-NLS-1$
 
         String unavailable = MetadataObjectDeleter.deleteRefactoringFailure(
             "Document.Order.Form.OrderForm", //$NON-NLS-1$

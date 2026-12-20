@@ -9,18 +9,33 @@ package ru.aiedt.mcp.server.toolkit.ops;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 
+import java.lang.reflect.Field;
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.atomic.AtomicInteger;
 
+import org.eclipse.core.resources.IProject;
+import org.eclipse.core.resources.IWorkspace;
+import org.eclipse.core.resources.ResourcesPlugin;
+import org.eclipse.core.runtime.NullProgressMonitor;
 import org.junit.Before;
 import org.junit.Test;
+import org.osgi.framework.BundleContext;
+import org.osgi.framework.FrameworkUtil;
+import org.osgi.util.tracker.ServiceTracker;
 
 import com._1c.g5.v8.bm.core.IBmEngine;
 import com._1c.g5.v8.bm.core.IBmObject;
+import com._1c.g5.v8.dt.core.platform.IConfigurationProvider;
+import com._1c.g5.v8.dt.md.refactoring.core.IMdRefactoringService;
 import com._1c.g5.v8.dt.metadata.mdclass.Configuration;
 import com._1c.g5.v8.dt.metadata.mdclass.Document;
 import com._1c.g5.v8.dt.metadata.mdclass.DocumentAttribute;
@@ -29,6 +44,7 @@ import com._1c.g5.v8.dt.refactoring.core.EditingForbiddenProblem;
 import com._1c.g5.v8.dt.refactoring.core.IRefactoring;
 import com._1c.g5.v8.dt.refactoring.core.IRefactoringItem;
 import com._1c.g5.v8.dt.refactoring.core.RefactoringStatus;
+import ru.aiedt.mcp.server.Activator;
 import ru.aiedt.mcp.server.support.ModelEditabilityGuard;
 
 /**
@@ -163,6 +179,15 @@ public class ARenameRefusalNamesTheSupportLockAndServiceFailureTest
         assertTrue(failed, failed.endsWith("Nothing was changed.")); //$NON-NLS-1$
         assertFalse(failed, failed.contains("Unsupported")); //$NON-NLS-1$
 
+        String wrapped = MetadataObjectRenamer.refactoringBuildRefusal("Form", //$NON-NLS-1$
+            "Document.Order.Form.OrderForm", //$NON-NLS-1$
+            new InvocationTargetException(new IllegalStateException("the model is busy"))); //$NON-NLS-1$
+        assertTrue("the reason behind a wrapper is kept: " + wrapped, //$NON-NLS-1$
+            wrapped.contains("EDT refactoring service failed to build the rename")); //$NON-NLS-1$
+        assertTrue("the cause message is named: " + wrapped, //$NON-NLS-1$
+            wrapped.contains("IllegalStateException: the model is busy")); //$NON-NLS-1$
+        assertFalse(wrapped, wrapped.contains("Unsupported")); //$NON-NLS-1$
+
         String unavailable = MetadataObjectRenamer.refactoringBuildRefusal("Form", //$NON-NLS-1$
             "Document.Order.Form.OrderForm", //$NON-NLS-1$
             new NoSuchMethodError("createMdObjectRenameRefactoring")); //$NON-NLS-1$
@@ -171,6 +196,135 @@ public class ARenameRefusalNamesTheSupportLockAndServiceFailureTest
             unavailable.contains("did not provide a rename refactoring for this child type")); //$NON-NLS-1$
         assertTrue(unavailable, unavailable.contains("createMdObjectRenameRefactoring")); //$NON-NLS-1$
         assertTrue(unavailable, unavailable.contains("Nothing was changed.")); //$NON-NLS-1$
+    }
+
+    /**
+     * An editing-forbidden refusal returned by the real rename execution path, with confirm=true,
+     * never reaches perform: the stub counts calls, so a refusal moved after the preview/apply
+     * branch would show up here as one call and an executed answer instead of this refusal.
+     */
+    @Test
+    public void aForbiddenEditRefusalReturnsBeforePerformIsCalled() throws Exception
+    {
+        final String projectName = "AiEdtMetaFollowupRenameFixture"; //$NON-NLS-1$
+        IWorkspace workspace = ResourcesPlugin.getWorkspace();
+        IProject project = workspace.getRoot().getProject(projectName);
+        if (project.exists())
+        {
+            project.delete(true, true, new NullProgressMonitor());
+        }
+        project.create(workspace.newProjectDescription(projectName), new NullProgressMonitor());
+        project.open(new NullProgressMonitor());
+
+        AtomicInteger performCalls = new AtomicInteger();
+        RefactoringStatus status = new RefactoringStatus();
+        status.addProblem(new EditingForbiddenProblem(namedBmObject("Document.Order.Attribute.Amount"))); //$NON-NLS-1$
+        IRefactoring refactoring = refactoringReturning(status, performCalls);
+
+        IConfigurationProvider configProvider = (IConfigurationProvider)Proxy.newProxyInstance(
+            IConfigurationProvider.class.getClassLoader(),
+            new Class<?>[] {IConfigurationProvider.class}, (proxy, method, args) -> {
+                if ("getConfiguration".equals(method.getName()) && args != null && args.length == 1 //$NON-NLS-1$
+                    && args[0] == project)
+                {
+                    return configuration;
+                }
+                return objectMethod(proxy, method, args, "synthetic configuration provider"); //$NON-NLS-1$
+            });
+        IMdRefactoringService refactoringService = (IMdRefactoringService)Proxy.newProxyInstance(
+            IMdRefactoringService.class.getClassLoader(),
+            new Class<?>[] {IMdRefactoringService.class}, (proxy, method, args) -> {
+                if ("createMdObjectRenameRefactoring".equals(method.getName())) //$NON-NLS-1$
+                {
+                    return List.of(refactoring);
+                }
+                return objectMethod(proxy, method, args, "synthetic rename refactoring service"); //$NON-NLS-1$
+            });
+
+        BundleContext context = FrameworkUtil.getBundle(getClass()).getBundleContext();
+        Activator activator = Activator.getDefault();
+        Field configTrackerField = Activator.class.getDeclaredField("configurationProviderTracker"); //$NON-NLS-1$
+        configTrackerField.setAccessible(true);
+        Field serviceTrackerField = Activator.class.getDeclaredField("mdRefactoringServiceTracker"); //$NON-NLS-1$
+        serviceTrackerField.setAccessible(true);
+        Object previousConfigTracker = configTrackerField.get(activator);
+        Object previousServiceTracker = serviceTrackerField.get(activator);
+        ServiceTracker<IConfigurationProvider, IConfigurationProvider> configTracker =
+            new ServiceTracker<IConfigurationProvider, IConfigurationProvider>(
+                context, IConfigurationProvider.class, null)
+            {
+                @Override
+                public IConfigurationProvider getService()
+                {
+                    return configProvider;
+                }
+            };
+        ServiceTracker<IMdRefactoringService, IMdRefactoringService> serviceTracker =
+            new ServiceTracker<IMdRefactoringService, IMdRefactoringService>(
+                context, IMdRefactoringService.class, null)
+            {
+                @Override
+                public IMdRefactoringService getService()
+                {
+                    return refactoringService;
+                }
+            };
+        configTrackerField.set(activator, configTracker);
+        serviceTrackerField.set(activator, serviceTracker);
+        ModelEditabilityGuard.useProbeForTest((p, judged) -> {
+            ModelEditabilityGuard.Editability answer = new ModelEditabilityGuard.Editability();
+            answer.answered = true;
+            answer.canEdit = true;
+            answer.userMode = "ChangesAllowed"; //$NON-NLS-1$
+            return answer;
+        });
+        try
+        {
+            assertSame("the synthetic configuration provider must be the one the activator returns", //$NON-NLS-1$
+                configProvider, Activator.getDefault().getConfigurationProvider());
+            assertSame("the synthetic refactoring service must be the one the activator returns", //$NON-NLS-1$
+                refactoringService, Activator.getDefault().getMdRefactoringService());
+
+            Method executeInternal = MetadataObjectRenamer.class.getDeclaredMethod("executeInternal", //$NON-NLS-1$
+                String.class, String.class, String.class, boolean.class, Set.class, int.class);
+            executeInternal.setAccessible(true);
+            String result;
+            try
+            {
+                result = (String)executeInternal.invoke(new MetadataObjectRenamer(), projectName,
+                    "Document.Order", "Renamed", Boolean.TRUE, Set.of(), Integer.valueOf(20)); //$NON-NLS-1$ //$NON-NLS-2$
+            }
+            catch (InvocationTargetException failure)
+            {
+                Throwable cause = failure.getCause();
+                if (cause instanceof Error error)
+                {
+                    throw error;
+                }
+                if (cause instanceof Exception exception)
+                {
+                    throw exception;
+                }
+                throw failure;
+            }
+
+            assertTrue("the answer must be the forbidden-edit refusal, got: " + result, //$NON-NLS-1$
+                result.startsWith("Error: Rename refused: changing 'Document.Order'")); //$NON-NLS-1$
+            assertTrue(result, result.contains("Document.Order.Attribute.Amount")); //$NON-NLS-1$
+            assertTrue(result, result.endsWith("Nothing was changed.")); //$NON-NLS-1$
+            assertEquals("perform must not run when the refusal is returned before preview/apply", //$NON-NLS-1$
+                0, performCalls.get());
+        }
+        finally
+        {
+            ModelEditabilityGuard.useProbeForTest(null);
+            configTrackerField.set(activator, previousConfigTracker);
+            serviceTrackerField.set(activator, previousServiceTracker);
+            if (project.exists())
+            {
+                project.delete(true, true, new NullProgressMonitor());
+            }
+        }
     }
 
     /**
@@ -236,6 +390,46 @@ public class ARenameRefusalNamesTheSupportLockAndServiceFailureTest
      */
     private static IRefactoring refactoringReturning(RefactoringStatus status)
     {
+        AtomicInteger performCalls = new AtomicInteger();
+        IRefactoring refactoring = refactoringReturning(status, performCalls);
+        return new IRefactoring()
+        {
+            @Override
+            public String getTitle()
+            {
+                return refactoring.getTitle();
+            }
+
+            @Override
+            public RefactoringStatus getStatus()
+            {
+                return refactoring.getStatus();
+            }
+
+            @Override
+            public Collection<IRefactoringItem> getItems()
+            {
+                return refactoring.getItems();
+            }
+
+            @Override
+            public void perform()
+            {
+                throw new AssertionError("a refused rename must not perform a refactoring"); //$NON-NLS-1$
+            }
+        };
+    }
+
+    /**
+     * A refactoring stub with the given status and no items; its perform call is counted.
+     *
+     * @param status the status the stub reports
+     * @param performCalls counter incremented when perform is called
+     * @return the stub
+     */
+    private static IRefactoring refactoringReturning(RefactoringStatus status,
+        AtomicInteger performCalls)
+    {
         return new IRefactoring()
         {
             @Override
@@ -259,9 +453,35 @@ public class ARenameRefusalNamesTheSupportLockAndServiceFailureTest
             @Override
             public void perform()
             {
-                throw new AssertionError("a refused rename must not perform a refactoring"); //$NON-NLS-1$
+                performCalls.incrementAndGet();
             }
         };
+    }
+
+    /**
+     * What a proxy answers for the Object methods, or the default for any other unhandled method.
+     *
+     * @param proxy the proxy
+     * @param method the invoked method
+     * @param args the arguments
+     * @param description what the proxy calls itself
+     * @return the answer
+     */
+    private static Object objectMethod(Object proxy, Method method, Object[] args, String description)
+    {
+        if ("hashCode".equals(method.getName())) //$NON-NLS-1$
+        {
+            return Integer.valueOf(System.identityHashCode(proxy));
+        }
+        if ("equals".equals(method.getName())) //$NON-NLS-1$
+        {
+            return Boolean.valueOf(proxy == (args == null || args.length == 0 ? null : args[0]));
+        }
+        if ("toString".equals(method.getName())) //$NON-NLS-1$
+        {
+            return description;
+        }
+        return defaultValue(method.getReturnType());
     }
 
     /**

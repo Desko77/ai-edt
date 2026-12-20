@@ -77,6 +77,7 @@ import ru.aiedt.mcp.server.support.MetadataGuards;
 import ru.aiedt.mcp.server.support.MetadataTypeCatalog;
 import ru.aiedt.mcp.server.support.ModelEditabilityGuard;
 import ru.aiedt.mcp.server.support.ProjectResolver;
+import ru.aiedt.mcp.server.support.TextSuggest;
 
 /**
  * Rename a metadata object (top-level or nested attribute / tabular section / dimension / resource /
@@ -332,6 +333,7 @@ public class MetadataObjectRenamer implements IMcpTool
         {
             if (isNewChildKind(resolution.kind))
             {
+                Activator.logError("Could not build the rename refactoring for " + objectFqn, failure); //$NON-NLS-1$
                 return "Error: " + refactoringBuildRefusal(resolution.kind, objectFqn, failure); //$NON-NLS-1$
             }
             throw failure;
@@ -2460,6 +2462,12 @@ public class MetadataObjectRenamer implements IMcpTool
      * Reports a failed refactoring build for a new child kind without calling every failure
      * unsupported: a missing EDT class or method is the unsupported type, any other service
      * failure keeps its own reason.
+     * <p>
+     * A LinkageError is treated as that missing API - it covers NoSuchMethodError,
+     * NoClassDefFoundError and AbstractMethodError. The family is broader than a missing method:
+     * ExceptionInInitializerError, UnsatisfiedLinkError and ClassCircularityError also extend it,
+     * and those rare failures are accepted under this label.
+     * </p>
      *
      * @param kind the canonical child kind
      * @param fqn the requested address
@@ -2468,7 +2476,7 @@ public class MetadataObjectRenamer implements IMcpTool
      */
     static String refactoringBuildRefusal(String kind, String fqn, Throwable failure)
     {
-        String reason = failure.getMessage() != null ? failure.getMessage() : failure.getClass().getSimpleName();
+        String reason = TextSuggest.safeMessage(failure);
         if (failure instanceof LinkageError)
         {
             return unsupportedRefactoring(kind, fqn, reason);
