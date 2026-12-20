@@ -48,12 +48,6 @@ public final class PendingExecutor
      */
     public static final long DEFAULT_SOFT_TIMEOUT_MS = 30_000L;
 
-    /** Lower clamp for a caller-supplied {@code timeoutSeconds}. */
-    public static final int MIN_TIMEOUT_SECONDS = 5;
-
-    /** Upper clamp for a caller-supplied {@code timeoutSeconds}. */
-    public static final int MAX_TIMEOUT_SECONDS = 120;
-
     private PendingExecutor()
     {
         // static helper
@@ -252,29 +246,5 @@ public final class PendingExecutor
             pendingFields.apply(tr);
         }
         return PendingEnvelope.mark(tr).toJson();
-    }
-
-    /**
-     * Parses a {@code timeoutSeconds} argument, clamped to
-     * [{@value #MIN_TIMEOUT_SECONDS}, {@value #MAX_TIMEOUT_SECONDS}] seconds, or
-     * {@code defaultMs} when absent or unparseable.
-     */
-    public static long parseTimeoutMs(Map<String, String> params, long defaultMs)
-    {
-        String t = JsonUtils.extractStringArgument(params, "timeoutSeconds"); //$NON-NLS-1$
-        if (t == null || t.isEmpty())
-        {
-            return defaultMs;
-        }
-        try
-        {
-            int seconds = (int) Double.parseDouble(t);
-            seconds = Math.max(MIN_TIMEOUT_SECONDS, Math.min(seconds, MAX_TIMEOUT_SECONDS));
-            return seconds * 1000L;
-        }
-        catch (NumberFormatException e)
-        {
-            return defaultMs;
-        }
     }
 }
