@@ -286,7 +286,8 @@ public class GeneralPrefTab
      * Checks the update site as it is currently typed, so a mistake is caught while the page is
      * open rather than at the next background check, where nobody is watching.
      * <p>
-     * An empty address is not a mistake: it is the shipped value and it puts the feature to sleep.
+     * An empty address is not a mistake: it means no site is configured, which puts checking to
+     * sleep.
      * </p>
      *
      * @return the message to show, or <code>null</code> when the address is usable
@@ -690,8 +691,9 @@ public class GeneralPrefTab
         // to re-run the same verdict.
         upkeepSiteText = pathRow(section, "Update site:", //$NON-NLS-1$
             "A p2 update site, the same kind of address you would paste into Help > Install New " //$NON-NLS-1$
-                + "Software. Empty = the whole feature is off. Whoever controls this address runs " //$NON-NLS-1$
-                + "code in your IDE, so only https is accepted.", //$NON-NLS-1$
+                + "Software. Empty = no checks can run. Whoever controls this address runs code " //$NON-NLS-1$
+                + "in your IDE, so https is required; a local file: directory is accepted only " //$NON-NLS-1$
+                + "with the option below.", //$NON-NLS-1$
             PrefKeys.PREF_UPKEEP_SITE_URL);
         upkeepSiteText.addModifyListener(e -> {
             fireValidation();
@@ -743,9 +745,9 @@ public class GeneralPrefTab
 
         checkUpdatesButton = new Button(upkeepButtons, SWT.PUSH);
         checkUpdatesButton.setText("Check for Updates"); //$NON-NLS-1$
-        checkUpdatesButton.setToolTipText("Ask the saved update site now. This works whether or " //$NON-NLS-1$
-            + "not the background lookup above is on. Uses the saved address, not text typed in " //$NON-NLS-1$
-            + "the field until Apply."); //$NON-NLS-1$
+        checkUpdatesButton.setToolTipText("Ask the saved update site now, when its saved address " //$NON-NLS-1$
+            + "is accepted and no restart is pending. This works whether or not the background " //$NON-NLS-1$
+            + "lookup above is on. Uses the saved address, not text typed in the field until Apply."); //$NON-NLS-1$
         checkUpdatesButton.addSelectionListener(
             SelectionListener.widgetSelectedAdapter(e -> checkForUpdates()));
 

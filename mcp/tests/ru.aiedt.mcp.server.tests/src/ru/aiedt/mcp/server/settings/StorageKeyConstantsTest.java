@@ -118,11 +118,12 @@ public class StorageKeyConstantsTest
     @Test
     public void aFreshInstallLooksForNothing()
     {
-        // The switch is the lock. ReleaseSweep gates every schedule, request and indicator on
-        // "enabled && site.accepted()", so a shipped address starts nothing by itself. The address
-        // used to be empty as a second lock; it now carries this plugin's own update site, because
-        // the person turning the check on should not have to know that URL by heart. The check
-        // itself stays off: reaching out on a fresh install is the user's decision, not ours.
+        // The background switch is the lock: ReleaseSweep gates every schedule and background pass
+        // on "enabled && site.accepted()", so a shipped address starts nothing by itself. The
+        // address used to be empty as a second lock; it now carries this plugin's own update site,
+        // because the person turning the check on should not have to know that URL by heart. An
+        // explicit check asks that saved address without the background switch, so reaching out is
+        // always the user's decision, never the background's.
         assertFalse("updates are not checked until asked for", PrefKeys.DEFAULT_UPKEEP_ENABLED); //$NON-NLS-1$
         assertEquals("the shipped address is this plugin's own update site", //$NON-NLS-1$
             "https://desko77.github.io/ai-edt/", PrefKeys.DEFAULT_UPKEEP_SITE_URL); //$NON-NLS-1$

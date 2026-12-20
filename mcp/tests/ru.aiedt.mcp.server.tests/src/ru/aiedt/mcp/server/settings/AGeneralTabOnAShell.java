@@ -17,6 +17,7 @@ import java.util.Map;
 import org.eclipse.jface.preference.IPreferenceStore;
 import org.eclipse.swt.SWT;
 import org.eclipse.swt.custom.CTabFolder;
+import org.eclipse.swt.widgets.Button;
 import org.eclipse.swt.widgets.Composite;
 import org.eclipse.swt.widgets.Control;
 import org.eclipse.swt.widgets.Display;
@@ -152,6 +153,25 @@ final class AGeneralTabOnAShell implements AutoCloseable
             }
         }
         fail("no spinner on the tab shows " + selection); //$NON-NLS-1$
+        return null;
+    }
+
+    /**
+     * The button showing a given label.
+     *
+     * @param label the label the button was built with
+     * @return the button
+     */
+    Button buttonLabelled(String label)
+    {
+        for (Control control : fields())
+        {
+            if (control instanceof Button && label.equals(((Button) control).getText()))
+            {
+                return (Button) control;
+            }
+        }
+        fail("no button on the tab is labelled " + label); //$NON-NLS-1$
         return null;
     }
 
