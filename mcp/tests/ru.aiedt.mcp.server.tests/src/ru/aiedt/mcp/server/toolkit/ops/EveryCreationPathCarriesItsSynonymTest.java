@@ -6,21 +6,52 @@
 
 package ru.aiedt.mcp.server.toolkit.ops;
 
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 
 import java.io.IOException;
+import java.lang.reflect.Field;
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Method;
+import java.lang.reflect.Proxy;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
+import org.eclipse.core.resources.IProject;
+import org.eclipse.core.resources.IWorkspace;
+import org.eclipse.core.resources.ResourcesPlugin;
+import org.eclipse.core.runtime.NullProgressMonitor;
 import org.junit.Test;
+import org.osgi.framework.BundleContext;
+import org.osgi.framework.FrameworkUtil;
+import org.osgi.util.tracker.ServiceTracker;
 
+import com._1c.g5.v8.bm.core.IBmTransaction;
+import com._1c.g5.v8.bm.integration.IBmGlobalEditingContext;
+import com._1c.g5.v8.bm.integration.IBmModel;
+import com._1c.g5.v8.bm.integration.IBmTask;
+import com._1c.g5.v8.dt.core.platform.IBmModelManager;
+import com._1c.g5.v8.dt.core.platform.IConfigurationProvider;
+import com._1c.g5.v8.dt.metadata.mdclass.Configuration;
+import com._1c.g5.v8.dt.metadata.mdclass.Language;
+import com._1c.g5.v8.dt.metadata.mdclass.MdClassFactory;
+import com._1c.g5.v8.dt.metadata.mdclass.MdObject;
+import com._1c.g5.v8.dt.metadata.mdclass.Report;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+
+import ru.aiedt.mcp.server.Activator;
 import ru.aiedt.mcp.server.support.ArgumentVocabulary;
+import ru.aiedt.mcp.server.support.BmDcsHelper;
+import ru.aiedt.mcp.server.support.OperationParameters;
 import ru.aiedt.mcp.server.support.UnreadArguments;
 
 /**
@@ -68,6 +99,9 @@ import ru.aiedt.mcp.server.support.UnreadArguments;
  */
 public class EveryCreationPathCarriesItsSynonymTest
 {
+    /** The workspace project name the synthetic DCS create_schema route resolves. */
+    private static final String DCS_PROOF_PROJECT = "AiEdtDcsSynonymProofFixture"; //$NON-NLS-1$
+
     /**
      * A nested managed form reads the caller's synonym (never the form title), keeps an explicit
      * one, and gets a generated one otherwise; the write happens inside the creating transaction,
@@ -279,6 +313,8 @@ public class EveryCreationPathCarriesItsSynonymTest
     @Test
     public void theSynonymArgumentPassesTheFacadeGateForEveryOperation()
     {
+        assertTrue("the operation-parameter map must be packaged for the gate to say anything", //$NON-NLS-1$
+            OperationParameters.available());
         List<String> operations = List.of(
             "create_form", //$NON-NLS-1$
             "add_template", //$NON-NLS-1$
@@ -306,6 +342,8 @@ public class EveryCreationPathCarriesItsSynonymTest
     @Test
     public void theNewSynonymArgumentsPassTheOtherToolGates()
     {
+        assertTrue("the operation-parameter map must be packaged for the gate to say anything", //$NON-NLS-1$
+            OperationParameters.available());
         List<String> refused = new ArrayList<>();
         Map<String, String> extensionCall = Map.of("projectName", "Probe", "baseProjectName", "Base", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             "synonym", "x"); //$NON-NLS-1$ //$NON-NLS-2$
@@ -329,11 +367,6 @@ public class EveryCreationPathCarriesItsSynonymTest
         {
             refused.add("mxl_workshop.create_template"); //$NON-NLS-1$
         }
-        if (!ArgumentVocabulary.read("dcs_workshop", new DcsWorkshopTool(), //$NON-NLS-1$
-            Map.of("operation", "create_schema", "synonym", "x")).unknown().isEmpty()) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
-        {
-            refused.add("dcs_workshop.create_schema"); //$NON-NLS-1$
-        }
         if (!ArgumentVocabulary.read("external_object_workshop", new ExternalObjectWorkshopTool(), //$NON-NLS-1$
             plainCall).unknown().isEmpty())
         {
@@ -351,6 +384,261 @@ public class EveryCreationPathCarriesItsSynonymTest
             refused.add("create_project"); //$NON-NLS-1$
         }
         assertTrue("synonym is refused by a tool gate: " + refused, refused.isEmpty()); //$NON-NLS-1$
+    }
+
+    /**
+     * The dcs_workshop create_schema operation has no row in the facade map, so the gateway says
+     * nothing about its arguments. What proves the explicit synonym arrives is the route itself:
+     * dispatch, the tool's read of the argument, the call into the DCS helper and the shared
+     * writer on the created Template. The configuration's primary language is en, so a write under
+     * the old hard-coded ru would fail here.
+     */
+    @Test
+    public void dcsCreateSchemaWritesAnExplicitSynonymUnderTheDefaultLanguage() throws Exception
+    {
+        Configuration configuration = englishDcsProofConfiguration();
+        Report report = reportIn(configuration, "Sales"); //$NON-NLS-1$
+        JsonObject answer = createSchemaThroughDcsWorkshop(configuration, report,
+            "Dcs_ExplicitReport", "  Explicit sales report  "); //$NON-NLS-1$ //$NON-NLS-2$
+
+        assertTrue("create_schema must succeed: " + answer, //$NON-NLS-1$
+            answer.get("success").getAsBoolean()); //$NON-NLS-1$
+        assertEquals("explicit", answer.get("synonymSource").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(answer.get("synonymApplied").getAsBoolean()); //$NON-NLS-1$
+        assertEquals("Explicit sales report", answer.get("synonym").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
+        MdObject template = onlyTemplate(report, "Dcs_ExplicitReport"); //$NON-NLS-1$
+        assertEquals("Explicit sales report", template.getSynonym().get("en")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertFalse("an en configuration must not get a ru entry", //$NON-NLS-1$
+            template.getSynonym().containsKey("ru")); //$NON-NLS-1$
+        assertEquals(1, template.getSynonym().size());
+    }
+
+    /**
+     * Without an explicit synonym the same route asks the shared writer for the value generated
+     * from the template name, strips this configuration's own namePrefix and stores the result
+     * under the configuration's default language en.
+     */
+    @Test
+    public void dcsCreateSchemaGeneratesTheSynonymUnderTheDefaultLanguage() throws Exception
+    {
+        Configuration configuration = englishDcsProofConfiguration();
+        Report report = reportIn(configuration, "Sales"); //$NON-NLS-1$
+        JsonObject answer = createSchemaThroughDcsWorkshop(configuration, report,
+            "Dcs_SalesReport", null); //$NON-NLS-1$
+
+        assertTrue("create_schema must succeed: " + answer, //$NON-NLS-1$
+            answer.get("success").getAsBoolean()); //$NON-NLS-1$
+        assertEquals("generated", answer.get("synonymSource").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(answer.get("synonymApplied").getAsBoolean()); //$NON-NLS-1$
+        assertEquals("Sales report", answer.get("synonym").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
+        MdObject template = onlyTemplate(report, "Dcs_SalesReport"); //$NON-NLS-1$
+        assertEquals("Sales report", template.getSynonym().get("en")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertFalse("an en configuration must not get a ru entry", //$NON-NLS-1$
+            template.getSynonym().containsKey("ru")); //$NON-NLS-1$
+        assertEquals(1, template.getSynonym().size());
+    }
+
+    /**
+     * A synthetic configuration whose primary language is en and whose own namePrefix is Dcs_.
+     *
+     * @return the detached configuration
+     */
+    private static Configuration englishDcsProofConfiguration()
+    {
+        Configuration configuration = MdClassFactory.eINSTANCE.createConfiguration();
+        configuration.setNamePrefix("Dcs_"); //$NON-NLS-1$
+        Language english = MdClassFactory.eINSTANCE.createLanguage();
+        english.setName("English"); //$NON-NLS-1$
+        english.setLanguageCode("en"); //$NON-NLS-1$
+        configuration.setDefaultLanguage(english);
+        configuration.getLanguages().add(english);
+        return configuration;
+    }
+
+    /**
+     * A detached Report with the given name, in the configuration's Reports collection.
+     *
+     * @param configuration the configuration
+     * @param name the report name
+     * @return the report
+     */
+    private static Report reportIn(Configuration configuration, String name)
+    {
+        Report report = MdClassFactory.eINSTANCE.createReport();
+        report.setName(name);
+        configuration.getReports().add(report);
+        return report;
+    }
+
+    /**
+     * The one Template a create_schema call put on the detached Report, checked by name.
+     *
+     * @param report the report
+     * @param expectedName the template name the call asked for
+     * @return the template
+     */
+    private static MdObject onlyTemplate(Report report, String expectedName)
+    {
+        assertEquals("one template must have been created", 1, report.getTemplates().size()); //$NON-NLS-1$
+        MdObject template = report.getTemplates().get(0);
+        assertEquals(expectedName, template.getName());
+        return template;
+    }
+
+    /**
+     * Runs the real create_schema dispatch against a detached model. A real workspace project
+     * only gives ProjectResolver a name to resolve; synthetic Activator service trackers answer
+     * with the given configuration and a fake model whose transaction returns the given Report
+     * and discards attachTopObject. dryRun aborts after the Template, its synonym and the schema
+     * are built, so the answer is the tool's success JSON and the Template stays inspectable on the
+     * detached Report. No editable EDT workspace, BM commit, disk export or UI is exercised here.
+     *
+     * @param configuration the synthetic configuration
+     * @param report the detached owner report already in that configuration
+     * @param templateName the template name for the call
+     * @param explicitSynonym the explicit synonym, or null to omit it
+     * @return the parsed answer JSON
+     * @throws Exception when the dispatch fails or the fixture cannot be prepared
+     */
+    private static JsonObject createSchemaThroughDcsWorkshop(Configuration configuration,
+        Report report, String templateName, String explicitSynonym) throws Exception
+    {
+        IWorkspace workspace = ResourcesPlugin.getWorkspace();
+        IProject project = workspace.getRoot().getProject(DCS_PROOF_PROJECT);
+        if (project.exists())
+        {
+            project.delete(true, true, new NullProgressMonitor());
+        }
+        project.create(workspace.newProjectDescription(DCS_PROOF_PROJECT), new NullProgressMonitor());
+        project.open(new NullProgressMonitor());
+
+        IBmTransaction transaction = (IBmTransaction) Proxy.newProxyInstance(
+            IBmTransaction.class.getClassLoader(), new Class<?>[] {IBmTransaction.class},
+            (proxy, method, args) -> {
+                if ("getObjectById".equals(method.getName()) //$NON-NLS-1$
+                    || "getTopObjectByFqn".equals(method.getName())) //$NON-NLS-1$
+                {
+                    return report;
+                }
+                return objectMethod(proxy, method, args, "synthetic DCS transaction"); //$NON-NLS-1$
+            });
+        IBmGlobalEditingContext editingContext = (IBmGlobalEditingContext) Proxy.newProxyInstance(
+            IBmGlobalEditingContext.class.getClassLoader(),
+            new Class<?>[] {IBmGlobalEditingContext.class}, (proxy, method, args) -> {
+                if ("execute".equals(method.getName()) && args != null && args.length == 1 //$NON-NLS-1$
+                    && args[0] instanceof IBmTask)
+                {
+                    return ((IBmTask<?>) args[0]).execute(transaction, new NullProgressMonitor());
+                }
+                return objectMethod(proxy, method, args, "synthetic DCS editing context"); //$NON-NLS-1$
+            });
+        IBmModel model = (IBmModel) Proxy.newProxyInstance(IBmModel.class.getClassLoader(),
+            new Class<?>[] {IBmModel.class}, (proxy, method, args) -> {
+                if ("getGlobalContext".equals(method.getName())) //$NON-NLS-1$
+                {
+                    return editingContext;
+                }
+                return objectMethod(proxy, method, args, "synthetic DCS model"); //$NON-NLS-1$
+            });
+        IBmModelManager modelManager = (IBmModelManager) Proxy.newProxyInstance(
+            IBmModelManager.class.getClassLoader(), new Class<?>[] {IBmModelManager.class},
+            (proxy, method, args) -> {
+                if ("getModel".equals(method.getName()) && args != null && args.length == 1 //$NON-NLS-1$
+                    && args[0] == project)
+                {
+                    return model;
+                }
+                return objectMethod(proxy, method, args, "synthetic model manager"); //$NON-NLS-1$
+            });
+        IConfigurationProvider configurationProvider = (IConfigurationProvider) Proxy.newProxyInstance(
+            IConfigurationProvider.class.getClassLoader(),
+            new Class<?>[] {IConfigurationProvider.class}, (proxy, method, args) -> {
+                if ("getConfiguration".equals(method.getName()) && args != null && args.length == 1 //$NON-NLS-1$
+                    && args[0] == project)
+                {
+                    return configuration;
+                }
+                return objectMethod(proxy, method, args, "synthetic configuration provider"); //$NON-NLS-1$
+            });
+
+        BundleContext bundleContext =
+            FrameworkUtil.getBundle(EveryCreationPathCarriesItsSynonymTest.class).getBundleContext();
+        Activator activator = Activator.getDefault();
+        Field configurationTrackerField =
+            Activator.class.getDeclaredField("configurationProviderTracker"); //$NON-NLS-1$
+        Field modelTrackerField = Activator.class.getDeclaredField("bmModelManagerTracker"); //$NON-NLS-1$
+        configurationTrackerField.setAccessible(true);
+        modelTrackerField.setAccessible(true);
+        Object previousConfigurationTracker = configurationTrackerField.get(activator);
+        Object previousModelTracker = modelTrackerField.get(activator);
+        configurationTrackerField.set(activator,
+            new ServiceTracker<IConfigurationProvider, IConfigurationProvider>(
+                bundleContext, IConfigurationProvider.class, null)
+            {
+                @Override
+                public IConfigurationProvider getService()
+                {
+                    return configurationProvider;
+                }
+            });
+        modelTrackerField.set(activator,
+            new ServiceTracker<IBmModelManager, IBmModelManager>(
+                bundleContext, IBmModelManager.class, null)
+            {
+                @Override
+                public IBmModelManager getService()
+                {
+                    return modelManager;
+                }
+            });
+        try
+        {
+            assertSame("the synthetic configuration provider must be the one the activator returns", //$NON-NLS-1$
+                configurationProvider, Activator.getDefault().getConfigurationProvider());
+            assertSame("the synthetic model manager must be the one the activator returns", //$NON-NLS-1$
+                modelManager, Activator.getDefault().getBmModelManager());
+            assertTrue("the DCS model API must be reachable in this runtime", //$NON-NLS-1$
+                BmDcsHelper.isAvailable());
+            Map<String, String> params = new LinkedHashMap<>();
+            params.put("projectName", DCS_PROOF_PROJECT); //$NON-NLS-1$
+            params.put("objectName", "Report.Sales"); //$NON-NLS-1$ //$NON-NLS-2$
+            params.put("templateName", templateName); //$NON-NLS-1$
+            params.put("dryRun", "true"); //$NON-NLS-1$ //$NON-NLS-2$
+            if (explicitSynonym != null)
+            {
+                params.put("synonym", explicitSynonym); //$NON-NLS-1$
+            }
+            Method dispatch = DcsWorkshopTool.class.getDeclaredMethod("dispatch", //$NON-NLS-1$
+                String.class, Map.class);
+            dispatch.setAccessible(true);
+            try
+            {
+                String answer = (String) dispatch.invoke(new DcsWorkshopTool(), "create_schema", params); //$NON-NLS-1$
+                return JsonParser.parseString(answer).getAsJsonObject();
+            }
+            catch (InvocationTargetException failure)
+            {
+                Throwable cause = failure.getCause();
+                if (cause instanceof Exception exception)
+                {
+                    throw exception;
+                }
+                if (cause instanceof Error error)
+                {
+                    throw error;
+                }
+                throw failure;
+            }
+        }
+        finally
+        {
+            configurationTrackerField.set(activator, previousConfigurationTracker);
+            modelTrackerField.set(activator, previousModelTracker);
+            if (project.exists())
+            {
+                project.delete(true, true, new NullProgressMonitor());
+            }
+        }
     }
 
     /** An omitted synonym is generated by the shared helper, never left for the model default. */
@@ -372,6 +660,57 @@ public class EveryCreationPathCarriesItsSynonymTest
         String source = Files.readString(oform, StandardCharsets.UTF_8);
         assertTrue(source, source.contains("MetadataSynonym.generatedFromName(name, project)")); //$NON-NLS-1$
         assertTrue(source, source.contains("return MetadataSynonym.generatedFromName(name);")); //$NON-NLS-1$
+    }
+
+    /**
+     * What a proxy answers for the Object methods, or the zero for any other unhandled method.
+     *
+     * @param proxy the proxy
+     * @param method the invoked method
+     * @param args the arguments
+     * @param description what the proxy calls itself
+     * @return the answer
+     */
+    private static Object objectMethod(Object proxy, Method method, Object[] args, String description)
+    {
+        if ("hashCode".equals(method.getName())) //$NON-NLS-1$
+        {
+            return Integer.valueOf(System.identityHashCode(proxy));
+        }
+        if ("equals".equals(method.getName())) //$NON-NLS-1$
+        {
+            return Boolean.valueOf(proxy == (args == null || args.length == 0 ? null : args[0]));
+        }
+        if ("toString".equals(method.getName())) //$NON-NLS-1$
+        {
+            return description;
+        }
+        Class<?> type = method.getReturnType();
+        if (!type.isPrimitive())
+        {
+            return null;
+        }
+        if (type == boolean.class)
+        {
+            return Boolean.FALSE;
+        }
+        if (type == char.class)
+        {
+            return Character.valueOf('\0');
+        }
+        if (type == long.class)
+        {
+            return Long.valueOf(0L);
+        }
+        if (type == float.class)
+        {
+            return Float.valueOf(0f);
+        }
+        if (type == double.class)
+        {
+            return Double.valueOf(0d);
+        }
+        return Integer.valueOf(0);
     }
 
     /**
