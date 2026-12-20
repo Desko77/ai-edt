@@ -995,15 +995,31 @@ result of the started work cannot be received, the answer is `status=outcomeUnkn
 answer was formed - `pointId` if the id had already been recorded, and non-empty `deleted`,
 `failed`, `remaining`, `failureReasons`. An absent list there is not an empty result. An absent
 `pointId` means only that the id had not yet been recorded in the answer when it was formed: the
-work may still be running and a restore point may be created later, so do not conclude that no
-point exists. Wait for the already running work to finish before calling `preview_cleanup` or
-`apply_cleanup` again or restoring anything; check the cleanup log
-(`Extension cleanup restore point:` and `Extension cleanup apply:` records) and the current
-project state. Restore files only with a confirmed explicit `pointId` through
-`git operation=restore_merge_point`. A finished cleanup answers `status=applied` with `deleted`,
-`deletedCount` and `pointId`. The point covers project files only; the infobase is neither copied
-nor rolled back by the cleanup or the restore. See `expected-behavior.md` for the detailed partial
-and unknown answers.
+work may still be running and a restore point may be created later. The `note` and `error` texts
+`no restore point was recorded yet` and `No restore point has been created yet` also describe the
+snapshot when the answer was formed, not a guarantee that no point exists: the point id is recorded
+during the work before the log line and before any deletion, while the answer is formed later. Do
+not read them as proof that the point is absent.
+
+The cleanup log is best effort: writing can fail or the plugin can already be stopped, so the
+absence of any of its lines proves nothing about whether a point exists, whether anything was
+deleted, or whether the work has finished. It has three kinds of records:
+`Extension cleanup restore point:` with `pointId`, `Extension cleanup apply interrupted:` with
+`status=outcomeUnknown`, `final=false`, `pointId` and the known lists `deletedKnown`,
+`failedKnown`, `remainingKnown`, and
+`Extension cleanup apply:` with `status`, `pointId`, the final `deleted`, `failed`, `remaining`
+lists and `reason` when present. Check the log and the project state, but do not treat them as
+guaranteed confirmation.
+
+The `outcomeUnknown` answer itself, an empty log and a successful `preview_cleanup` do not confirm
+that already running work has stopped or finished: `preview_cleanup` only builds the current plan,
+and started UI-thread work may still be running. Wait for confirmation that the work has finished
+before calling `preview_cleanup` or `apply_cleanup` again or restoring anything. If completion
+cannot be confirmed, do not repeat the cleanup and do not restore. Restore files only with a
+confirmed explicit `pointId` through `git operation=restore_merge_point`. A finished cleanup
+answers `status=applied` with `deleted`, `deletedCount` and `pointId`. The point covers project
+files only; the infobase is neither copied nor rolled back by the cleanup or the restore. See
+`expected-behavior.md` for the detailed partial and unknown answers.
 
 ## Constructors
 
