@@ -937,14 +937,14 @@ operation: the facade checks the gate and refuses rather than bypassing it.
 `status` reports what is already known without touching the network. `check` asks the saved update
 site now, ignoring the daily throttle and the background lookup switch, only when the saved address
 is accepted and the state permits work (`manualRunnable()` and `mayStartWork`). With an accepted
-address the call blocks until the site answers or its 60-second network deadline expires. An empty
-saved address returns the current `dormant` snapshot without network. A rejected address (`http:`,
-`file:` without permission and the like) does not touch the network either and gives `check_failed`
-with the reason in `note`; no `checkedAtMillis` is set because no check was started. With the
-background lookup off the starting state is `dormant`. In `restart_pending` `check` starts nothing
-and returns the current state as well. Neither `status` nor `check` issues a `runKey`. The answer carries `state`, `updateAvailable`, `canInstall`, `managed`,
-`watcherRunning` and `nextStep`, and, when known, `site`, `installedVersion`, `offeredVersion`,
-`checkedAtMillis` and `note`. In `restart_pending` the version awaiting the next start is
+address and a permitted state the call blocks until the site answers or its 60-second network
+deadline expires. When the saved address is empty or rejected, or the state forbids starting work,
+`check` does not touch the network and immediately returns the current ledger snapshot
+(`ledger.current()`), publishing no new state and not replacing `note`. In `restart_pending` it
+starts nothing and returns the current state as well. Neither `status` nor `check` issues a
+`runKey`. The answer carries `state`, `updateAvailable`, `canInstall`, `managed`, `watcherRunning`
+and `nextStep`, and, when known, `site`, `installedVersion`, `offeredVersion`, `checkedAtMillis` and
+`note`. In `restart_pending` the version awaiting the next start is
 `pendingVersion` instead of `offeredVersion`. `check_failed`, `cancelled` and `timed_out` are errors
 (`success: false`), with the reason in `note` when present and the next step in `nextStep`.
 
@@ -977,11 +977,17 @@ server runs inside EDT, so reconnect once `/health` answers again. With `restart
 stays updated and the old code keeps running until the next EDT start. While the state is
 `restart_pending`, no new check or install starts: the restart comes first.
 
-Limits. The feature ships with the background lookup off, although a default update site is already
-set: `https://desko77.github.io/ai-edt/`. Until the first check, `status` reports `dormant`. The
-background switch does not restrict the manual `check`: with an accepted saved address it asks the
-site. An empty saved address also disables the manual check: `check` returns the current `dormant`
-snapshot without network.
+Defaults. The feature ships with the background lookup off, although a default update site is already
+set: `https://desko77.github.io/ai-edt/`; local sites are not allowed by default. With these shipped
+settings the initial snapshot is `dormant`. The background switch does not restrict the manual
+`check`: with an accepted saved address and a permitted state it asks the site.
+
+Limits. A rejected address does not by itself make the manual `check` fail with `check_failed`: when
+the saved address is empty or rejected, or the state forbids starting work, the call only returns the
+current snapshot described above. The starting `check_failed` snapshot with the reason in `note` and
+`checkedAtMillis=0` is created by `Schedule.startingPoint()` only when the background lookup is on
+and the address is set but not accepted; the watcher publishes it at start or on a settings change.
+With the background lookup off the starting snapshot for a rejected address is `dormant`.
 
 The address must be `https`. Plain `http`, a `file:` URL with a host and credentials in the URL are
 refused. `file:` is accepted only with **Accept a local directory (file:) as the update site**
