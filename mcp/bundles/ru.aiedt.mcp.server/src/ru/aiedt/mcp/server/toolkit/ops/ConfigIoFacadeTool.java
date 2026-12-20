@@ -577,11 +577,7 @@ public class ConfigIoFacadeTool implements IMcpTool
                     // dump the .cf on the strength of a check that never happened, and the dump is
                     // exactly what these defects crash - so refuse and make the caller say
                     // skipValidation=true if they mean to export unchecked.
-                    return "# export_configuration_to_cf - blocked\n\n" //$NON-NLS-1$
-                        + "The pre-export scan could not complete, so nothing vouches for this " //$NON-NLS-1$
-                        + "configuration:\n\n**" + scan.error + "**\n\n" //$NON-NLS-1$ //$NON-NLS-2$
-                        + "Run `validate_for_export` to see the failure in full, or pass " //$NON-NLS-1$
-                        + "**skipValidation=true** to dump without the check.\n"; //$NON-NLS-1$
+                    return preExportScanRefusal(scan.error);
                 }
                 if (scan.findingsCount > 0)
                 {
@@ -647,6 +643,28 @@ public class ConfigIoFacadeTool implements IMcpTool
             }
         }
         return out.toString();
+    }
+
+    /**
+     * Renders the refusal for a pre-export scan that did not complete.
+     * <p>
+     * The scan diagnostic is data and passes through {@link MarkdownContainment#data(String)}.
+     * The report opens with the Markdown error shape so the wire marks it as {@code isError}; on
+     * that path the wire contains the whole answer too, so the report itself uses no heading,
+     * fence or quote line start for that pass to escape.
+     * </p>
+     *
+     * @param scanError the scan diagnostic, never {@code null} on the refusal path
+     * @return the MARKDOWN refusal
+     */
+    public static String preExportScanRefusal(String scanError)
+    {
+        return "**Error:** export_configuration_to_cf - the pre-export scan could not complete, " //$NON-NLS-1$
+            + "so the .cf was not exported.\n\n" //$NON-NLS-1$
+            + "The configuration has not been checked, so nothing vouches for it:\n\n" //$NON-NLS-1$
+            + MarkdownContainment.data(scanError) + "\n\n" //$NON-NLS-1$
+            + "Run `validate_for_export` to see the failure in full, or pass " //$NON-NLS-1$
+            + "**skipValidation=true** to dump without the check.\n"; //$NON-NLS-1$
     }
 
     /**
