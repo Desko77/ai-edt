@@ -84,6 +84,27 @@ public class ExportVerificationTest
     }
 
     @Test
+    public void aMissingFileIsAReadableEmptyBaselineNotAnUnreadableOne()
+    {
+        Path output = dir.resolve("not-created-yet.cf"); //$NON-NLS-1$
+        ExportVerification.Before before = ExportVerification.captureFile(output);
+
+        assertTrue("an absent file is a readable empty baseline", before.isReadable()); //$NON-NLS-1$
+        assertFalse("and it is not there", before.exists); //$NON-NLS-1$
+        assertNull("so there is nothing to explain", before.getReadError()); //$NON-NLS-1$
+    }
+
+    @Test
+    public void aFileWhoseStateCannotBeReadIsNotAFreeBaseline()
+    {
+        Path output = dir.resolve("x".repeat(300)); //$NON-NLS-1$
+        ExportVerification.Before before = ExportVerification.captureFile(output);
+
+        assertFalse("a name the file system refuses is no baseline", before.isReadable()); //$NON-NLS-1$
+        assertNotNull("the unreadable snapshot says why", before.getReadError()); //$NON-NLS-1$
+    }
+
+    @Test
     public void aDirectoryWhoseTraversalFailsIsUnreadableNotAbsent() throws Exception
     {
         Path output = Files.createDirectory(dir.resolve("xml")); //$NON-NLS-1$
