@@ -421,7 +421,7 @@ ProjectAdminFacadeTool	list_projects	find:string,operation:string,topic:string	r
 ProjectAdminFacadeTool	list_subsystems	includeContent:boolean,language:string,limit:integer,nameFilter:string,projectName:string	delegate GetSubsystemsTool	
 ProjectAdminFacadeTool	restart_edt	action:string,delayMs:integer	delegate RestartEdtTool	
 ProjectAdminFacadeTool	resync_to_disk	objects:string[],projectName:string,refresh:boolean,waitTimeoutMs:integer	delegate DiskResynchronizer	
-ProjectAdminFacadeTool	self_upkeep	action:string,confirm:boolean,restart:boolean	delegate SelfUpkeepTool	
+ProjectAdminFacadeTool	self_upkeep	action:string,confirm:boolean,restart:boolean,version:string	delegate SelfUpkeepTool	
 SecurityAuditFacadeTool	audit_role_rights	apply:boolean,format:string,includeRls:boolean,mode:string,objectFqn:string,objectType:string,projectName:string,roleName:string,roleNames:string	delegate AuditRoleRightsTool	
 SecurityAuditFacadeTool	find_rls_violations	format:string,methodName:string,moduleFqn:string,projectName:string,roleName:string,scope:string,severity_filter:string	delegate FindRlsViolationsTool	
 SecurityAuditFacadeTool	sensitive_data_scan	checks:string,customPatterns:string,format:string,moduleFqn:string,projectName:string,scope:string,severity_filter:string,subsystemName:string	delegate SensitiveDataScanTool	

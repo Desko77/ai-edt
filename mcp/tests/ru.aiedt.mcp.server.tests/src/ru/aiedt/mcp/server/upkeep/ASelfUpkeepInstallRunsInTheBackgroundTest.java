@@ -13,6 +13,7 @@ import static org.junit.Assert.assertTrue;
 import java.lang.reflect.Constructor;
 import java.net.URI;
 import java.util.HashMap;
+import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -36,6 +37,7 @@ public class ASelfUpkeepInstallRunsInTheBackgroundTest
     private static final URI SITE = URI.create("https://example.org/aiedt/"); //$NON-NLS-1$
     private static final Version INSTALLED = Version.create("3.1.0.202608011200"); //$NON-NLS-1$
     private static final Version OFFERED = Version.create("3.2.0.202609011200"); //$NON-NLS-1$
+    private static final Version NEXT = Version.create("3.2.0.202610011200"); //$NON-NLS-1$
     private static final long NOW = 1_800_000_000_000L;
 
     @Test
@@ -78,10 +80,7 @@ public class ASelfUpkeepInstallRunsInTheBackgroundTest
         };
         ReleaseJobs jobs = new ReleaseJobs(sweep, operations);
         SelfUpkeepTool tool = toolUsing(sweep, jobs);
-        Map<String, String> params = new HashMap<>();
-        params.put("action", "install"); //$NON-NLS-1$ //$NON-NLS-2$
-        params.put("confirm", "true"); //$NON-NLS-1$ //$NON-NLS-2$
-        params.put("restart", "false"); //$NON-NLS-1$ //$NON-NLS-2$
+        Map<String, String> params = installParams(OFFERED.toString());
 
         long started = System.nanoTime();
         String json = tool.execute(params);
@@ -111,6 +110,116 @@ public class ASelfUpkeepInstallRunsInTheBackgroundTest
         assertFalse("the install job has to finish", jobs.isBusy()); //$NON-NLS-1$
         String status = tool.execute(Map.of("action", "status")); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue(status, status.contains("restart_pending")); //$NON-NLS-1$
+    }
+
+    /**
+     * A stale confirmation names the version the user saw, while the offer has moved on to a newer
+     * one before the call arrives. Nothing may be queued for the version the user never approved.
+     */
+    @Test
+    public void aChangedOfferRefusesTheVersionTheUserSawBeforeTheQueue() throws Exception
+    {
+        ReleaseSweep sweep = new ReleaseSweep(() -> new PreferenceStore());
+        sweep.ledger().publish(ReleaseOffer.available(SITE, INSTALLED, OFFERED, NOW));
+        RecordingOperations operations = new RecordingOperations(sweep);
+        ReleaseJobs jobs = new ReleaseJobs(sweep, operations);
+        SelfUpkeepTool tool = toolUsing(sweep, jobs);
+        String seenByUser = OFFERED.toString();
+        ReleaseOffer newer = ReleaseOffer.available(SITE, INSTALLED, NEXT, NOW + 1_000L);
+        sweep.ledger().publish(newer);
+
+        String json = tool.execute(installParams(seenByUser));
+
+        assertTrue("a stale confirmation has to be refused: " + json, //$NON-NLS-1$
+            failed(json));
+        assertTrue(json, json.contains(seenByUser));
+        assertTrue(json, json.contains(NEXT.toString()));
+        assertEquals("a stale confirmation must not reach the installer", 0, //$NON-NLS-1$
+            operations.installs.get());
+        assertFalse("a stale confirmation must not start a job", jobs.isBusy()); //$NON-NLS-1$
+        assertEquals(ReleaseOffer.State.UPDATE_AVAILABLE, sweep.ledger().current().state());
+        assertEquals("the newer offer stays on the table", NEXT, sweep.ledger().current().offered()); //$NON-NLS-1$
+    }
+
+    /**
+     * A missing, malformed or different version is refused before a job is queued. Each case gets a
+     * fresh ledger and a recording installer, so no live p2 is involved.
+     */
+    @Test
+    public void aMissingInvalidOrMismatchingVersionIsRefusedBeforeTheQueue() throws Exception
+    {
+        String[] candidates = {null, "   ", "not-a-version", NEXT.toString()}; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        String[] labels = {"missing", "blank", "malformed", "mismatch"}; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        for (int i = 0; i < candidates.length; i++)
+        {
+            ReleaseSweep sweep = new ReleaseSweep(() -> new PreferenceStore());
+            sweep.ledger().publish(ReleaseOffer.available(SITE, INSTALLED, OFFERED, NOW));
+            RecordingOperations operations = new RecordingOperations(sweep);
+            ReleaseJobs jobs = new ReleaseJobs(sweep, operations);
+            SelfUpkeepTool tool = toolUsing(sweep, jobs);
+            Map<String, String> params = installParams(candidates[i]);
+
+            String json = tool.execute(params);
+
+            assertTrue(labels[i] + " version must be refused: " + json, failed(json)); //$NON-NLS-1$
+            assertTrue(labels[i] + " must mention the version: " + json, //$NON-NLS-1$
+                json.toLowerCase(Locale.ROOT).contains("version")); //$NON-NLS-1$
+            assertEquals(labels[i] + " version must not reach the installer", 0, //$NON-NLS-1$
+                operations.installs.get());
+            assertFalse(labels[i] + " version must not start a job", jobs.isBusy()); //$NON-NLS-1$
+            assertEquals(ReleaseOffer.State.UPDATE_AVAILABLE, //$NON-NLS-1$
+                sweep.ledger().current().state());
+        }
+    }
+
+    private static Map<String, String> installParams(String version)
+    {
+        Map<String, String> params = new HashMap<>();
+        params.put("action", "install"); //$NON-NLS-1$ //$NON-NLS-2$
+        params.put("confirm", "true"); //$NON-NLS-1$ //$NON-NLS-2$
+        params.put("restart", "false"); //$NON-NLS-1$ //$NON-NLS-2$
+        if (version != null)
+        {
+            params.put("version", version); //$NON-NLS-1$
+        }
+        return params;
+    }
+
+    private static boolean failed(String json)
+    {
+        return json.contains("\"success\":false") || json.contains("\"success\": false"); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    /**
+     * Records an install without p2: it publishes the restart-pending answer the way the real
+     * operation does.
+     */
+    private static final class RecordingOperations
+        implements ReleaseJobs.Operations
+    {
+        private final ReleaseSweep sweep;
+
+        private final AtomicInteger installs = new AtomicInteger();
+
+        private RecordingOperations(ReleaseSweep sweep)
+        {
+            this.sweep = sweep;
+        }
+
+        @Override
+        public ReleaseOffer check(ReleaseSweep ignored, IProgressMonitor monitor)
+        {
+            return ignored.ledger().current();
+        }
+
+        @Override
+        public ReleaseOffer install(ReleaseSweep ignored, Version version, IProgressMonitor monitor)
+        {
+            installs.incrementAndGet();
+            ReleaseOffer after = ReleaseOffer.restartPending(SITE, INSTALLED, version, NOW);
+            sweep.ledger().publish(after);
+            return after;
+        }
     }
 
     /**

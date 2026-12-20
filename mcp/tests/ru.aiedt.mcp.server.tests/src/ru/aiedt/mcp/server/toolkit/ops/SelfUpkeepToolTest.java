@@ -237,6 +237,7 @@ public class SelfUpkeepToolTest
             assertTrue(state + ": " + advice, advice.contains("action=install")); //$NON-NLS-1$
             assertTrue(state + ": " + advice, advice.contains("confirm=true")); //$NON-NLS-1$
             assertTrue(state + ": " + advice, advice.contains("exact version")); //$NON-NLS-1$
+            assertTrue(state + ": " + advice, advice.contains("version=<that exact version>")); //$NON-NLS-1$
             assertFalse(state + ": " + advice, //$NON-NLS-1$
                 advice.contains("action=check or action=install again"));
         }
@@ -264,6 +265,37 @@ public class SelfUpkeepToolTest
             .parseString(timedOutJson).getAsJsonObject();
         assertTrue(timedOutResult.get("nextStep").getAsString(), //$NON-NLS-1$
             timedOutResult.get("nextStep").getAsString().contains("action=check")); //$NON-NLS-1$
+    }
+
+    /**
+     * The named version is a declared argument, and it reaches the facade operation map too so
+     * the argument vocabulary gateway accepts the same call through both doors.
+     */
+    @Test
+    public void theExactVersionArgumentPassesTheArgumentGateway()
+    {
+        Map<String, String> direct = new HashMap<>();
+        direct.put("action", "install"); //$NON-NLS-1$ //$NON-NLS-2$
+        direct.put("confirm", "true"); //$NON-NLS-1$ //$NON-NLS-2$
+        direct.put("version", "3.2.0.202609011200"); //$NON-NLS-1$ //$NON-NLS-2$
+        ru.aiedt.mcp.server.support.ArgumentVocabulary.Reading reading =
+            ru.aiedt.mcp.server.support.ArgumentVocabulary.read("self_upkeep", //$NON-NLS-1$
+                new SelfUpkeepTool(), direct);
+        assertTrue(reading.established());
+        assertTrue("version must be accepted on the direct run: " + reading.unknown(), //$NON-NLS-1$
+            reading.unknown().isEmpty());
+
+        Map<String, String> facade = new HashMap<>(direct);
+        facade.put("operation", "self_upkeep"); //$NON-NLS-1$ //$NON-NLS-2$
+        ru.aiedt.mcp.server.support.ArgumentVocabulary.Reading throughFacade =
+            ru.aiedt.mcp.server.support.ArgumentVocabulary.read("project_admin", //$NON-NLS-1$
+                new ProjectAdminFacadeTool(), facade);
+        assertTrue(throughFacade.established());
+        assertTrue("the facade operation map must accept version: " + throughFacade.unknown(), //$NON-NLS-1$
+            throughFacade.unknown().isEmpty());
+        assertTrue("the facade operation map must record version", //$NON-NLS-1$
+            ru.aiedt.mcp.server.support.OperationParameters
+                .of("ProjectAdminFacadeTool", "self_upkeep").contains("version")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
     }
 
     @Test
