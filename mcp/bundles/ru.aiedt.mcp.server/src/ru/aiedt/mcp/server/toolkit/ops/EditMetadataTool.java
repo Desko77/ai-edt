@@ -411,7 +411,7 @@ public class EditMetadataTool implements IMcpTool
             .stringProperty("valueFqn", "Referenced object FQN for reference and content operations.") //$NON-NLS-1$
             .stringProperty("autoRecord", //$NON-NLS-1$
                 "add_exchange_plan_content: per-item auto change registration - Deny (default) or Allow.") //$NON-NLS-1$
-            .stringProperty("use", "add_common_attribute_content: Auto (default) / Use / DontUse; schema parameter Auto/Always.") //$NON-NLS-1$
+            .stringProperty("use", "add_common_attribute_content: Auto (default)/Use/DontUse; schema parameter Auto/Always.") //$NON-NLS-1$
             .stringProperty("expression", //$NON-NLS-1$
                 "Schema parameter value expression.") //$NON-NLS-1$
             .booleanProperty("valueListAllowed", //$NON-NLS-1$
@@ -426,7 +426,7 @@ public class EditMetadataTool implements IMcpTool
             .stringProperty("command", //$NON-NLS-1$
                 "The command to place or show: CommonCommand.X or an object command such " //$NON-NLS-1$
                     + "as Catalog.X.Command.Y.") //$NON-NLS-1$
-            .stringProperty("group", "create_object_command / set_command_placement / set_command_order: group name, token or CommandGroup.<name>.") //$NON-NLS-1$
+            .stringProperty("group", "create_object_command/set_command_placement/set_command_order: group name, token or CommandGroup.<name>.") //$NON-NLS-1$
             .stringProperty("commands", "set_command_order: JSON command FQNs; set_excluded_commands: JSON names, case-insensitive; empty clears under mode=replace.") //$NON-NLS-1$
             .stringProperty("visible", //$NON-NLS-1$
                 "true shows, false hides, for the visibility operations.") //$NON-NLS-1$
@@ -478,8 +478,8 @@ public class EditMetadataTool implements IMcpTool
             .stringProperty("formFqn", "FQN of the form for form operations.") //$NON-NLS-1$
             .stringProperty("itemPath", "set_excluded_commands: form / FormCommandPanelGlobalCommands / Item.<name>.") //$NON-NLS-1$
             .stringProperty("mode", //$NON-NLS-1$
-                "set_excluded_commands: replace (default), add or remove. add and remove need " //$NON-NLS-1$
-                    + "at least one name in commands.") //$NON-NLS-1$
+                "set_excluded_commands: replace (default), add or remove; " //$NON-NLS-1$
+                    + "add/remove need at least one name in commands.") //$NON-NLS-1$
             .stringProperty("itemNames", //$NON-NLS-1$
                 "add_form_appearance_rule: form items to style, comma-separated; omitted = whole form.") //$NON-NLS-1$
             .stringProperty("field", "add/remove_form_appearance_rule: data path the condition reads.") //$NON-NLS-1$
@@ -490,15 +490,15 @@ public class EditMetadataTool implements IMcpTool
                 "Form name for createForm.") //$NON-NLS-1$
             .stringProperty("formType", "create_form: ORDINARY or MANAGED (default MANAGED). Legacy purpose values are normalized to MANAGED.") //$NON-NLS-1$
             .stringProperty("layout", //$NON-NLS-1$
-                "Form layout for createForm: auto (typed defaults) / empty (manual layout) / standard.") //$NON-NLS-1$
-            .stringProperty("purpose", "create_form: ItemForm / ListForm / ChoiceForm / FolderForm / RecordSetForm / RecordForm / Generic.") //$NON-NLS-1$
+                "Form layout for createForm: auto (typed defaults)/empty (manual layout)/standard.") //$NON-NLS-1$
+            .stringProperty("purpose", "create_form: ItemForm/ListForm/ChoiceForm/FolderForm/RecordSetForm/RecordForm/Generic.") //$NON-NLS-1$
             .booleanProperty("setAsDefault", //$NON-NLS-1$
                 "Set this form as the owner's default form (createForm).") //$NON-NLS-1$
             .stringProperty("templateName", //$NON-NLS-1$
                 "Template name.") //$NON-NLS-1$
             .stringProperty("templateType", //$NON-NLS-1$
-                "Template type for addTemplate: SpreadsheetDocument / TextDocument / BinaryData / ActiveDocument / GraphicalSchema / DataCompositionSchema / DataCompositionAppearanceTemplate / GeographicalSchema / HTMLDocument / AddIn.") //$NON-NLS-1$
-            .stringProperty("content", "TextDocument / HTMLDocument body: filled on create, replaced by set_template_content, read by get_template_content.") //$NON-NLS-1$
+                "Template type for addTemplate: SpreadsheetDocument/TextDocument/BinaryData/ActiveDocument/GraphicalSchema/DataCompositionSchema/DataCompositionAppearanceTemplate/GeographicalSchema/HTMLDocument/AddIn.") //$NON-NLS-1$
+            .stringProperty("content", "TextDocument/HTMLDocument body: filled on create, replaced by set_template_content, read by get_template_content.") //$NON-NLS-1$
             // create_route_map parameters (BusinessProcess Flowchart.scheme).
             .stringProperty("points", //$NON-NLS-1$
                 "create_route_map: JSON array of route points, laid out top to bottom.") //$NON-NLS-1$
@@ -519,7 +519,7 @@ public class EditMetadataTool implements IMcpTool
                 "Help topic name (use with operation=help).") //$NON-NLS-1$
             // 1.43: create_http_service parameters (composite HTTPService creation).
             .stringProperty("rootURL", //$NON-NLS-1$
-                "create_http_service: root URL of the service (no leading slashes - platform rejects them). Default = '<name>'.") //$NON-NLS-1$
+                "create_http_service: service root URL (no leading slashes - platform rejects them). Default '<name>'.") //$NON-NLS-1$
             .stringProperty("aliases", //$NON-NLS-1$
                 "create_http_service: comma-separated alias paths (optional).") //$NON-NLS-1$
             .booleanProperty("reuseSessions", //$NON-NLS-1$
@@ -532,22 +532,22 @@ public class EditMetadataTool implements IMcpTool
             .stringProperty("conditionValue", //$NON-NLS-1$
                 "add_conditional_appearance / add_appearance: the value the condition compares " //$NON-NLS-1$
                     + "the field against.") //$NON-NLS-1$
-            .stringProperty("appearance", "add_conditional_appearance / add_appearance / set_data_set_field_appearance: Name=Value pairs (TextColor, BackColor, BorderColor, Font, Format).") //$NON-NLS-1$
+            .stringProperty("appearance", "add_conditional_appearance/add_appearance/set_data_set_field_appearance: Name=Value pairs (TextColor, BackColor, BorderColor, Font, Format).") //$NON-NLS-1$
             .stringProperty("urlTemplateName", //$NON-NLS-1$
                 "create_http_service: name of the initial URLTemplate. Default 'Template1'.") //$NON-NLS-1$
             .stringProperty("urlTemplate", "create_http_service / add_url_template: URL pattern with leading slash.") //$NON-NLS-1$
             .stringProperty("methodName", //$NON-NLS-1$
                 "create_http_service: name of the initial Method. Default 'Get'.") //$NON-NLS-1$
-            .stringProperty("httpMethod", "create_http_service / add_url_template_method: HTTP method (default GET); full list: topic=parameters.") //$NON-NLS-1$
+            .stringProperty("httpMethod", "create_http_service/add_url_template_method: HTTP method (default GET); list: topic=parameters.") //$NON-NLS-1$
             .stringProperty("handler", //$NON-NLS-1$
-                "Handler procedure: a name for the HTTP-service operations, a " //$NON-NLS-1$
+                "Handler: a name for HTTP-service operations, a " //$NON-NLS-1$
                     + "CommonModule.<Module>.<Method> reference for set_event_subscription.") //$NON-NLS-1$
             .stringProperty("source", "set_event_subscription: comma-separated source type FQNs; replaces the source.") //$NON-NLS-1$
             .stringProperty("event", "Platform event (set_event_subscription) or form event; Russian names accepted.") //$NON-NLS-1$ //$NON-NLS-1$
             .booleanProperty("createModule", //$NON-NLS-1$
                 "create_http_service: write Module.bsl for the service. Default true.") //$NON-NLS-1$
             .booleanProperty("withHandlerStub", //$NON-NLS-1$
-                "create_http_service / create_web_service: insert a stub handler procedure into Module.bsl. Default true.") //$NON-NLS-1$
+                "create_http_service/create_web_service: insert a stub handler in Module.bsl. Default true.") //$NON-NLS-1$
             .stringProperty("template", //$NON-NLS-1$
                 "add_url_template: URL pattern (alias of urlTemplate for older call sites).") //$NON-NLS-1$
             // 1.43: create_web_service parameters
@@ -565,7 +565,7 @@ public class EditMetadataTool implements IMcpTool
                 "add_operation_parameter: namespace URI for valueType when given as a bare " //$NON-NLS-1$
                     + "local name.") //$NON-NLS-1$
             .stringProperty("transferDirection", //$NON-NLS-1$
-                "add_operation_parameter: parameter direction IN / OUT / IN_OUT. Default IN. Optional.") //$NON-NLS-1$
+                "add_operation_parameter: direction IN/OUT/IN_OUT (default IN; optional).") //$NON-NLS-1$
             .booleanProperty("nillable", "add_operation_parameter: accepts xsi:nil (default false).") //$NON-NLS-1$
             // 1.43.x audit A3: CalculationRegister recalculations.
             .stringProperty("recalculationName", "add_recalculation_dimension: existing Recalculation name.") //$NON-NLS-1$
@@ -577,11 +577,10 @@ public class EditMetadataTool implements IMcpTool
                 "add_predefined_item: item code, a number or text by the owner's code type. " //$NON-NLS-1$
                 + "Optional.") //$NON-NLS-1$
             .booleanProperty("isFolder", //$NON-NLS-1$
-                "add_predefined_item: create the item as a group/folder (Catalog / " //$NON-NLS-1$
-                    + "ChartOfCharacteristicTypes only).") //$NON-NLS-1$
+                "add_predefined_item: create as a group/folder (Catalog/ChartOfCharacteristicTypes only).") //$NON-NLS-1$
             // 1.43.x RSV-5.2 Tier 2: ChartOfAccounts predefined-account fields + subconto.
             .stringProperty("accountType", //$NON-NLS-1$
-                "add_predefined_item (ChartOfAccounts): Active / Passive / ActivePassive (RU aliases ok). Optional.") //$NON-NLS-1$
+                "add_predefined_item (ChartOfAccounts): Active/Passive/ActivePassive (RU aliases ok). Optional.") //$NON-NLS-1$
             .booleanProperty("offBalance", //$NON-NLS-1$
                 "add_predefined_item (ChartOfAccounts): off-balance account. Optional.") //$NON-NLS-1$
             .stringProperty("order", "add_predefined_item: display order; set_command_placement: 0-based position in group.") //$NON-NLS-1$ //$NON-NLS-1$
@@ -600,16 +599,15 @@ public class EditMetadataTool implements IMcpTool
             // set_role_right parameters (previously read from params but absent from the
             // schema, so strict MCP clients dropped them and the op was uncallable).
             .stringProperty("rightName", //$NON-NLS-1$
-                "The access right on targetFqn - Read, Insert, Update, Delete, View, Edit and the rest; " //$NON-NLS-1$
-                + "Russian names are accepted and normalised.") //$NON-NLS-1$ //$NON-NLS-1$
+                "Access right on targetFqn - Read, Insert, Update, Delete, View, Edit and others; " //$NON-NLS-1$
+                + "Russian names accepted and normalised.") //$NON-NLS-1$ //$NON-NLS-1$
             .booleanProperty("value", //$NON-NLS-1$
                 "set_role_right: grant (true) or revoke (false) the right on targetFqn. Default true.") //$NON-NLS-1$
             .booleanProperty("cascadeDependencies", "set_role_right: also grant required rights.") //$NON-NLS-1$
             .stringProperty("condition", "set_restriction_template: RLS template; set_role_restriction: row-level condition; other role content is preserved.") //$NON-NLS-1$ //$NON-NLS-1$
             .stringProperty("objectFqn", "delete_metadata_object / rename_metadata_object: object or child to remove or rename; Type.Name or Type.Name.ChildType.ChildName (Document.Order.Form.OrderForm) including Form, Template and Command. Alias of targetFqn for adopt_*.") //$NON-NLS-1$
             .stringProperty("childKind", //$NON-NLS-1$
-                "Child kind for adopt_child: Form / Attribute / TabularSection / Template " //$NON-NLS-1$
-                    + "/ Command / Dimension / Resource.") //$NON-NLS-1$
+                "Child kind for adopt_child: Form/Attribute/TabularSection/Template/Command/Dimension/Resource.") //$NON-NLS-1$
             .stringProperty("containerFqn", //$NON-NLS-1$
                 "remove_item, move_item: the form, alias of formFqn.") //$NON-NLS-1$
             // ---- Composition settings, for the operations run by dcs_workshop under an alias ----
@@ -618,7 +616,7 @@ public class EditMetadataTool implements IMcpTool
                     + "dot-separated group names.") //$NON-NLS-1$
             .stringProperty("variantName", "Settings variant to change; with several, name one.") //$NON-NLS-1$
             .stringProperty("userSettingID", "set_settings_parameter: user-setting identifier.") //$NON-NLS-1$
-            .booleanProperty("reportAffectedSettings", "remove_data_set / remove_data_set_field / remove_schema_parameter / remove_calculated_field / remove_total_field: list settings still referencing the removed element (default true); false omits the list. Settings are left unchanged.") //$NON-NLS-1$
+            .booleanProperty("reportAffectedSettings", "remove_data_set / remove_data_set_field / remove_schema_parameter / remove_calculated_field / remove_total_field: list settings still referencing the removed element (default true); false omits the list; settings stay unchanged.") //$NON-NLS-1$
             // ---- Parameters of the operations handed to a standalone tool
             //      (add_metadata_attribute / rename_metadata_object) ----
             .stringProperty("parentFqn", "add_metadata_attribute: the object the attribute is added to.") //$NON-NLS-1$
@@ -630,8 +628,8 @@ public class EditMetadataTool implements IMcpTool
             // ---- Form-operation parameters (add_field / add_button / add_table /
             //      add_decoration / add_dynamic_list_table / set_property / ...) ----
             .stringProperty("itemName", //$NON-NLS-1$
-                "Form item name for set_property / add_form_event_handler (the field / " //$NON-NLS-1$
-                    + "table / button to act on).") //$NON-NLS-1$
+                "Form item name for set_property/add_form_event_handler " //$NON-NLS-1$
+                    + "(field/table/button to act on).") //$NON-NLS-1$
             .stringProperty("attributeName", "Form attribute: column owner for add_form_attribute_column, or set_property target.") //$NON-NLS-1$ //$NON-NLS-1$
             .stringProperty("parentAttributeName", "add_form_attribute_column: parent ValueTable attribute (attributeName alias).") //$NON-NLS-1$
             .stringProperty("tableName", //$NON-NLS-1$
@@ -645,7 +643,7 @@ public class EditMetadataTool implements IMcpTool
                 "Element subtype for add_field, add_group and add_decoration.") //$NON-NLS-1$
             .stringProperty("dataPath", "Data path binding for add_field / add_table.") //$NON-NLS-1$
             .stringProperty("beforeName", //$NON-NLS-1$
-                "For new elements, name one direct sibling in parentName (default container: form root); missing or ambiguous siblings refuse in preview and write. Omit to append.") //$NON-NLS-1$
+                "For new elements, name one direct sibling in parentName (default: form root); missing/ambiguous siblings refuse in preview and write. Omit to append.") //$NON-NLS-1$
             .stringProperty("standardCommand", "Bind an add_button to a platform stock command.") //$NON-NLS-1$
             .stringProperty("handlerName", //$NON-NLS-1$
                 "BSL handler procedure name for add_form_event_handler (default derived " //$NON-NLS-1$
@@ -666,8 +664,8 @@ public class EditMetadataTool implements IMcpTool
                     + "instead of returning a preview; explicit dryRun=true keeps it a preview. " //$NON-NLS-1$
                     + "rename_metadata_object also previews when confirm is false.") //$NON-NLS-1$
             .booleanProperty("cascadeForms", //$NON-NLS-1$
-                "Removing an attribute, tabular section or column: also remove the form items bound " //$NON-NLS-1$
-                    + "to it.") //$NON-NLS-1$
+                "Removing an attribute, tabular section or column: also remove the bound form " //$NON-NLS-1$
+                    + "items.") //$NON-NLS-1$
             .booleanProperty("batch", "Run several operations in one call, each in its own transaction; a bad name stops the batch before anything runs.") //$NON-NLS-1$
             .booleanProperty("stopOnError", //$NON-NLS-1$
                 "batch only: stop at the first failing operation instead of running the " //$NON-NLS-1$
