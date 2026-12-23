@@ -85,8 +85,8 @@ public final class WatchForCancel
      * Whether the operator has cancelled, without counting a boundary.
      * <p>
      * For a walk this code does not own - the reference finder of the editing framework, say -
-     * which polls a progress monitor from threads of its own. Counting there would race, and the
-     * count is what the note reports, so the boundary count stays with the loops written here.
+     * which polls a progress monitor. The boundary count belongs to the loops that call
+     * {@link #stopHere()}, not to a finder polling its monitor.
      * </p>
      *
      * @return <code>true</code> when the operator cancelled and the caller should stop
@@ -144,8 +144,8 @@ public final class WatchForCancel
         if (reached == 0)
         {
             // No boundary was counted: the stop came before the first one, or the work that ran is
-            // work this watch does not count - a walk polled through a progress monitor on threads
-            // of its own. Naming a count of zero there would read as "nothing was scanned", which
+            // work this watch does not count - a walk polled through a progress monitor this watch
+            // does not own. Naming a count of zero there would read as "nothing was scanned", which
             // is a claim about the work rather than about the stop.
             return "cancelled by the operator" + partial; //$NON-NLS-1$
         }
