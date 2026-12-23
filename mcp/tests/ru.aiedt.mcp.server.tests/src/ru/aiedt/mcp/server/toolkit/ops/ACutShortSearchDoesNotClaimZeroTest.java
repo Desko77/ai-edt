@@ -19,7 +19,10 @@ import org.eclipse.core.resources.IProject;
 import org.eclipse.core.resources.IProjectDescription;
 import org.eclipse.core.resources.IWorkspace;
 import org.eclipse.core.resources.ResourcesPlugin;
+import org.eclipse.core.runtime.CoreException;
+import org.eclipse.core.runtime.IStatus;
 import org.eclipse.core.runtime.NullProgressMonitor;
+import org.eclipse.core.runtime.Status;
 import org.junit.AfterClass;
 import org.junit.BeforeClass;
 import org.junit.Test;
@@ -131,6 +134,7 @@ public class ACutShortSearchDoesNotClaimZeroTest
         assertTrue(answer, answer.contains("CommonModules/First")); //$NON-NLS-1$
         assertFalse(answer, answer.contains("Nothing matched.")); //$NON-NLS-1$
         assertFalse(answer, answer.contains("**Overall:** 0 hits across")); //$NON-NLS-1$
+        assertCollectedBeforeTheScanStopped(answer);
     }
 
     /**
@@ -183,6 +187,101 @@ public class ACutShortSearchDoesNotClaimZeroTest
     }
 
     /**
+     * A {@link CoreException} from the flexible-whitespace walk is a failed walk, not a spent time
+     * budget. The answer names that failure and must not tell the caller to raise timeoutSeconds,
+     * say nothing matched, or give a finished total of zero.
+     */
+    @Test
+    public void aRetryWalkFailureIsNotASpentBudget()
+    {
+        try
+        {
+            String answer = new CodeTextSearcher().execute(args("projectName", PROJECT, //$NON-NLS-1$
+                "query", "Сообщить Пользователю", //$NON-NLS-1$ //$NON-NLS-2$
+                "outputMode", "full", //$NON-NLS-1$ //$NON-NLS-2$
+                "timeoutSeconds", "5"), //$NON-NLS-1$ //$NON-NLS-2$
+                java.util.regex.Pattern::compile, pass ->
+                {
+                    if (pass == 2)
+                    {
+                        CodeTextSearcher.injectedWalkFailure = new CoreException(new Status(IStatus.ERROR,
+                            "ru.aiedt.mcp.server", "the retry walk could not read the module")); //$NON-NLS-1$ //$NON-NLS-2$
+                    }
+                });
+            assertTrue(answer, answer.contains("the retry walk could not read the module")); //$NON-NLS-1$
+            assertTrue(answer, answer.contains("walk failed")); //$NON-NLS-1$
+            assertCollectedBeforeTheScanStopped(answer);
+            assertFalse(answer, answer.contains("SCAN CUT SHORT")); //$NON-NLS-1$
+            assertFalse(answer, answer.contains("timeoutSeconds")); //$NON-NLS-1$
+            assertFalse(answer, answer.contains("Nothing matched.")); //$NON-NLS-1$
+            assertFalse(answer,
+                answer.contains("**Total hits:** 0 across") || answer.contains("**Overall:** 0 hits across")); //$NON-NLS-1$ //$NON-NLS-2$
+        }
+        finally
+        {
+            CodeTextSearcher.injectedWalkFailure = null;
+        }
+    }
+
+    /**
+     * The retry banner counts files the retry itself scanned. A deadline that expires before the
+     * retry opens a file is not the completed first pass's file count.
+     */
+    @Test
+    public void aCutShortRetryCountsTheFilesItScanned()
+    {
+        try
+        {
+            String answer = new CodeTextSearcher().execute(args("projectName", PROJECT, //$NON-NLS-1$
+                "query", "Сообщить Пользователю", //$NON-NLS-1$ //$NON-NLS-2$
+                "outputMode", "full", //$NON-NLS-1$ //$NON-NLS-2$
+                "timeoutSeconds", "5"), //$NON-NLS-1$ //$NON-NLS-2$
+                java.util.regex.Pattern::compile, pass ->
+                {
+                    if (pass == 2)
+                    {
+                        CodeTextSearcher.retryDeadlineOverride = 1L;
+                    }
+                });
+            assertTrue(answer, answer.contains("~0 files scanned so far")); //$NON-NLS-1$
+            assertFalse(answer, answer.contains("~2 files scanned so far")); //$NON-NLS-1$
+            assertCollectedBeforeTheScanStopped(answer);
+            assertFalse(answer, answer.contains("Nothing matched.")); //$NON-NLS-1$
+        }
+        finally
+        {
+            CodeTextSearcher.retryDeadlineOverride = 0L;
+        }
+    }
+
+    /**
+     * An interrupted retry thread is not a spent time budget. The answer must not say the scan
+     * finished empty or advise raising timeoutSeconds.
+     */
+    @Test
+    public void anInterruptedRetryIsNotASpentBudget()
+    {
+        String answer = new CodeTextSearcher().execute(args("projectName", PROJECT, //$NON-NLS-1$
+            "query", "Сообщить Пользователю", //$NON-NLS-1$ //$NON-NLS-2$
+            "outputMode", "full", //$NON-NLS-1$ //$NON-NLS-2$
+            "timeoutSeconds", "5"), //$NON-NLS-1$ //$NON-NLS-2$
+            java.util.regex.Pattern::compile, pass ->
+            {
+                if (pass == 2)
+                {
+                    Thread.currentThread().interrupt();
+                }
+            });
+        assertTrue(answer, answer.contains("interrupted")); //$NON-NLS-1$
+        assertCollectedBeforeTheScanStopped(answer);
+        assertFalse(answer, answer.contains("SCAN CUT SHORT")); //$NON-NLS-1$
+        assertFalse(answer, answer.contains("timeoutSeconds")); //$NON-NLS-1$
+        assertFalse(answer, answer.contains("Nothing matched.")); //$NON-NLS-1$
+        assertFalse(answer,
+            answer.contains("**Total hits:** 0 across") || answer.contains("**Overall:** 0 hits across")); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    /**
      * A walk that finishes and finds nothing still says so. The cut-short banner is not added to a
      * completed empty search.
      */
@@ -211,6 +310,14 @@ public class ACutShortSearchDoesNotClaimZeroTest
             answer.contains("Nothing matched.")); //$NON-NLS-1$
         assertFalse("must not give a finished zero: " + answer, //$NON-NLS-1$
             answer.contains("**Total hits:** 0 across") || answer.contains("**Overall:** 0 hits across")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertCollectedBeforeTheScanStopped(answer);
+    }
+
+    /** A scan that stopped before any hit must say the zero was collected, not finished. */
+    private static void assertCollectedBeforeTheScanStopped(String answer)
+    {
+        assertTrue("a zero collected before the scan stopped must say so: " + answer, //$NON-NLS-1$
+            answer.contains("collected before the scan stopped")); //$NON-NLS-1$
     }
 
     /**

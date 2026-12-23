@@ -34,8 +34,8 @@ import ru.aiedt.mcp.server.toolkit.IMcpTool;
  *       {@link CodeTextSearcher})</li>
  *   <li>{@code object_references} - all references to a metadata object
  *       (delegates to {@link ReferenceLocator})</li>
- *   <li>{@code method_references} - all references to a specific method
- *       (delegates to {@link CodeTextSearcher} with a method-name pattern)</li>
+ *   <li>{@code method_references} - text candidates for a method name, not confirmed calls
+ *       (delegates to {@link CodeTextSearcher}; {@code methodName} aliases {@code query})</li>
  *   <li>{@code resolve_symbol} - go-to-definition for a method
  *       (delegates to {@link DefinitionNavigator})</li>
  *   <li>{@code call_hierarchy} - incoming / outgoing call tree
@@ -335,9 +335,9 @@ public class CodeSearchTool implements IMcpTool
     }
 
     /**
-     * method_references delegates to text search restricted to method-call form.
-     * The query is wrapped in word boundaries via wholeWord=true (the user's
-     * caseSensitive / isRegex / fileMask / metadataType are preserved).
+     * method_references delegates to text search and returns text candidates, not
+     * confirmed calls. The query is wrapped in word boundaries via wholeWord=true
+     * (the user's caseSensitive / isRegex / fileMask / metadataType are preserved).
      */
     private static Map<String, String> rewriteForMethodReferences(Map<String, String> params)
     {
@@ -346,7 +346,7 @@ public class CodeSearchTool implements IMcpTool
         {
             rewritten.put("wholeWord", "true"); //$NON-NLS-1$ //$NON-NLS-2$
         }
-        // methodName -> query alias for symmetry with call_hierarchy.
+        // methodName is accepted as an alias of query. It does not make this a call graph.
         if (!rewritten.containsKey("query") //$NON-NLS-1$
             && rewritten.containsKey("methodName")) //$NON-NLS-1$
         {
@@ -619,8 +619,8 @@ public class CodeSearchTool implements IMcpTool
                 return sb.toString() + parametersOf(topic);
             case "method_references": //$NON-NLS-1$
                 sb.append("# code_search operation=method_references\n\nText candidates, not " //$NON-NLS-1$
-                    + "confirmed calls. use call_hierarchy when the module and method are " //$NON-NLS-1$
-                    + "known. wholeWord=true.\n"); //$NON-NLS-1$
+                    + "confirmed calls. methodName aliases query. Use call_hierarchy when the " //$NON-NLS-1$
+                    + "module and method are known. wholeWord=true.\n"); //$NON-NLS-1$
                 return sb.toString() + parametersOf(topic);
             case "resolve_symbol": //$NON-NLS-1$
                 sb.append("# code_search operation=resolve_symbol\n\nDelegates to go_to_definition. " //$NON-NLS-1$

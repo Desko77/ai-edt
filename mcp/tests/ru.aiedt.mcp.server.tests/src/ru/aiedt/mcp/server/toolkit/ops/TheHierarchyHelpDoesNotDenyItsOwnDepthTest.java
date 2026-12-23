@@ -49,7 +49,8 @@ public class TheHierarchyHelpDoesNotDenyItsOwnDepthTest
         String help = new CodeSearchTool().execute(params);
 
         assertTrue(help, help.contains("Text candidates")); //$NON-NLS-1$
-        assertTrue(help, help.contains("use call_hierarchy")); //$NON-NLS-1$
+        assertTrue(help, help.contains("Use call_hierarchy")); //$NON-NLS-1$
+        assertTrue(help, help.contains("methodName aliases query")); //$NON-NLS-1$
     }
 
     @Test
