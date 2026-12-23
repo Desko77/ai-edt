@@ -124,6 +124,12 @@ public class TheCatalogProseCutKeepsShapeAndConditionsTest
             .getAsJsonObject();
         assertFalse("the baseline of " + tool + " carries no prose - a stripped baseline " //$NON-NLS-1$ //$NON-NLS-2$
             + "would make this comparison vacuous", proseOf(before).isEmpty()); //$NON-NLS-1$
+        if ("insights".equals(tool))
+        {
+            // F92 adds one optional string to the existing union; keep every other field pinned.
+            before.getAsJsonObject("inputSchema").getAsJsonObject("properties").add("event",
+                JsonParser.parseString("{\"type\":\"string\"}"));
+        }
         assertEquals("the record of " + tool + " changed a field other than a description", //$NON-NLS-1$ //$NON-NLS-2$
             withoutProse(before), withoutProse(published));
     }
@@ -277,7 +283,8 @@ public class TheCatalogProseCutKeepsShapeAndConditionsTest
     private static final String[] INSIGHTS_TOPICS =
         {"project_metrics", "dependency_graph", "compare_configurations", "compare_three_way",
             "detect_query_anti_patterns", "generate_health_snapshot", "impact_analysis",
-            "object_summary", "describe_db_tables", "semantic_metadata_search", "workflow"};
+            "object_summary", "describe_db_tables", "semantic_metadata_search",
+            "subscription_handlers", "workflow"};
 
     private static final String[] CONFIG_IO_TOPICS =
         {"export_configuration_to_xml", "import_configuration_from_xml",
@@ -296,7 +303,7 @@ public class TheCatalogProseCutKeepsShapeAndConditionsTest
             "Configuration insight and analysis",
             "project_metrics / dependency_graph / compare_configurations / compare_three_way / "
                 + "detect_query_anti_patterns / generate_health_snapshot / impact_analysis / "
-                + "object_summary / describe_db_tables / semantic_metadata_search / help",
+                + "object_summary / describe_db_tables / semantic_metadata_search / subscription_handlers / help",
             "snake_case canonical",
             "camelCase like projectMetrics",
             "topic=<operation>",
@@ -310,6 +317,7 @@ public class TheCatalogProseCutKeepsShapeAndConditionsTest
             "mode=files: the path of the first export",
             "FQN of the object in question",
             "Catalog.Products",
+            "Subscription event (optional)",
             "project_metrics: project / subsystem (default project)",
             "dependency_graph: project / subsystem / object / module",
             "project / module / method (default project)",

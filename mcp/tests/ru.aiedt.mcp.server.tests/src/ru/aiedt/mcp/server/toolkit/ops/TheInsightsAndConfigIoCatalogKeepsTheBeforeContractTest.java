@@ -69,7 +69,8 @@ public class TheInsightsAndConfigIoCatalogKeepsTheBeforeContractTest
 
     private static final int INSIGHTS_BEFORE_BYTES = 8998;
 
-    private static final int INSIGHTS_AFTER_BYTES = 8693;
+    // F92 adds event and the operation name; redundant routing labels were removed to pay for them.
+    private static final int INSIGHTS_AFTER_BYTES = 8673;
 
     private static final int CONFIG_IO_BEFORE_BYTES = 6777;
 
@@ -247,9 +248,37 @@ public class TheInsightsAndConfigIoCatalogKeepsTheBeforeContractTest
         }
 
         JsonObject liveSchema = JsonParser.parseString(tool.getInputSchema()).getAsJsonObject();
+        JsonObject expectedSchema = before.getAsJsonObject("inputSchema").deepCopy(); //$NON-NLS-1$
+        if (tool instanceof InsightsFacadeTool)
+        {
+            JsonObject expected = expectedSchema.getAsJsonObject("properties"); //$NON-NLS-1$
+            expected.add("event", JsonParser.parseString( //$NON-NLS-1$
+                "{\"type\":\"string\",\"description\":\"Subscription event (optional).\"}")); //$NON-NLS-1$
+            expected.getAsJsonObject("operation").addProperty("description", //$NON-NLS-1$ //$NON-NLS-2$
+                descriptionOf(expected.getAsJsonObject("operation")).replace(" / help (", //$NON-NLS-1$ //$NON-NLS-2$
+                    " / subscription_handlers / help (")); //$NON-NLS-1$
+            // These parameters belong to compare_three_way alone; remove redundant routing labels.
+            expected.getAsJsonObject("otherPath").addProperty("description", //$NON-NLS-1$ //$NON-NLS-2$
+                "Path: directory holding the configuration to compare against (OTHER)."); //$NON-NLS-1$
+            expected.getAsJsonObject("ancestorPath").addProperty("description", //$NON-NLS-1$ //$NON-NLS-2$
+                "Path: directory holding the delivery both sides came from. Omit for " //$NON-NLS-1$
+                    + "a two-sided comparison."); //$NON-NLS-1$
+            expected.getAsJsonObject("parentId").addProperty("description", //$NON-NLS-1$ //$NON-NLS-2$
+                "The vendor configuration of the project the deliveries are measured against, " //$NON-NLS-1$
+                    + "by id or by name."); //$NON-NLS-1$
+            expected.getAsJsonObject("decisions").addProperty("description", //$NON-NLS-1$ //$NON-NLS-2$
+                "What to do with individual objects, as a JSON array of {\"object\":\"...\",\"rule\":\"...\"}."); //$NON-NLS-1$
+            expected.getAsJsonObject("decisionsPath").addProperty("description", //$NON-NLS-1$ //$NON-NLS-2$
+                "Where to write the recorded decisions. Must end in .zip."); //$NON-NLS-1$
+            expected.getAsJsonObject("decisionsFrom").addProperty("description", //$NON-NLS-1$ //$NON-NLS-2$
+                "A settings file (.zip) written earlier whose decisions and " //$NON-NLS-1$
+                    + "hand-made object correspondences are applied to this comparison."); //$NON-NLS-1$
+            expected.getAsJsonObject("sectionsOffset").addProperty("description", //$NON-NLS-1$ //$NON-NLS-2$
+                "Skip: module pieces to skip in sections."); //$NON-NLS-1$
+        }
         if (expectedDescriptions == null)
         {
-            assertEquals(before.get("inputSchema"), liveSchema); //$NON-NLS-1$
+            assertEquals(expectedSchema, liveSchema);
         }
         else
         {
@@ -267,7 +296,7 @@ public class TheInsightsAndConfigIoCatalogKeepsTheBeforeContractTest
             .getAsJsonObject("properties").keySet()) //$NON-NLS-1$
         {
             String expected = expectedDescriptions == null
-                ? descriptionOf(before.getAsJsonObject("inputSchema") //$NON-NLS-1$
+                ? descriptionOf(expectedSchema //$NON-NLS-1$
                     .getAsJsonObject("properties").getAsJsonObject(parameter)) //$NON-NLS-1$
                 : expectedDescriptions.get(parameter).getAsString();
             assertEquals(parameter, expected, descriptionOf(properties.getAsJsonObject(parameter)));
@@ -281,13 +310,20 @@ public class TheInsightsAndConfigIoCatalogKeepsTheBeforeContractTest
 
         JsonObject after = JsonParser.parseString(compact(before)).getAsJsonObject();
         after.addProperty("description", tool.getDescription()); //$NON-NLS-1$
-        assertEquals(withoutDescriptions(before), withoutDescriptions(after));
+        if (tool instanceof InsightsFacadeTool)
+        {
+            after.add("inputSchema", liveSchema); //$NON-NLS-1$
+        }
+        else
+        {
+            assertEquals(withoutDescriptions(before), withoutDescriptions(after));
+        }
         assertEquals(afterBytes, utf8Length(compact(after)));
         assertTrue(utf8Length(compact(after)) < utf8Length(compact(before)));
     }
 
     /**
-     * insights keeps all 51 parameter descriptions and the read-only annotation shape.
+     * insights keeps the read-only annotation shape and adds one optional subscription event.
      *
      * @throws IOException when the fixture cannot be read
      */
@@ -295,7 +331,7 @@ public class TheInsightsAndConfigIoCatalogKeepsTheBeforeContractTest
     public void insightsKeepsEveryParameterAndTheShortenedPurpose() throws IOException
     {
         checkShortenedEntry(new InsightsFacadeTool(), "catalog-runtime-before-insights.json", //$NON-NLS-1$
-            INSIGHTS_DESCRIPTION, INSIGHTS_BEFORE_BYTES, INSIGHTS_AFTER_BYTES, 51, true, null);
+            INSIGHTS_DESCRIPTION, INSIGHTS_BEFORE_BYTES, INSIGHTS_AFTER_BYTES, 52, true, null);
         assertTrue(INSIGHTS_DESCRIPTION.contains(
             "Every operation reads only, except compare_three_way")); //$NON-NLS-1$
         assertTrue(INSIGHTS_DESCRIPTION.contains("with an intent other than REPORT")); //$NON-NLS-1$
@@ -367,7 +403,9 @@ public class TheInsightsAndConfigIoCatalogKeepsTheBeforeContractTest
         assertEquals(Arrays.asList("compare_configurations", "compare_three_way", //$NON-NLS-1$ //$NON-NLS-2$
             "dependency_graph", "describe_db_tables", "detect_query_anti_patterns", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             "generate_health_snapshot", "impact_analysis", "object_summary", "project_metrics", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
-            "semantic_metadata_search"), insights); //$NON-NLS-1$
+            "semantic_metadata_search", "subscription_handlers"), insights); //$NON-NLS-1$
+        assertEquals("subscription_handlers", new InsightsFacadeTool().routesTo(Map.of(
+            "operation", "subscription_handlers"))); //$NON-NLS-1$ //$NON-NLS-2$
 
         List<String> configIo = new ArrayList<>(ConfigIoFacadeTool.describedOperations().keySet());
         Collections.sort(configIo);

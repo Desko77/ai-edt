@@ -49,12 +49,13 @@ import ru.aiedt.mcp.server.toolkit.IMcpTool;
  *       of each (delegates to {@link DbTablesReader})</li>
  *   <li>{@code semantic_metadata_search} - free-text search over object names, synonyms
  *       and comments (delegates to {@link SemanticMetadataSearchTool})</li>
+ *   <li>{@code subscription_handlers} - declared event handlers (internal delegate)</li>
  *   <li>{@code help} - the catalog, the operation picker, and the parameters of one
  *       operation under {@code topic=<operation>}</li>
  * </ul>
  *
- * <p>Each operation routes to its standalone tool unchanged - params pass through as-is,
- * and the standalone tools stay registered for back-compat. Every absorbed standalone
+ * <p>Parameters pass through to each delegate unchanged,
+ * and standalone delegates stay registered for back-compat. Every absorbed standalone
  * answers as JSON except impact_analysis (MARKDOWN); this facade always answers as
  * MARKDOWN, the safest wrapper: it carries any string body regardless of the routed
  * tool's own native response type. An agent that needs a JSON-typed result
@@ -99,7 +100,7 @@ public class InsightsFacadeTool implements IMcpTool
                 "project_metrics / dependency_graph / compare_configurations / " //$NON-NLS-1$
                     + "compare_three_way / detect_query_anti_patterns / generate_health_snapshot " //$NON-NLS-1$
                     + "/ impact_analysis / object_summary / describe_db_tables / " //$NON-NLS-1$
-                    + "semantic_metadata_search / help (snake_case canonical; camelCase like " //$NON-NLS-1$
+                    + "semantic_metadata_search / subscription_handlers / help (snake_case canonical; camelCase like " //$NON-NLS-1$
                     + "projectMetrics also accepted). help topic=<operation> answers what that " //$NON-NLS-1$
                     + "operation takes.", true) //$NON-NLS-1$
             .stringProperty("topic", //$NON-NLS-1$
@@ -111,6 +112,7 @@ public class InsightsFacadeTool implements IMcpTool
                     + "export.") //$NON-NLS-1$
             .stringProperty("objectFqn", //$NON-NLS-1$
                 "FQN of the object in question, e.g. 'Catalog.Products'.") //$NON-NLS-1$
+            .stringProperty("event", "Subscription event (optional).") //$NON-NLS-1$ //$NON-NLS-2$
             .stringProperty("scope", //$NON-NLS-1$
                 "project_metrics: project / subsystem (default project). dependency_graph: " //$NON-NLS-1$
                     + "project / subsystem / object / module. " //$NON-NLS-1$
@@ -145,7 +147,7 @@ public class InsightsFacadeTool implements IMcpTool
                 "compare_configurations: mode=projects - the second project's name; " //$NON-NLS-1$
                     + "mode=files - the path to the second export.") //$NON-NLS-1$
             .stringProperty("otherPath", //$NON-NLS-1$
-                "compare_three_way: directory holding the configuration to compare against " //$NON-NLS-1$
+                "Path: directory holding the configuration to compare against " //$NON-NLS-1$
                     + "(OTHER).") //$NON-NLS-1$
             .booleanProperty("showRenames", //$NON-NLS-1$
                 "compare_configurations: detect renames via structural similarity (default " //$NON-NLS-1$
@@ -206,18 +208,18 @@ public class InsightsFacadeTool implements IMcpTool
             // through the only surface it has. Found by the operation-parameter map, which is what
             // that map is for.
             .stringProperty("ancestorPath", //$NON-NLS-1$
-                "compare_three_way: directory holding the delivery both sides came from. Omit for " //$NON-NLS-1$
+                "Path: directory holding the delivery both sides came from. Omit for " //$NON-NLS-1$
                     + "a two-sided comparison.") //$NON-NLS-1$
             .stringProperty("parentId", //$NON-NLS-1$
-                "compare_three_way: which vendor configuration of the project the " //$NON-NLS-1$
+                "The vendor configuration of the project the " //$NON-NLS-1$
                     + "deliveries are measured against, by id or by name.") //$NON-NLS-1$
             .stringProperty("decisions", //$NON-NLS-1$
-                "compare_three_way: what to do with individual objects, as a JSON array of " //$NON-NLS-1$
+                "What to do with individual objects, as a JSON array of " //$NON-NLS-1$
                     + "{\"object\":\"...\",\"rule\":\"...\"}.") //$NON-NLS-1$
             .stringProperty("decisionsPath", //$NON-NLS-1$
-                "compare_three_way: where to write the recorded decisions. Must end in .zip.") //$NON-NLS-1$
+                "Where to write the recorded decisions. Must end in .zip.") //$NON-NLS-1$
             .stringProperty("decisionsFrom", //$NON-NLS-1$
-                "compare_three_way: a settings file (.zip) written earlier whose decisions and " //$NON-NLS-1$
+                "A settings file (.zip) written earlier whose decisions and " //$NON-NLS-1$
                     + "hand-made object correspondences are applied to this comparison.") //$NON-NLS-1$
             .stringProperty("intent", //$NON-NLS-1$
                 "compare_three_way: REPORT (default) reads and changes nothing; MERGE applies the " //$NON-NLS-1$
@@ -239,7 +241,7 @@ public class InsightsFacadeTool implements IMcpTool
             .integerProperty("offset", //$NON-NLS-1$
                 "compare_three_way: how many matching objects to skip.") //$NON-NLS-1$
             .integerProperty("sectionsOffset", //$NON-NLS-1$
-                "compare_three_way: module pieces to skip in sections.") //$NON-NLS-1$
+                "Skip: module pieces to skip in sections.") //$NON-NLS-1$
             .booleanProperty("ignoreOriginMismatch", //$NON-NLS-1$
                 "compare_three_way: compare the sides even when they do not identify as " //$NON-NLS-1$
                     + "the same configuration in different versions.") //$NON-NLS-1$
@@ -274,7 +276,8 @@ public class InsightsFacadeTool implements IMcpTool
                 + "dependency_graph / compare_configurations / compare_three_way / " //$NON-NLS-1$
                 + "detect_query_anti_patterns / " //$NON-NLS-1$
                 + "generate_health_snapshot / impact_analysis / object_summary / " //$NON-NLS-1$
-                + "describe_db_tables / semantic_metadata_search / help.").toJson(); //$NON-NLS-1$
+                + "describe_db_tables / semantic_metadata_search / subscription_handlers / " //$NON-NLS-1$
+                + "help.").toJson(); //$NON-NLS-1$
         }
         operation = JsonUtils.normalizeOperationToken(operation);
         if ("help".equals(operation)) //$NON-NLS-1$
@@ -321,6 +324,8 @@ public class InsightsFacadeTool implements IMcpTool
                 return new DbTablesReader().execute(params);
             case "semantic_metadata_search": //$NON-NLS-1$
                 return new SemanticMetadataSearchTool().execute(params);
+            case "subscription_handlers": //$NON-NLS-1$
+                return new SubscriptionHandlersTool().execute(params);
             default:
                 return ToolResult.error("Unhandled operation: " + operation + ". Allowed: " //$NON-NLS-1$ //$NON-NLS-2$
                     + String.join(" / ", OPS.keySet()) + " / help.").toJson(); //$NON-NLS-1$ //$NON-NLS-2$
@@ -390,6 +395,7 @@ public class InsightsFacadeTool implements IMcpTool
         m.put("object_summary", ObjectSummaryTool::new); //$NON-NLS-1$
         m.put("describe_db_tables", DbTablesReader::new); //$NON-NLS-1$
         m.put("semantic_metadata_search", SemanticMetadataSearchTool::new); //$NON-NLS-1$
+        m.put("subscription_handlers", SubscriptionHandlersTool::new); //$NON-NLS-1$
         return Collections.unmodifiableMap(m);
     }
 
@@ -441,9 +447,11 @@ public class InsightsFacadeTool implements IMcpTool
                 + "and the fields of each, in both languages.\n"); //$NON-NLS-1$
             sb.append("- **semantic_metadata_search** - free-text search over object " //$NON-NLS-1$
                 + "names, synonyms and comments.\n"); //$NON-NLS-1$
+            sb.append("- **subscription_handlers** - declared event handlers for one metadata object.\n"); //$NON-NLS-1$
             sb.append("- **help** - this catalog. Pass topic=workflow for the " //$NON-NLS-1$
                 + "operation-picker guide, or topic=<operation> for that operation's " //$NON-NLS-1$
-                + "parameters. The standalone tools behind the operations stay callable.\n"); //$NON-NLS-1$
+                + "parameters. The standalone tools behind the operations stay callable; " //$NON-NLS-1$
+                + "subscription_handlers is facade-only.\n"); //$NON-NLS-1$
             return sb.toString();
         }
         if ("workflow".equals(topic)) //$NON-NLS-1$
@@ -469,12 +477,25 @@ public class InsightsFacadeTool implements IMcpTool
                 + "describe_db_tables |\n"); //$NON-NLS-1$
             sb.append("| Find an object by what it is, not what it is called | " //$NON-NLS-1$
                 + "semantic_metadata_search |\n"); //$NON-NLS-1$
+            sb.append("| Subscriptions for one object event | subscription_handlers |\n"); //$NON-NLS-1$
             return sb.toString();
         }
         // The parameters of an operation reached through this facade are the parameters of the tool
         // it routes to, and this facade's own schema does not repeat them. Without this, the detail
         // is reachable only by calling the standalone tool - which a caller who found the operation
         // here has no reason to know exists.
+        if ("subscription_handlers".equals(topic)) //$NON-NLS-1$
+        {
+            // This delegate is not callable by name; publish the operation map against the facade.
+            return FacadeParameterHelp.fromTheMap(topic, "InsightsFacadeTool", schema, Map.of( //$NON-NLS-1$
+                "projectName", "Required. Only this project is read.", //$NON-NLS-1$ //$NON-NLS-2$
+                "objectFqn", "Required. Top-level metadata FQN, with an English or Russian kind.", //$NON-NLS-1$ //$NON-NLS-2$
+                "event", "Platform token or known Russian name. Omit for all events.", //$NON-NLS-1$ //$NON-NLS-2$
+                "limit", "Per list: default 50, maximum 200. Counts ignore the limit."), //$NON-NLS-1$ //$NON-NLS-2$
+                NAME, null, "Find declared event handlers for one object. Unresolved sources are listed separately. " //$NON-NLS-1$
+                    + "After a full scan, eventDeclared=false means no read subscription declares the requested event. " //$NON-NLS-1$
+                    + "The scan budget and cancellation are checked between reads; they do not interrupt a wait for a BM lock."); //$NON-NLS-1$
+        }
         Map<String, String> rules = NARROWING_RULES.get(topic);
         return FacadeParameterHelp.answer(topic, DESCRIBED, OPS.keySet(),
             "workflow", "InsightsFacadeTool", schema, //$NON-NLS-1$ //$NON-NLS-2$
@@ -583,7 +604,7 @@ public class InsightsFacadeTool implements IMcpTool
             "detect_query_anti_patterns", //$NON-NLS-1$
             "generate_health_snapshot", "impact_analysis", //$NON-NLS-1$ //$NON-NLS-2$
             "object_summary", "describe_db_tables", //$NON-NLS-1$ //$NON-NLS-2$
-            "semantic_metadata_search")) //$NON-NLS-1$
+            "semantic_metadata_search", "subscription_handlers")) //$NON-NLS-1$ //$NON-NLS-2$
         {
             m.put(op, op);
         }

@@ -40,7 +40,7 @@ The resource does not replace operation help or the call's own checks.
 | Facade | Operations |
 |---|---|
 | `code_search` | `text_search`, `object_references`, `method_references` (text candidates; use `call_hierarchy` when the module and method are known), `resolve_symbol`, `call_hierarchy`, `symbol_info`, `content_assist`, `outgoing_structures`, `help` |
-| `insights` | `project_metrics`, `dependency_graph`, `compare_configurations`, `compare_three_way`, `detect_query_anti_patterns`, `generate_health_snapshot`, `impact_analysis`, `object_summary`, `describe_db_tables`, `semantic_metadata_search`, `help` |
+| `insights` | `project_metrics`, `dependency_graph`, `compare_configurations`, `compare_three_way`, `detect_query_anti_patterns`, `generate_health_snapshot`, `impact_analysis`, `object_summary`, `describe_db_tables`, `semantic_metadata_search`, `subscription_handlers`, `help` |
 | `security_audit` | `audit_role_rights`, `find_rls_violations`, `sensitive_data_scan`, `help` |
 | `support_registry` | `status`, `list_objects`, `object_mode`, `snapshot_modes`, `restore_modes`, `help` |
 
@@ -854,6 +854,22 @@ ready to send, with a detail beside it when there is one. A project that is not 
 `project_admin operation=list_projects` and names `suggestedProjectName` when an open project is
 close to the name given; an owner that is not found in a metadata write hints
 `insights operation=semantic_metadata_search` with the object's name as the query.
+
+`insights operation=subscription_handlers` finds applicable event subscriptions in one selected
+`projectName`. Pass `objectFqn=Catalog.Products` or `Справочник.Products` and optionally
+`event=BeforeWrite` or `ПередЗаписью`. Omit `event` for all events. The operation matches full
+source types (object, manager, record set and similar value kinds), common categories and
+nested defined types. It does not confuse `CatalogRef.Products` with `CatalogObject.Products`.
+
+Read `matches` and `unresolved` together. A match with an unread branch carries `unreadSource`
+and is not repeated in `unresolved`. Each match indexes the `handlers` and `reasons` arrays
+starting at zero. Handler names are declarations; `handlerVerification: "notChecked"` does not
+confirm method existence. `limit` caps each list (default 50, maximum 200), not the counts;
+`truncated` flags omitted rows. With `countsComplete: false`, counts are partial because of a
+stop. Only after a full scan, `eventDeclared: false` means no read subscription declares the
+requested event; `declaredEvents` suggests up to 10 event names from the project. `missingEvent`
+on a row describes the subscription's own missing event, not an unread source. With
+`baseConfigurationScanned: false`, the answer covers the extension only.
 
 `tools/list` publishes MCP `annotations`: `readOnlyHint` and `idempotentHint` on the tools that
 change nothing, `openWorldHint=false` on everything that stays on the machine. The class is read off
