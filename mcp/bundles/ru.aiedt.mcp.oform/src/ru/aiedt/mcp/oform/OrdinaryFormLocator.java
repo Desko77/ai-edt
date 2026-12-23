@@ -7,11 +7,16 @@
 package ru.aiedt.mcp.oform;
 
 import java.io.IOException;
+import java.nio.file.DirectoryIteratorException;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
-import java.util.stream.Stream;
+import java.util.function.Predicate;
 
 import org.eclipse.core.resources.IProject;
 
@@ -29,6 +34,10 @@ public final class OrdinaryFormLocator
 {
     /** The file name an ordinary form keeps its container under. */
     public static final String FILE_NAME = "Form.oform"; //$NON-NLS-1$
+
+    private static final String COMMON_FORMS = "CommonForms"; //$NON-NLS-1$
+
+    private static final String FORMS = "Forms"; //$NON-NLS-1$
 
     /** One ordinary form found on disk. */
     public static final class Located
@@ -76,23 +85,82 @@ public final class OrdinaryFormLocator
             return found;
         }
         Path src = project.getLocation().toFile().toPath().resolve("src"); //$NON-NLS-1$
-        if (!Files.isDirectory(src))
-        {
-            return found;
-        }
-        try (Stream<Path> walk = Files.walk(src))
-        {
-            walk.filter(p -> p.getFileName() != null && FILE_NAME.equals(p.getFileName().toString()))
-                .sorted()
-                .forEach(p -> {
-                    String fqn = fqnOf(src, p);
-                    if (fqn != null)
-                    {
-                        found.add(new Located(fqn, p));
-                    }
-                });
-        }
+        visitChildren(src, name -> true, type -> scanType(src, type, found));
+        found.sort(Comparator.comparing(Located::file));
         return found;
+    }
+
+    private static void scanType(Path src, Path type, List<Located> found) throws IOException
+    {
+        String name = type.getFileName().toString();
+        boolean common = COMMON_FORMS.equals(name);
+        // CommonForms also appears in the metadata type catalog, so both shapes may apply.
+        boolean objectForms = MetadataTypeCatalog.getTypeByDirectoryName(name) != null;
+        if (common || objectForms)
+        {
+            visitChildren(type, child -> true, object -> scanObject(src, object, common, objectForms, found));
+        }
+    }
+
+    private static void scanObject(Path src, Path object, boolean common, boolean objectForms, List<Located> found)
+        throws IOException
+    {
+        visitChildren(object, child -> (common && FILE_NAME.equals(child)) || (objectForms && FORMS.equals(child)),
+            entry -> {
+                if (FILE_NAME.equals(entry.getFileName().toString()))
+                {
+                    addForm(src, entry, found);
+                }
+                else
+                {
+                    visitChildren(entry, child -> true,
+                        form -> visitChildren(form, FILE_NAME::equals, file -> addForm(src, file, found)));
+                }
+            });
+    }
+
+    private static void visitChildren(Path parent, Predicate<String> matches, PathVisitor visit) throws IOException
+    {
+        // Match the names as listed, rather than resolving a spelling that the filesystem may fold.
+        try
+        {
+            // Same directory test as the old walk: skips symlinks but admits Windows junctions.
+            if (!Files.readAttributes(parent, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS).isDirectory())
+            {
+                return;
+            }
+            try (var entries = Files.newDirectoryStream(parent, path -> matches.test(path.getFileName().toString())))
+            {
+                for (Path entry : entries)
+                {
+                    visit.accept(entry);
+                }
+            }
+            catch (DirectoryIteratorException e)
+            {
+                throw e.getCause();
+            }
+        }
+        catch (NoSuchFileException e)
+        {
+            // A directory may disappear between listing it and opening it.
+        }
+    }
+
+    private static void addForm(Path src, Path file, List<Located> found)
+    {
+        // The old walk matched the container's name, even if the entry was not a regular file.
+        String fqn = fqnOf(src, file);
+        if (fqn != null)
+        {
+            found.add(new Located(fqn, file));
+        }
+    }
+
+    @FunctionalInterface
+    private interface PathVisitor
+    {
+        void accept(Path path) throws IOException;
     }
 
     /**
@@ -106,11 +174,11 @@ public final class OrdinaryFormLocator
     {
         Path relative = src.relativize(file.getParent());
         int count = relative.getNameCount();
-        if (count == 2 && "CommonForms".equals(relative.getName(0).toString())) //$NON-NLS-1$
+        if (count == 2 && COMMON_FORMS.equals(relative.getName(0).toString()))
         {
             return "CommonForm." + relative.getName(1); //$NON-NLS-1$
         }
-        if (count == 4 && "Forms".equals(relative.getName(2).toString())) //$NON-NLS-1$
+        if (count == 4 && FORMS.equals(relative.getName(2).toString()))
         {
             String type = MetadataTypeCatalog.getTypeByDirectoryName(relative.getName(0).toString());
             if (type == null)
