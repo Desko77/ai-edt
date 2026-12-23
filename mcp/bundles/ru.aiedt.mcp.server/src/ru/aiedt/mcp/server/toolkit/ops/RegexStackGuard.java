@@ -90,6 +90,20 @@ final class RegexStackGuard
     }
 
     /**
+     * Constructs a daemon worker on the guarded stack, without starting it.
+     *
+     * @param name the thread name
+     * @param task the work to run
+     * @return the unstarted worker
+     */
+    static Thread newWorker(String name, Runnable task)
+    {
+        Thread worker = new Thread(null, task, name, STACK_BYTES);
+        worker.setDaemon(true);
+        return worker;
+    }
+
+    /**
      * Runs the body on a fresh worker thread with {@link #STACK_BYTES} of stack and waits for it.
      * <p>
      * Any throwable is carried back: the tool decides what a stack overflow means and rethrows
@@ -105,7 +119,7 @@ final class RegexStackGuard
     static <T> Outcome<T> run(String threadName, Body<T> body)
     {
         final AtomicReference<Outcome<T>> slot = new AtomicReference<>();
-        Thread worker = new Thread(null, () ->
+        Thread worker = newWorker(threadName, () ->
         {
             try
             {
@@ -117,8 +131,7 @@ final class RegexStackGuard
                 // failure the caller rethrows on its own thread.
                 slot.set(new Outcome<>(null, failure));
             }
-        }, threadName, STACK_BYTES);
-        worker.setDaemon(true);
+        });
         boolean interrupted = false;
         worker.start();
         while (true)

@@ -14,6 +14,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import org.eclipse.core.resources.IFile;
 import org.eclipse.core.resources.IProject;
@@ -70,6 +71,17 @@ public class MethodSourceReader
 
     /** A generous ceiling for the batch text: 25 BSL names and their escapes fit far below it. */
     private static final int MAX_BATCH_CHARS = 64 * 1024;
+
+    /** The hidden tokens between a BSL pragma's visible tokens. */
+    private static final String PRAGMA_TRIVIA = "(?:[ \\t\\r\\n\\x{A0}]++|//[^\\r\\n]*+)*+"; //$NON-NLS-1$
+
+    private static final Pattern BATCH_PRAGMA_TRIVIA = Pattern.compile(PRAGMA_TRIVIA);
+
+    /** An EDT pragma is an ampersand, a name and an optional parenthesized single-line string. */
+    private static final Pattern BATCH_PRAGMA = Pattern.compile("&" + PRAGMA_TRIVIA //$NON-NLS-1$
+        + "[\\p{L}_][\\p{L}\\p{Nd}_]*+" //$NON-NLS-1$
+        + "(?:" + PRAGMA_TRIVIA + "\\(" + PRAGMA_TRIVIA + "\"(?:[^\"\\r\\n]++|\"\")*+\"" //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        + PRAGMA_TRIVIA + "\\))?"); //$NON-NLS-1$
 
     @Override
     public String getName()
@@ -568,7 +580,7 @@ public class MethodSourceReader
         for (MethodSpan span : found)
         {
             body.append("## ").append(MarkdownContainment.data(span.name)).append("\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
-            int from = Math.max(1, findDocCommentStart(lines, span.startLine));
+            int from = findDocCommentStart(lines, span.pragmaLine);
             int to = Math.min(lines.size(), span.endLine);
             StringBuilder code = new StringBuilder();
             for (int i = from - 1; i < to; i++)
@@ -578,7 +590,7 @@ public class MethodSourceReader
             body.append(MarkdownContainment.fence("bsl", code.toString())).append('\n'); //$NON-NLS-1$
             if (includeDoc)
             {
-                appendParsedDoc(body, lines, span.startLine);
+                appendBatchDoc(body, lines, span, from);
             }
         }
         if (!missing.isEmpty())
@@ -614,22 +626,99 @@ public class MethodSourceReader
     private static void scanMethods(List<String> lines, List<String> available,
         Map<String, MethodSpan> spans)
     {
+        String text = String.join("\n", lines); //$NON-NLS-1$
+        Matcher pragma = BATCH_PRAGMA.matcher(text);
+        Matcher trivia = BATCH_PRAGMA_TRIVIA.matcher(text);
+        PragmaPrefix prefix = null;
+        int checkedThrough = -1;
+        int lineOffset = 0;
         for (int i = 0; i < lines.size(); i++)
         {
-            Matcher matcher = BslModuleAccess.METHOD_START_PATTERN.matcher(lines.get(i));
+            String line = lines.get(i);
+            int lineStart = lineOffset;
+            lineOffset += line.length() + 1;
+            if (i > checkedThrough)
+            {
+                int first = leadingPragmaColumn(line, i == 0);
+                if (first >= 0)
+                {
+                    prefix = readPragmaPrefix(lines, pragma, trivia, i, lineStart, lineStart + first);
+                    checkedThrough = prefix.nextLine;
+                }
+            }
+            boolean hasPrefix = prefix != null && prefix.nextLine == i;
+            Matcher matcher = BslModuleAccess.METHOD_START_PATTERN.matcher(line);
+            int column = 0;
             if (!matcher.find())
             {
-                continue;
+                if (!hasPrefix || prefix.nextColumn == 0)
+                {
+                    continue;
+                }
+                column = prefix.nextColumn;
+                matcher.region(column, line.length());
+                if (!matcher.find())
+                {
+                    continue;
+                }
+            }
+            else if (hasPrefix && !line.substring(0, prefix.nextColumn).isBlank())
+            {
+                // A dangling '&' can mistake the next line's Async for a pragma name.
+                hasPrefix = false;
             }
             String name = matcher.group(1);
             available.add(name);
             String key = name.toLowerCase(Locale.ROOT);
-            if (spans.containsKey(key))
+            if (!spans.containsKey(key))
             {
-                continue;
+                int pragmaLine = hasPrefix ? prefix.firstLine + 1 : i + 1;
+                spans.put(key, new MethodSpan(name, i + 1, column, pragmaLine, findMethodEnd(lines, i)));
             }
-            spans.put(key, new MethodSpan(name, i + 1, findMethodEnd(lines, i)));
         }
+    }
+
+    private static int leadingPragmaColumn(String line, boolean firstLine)
+    {
+        int i = firstLine && line.startsWith("\uFEFF") ? 1 : 0; //$NON-NLS-1$
+        while (i < line.length())
+        {
+            char ch = line.charAt(i);
+            if (ch != ' ' && ch != '\t' && ch != '\u00A0')
+            {
+                return ch == '&' ? i : -1;
+            }
+            i++;
+        }
+        return -1;
+    }
+
+    /**
+     * Reads complete pragmas and their intervening trivia from a line beginning with an ampersand.
+     * This never steps past a preprocessor marker or other visible code. A malformed pragma leaves
+     * the cursor on its first unconsumed token and cannot widen the next declaration past that token.
+     */
+    private static PragmaPrefix readPragmaPrefix(List<String> lines, Matcher pragma, Matcher trivia,
+        int firstLine, int lineOffset, int start)
+    {
+        int end = pragma.regionEnd();
+        int next = start;
+        while (pragma.region(next, end).lookingAt())
+        {
+            trivia.region(pragma.end(), end).lookingAt();
+            next = trivia.end();
+        }
+        int line = firstLine;
+        while (line + 1 < lines.size() && next > lineOffset + lines.get(line).length())
+        {
+            lineOffset += lines.get(line++).length() + 1;
+        }
+        return new PragmaPrefix(firstLine, line, next - lineOffset);
+    }
+
+    /** The first ampersand and the first visible token after its pragma sequence, zero-based. */
+    private record PragmaPrefix(int firstLine, int nextLine, int nextColumn)
+    {
     }
 
     /**
@@ -656,14 +745,20 @@ public class MethodSourceReader
     {
         final String name;
 
-        final int startLine;
+        final int declarationLine;
+
+        final int declarationColumn;
+
+        final int pragmaLine;
 
         final int endLine;
 
-        MethodSpan(String name, int startLine, int endLine)
+        MethodSpan(String name, int declarationLine, int declarationColumn, int pragmaLine, int endLine)
         {
             this.name = name;
-            this.startLine = startLine;
+            this.declarationLine = declarationLine;
+            this.declarationColumn = declarationColumn;
+            this.pragmaLine = pragmaLine;
             this.endLine = endLine;
         }
     }
@@ -1074,6 +1169,30 @@ public class MethodSourceReader
         return false;
     }
 
+    /** Uses the model-style comment anchor, then the original batch anchor as a fallback. */
+    private static void appendBatchDoc(StringBuilder body, List<String> lines, MethodSpan span, int from)
+    {
+        List<String> commentBlock = gatherCommentBlock(lines,
+            from < span.pragmaLine ? span.pragmaLine : span.declarationLine);
+        if (commentBlock.isEmpty())
+        {
+            return;
+        }
+        List<String> paramNames;
+        if (span.declarationColumn == 0)
+        {
+            paramNames = BslCommentParseHelper.extractParamNames(lines, span.declarationLine);
+        }
+        else
+        {
+            // Do not mistake the inline pragma's string argument for a formal parameter.
+            List<String> method = new ArrayList<>(lines.subList(span.declarationLine - 1, span.endLine));
+            method.set(0, method.get(0).substring(span.declarationColumn));
+            paramNames = BslCommentParseHelper.extractParamNames(method, 1);
+        }
+        appendParsedDoc(body, commentBlock, paramNames);
+    }
+
     /**
      * Appends the parsed documentation section built from the {@code //} block above a method.
      *
@@ -1085,6 +1204,11 @@ public class MethodSourceReader
     {
         List<String> commentBlock = gatherCommentBlock(lines, methodDeclLine);
         List<String> paramNames = BslCommentParseHelper.extractParamNames(lines, methodDeclLine);
+        appendParsedDoc(body, commentBlock, paramNames);
+    }
+
+    private static void appendParsedDoc(StringBuilder body, List<String> commentBlock, List<String> paramNames)
+    {
         Map<String, Object> doc = BslCommentParseHelper.parseDocAnchored(commentBlock, paramNames);
         if (doc == null)
         {

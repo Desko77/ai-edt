@@ -6,11 +6,20 @@
 
 package ru.aiedt.mcp.server.toolkit.ops;
 
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Deque;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.Semaphore;
 
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -65,12 +74,35 @@ public class CodeTextSearcher
 
     private static final int TOP_FILES = 5;
 
+    private static final int MAX_FILE_WORKERS = 4;
+
+    // Active searches already have one guarded worker each. Only additional workers compete
+    // for this process-wide allowance; an unrelated search never has to wait for one.
+    private static final Semaphore EXTRA_FILE_WORKERS = new Semaphore(Math.min(MAX_FILE_WORKERS - 1,
+        Math.max(0, Runtime.getRuntime().availableProcessors() - 2)));
+
     /**
      * How many characters the matcher may read between two looks at the clock. Small enough that
      * the delay after the budget runs out is a fraction of a millisecond, large enough that the
      * check does not weigh on an ordinary scan.
      */
     private static final int MATCH_CLOCK_STRIDE = 1 << 12;
+
+    private final Semaphore extraFileWorkers;
+
+    /** Creates a searcher using the shared process-wide worker allowance. */
+    public CodeTextSearcher()
+    {
+        this(EXTRA_FILE_WORKERS);
+    }
+
+    /**
+     * @param extraFileWorkers the shared allowance used by this searcher and any competing searchers
+     */
+    CodeTextSearcher(Semaphore extraFileWorkers)
+    {
+        this.extraFileWorkers = extraFileWorkers;
+    }
 
     /**
      * A checkpoint called before each scan pass. Production passes a no-op; a test may raise the
@@ -84,6 +116,35 @@ public class CodeTextSearcher
          * @param pass 1 for the initial scan, 2 for the flexible-whitespace retry
          */
         void beforePass(int pass);
+
+        /**
+         * @param deadline the common deadline after which neither pass may keep scanning
+         * @return the deadline to use for pass 2
+         */
+        default long retryDeadline(long deadline)
+        {
+            return deadline;
+        }
+
+        /**
+         * @param pass 1 for the initial scan, 2 for the flexible-whitespace retry
+         * @param resource the resource about to be visited in walk order
+         * @throws CoreException to stop the walk at this resource
+         */
+        default void beforeVisit(int pass, IResource resource) throws CoreException
+        {
+            // No-op in production.
+        }
+
+        /**
+         * @param file the physical module to read (possibly on a file worker)
+         * @return the decoded module text
+         * @throws Exception when reading the module fails
+         */
+        default String readFile(IFile file) throws Exception
+        {
+            return BslModuleAccess.readFileText(file);
+        }
     }
 
     /** What the flexible-whitespace retry produced, filled by the guarded worker. */
@@ -91,7 +152,11 @@ public class CodeTextSearcher
     {
         SearchCollector collector;
 
-        boolean interrupted;
+        /** An {@link OperationCanceledException} left the walk without a recorded budget or cancel. */
+        boolean stoppedByCancelSignal;
+
+        /** The walk itself failed. Not a spent time budget and not an interrupt. */
+        CoreException walkFailure;
     }
 
     @Override
@@ -300,6 +365,9 @@ public class CodeTextSearcher
             throw RegexStackGuard.unchecked(compiled.failure);
         }
         Pattern pattern = compiled.value;
+        LiteralSearchPrefilter prefilter = !isRegex && expression.equals(pattern.pattern())
+            && pattern.flags() == (patternFlags | Pattern.UNICODE_CASE)
+                ? LiteralSearchPrefilter.compile(query, caseSensitive) : null;
 
         String metadataFolderPrefix = null;
         if (metadataType != null && !metadataType.isEmpty())
@@ -322,7 +390,7 @@ public class CodeTextSearcher
         ToolCallScope scope = ToolCallScope.current();
         ToolCallScope.Cancellation cancellation = scope != null ? scope.cancellation() : null;
         SearchCollector collector = new SearchCollector(pattern, fileMask, metadataFolderPrefix,
-            collectDetails, maxResults, linesBefore, linesAfter, deadline, cancellation);
+            collectDetails, maxResults, linesBefore, linesAfter, deadline, cancellation, prefilter, passProbe, 1);
 
         List<IResource> roots = new ArrayList<>();
         for (IProject project : searched)
@@ -348,11 +416,7 @@ public class CodeTextSearcher
             passProbe.beforePass(1);
             // One collector across every root, so the result ceiling and the time budget mean the
             // same thing whether one project was searched or eight.
-            for (IResource src : roots)
-            {
-                src.accept(firstPass);
-                firstPass.scanProvided(src.getProject());
-            }
+            firstPass.scan(roots);
             return null;
         });
         if (scanned.failure instanceof StackOverflowError)
@@ -362,7 +426,7 @@ public class CodeTextSearcher
         }
         if (scanned.failure instanceof CoreException)
         {
-            return "Error: the project search failed: " + scanned.failure.getMessage(); //$NON-NLS-1$
+            return "Error: the project search failed: " + MarkdownContainment.data(scanned.failure.getMessage()); //$NON-NLS-1$
         }
         if (scanned.failure != null)
         {
@@ -372,6 +436,10 @@ public class CodeTextSearcher
             {
                 throw RegexStackGuard.unchecked(scanned.failure);
             }
+            if (!unfinished(firstPass))
+            {
+                firstPass.wasInterrupted = true;
+            }
         }
 
         // RSV 5.9 parity: an exact literal search that finds nothing, for a query of
@@ -380,7 +448,9 @@ public class CodeTextSearcher
         // or indentation differ from the on-disk source. Not applied to regex/wholeWord.
         boolean relaxedRetry = false;
         boolean retryCutShort = false;
-        if (collector.totalMatches == 0 && !collector.cancelled && !isRegex && !wholeWord
+        boolean retryInterrupted = false;
+        CoreException retryWalkFailure = null;
+        if (collector.totalMatches == 0 && !collector.cancelled && !collector.wasInterrupted && !isRegex && !wholeWord
             && hasFlexibleWhitespace(query))
         {
             // The retry is driven by a regex too: \s+ between quoted tokens can recurse on a long
@@ -404,21 +474,24 @@ public class CodeTextSearcher
                 {
                     return null;
                 }
+                long deadlineForRetry = passProbe.retryDeadline(retryDeadline);
                 SearchCollector retry = new SearchCollector(relaxed, retryFileMask, retryMetadataFolderPrefix,
-                    retryCollectDetails, retryMaxResults, retryLinesBefore, retryLinesAfter, retryDeadline,
-                    retryCancellation);
+                    retryCollectDetails, retryMaxResults, retryLinesBefore, retryLinesAfter, deadlineForRetry,
+                    retryCancellation, null, passProbe, 2);
                 retried.collector = retry;
                 try
                 {
-                    for (IResource src : retryRoots)
-                    {
-                        src.accept(retry);
-                        retry.scanProvided(src.getProject());
-                    }
+                    retry.scan(retryRoots);
                 }
-                catch (OperationCanceledException | CoreException e)
+                catch (OperationCanceledException e)
                 {
-                    retried.interrupted = true;
+                    // A spent budget and an operator cancel are already on the collector. This signal
+                    // alone is not a timeout.
+                    retried.stoppedByCancelSignal = true;
+                }
+                catch (CoreException e)
+                {
+                    retried.walkFailure = e;
                 }
                 return null;
             });
@@ -436,6 +509,8 @@ public class CodeTextSearcher
             SearchCollector retry = retried.collector;
             if (retry != null)
             {
+                retryWalkFailure = retried.walkFailure;
+                retry.walkFailed = retryWalkFailure != null;
                 if (retry.totalMatches > 0)
                 {
                     collector = retry;
@@ -445,12 +520,32 @@ public class CodeTextSearcher
                 {
                     // Cancelled mid-retry: surface the cancel banner, not a time-budget one.
                     collector.cancelled = true;
+                    copyRetryProgress(collector, retry);
                 }
-                else if (retry.timedOut || retried.interrupted)
+                else if (retry.timedOut)
                 {
-                    // Retry found nothing but did not finish - a plain "no matches" would hide
-                    // that the flexible-whitespace pass was cut short by the time budget.
+                    // Only a spent retry budget may tell the caller to raise timeoutSeconds.
                     retryCutShort = true;
+                    collector.timedOut = true;
+                    copyRetryProgress(collector, retry);
+                }
+                else if (retry.wasInterrupted)
+                {
+                    retryInterrupted = true;
+                    collector.wasInterrupted = true;
+                    copyRetryProgress(collector, retry);
+                }
+                else if (retryWalkFailure != null)
+                {
+                    collector.walkFailed = true;
+                    copyRetryProgress(collector, retry);
+                }
+                else if (retried.stoppedByCancelSignal)
+                {
+                    // The walk stopped on a cancel signal that named neither a budget nor the operator.
+                    retryInterrupted = true;
+                    collector.wasInterrupted = true;
+                    copyRetryProgress(collector, retry);
                 }
             }
         }
@@ -469,7 +564,7 @@ public class CodeTextSearcher
             formatted = formatFullOutput(query, collector, compact);
         }
 
-        if (relaxedRetry)
+        if (relaxedRetry && retryWalkFailure == null)
         {
             formatted = "_No exact match; retried with flexible whitespace (\\\\s+ between tokens) " //$NON-NLS-1$
                 + "and this is what came up._\n\n" + formatted; //$NON-NLS-1$
@@ -478,6 +573,22 @@ public class CodeTextSearcher
         {
             formatted = "_No exact match; a flexible-whitespace retry started but was cut short " //$NON-NLS-1$
                 + "by the time budget - narrow the query or metadataType and try again._\n\n" + formatted; //$NON-NLS-1$
+        }
+        if (retryWalkFailure != null)
+        {
+            String detail = retryWalkFailure.getMessage();
+            if (detail == null || detail.isBlank())
+            {
+                detail = "the walk failed"; //$NON-NLS-1$
+            }
+            formatted = "_No exact match; the flexible-whitespace retry did not finish because the " //$NON-NLS-1$
+                + "walk failed: " + MarkdownContainment.data(detail) //$NON-NLS-1$
+                + (relaxedRetry ? ". The partial hits are shown below._\n\n" : "._\n\n") + formatted; //$NON-NLS-1$ //$NON-NLS-2$
+        }
+        else if (retryInterrupted)
+        {
+            formatted = "_No exact match; the flexible-whitespace retry was interrupted before it " //$NON-NLS-1$
+                + "finished._\n\n" + formatted; //$NON-NLS-1$
         }
 
         if (searched.size() > 1)
@@ -501,7 +612,8 @@ public class CodeTextSearcher
         if (collector.cancelled)
         {
             return "_Search cancelled by the operator after scanning " + collector.scannedFiles //$NON-NLS-1$
-                + " file(s); the matches below are what had been found so far._\n\n" + formatted; //$NON-NLS-1$
+                + " file(s); the matches below are what had been found so far._\n\n" //$NON-NLS-1$
+                + incompleteModule(collector.interruptedModule) + formatted;
         }
         if (collector.timedOut)
         {
@@ -509,7 +621,13 @@ public class CodeTextSearcher
             return timeoutBanner(timeoutSeconds, collector.scannedFiles, filtered,
                 collector.interruptedModule) + formatted;
         }
-        return formatted;
+        return (collector.wasInterrupted ? incompleteModule(collector.interruptedModule) : "") + formatted; //$NON-NLS-1$
+    }
+
+    private static String incompleteModule(String module)
+    {
+        return module == null ? "" : "_The scan did not finish module " //$NON-NLS-1$ //$NON-NLS-2$
+            + MarkdownContainment.data(module) + "._\n\n"; //$NON-NLS-1$
     }
 
     /** True when the query splits into 2+ whitespace-separated tokens (a retry candidate). */
@@ -620,8 +738,7 @@ public class CodeTextSearcher
     {
         StringBuilder builder = new StringBuilder();
         builder.append("## Hit Count for \"").append(MarkdownContainment.data(query)).append("\"\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
-        builder.append("**Total hits:** ").append(collector.totalMatches).append(" across **") //$NON-NLS-1$ //$NON-NLS-2$
-            .append(collector.totalMatchedFiles).append("** modules\n"); //$NON-NLS-1$
+        appendHitTotal(builder, collector);
         if (collector.skippedFiles > 0)
         {
             builder.append("**Caution:** ").append(collector.skippedFiles) //$NON-NLS-1$
@@ -645,8 +762,8 @@ public class CodeTextSearcher
     {
         StringBuilder builder = new StringBuilder();
         builder.append("## Matched Modules for \"").append(MarkdownContainment.data(query)).append("\"\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
-        builder.append("**Total hits:** ").append(collector.totalMatches).append(" across **") //$NON-NLS-1$ //$NON-NLS-2$
-            .append(collector.totalMatchedFiles).append("** modules\n\n"); //$NON-NLS-1$
+        appendHitTotal(builder, collector);
+        builder.append("\n"); //$NON-NLS-1$
         if (collector.skippedFiles > 0)
         {
             builder.append("**Caution:** ").append(collector.skippedFiles) //$NON-NLS-1$
@@ -658,7 +775,8 @@ public class CodeTextSearcher
         }
         if (collector.matchCountByFile.isEmpty())
         {
-            builder.append("Nothing matched.\n"); //$NON-NLS-1$
+            builder.append(unfinished(collector) ? "No hits were collected before the scan stopped.\n" //$NON-NLS-1$
+                : "Nothing matched.\n"); //$NON-NLS-1$
             return builder.toString();
         }
         builder.append("| Module | Hits |\n"); //$NON-NLS-1$
@@ -683,8 +801,15 @@ public class CodeTextSearcher
     {
         StringBuilder builder = new StringBuilder();
         builder.append("## Search Hits for \"").append(MarkdownContainment.data(query)).append("\"\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
-        builder.append("**Overall:** ").append(collector.totalMatches).append(" hits across ") //$NON-NLS-1$ //$NON-NLS-2$
-            .append(collector.totalMatchedFiles).append(" modules"); //$NON-NLS-1$
+        if (unfinished(collector) && collector.totalMatches == 0)
+        {
+            builder.append("**Overall:** 0 hits collected before the scan stopped"); //$NON-NLS-1$
+        }
+        else
+        {
+            builder.append("**Overall:** ").append(collector.totalMatches).append(" hits across ") //$NON-NLS-1$ //$NON-NLS-2$
+                .append(collector.totalMatchedFiles).append(" modules"); //$NON-NLS-1$
+        }
         if (collector.collectedMatches < collector.totalMatches)
         {
             builder.append(" (limited to the first ").append(collector.collectedMatches).append(")"); //$NON-NLS-1$ //$NON-NLS-2$
@@ -703,7 +828,8 @@ public class CodeTextSearcher
 
         if (collector.totalMatches == 0)
         {
-            builder.append("Nothing matched.\n"); //$NON-NLS-1$
+            builder.append(unfinished(collector) ? "No hits were collected before the scan stopped.\n" //$NON-NLS-1$
+                : "Nothing matched.\n"); //$NON-NLS-1$
             return builder.toString();
         }
 
@@ -761,6 +887,42 @@ public class CodeTextSearcher
     }
 
     /**
+     * Writes the hit total. A scan that stopped before it finished does not present a collected
+     * zero as the total of a finished search.
+     *
+     * @param builder the answer being written
+     * @param collector the collector the answer is read from
+     */
+    private static void appendHitTotal(StringBuilder builder, SearchCollector collector)
+    {
+        if (unfinished(collector) && collector.totalMatches == 0)
+        {
+            builder.append("**Total hits:** 0 collected before the scan stopped (not a finished total)\n"); //$NON-NLS-1$
+            return;
+        }
+        builder.append("**Total hits:** ").append(collector.totalMatches).append(" across **") //$NON-NLS-1$ //$NON-NLS-2$
+            .append(collector.totalMatchedFiles).append("** modules\n"); //$NON-NLS-1$
+    }
+
+    /**
+     * Copies the retry's own progress onto the answer. A cut-short retry must not report the files
+     * the completed first pass already scanned.
+     */
+    private static void copyRetryProgress(SearchCollector collector, SearchCollector retry)
+    {
+        collector.scannedFiles = retry.scannedFiles;
+        collector.interruptedModule = retry.interruptedModule;
+    }
+
+    /**
+     * True when the walk stopped on the budget, an interrupt, an operator cancel or a failed walk.
+     */
+    private static boolean unfinished(SearchCollector collector)
+    {
+        return collector.timedOut || collector.wasInterrupted || collector.cancelled || collector.walkFailed;
+    }
+
+    /**
      * Builds the partial-results banner prepended when the soft budget was spent.
      *
      * @param timeoutSeconds the budget that was spent
@@ -800,16 +962,23 @@ public class CodeTextSearcher
      * trailing newline would otherwise add - the same lines {@code readFileLines} would give.
      *
      * @param content the file text with separators preserved
+     * @param checkpoint checks the scan stop signals
      * @return the lines without separators
      */
-    private static List<String> splitIntoLines(String content)
+    private static List<String> splitIntoLines(String content, Runnable checkpoint)
     {
         List<String> lines = new ArrayList<>();
         int length = content.length();
         int start = 0;
         int i = 0;
+        int remaining = MATCH_CLOCK_STRIDE;
         while (i < length)
         {
+            if (--remaining == 0)
+            {
+                checkpoint.run();
+                remaining = MATCH_CLOCK_STRIDE;
+            }
             char symbol = content.charAt(i);
             if (symbol == '\n')
             {
@@ -846,16 +1015,23 @@ public class CodeTextSearcher
      *
      * @param content the file text with separators preserved
      * @param lineCount how many lines {@code splitIntoLines} gave
+     * @param checkpoint checks the scan stop signals
      * @return the start offset of every line, ascending; the first entry is 0
      */
-    private static int[] lineStartOffsets(String content, int lineCount)
+    private static int[] lineStartOffsets(String content, int lineCount, Runnable checkpoint)
     {
         int[] starts = new int[lineCount];
         int length = content.length();
         int line = 0;
         int i = 0;
+        int remaining = MATCH_CLOCK_STRIDE;
         while (i < length && line < lineCount - 1)
         {
+            if (--remaining == 0)
+            {
+                checkpoint.run();
+                remaining = MATCH_CLOCK_STRIDE;
+            }
             char symbol = content.charAt(i);
             if (symbol == '\n')
             {
@@ -890,13 +1066,20 @@ public class CodeTextSearcher
      * @param content the file text with separators preserved
      * @param start where the match starts
      * @param end where the match ends
+     * @param checkpoint checks the scan stop signals
      * @return the offset the match's line is read from
      */
-    private static int startOfContent(String content, int start, int end)
+    private static int startOfContent(String content, int start, int end, Runnable checkpoint)
     {
         int from = start;
+        int remaining = MATCH_CLOCK_STRIDE;
         for (int i = start; i < end && Character.isWhitespace(content.charAt(i)); i++)
         {
+            if (--remaining == 0)
+            {
+                checkpoint.run();
+                remaining = MATCH_CLOCK_STRIDE;
+            }
             char symbol = content.charAt(i);
             // A line ends at a line feed, or at a carriage return that no line feed follows;
             // the carriage return of a CRLF pair is left to its line feed, so the pair counts once.
@@ -944,14 +1127,14 @@ public class CodeTextSearcher
     {
         private final CharSequence text;
 
-        private final long deadline;
+        private final Runnable checkpoint;
 
         private int readsUntilCheck = MATCH_CLOCK_STRIDE;
 
-        BudgetCheckedText(CharSequence text, long deadline)
+        BudgetCheckedText(CharSequence text, Runnable checkpoint)
         {
             this.text = text;
-            this.deadline = deadline;
+            this.checkpoint = checkpoint;
         }
 
         @Override
@@ -965,10 +1148,7 @@ public class CodeTextSearcher
         {
             if (--readsUntilCheck <= 0)
             {
-                if (System.nanoTime() - deadline > 0)
-                {
-                    throw new MatchBudgetSpentException();
-                }
+                checkpoint.run();
                 readsUntilCheck = MATCH_CLOCK_STRIDE;
             }
             return text.charAt(index);
@@ -977,7 +1157,7 @@ public class CodeTextSearcher
         @Override
         public CharSequence subSequence(int start, int end)
         {
-            return new BudgetCheckedText(text.subSequence(start, end), deadline);
+            return new BudgetCheckedText(text.subSequence(start, end), checkpoint);
         }
 
         @Override
@@ -987,85 +1167,91 @@ public class CodeTextSearcher
         }
     }
 
-    /**
-     * Ends one module's match when the search's budget is spent. It carries no message and no
-     * stack trace: the answer, not the exception, says which module was interrupted and that its
-     * hits are incomplete.
-     */
-    private static final class MatchBudgetSpentException
+    /** The coordinator is the sole writer of the report; workers return one module each. */
+    private record PendingModule(String path, Future<ModuleResult> result)
+    {
+    }
+
+    private static final class ModuleResult
+    {
+        final List<MatchInfo> details = new ArrayList<>();
+
+        int matches;
+
+        boolean started;
+
+        Exception readFailure;
+
+        StopReason stop;
+    }
+
+    private enum StopReason
+    {
+        CANCELLED, INTERRUPTED, TIMED_OUT
+    }
+
+    /** Stops at a checkpoint without building a stack trace in the scanner. */
+    private static final class MatchStopped
         extends RuntimeException
     {
         private static final long serialVersionUID = 1L;
 
-        MatchBudgetSpentException()
+        final StopReason reason;
+
+        MatchStopped(StopReason reason)
         {
             super(null, null, false, false);
+            this.reason = reason;
         }
     }
 
-    /**
-     * The resource visitor that walks {@code src/}, filters, scans, and accumulates every statistic
-     * the three output modes read back.
-     */
+    /** Coordinates one pass. Only the visitor submits, and only it can merge in walk order. */
     private final class SearchCollector
         implements IResourceVisitor
     {
         private final Pattern pattern;
-
+        private final LiteralSearchPrefilter prefilter;
+        private final PassProbe passProbe;
+        private final int pass;
         private final String fileMask;
-
         private final String metadataFolderPrefix;
-
         private final boolean collectDetails;
-
         private final int maxResults;
-
         private final int linesBefore;
-
         private final int linesAfter;
-
         private final long deadline;
-
         private final ToolCallScope.Cancellation cancellation;
 
+        private final Deque<PendingModule> pending = new ArrayDeque<>();
+        private ExecutorService workers;
+        private final List<Thread> workerThreads = new CopyOnWriteArrayList<>();
+        private int windowSize;
+        private volatile boolean interrupted;
+
         int totalMatches;
-
         int totalMatchedFiles;
-
         int scannedFiles;
-
         int skippedFiles;
-
         int collectedMatches;
-
         boolean wasInterrupted;
-
         boolean timedOut;
-
         boolean cancelled;
-
-        /**
-         * The module whose match the budget stopped, or <code>null</code> when the scan stopped
-         * between files. Named in the banner so the caller knows which module is incomplete.
-         */
+        boolean walkFailed;
         String interruptedModule;
-
-        /**
-         * The module whose text the matcher is working on, or the last one it worked on. Named
-         * in the refusal when the caller's regex exhausts the worker's stack.
-         */
         String scanningModule;
 
         final Map<String, Integer> matchCountByFile = new LinkedHashMap<>();
-
         final Map<String, List<MatchInfo>> matchesByFile = new LinkedHashMap<>();
 
         SearchCollector(Pattern pattern, String fileMask, String metadataFolderPrefix,
             boolean collectDetails, int maxResults, int linesBefore, int linesAfter, long deadline,
-            ToolCallScope.Cancellation cancellation)
+            ToolCallScope.Cancellation cancellation, LiteralSearchPrefilter prefilter, PassProbe passProbe, int pass)
         {
             this.pattern = pattern;
-            this.fileMask = fileMask;
+            this.prefilter = prefilter;
+            this.passProbe = passProbe;
+            this.pass = pass;
+            this.fileMask = fileMask == null ? null : fileMask.toLowerCase(Locale.ROOT);
             this.metadataFolderPrefix = metadataFolderPrefix;
             this.collectDetails = collectDetails;
             this.maxResults = maxResults;
@@ -1075,198 +1261,384 @@ public class CodeTextSearcher
             this.cancellation = cancellation;
         }
 
-        @Override
-        public boolean visit(IResource resource)
+        void scan(List<IResource> roots) throws CoreException
         {
-            if (wasInterrupted || Thread.currentThread().isInterrupted())
+            int borrowed = 0;
+            try
             {
-                wasInterrupted = true;
-                return false;
+                checkBeforeNextModule();
+                // No search ever waits for another search's workers. Single-worker calls run
+                // directly on the already stack-guarded coordinator.
+                while (borrowed < MAX_FILE_WORKERS - 1 && extraFileWorkers.tryAcquire())
+                {
+                    borrowed++;
+                }
+                if (borrowed != 0)
+                {
+                    windowSize = borrowed + 1;
+                    workers = Executors.newFixedThreadPool(windowSize, task ->
+                    {
+                        Thread thread = RegexStackGuard.newWorker("aiedt-code-search-file", task); //$NON-NLS-1$
+                        workerThreads.add(thread);
+                        return thread;
+                    });
+                }
+                for (IResource src : roots)
+                {
+                    try
+                    {
+                        src.accept(this);
+                    }
+                    catch (CoreException | OperationCanceledException failure)
+                    {
+                        // The failed resource follows every file already offered by the visitor.
+                        // An earlier module that cannot finish ends the prefix first. Keep a
+                        // diagnostic for the later walk failure without changing the reply.
+                        try
+                        {
+                            drain();
+                        }
+                        catch (RuntimeException | Error earlier)
+                        {
+                            Activator.logError("search_in_code: a later resource walk also failed: " //$NON-NLS-1$
+                                + failure.getMessage(), failure);
+                            throw earlier;
+                        }
+                        throw failure;
+                    }
+                    drain();
+                    scanProvided(src.getProject());
+                }
             }
-            if (cancellation != null && cancellation.isCancelled())
+            finally
             {
-                // The operator cancelled: stop the scan at this file boundary and keep whatever was
-                // found so far, the same way the time budget does. One check per resource is enough.
-                cancelled = true;
-                throw new OperationCanceledException();
+                try
+                {
+                    if (workers != null)
+                    {
+                        shutDownWorkers();
+                    }
+                }
+                finally
+                {
+                    extraFileWorkers.release(borrowed);
+                }
             }
-            if (timedOut || System.nanoTime() - deadline > 0)
-            {
-                timedOut = true;
-                throw new OperationCanceledException();
-            }
-            if (resource.getType() != IResource.FILE)
-            {
-                return true;
-            }
-            IFile file = (IFile)resource;
-            if (!"bsl".equalsIgnoreCase(file.getFileExtension())) //$NON-NLS-1$
-            {
-                return true;
-            }
+        }
 
+        @Override
+        public boolean visit(IResource resource) throws CoreException
+        {
+            checkBeforeNextModule();
+            passProbe.beforeVisit(pass, resource);
+            if (!(resource instanceof IFile file) || !"bsl".equalsIgnoreCase(file.getFileExtension())) //$NON-NLS-1$
+            {
+                return true;
+            }
             String relative = resource.getProjectRelativePath().toString();
             String displayPath = relative.startsWith("src/") ? relative.substring(4) : relative; //$NON-NLS-1$
             if (!passesFilters(displayPath))
             {
                 return true;
             }
-
-            scannedFiles++;
-            try
+            Callable<String> read = () -> passProbe.readFile(file);
+            int detailLimit = detailLimit();
+            if (workers == null)
             {
-                searchInFile(file, displayPath);
+                scanInline(displayPath, read, detailLimit);
             }
-            catch (Exception e)
+            else
             {
-                skippedFiles++;
-                Activator.logWarning("search_in_code could not read " + displayPath + ": " //$NON-NLS-1$ //$NON-NLS-2$
-                    + e.getMessage());
+                // Hold at most one unmerged result per worker. No outstanding item retains raw text.
+                pending.addLast(new PendingModule(displayPath, workers.submit(() -> scanModule(read, detailLimit))));
+                if (pending.size() >= windowSize)
+                {
+                    mergeNext();
+                }
             }
             return true;
         }
 
-        private boolean passesFilters(String displayPath)
+        private int detailLimit()
         {
-            if (fileMask != null && !fileMask.isEmpty()
-                && !displayPath.toLowerCase(Locale.ROOT).contains(fileMask.toLowerCase(Locale.ROOT)))
-            {
-                return false;
-            }
-            return metadataFolderPrefix == null || displayPath.startsWith(metadataFolderPrefix);
+            return collectDetails ? maxResults - collectedMatches : 0;
         }
 
-        /**
-         * Scans the modules the providers hold for a project - the ones with an address but no
-         * file the walk could visit - under the same filters, budget and counters as the files.
-         * A hit is reported under the module's address, so it is readable and writable by the
-         * path shown.
-         *
-         * @param project the project whose files were just walked
-         */
-        void scanProvided(IProject project)
+        private boolean passesFilters(String displayPath)
         {
+            return (fileMask == null || fileMask.isEmpty() || displayPath.toLowerCase(Locale.ROOT).contains(fileMask))
+                && (metadataFolderPrefix == null || displayPath.startsWith(metadataFolderPrefix));
+        }
+
+        private void scanProvided(IProject project)
+        {
+            checkBeforeNextModule();
+            // No provider API is dispatched to the file workers. The SPI does not promise that
+            // a single call can list or read provider modules in parallel.
             for (IModuleSource module : ModuleSources.list(project))
             {
-                if (cancellation != null && cancellation.isCancelled())
-                {
-                    cancelled = true;
-                    throw new OperationCanceledException();
-                }
-                if (timedOut || System.nanoTime() - deadline > 0)
-                {
-                    timedOut = true;
-                    throw new OperationCanceledException();
-                }
+                checkBeforeNextModule();
                 String displayPath = module.modulePath();
-                if (displayPath == null || !passesFilters(displayPath))
+                if (displayPath != null && passesFilters(displayPath))
+                {
+                    scanInline(displayPath, () -> String.join("\n", module.lines()), detailLimit()); //$NON-NLS-1$
+                }
+            }
+        }
+
+        private void scanInline(String displayPath, Callable<String> read, int detailLimit)
+        {
+            scanningModule = displayPath;
+            merge(displayPath, scanModule(read, detailLimit));
+        }
+
+        private void drain()
+        {
+            while (!pending.isEmpty() && !timedOut && !cancelled && !wasInterrupted)
+            {
+                mergeNext();
+            }
+        }
+
+        private void mergeNext()
+        {
+            PendingModule module = pending.removeFirst();
+            scanningModule = module.path();
+            // On interrupt, allow the head worker to return its partial hit count. Its checkpoint
+            // sees the shared stop even if interrupting get() consumed the coordinator's flag.
+            try
+            {
+                for (;;)
+                {
+                    try
+                    {
+                        merge(module.path(), module.result().get());
+                        return;
+                    }
+                    catch (InterruptedException stopped)
+                    {
+                        interruptReaders();
+                    }
+                }
+            }
+            catch (ExecutionException failed)
+            {
+                throw RegexStackGuard.unchecked(failed.getCause());
+            }
+            finally
+            {
+                if (interrupted)
+                {
+                    Thread.currentThread().interrupt();
+                }
+            }
+        }
+
+        private void interruptReaders()
+        {
+            if (!interrupted)
+            {
+                // Publish the reason first: an interrupted read may throw IOException and clear
+                // the worker's interrupt flag. It must not be reported as an unreadable module.
+                interrupted = true;
+                workerThreads.forEach(Thread::interrupt);
+            }
+        }
+
+        private void checkBeforeNextModule()
+        {
+            if (Thread.currentThread().isInterrupted())
+            {
+                interruptReaders();
+            }
+            StopReason stop = stopReason();
+            if (stop != null)
+            {
+                drain();
+                stop(stop, null);
+            }
+        }
+
+        private StopReason stopReason()
+        {
+            if (cancellation != null && cancellation.isCancelled())
+            {
+                return StopReason.CANCELLED;
+            }
+            if (interrupted || Thread.currentThread().isInterrupted())
+            {
+                return StopReason.INTERRUPTED;
+            }
+            return System.nanoTime() - deadline >= 0 ? StopReason.TIMED_OUT : null;
+        }
+
+        private void checkMatch()
+        {
+            StopReason stop = stopReason();
+            if (stop != null)
+            {
+                throw new MatchStopped(stop);
+            }
+        }
+
+        private void stop(StopReason reason, String module)
+        {
+            switch (reason)
+            {
+            case CANCELLED -> cancelled = true;
+            case INTERRUPTED -> wasInterrupted = true;
+            case TIMED_OUT -> timedOut = true;
+            }
+            interruptedModule = module;
+            throw new OperationCanceledException();
+        }
+
+        private void shutDownWorkers()
+        {
+            // Interrupt an in-progress read where the resource implementation supports it, and
+            // stop every matcher even after a failure that isn't a budget expiry or operator cancel.
+            workers.shutdownNow();
+            boolean restoreInterrupt = Thread.interrupted();
+            try
+            {
+                // Keep the reservation until each actual thread has exited, not just until the
+                // executor marks itself terminated (which happens on its last worker).
+                for (Thread thread : workerThreads)
+                {
+                    for (;;)
+                    {
+                        try
+                        {
+                            thread.join();
+                            break;
+                        }
+                        catch (InterruptedException stopped)
+                        {
+                            restoreInterrupt = true;
+                        }
+                    }
+                }
+            }
+            finally
+            {
+                pending.clear();
+                if (restoreInterrupt)
+                {
+                    Thread.currentThread().interrupt();
+                }
+            }
+        }
+
+        private void merge(String path, ModuleResult result)
+        {
+            if (result.started)
+            {
+                scannedFiles++;
+            }
+            if (result.readFailure != null)
+            {
+                skippedFiles++;
+                Activator.logWarning("search_in_code could not read " + path + ": " //$NON-NLS-1$ //$NON-NLS-2$
+                    + result.readFailure.getMessage());
+            }
+            totalMatches += result.matches;
+            if (result.matches > 0)
+            {
+                totalMatchedFiles++;
+                matchCountByFile.put(path, result.matches);
+                int keep = Math.min(result.details.size(), detailLimit());
+                if (keep > 0)
+                {
+                    matchesByFile.computeIfAbsent(path, key -> new ArrayList<>()).addAll(result.details.subList(0, keep));
+                    collectedMatches += keep;
+                }
+            }
+            if (result.stop != null)
+            {
+                stop(result.stop, path);
+            }
+        }
+
+        private ModuleResult scanModule(Callable<String> read, int detailLimit)
+        {
+            ModuleResult result = new ModuleResult();
+            try
+            {
+                checkMatch();
+                result.started = true;
+                String content = read.call();
+                checkMatch();
+                scanText(content, detailLimit, result);
+            }
+            catch (MatchStopped stopped)
+            {
+                result.stop = stopped.reason;
+            }
+            catch (InterruptedException stopped)
+            {
+                Thread.currentThread().interrupt();
+                result.stop = stopReason();
+            }
+            catch (Exception unreadable)
+            {
+                result.stop = stopReason();
+                if (result.stop == null)
+                {
+                    result.readFailure = unreadable;
+                }
+            }
+            return result;
+        }
+
+        /** Count one hit per starting line, with the original content and offsets. */
+        private void scanText(String content, int detailLimit, ModuleResult result)
+        {
+            Runnable checkpoint = this::checkMatch;
+            if (prefilter != null && !prefilter.mayMatch(content, checkpoint))
+            {
+                return;
+            }
+            Matcher matcher = pattern.matcher(new BudgetCheckedText(content, checkpoint));
+            if (!matcher.find())
+            {
+                return;
+            }
+            List<String> lines = splitIntoLines(content, checkpoint);
+            if (lines.isEmpty())
+            {
+                return;
+            }
+            int[] lineStarts = lineStartOffsets(content, lines.size(), checkpoint);
+            int lineCursor = 0;
+            int lastLine = -1;
+            do
+            {
+                int start = startOfContent(content, matcher.start(), matcher.end(), checkpoint);
+                while (lineCursor + 1 < lineStarts.length && lineStarts[lineCursor + 1] <= start)
+                {
+                    if ((++lineCursor & (MATCH_CLOCK_STRIDE - 1)) == 0)
+                    {
+                        checkpoint.run();
+                    }
+                }
+                if (lineCursor == lastLine)
                 {
                     continue;
                 }
-                scannedFiles++;
-                try
+                lastLine = lineCursor;
+                result.matches++;
+                if (result.details.size() < detailLimit)
                 {
-                    searchInText(String.join("\n", module.lines()), displayPath); //$NON-NLS-1$
-                }
-                catch (Exception e)
-                {
-                    skippedFiles++;
-                    Activator.logWarning("search_in_code could not read " + displayPath + ": " //$NON-NLS-1$ //$NON-NLS-2$
-                        + e.getMessage());
-                }
-            }
-        }
-
-        /**
-         * Scans one file, first skipping it whole when nothing can match, then scanning its text as
-         * a whole.
-         *
-         * @param file the file
-         * @param displayPath its src-relative path
-         * @throws Exception when the file cannot be read
-         */
-        private void searchInFile(IFile file, String displayPath) throws Exception
-        {
-            searchInText(BslModuleAccess.readFileText(file), displayPath);
-        }
-
-        /**
-         * Scans module text as a whole, so a match may span lines.
-         * <p>
-         * A hit is counted once per line it starts on, as the search counted lines before a match
-         * could span them; whitespace that opens a match across a line break is not where it
-         * starts (see {@link #startOfContent}). An empty text has no lines and no hits.
-         * </p>
-         * <p>
-         * The text is handed to the matcher through {@link BudgetCheckedText}, so the search's
-         * budget also ends the match inside this module. When it does, the hits found so far are
-         * kept, the scan is marked as timed out, and this module is remembered for the banner.
-         * </p>
-         *
-         * @param content the module text
-         * @param displayPath the address the hits are reported under
-         */
-        private void searchInText(String content, String displayPath)
-        {
-            scanningModule = displayPath;
-            Matcher matcher = pattern.matcher(new BudgetCheckedText(content, deadline));
-            int fileMatches = 0;
-            try
-            {
-                if (!matcher.find())
-                {
-                    return;
-                }
-                List<String> lines = splitIntoLines(content);
-                if (lines.isEmpty())
-                {
-                    return;
-                }
-                int[] lineStarts = lineStartOffsets(content, lines.size());
-                int lineCursor = 0;
-                int lastLine = -1;
-                do
-                {
-                    int start = startOfContent(content, matcher.start(), matcher.end());
-                    while (lineCursor + 1 < lineStarts.length && lineStarts[lineCursor + 1] <= start)
+                    int from = Math.max(0, lineCursor - linesBefore);
+                    int to = Math.min(lines.size() - 1, lineCursor + linesAfter);
+                    List<String> context = new ArrayList<>();
+                    for (int j = from; j <= to; j++)
                     {
-                        lineCursor++;
+                        context.add((j + 1) + ": " + lines.get(j)); //$NON-NLS-1$
                     }
-                    if (lineCursor == lastLine)
-                    {
-                        continue;
-                    }
-                    lastLine = lineCursor;
-                    totalMatches++;
-                    fileMatches++;
-                    if (collectDetails && collectedMatches < maxResults)
-                    {
-                        int from = Math.max(0, lineCursor - linesBefore);
-                        int to = Math.min(lines.size() - 1, lineCursor + linesAfter);
-                        List<String> window = new ArrayList<>();
-                        for (int j = from; j <= to; j++)
-                        {
-                            window.add((j + 1) + ": " + lines.get(j)); //$NON-NLS-1$
-                        }
-                        matchesByFile.computeIfAbsent(displayPath, key -> new ArrayList<>())
-                            .add(new MatchInfo(lineCursor + 1, window));
-                        collectedMatches++;
-                    }
-                } while (matcher.find());
-            }
-            catch (MatchBudgetSpentException spent)
-            {
-                // The pattern was still matching when the search's budget ran out. The hits found
-                // before that are real and stay; the scan ends and the banner names this module so
-                // the caller can tell which module's hits are incomplete.
-                timedOut = true;
-                interruptedModule = displayPath;
-            }
-            if (fileMatches > 0)
-            {
-                totalMatchedFiles++;
-                matchCountByFile.put(displayPath, fileMatches);
-            }
+                    result.details.add(new MatchInfo(lineCursor + 1, context));
+                }
+            } while (matcher.find());
         }
     }
 }
