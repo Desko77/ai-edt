@@ -6,45 +6,57 @@
 
 package ru.aiedt.mcp.server.toolkit.ops;
 
-import ru.aiedt.mcp.server.support.WatchForCancel;
-import java.lang.reflect.Method;
-import java.util.ArrayList;
-import java.util.Collections;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.TimeUnit;
+import java.util.function.Supplier;
 
 import org.eclipse.core.resources.IProject;
+import org.eclipse.core.runtime.OperationCanceledException;
 import org.eclipse.emf.ecore.EReference;
 
 import com._1c.g5.v8.dt.core.platform.IConfigurationProvider;
 import com._1c.g5.v8.dt.metadata.mdclass.Configuration;
 import com._1c.g5.v8.dt.metadata.mdclass.MdObject;
-import ru.aiedt.mcp.server.Activator;
-import ru.aiedt.mcp.server.wire.SchemaComposer;
-import ru.aiedt.mcp.server.wire.JsonUtils;
-import ru.aiedt.mcp.server.wire.ToolResult;
-import ru.aiedt.mcp.server.toolkit.IMcpTool;
-import ru.aiedt.mcp.server.support.MetadataTypeCatalog;
-import ru.aiedt.mcp.server.support.ProjectResolver;
 
-/**
- * 1.43+: free-text metadata search across name + synonym + comment.
- * <p>
- * {@code get_metadata_objects} accepts a {@code nameFilter}, but it only
- * matches against {@code getName()}. Agents frequently know an object by
- * its synonym ("Контрагенты") rather than its English name
- * ("_DemoContractors"). This tool walks every top-level reference on
- * {@link Configuration} that yields a list of {@link MdObject}, picks
- * names that match the query case-insensitively, and ranks hits by where
- * the match was found (name &gt; synonym &gt; comment).
- * <p>
- * Returns a JSON list of {@code {fqn, type, name, synonym, comment,
- * matchField, score}}.
- */
+import ru.aiedt.mcp.server.Activator;
+import ru.aiedt.mcp.server.settings.PrefKeys;
+import ru.aiedt.mcp.server.support.MetadataTypeCatalog;
+import ru.aiedt.mcp.server.support.PendingExecutor;
+import ru.aiedt.mcp.server.support.ProjectResolver;
+import ru.aiedt.mcp.server.support.ResponseCap;
+import ru.aiedt.mcp.server.support.ToolCallScope;
+import ru.aiedt.mcp.server.toolkit.IMcpTool;
+import ru.aiedt.mcp.server.wire.JsonUtils;
+import ru.aiedt.mcp.server.wire.SchemaComposer;
+import ru.aiedt.mcp.server.wire.ToolResult;
+
+/** EDT-backed lexical search over metadata names, synonyms and comments. */
 public class SemanticMetadataSearchTool implements IMcpTool
 {
     public static final String NAME = "semantic_metadata_search"; //$NON-NLS-1$
+    // Leave time for worker cleanup and serialization before the normal 30 s Pending soft wait.
+    private static final long BUDGET_MS = PendingExecutor.DEFAULT_SOFT_TIMEOUT_MS - 5_000L;
+    private static final int DEFAULT_LIMIT = 50;
+
+    @FunctionalInterface
+    interface NativeSearch
+    {
+        String run(IProject project, List<String> patterns, MetadataSearchResults results, EdtMetadataSearch.Monitor monitor)
+            throws EdtMetadataSearch.Unavailable;
+    }
+
+    private final NativeSearch nativeSearch;
+
+    public SemanticMetadataSearchTool()
+    {
+        this(EdtMetadataSearch::search);
+    }
+
+    SemanticMetadataSearchTool(NativeSearch nativeSearch)
+    {
+        this.nativeSearch = nativeSearch;
+    }
 
     @Override
     public String getName()
@@ -55,28 +67,17 @@ public class SemanticMetadataSearchTool implements IMcpTool
     @Override
     public String getDescription()
     {
-        return "Back-compat alias of `insights` `operation=semantic_metadata_search`; prefer the facade for new prompts. " //$NON-NLS-1$
-            + "Free-text search over metadata objects (name + synonym + comment). " //$NON-NLS-1$
-            + "Use when you know an object by its display synonym (e.g. 'Контрагенты') " //$NON-NLS-1$
-            + "rather than its English name. Walks every Configuration collection that " //$NON-NLS-1$
-            + "exposes MdObject children and ranks hits by match location " //$NON-NLS-1$
-            + "(name > synonym > comment). Russian terms supported."; //$NON-NLS-1$
+        return "Alias of insights operation=semantic_metadata_search. Find metadata objects and nested elements."; //$NON-NLS-1$
     }
 
     @Override
     public String getInputSchema()
     {
         return SchemaComposer.object()
-            .stringProperty("projectName", //$NON-NLS-1$
-                "EDT project name. Required.", true) //$NON-NLS-1$
-            .stringProperty("query", //$NON-NLS-1$
-                "Free-text query. Matched as case-insensitive substring against name, " //$NON-NLS-1$
-                    + "synonym and comment of every MdObject in the configuration. Required.", true) //$NON-NLS-1$
-            .stringProperty("metadataType", //$NON-NLS-1$
-                "Optional filter by type (English singular: Catalog / Document / " //$NON-NLS-1$
-                    + "InformationRegister / ... or Russian equivalent).") //$NON-NLS-1$
-            .integerProperty("limit", //$NON-NLS-1$
-                "Maximum results. Default 50.") //$NON-NLS-1$
+            .stringProperty("projectName", "EDT project name.", true) //$NON-NLS-1$ //$NON-NLS-2$
+            .stringProperty("query", "All words in any order; | separates alternatives.", true) //$NON-NLS-1$ //$NON-NLS-2$
+            .stringProperty("metadataType", "Owner type (English or Russian).") //$NON-NLS-1$ //$NON-NLS-2$
+            .integerProperty("limit", "Maximum rows (default 50, cap 100).") //$NON-NLS-1$ //$NON-NLS-2$
             .build();
     }
 
@@ -93,8 +94,7 @@ public class SemanticMetadataSearchTool implements IMcpTool
         String query = JsonUtils.extractStringArgument(params, "query"); //$NON-NLS-1$
         String metadataType = JsonUtils.extractStringArgument(params, "metadataType"); //$NON-NLS-1$
         Integer limit = JsonUtils.extractIntegerArgument(params, "limit"); //$NON-NLS-1$
-        int max = (limit != null && limit > 0) ? limit : 50;
-        if (projectName == null || projectName.isEmpty() || query == null || query.isEmpty())
+        if (projectName == null || projectName.isBlank() || query == null || query.isBlank())
         {
             return ToolResult.error("projectName and query are required.").toJson(); //$NON-NLS-1$
         }
@@ -103,190 +103,165 @@ public class SemanticMetadataSearchTool implements IMcpTool
         {
             return ProjectResolver.notFound(projectName).toJson();
         }
-        IConfigurationProvider cp = Activator.getDefault().getConfigurationProvider();
-        Configuration cfg = cp != null ? cp.getConfiguration(project) : null;
-        if (cfg == null)
+        try
         {
-            return ToolResult.error("Configuration not loaded for project: " + projectName).toJson(); //$NON-NLS-1$
-        }
-        String englishType = null;
-        if (metadataType != null && !metadataType.isEmpty())
-        {
-            englishType = MetadataTypeCatalog.toEnglishSingular(metadataType);
-            if (englishType == null)
+            Map<String, Object> answer = search(project, () -> configuration(project), query, metadataType,
+                limit != null && limit > 0 ? limit : DEFAULT_LIMIT);
+            if ("edtSearchBusy".equals(answer.get("stopReason"))) //$NON-NLS-1$ //$NON-NLS-2$
             {
-                return ToolResult.error("Unknown metadataType: " + metadataType).toJson(); //$NON-NLS-1$
+                return ToolResult.error("An EDT metadata search is still running. Try again after it stops.") //$NON-NLS-1$
+                    .put("errorCode", "edtSearchBusy").toJson(); //$NON-NLS-1$ //$NON-NLS-2$
             }
+            return fitResponse(answer);
         }
-        return ToolResult.success().put("semanticMetadataSearch", //$NON-NLS-1$
-            searchBody(cfg, query, englishType, max)).toJson();
+        catch (IllegalArgumentException ex)
+        {
+            return ToolResult.error(ex.getMessage()).toJson();
+        }
     }
 
-    /**
-     * Walks the configuration and builds the search answer.
-     * <p>
-     * Package-private so the ranking is testable against a configuration built in memory. The
-     * walk visits every collection however many hits it already holds: the rank of a hit is only
-     * known once the whole configuration has been seen, and stopping at the limit mid-walk would
-     * leave a stronger match - an exact name, say - unvisited behind a cap that weaker matches
-     * filled first. Sorting happens over everything found; the limit takes the head of the sorted
-     * list, and {@code matchCount} says how many were found before that cut.
-     * </p>
-     *
-     * @param cfg the configuration to walk
-     * @param query the caller's query, as written
-     * @param englishType an English singular type to restrict to, or {@code null} for any
-     * @param max the most results to return
-     * @return the answer body: query, matchCount, truncated, cancelled, results
-     */
+    private static Configuration configuration(IProject project)
+    {
+        Activator activator = Activator.getDefault();
+        IConfigurationProvider provider = activator == null ? null : activator.getConfigurationProvider();
+        return provider == null ? null : provider.getConfiguration(project);
+    }
+
+    Map<String, Object> search(IProject project, Supplier<Configuration> fallback, String original, String metadataType,
+        int limit)
+    {
+        String ownerType = null;
+        if (metadataType != null && !metadataType.isBlank())
+        {
+            ownerType = MetadataTypeCatalog.toEnglishSingular(metadataType.strip());
+            if (ownerType == null)
+            {
+                throw new IllegalArgumentException("Unknown metadataType: " + metadataType); //$NON-NLS-1$
+            }
+        }
+        var query = MetadataSearchQuery.parse(original);
+        var results = new MetadataSearchResults(query, ownerType, limit);
+        var monitor = monitor();
+        if (monitor.isCanceled())
+        {
+            return results.finish(original, null, monitor.reason());
+        }
+        try
+        {
+            String stop = nativeSearch.run(project, query.nativePatterns(), results, monitor);
+            return results.finish(original, null, stop == null ? monitor.reason() : stop);
+        }
+        catch (EdtMetadataSearch.Unavailable ex)
+        {
+            // Do not turn a deadline/withdrawal into a new scan. The same budget covers both paths.
+            if (monitor.isCanceled())
+            {
+                return results.finish(original, null, monitor.reason());
+            }
+            var topLevel = new MetadataSearchResults(query, ownerType, limit);
+            var outcome = EdtMetadataSearch.run(monitor, () -> scanTopLevel(fallback, topLevel, monitor));
+            String stop = outcome.stopReason();
+            if (outcome.failure() != null && stop == null)
+            {
+                Activator.logDebug("Top-level metadata scan stopped: " + outcome.failure().getClass().getName()); //$NON-NLS-1$
+                stop = "topLevelScanFailed"; //$NON-NLS-1$
+            }
+            return topLevel.finish(original, ex.getMessage(), stop);
+        }
+    }
+
+    private static EdtMetadataSearch.Monitor monitor()
+    {
+        return new EdtMetadataSearch.Monitor(System::nanoTime, System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(BUDGET_MS));
+    }
+
     static Map<String, Object> searchBody(Configuration cfg, String query, String englishType, int max)
     {
-        String needle = query.toLowerCase();
-        List<Map<String, Object>> hits = new ArrayList<>();
-        WatchForCancel watch = WatchForCancel.begin();
-        // EMF references on Configuration include all the catalogs / documents / etc collections.
+        return fallback(() -> cfg, new MetadataSearchResults(MetadataSearchQuery.parse(query), englishType, max), query,
+            "searchApiUnavailable", monitor()); //$NON-NLS-1$
+    }
+
+    private static Map<String, Object> fallback(Supplier<Configuration> config, MetadataSearchResults results,
+        String query, String reason, EdtMetadataSearch.Monitor monitor)
+    {
+        try
+        {
+            scanTopLevel(config, results, monitor);
+        }
+        catch (OperationCanceledException ex)
+        {
+            monitor.setCanceled(true);
+        }
+        catch (RuntimeException | LinkageError ex)
+        {
+            Activator.logDebug("Top-level metadata scan stopped: " + ex.getClass().getName()); //$NON-NLS-1$
+            monitor.stop("topLevelScanFailed"); //$NON-NLS-1$
+        }
+        return results.finish(query, reason, monitor.reason());
+    }
+
+    private static void scanTopLevel(Supplier<Configuration> config, MetadataSearchResults results,
+        EdtMetadataSearch.Monitor monitor)
+    {
+        if (monitor.isCanceled())
+        {
+            return;
+        }
+        Configuration cfg = config.get();
+        if (cfg == null)
+        {
+            monitor.stop("configurationUnavailable"); //$NON-NLS-1$
+            return;
+        }
         for (EReference ref : cfg.eClass().getEAllReferences())
         {
-            if (watch.raised())
+            if (monitor.isCanceled())
             {
-                break;
+                return;
             }
-            Object value = cfg.eGet(ref);
-            if (!(value instanceof List))
-            {
-                continue;
-            }
-            List<?> list = (List<?>) value;
-            if (list.isEmpty())
+            if (!(cfg.eGet(ref) instanceof List<?> list))
             {
                 continue;
             }
             for (Object item : list)
             {
-                // One object is the boundary: a name, a synonym and a comment are read
-                // per object, so stopping between two leaves every hit whole.
-                if (watch.stopHere())
+                if (monitor.isCanceled())
                 {
-                    break;
+                    return;
                 }
-                if (!(item instanceof MdObject))
+                if (item instanceof MdObject md)
                 {
-                    continue;
-                }
-                MdObject obj = (MdObject) item;
-                String type = obj.eClass().getName();
-                if (englishType != null && !englishType.equalsIgnoreCase(type))
-                {
-                    continue;
-                }
-                String name = obj.getName();
-                String synonym = extractSynonym(obj);
-                String comment = invokeString(obj, "getComment"); //$NON-NLS-1$
-                String matchField = null;
-                int score = 0;
-                if (name != null && name.toLowerCase().contains(needle))
-                {
-                    matchField = "name"; //$NON-NLS-1$
-                    score = 100;
-                    if (name.equalsIgnoreCase(query))
+                    results.accept(MetadataSearchResults.topLevel(md));
+                    if (results.atCapacity())
                     {
-                        score = 200;
+                        monitor.stop("resultCapacity"); //$NON-NLS-1$
                     }
                 }
-                else if (synonym != null && synonym.toLowerCase().contains(needle))
-                {
-                    matchField = "synonym"; //$NON-NLS-1$
-                    score = 50;
-                }
-                else if (comment != null && comment.toLowerCase().contains(needle))
-                {
-                    matchField = "comment"; //$NON-NLS-1$
-                    score = 20;
-                }
-                if (matchField == null)
-                {
-                    continue;
-                }
-                Map<String, Object> hit = new LinkedHashMap<>();
-                hit.put("fqn", type + "." + name); //$NON-NLS-1$ //$NON-NLS-2$
-                hit.put("type", type); //$NON-NLS-1$
-                hit.put("name", name); //$NON-NLS-1$
-                if (synonym != null)
-                {
-                    hit.put("synonym", synonym); //$NON-NLS-1$
-                }
-                if (comment != null && !comment.isEmpty())
-                {
-                    hit.put("comment", comment); //$NON-NLS-1$
-                }
-                hit.put("matchField", matchField); //$NON-NLS-1$
-                hit.put("score", score); //$NON-NLS-1$
-                hits.add(hit);
             }
         }
-        // Sort by score desc, then name asc for deterministic output
-        Collections.sort(hits, (a, b) -> {
-            int sa = ((Integer) a.get("score")).intValue(); //$NON-NLS-1$
-            int sb = ((Integer) b.get("score")).intValue(); //$NON-NLS-1$
-            if (sa != sb)
+    }
+
+    private static String fitResponse(Map<String, Object> answer)
+    {
+        ToolCallScope scope = ToolCallScope.current();
+        Activator activator = Activator.getDefault();
+        int cap = ResponseCap.applyCeiling(scope != null && scope.responseByteLimit() != ToolCallScope.UNSET
+            ? scope.responseByteLimit() : activator == null ? PrefKeys.DEFAULT_MAX_RESPONSE_BYTES
+                : activator.getPreferenceStore().getInt(PrefKeys.PREF_MAX_RESPONSE_BYTES));
+        List<?> rows = (List<?>)answer.get("results"); //$NON-NLS-1$
+        for (int end = rows.size(); end >= 0; end--)
+        {
+            if (end != rows.size())
             {
-                return Integer.compare(sb, sa);
+                answer.put("results", rows.subList(0, end)); //$NON-NLS-1$
+                answer.put("truncated", true); //$NON-NLS-1$
             }
-            String na = (String) a.get("name"); //$NON-NLS-1$
-            String nb = (String) b.get("name"); //$NON-NLS-1$
-            return na.compareToIgnoreCase(nb);
-        });
-
-        int total = hits.size();
-        List<Map<String, Object>> results = total > max ? new ArrayList<>(hits.subList(0, max)) : hits;
-
-        Map<String, Object> body = new LinkedHashMap<>();
-        body.put("query", query); //$NON-NLS-1$
-        body.put("matchCount", total); //$NON-NLS-1$
-        body.put("truncated", total > max); //$NON-NLS-1$
-        if (watch.stopped())
-        {
-            // Kept apart from truncated, which says the max cap was reached and invites
-            // the caller to raise it and ask again.
-            body.put("cancelled", watch.note("objects")); //$NON-NLS-1$ //$NON-NLS-2$
+            String json = ToolResult.success().put("semanticMetadataSearch", answer).toJson(); //$NON-NLS-1$
+            if (!ResponseCap.exceeds(json, cap))
+            {
+                return json;
+            }
         }
-        body.put("results", results); //$NON-NLS-1$
-        return body;
-    }
-
-    private static String extractSynonym(MdObject obj)
-    {
-        // MdObject declares getSynonym(), so it is called rather than looked up by name -
-        // unlike the same-named helper on an EObject receiver elsewhere, where the base
-        // type does not declare it and reflection is the only way.
-        try
-        {
-            return ru.aiedt.mcp.server.support.LocalizedStringUtils.text(obj.getSynonym());
-        }
-        catch (Exception ignored)
-        {
-            // optional
-        }
-        return null;
-    }
-
-    /**
-     * Reads a property through a named getter.
-     *
-     * @param obj the object to read
-     * @param getter the getter name
-     * @return the text, or {@code null} when no such getter answers
-     */
-    private static String invokeString(Object obj, String getter)
-    {
-        try
-        {
-            Object v = obj.getClass().getMethod(getter).invoke(obj);
-            return v != null ? v.toString() : null;
-        }
-        catch (Exception e)
-        {
-            return null;
-        }
+        return ToolResult.error("Response byte limit is too small for the metadata search summary.").toJson(); //$NON-NLS-1$
     }
 }

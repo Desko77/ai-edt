@@ -855,6 +855,17 @@ ready to send, with a detail beside it when there is one. A project that is not 
 close to the name given; an owner that is not found in a metadata write hints
 `insights operation=semantic_metadata_search` with the object's name as the query.
 
+Use `insights operation=semantic_metadata_search` to find objects and nested metadata by name,
+localized synonym, or comment. `query` requires all words in any order; use `|` between complete
+alternatives you supply, e.g. `возврат от клиента|возврат покупателя`. Simple Russian inflections
+and `е`/`ё` are matched; short words must be whole words. `*`, `?`, and `\` are literal.
+`metadataType` filters owners (e.g. `Catalog` or `Справочник`), and `limit` caps rows (50 by default,
+100 at most). Read `scope` and `incomplete` before treating an empty answer as absence. An EDT
+fallback covers top-level objects only. Use `fqn` in operations that resolve nested addresses;
+with `get_metadata_details`, pass the owner (first two FQN segments) and `sections`, e.g.
+`Attributes` or `Tabular Sections`. A predefined item has an owner `fqn` and `elementName`.
+For common names, `sampleFqns` gives up to three examples from `ownerCount` owners.
+
 `insights operation=subscription_handlers` finds applicable event subscriptions in one selected
 `projectName`. Pass `objectFqn=Catalog.Products` or `Справочник.Products` and optionally
 `event=BeforeWrite` or `ПередЗаписью`. Omit `event` for all events. The operation matches full

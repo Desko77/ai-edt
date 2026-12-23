@@ -42,6 +42,7 @@ id com._1c.g5.v8.dt.core.V8ExtensionNature
 id com._1c.g5.v8.dt.core.V8ExternalObjectsNature
 com._1c.g5.v8.dt.core.filesystem.IQualifiedNameFilePathConverter
 com._1c.g5.v8.dt.core.platform.IBmModelManager getDtProject
+probe com._1c.g5.v8.dt.core.platform.IDerivedDataManagerProvider
 com._1c.g5.v8.dt.core.platform.IDtProject
 com._1c.g5.v8.dt.core.platform.IExtensionProject
 com._1c.g5.v8.dt.core.platform.IResourceLookup
@@ -126,7 +127,7 @@ com._1c.g5.v8.dt.internal.platform.services.core.PlatformServicesCore getDefault
 com._1c.g5.v8.dt.internal.platform.services.core.runtimes.execution.DesignerSessionPool get,acquire
 com._1c.g5.v8.dt.internal.platform.services.core.runtimes.execution.DesignerAgentConnection getSession
 com._1c.g5.v8.dt.platform.services.core.runtimes.execution.impl.DesignerSessionThickClientLauncher designerSessionPool
-com._1c.g5.v8.dt.internal.search.core.SearchCorePlugin
+com._1c.g5.v8.dt.internal.search.core.SearchCorePlugin getDefault,getInjector
 id com._1c.g5.v8.dt.launching.core.ATTR_CLIENT_AUTO_SELECT
 id com._1c.g5.v8.dt.launching.core.ATTR_CLIENT_TYPE
 id com._1c.g5.v8.dt.launching.core.ATTR_LAUNCH_OS_INFOBASE_ACCESS
@@ -190,7 +191,8 @@ com._1c.g5.v8.dt.rights.model.RightsFactory
 com._1c.g5.v8.dt.rights.model.RoleDescription
 com._1c.g5.v8.dt.rights.model.util.IRightsConstants RIGHT_DEPEND_HIERARHY
 com._1c.g5.v8.dt.rights.model.util.RightName getByName,getName
-com._1c.g5.v8.dt.search.core.ISearchResultCollector
+com._1c.g5.v8.dt.search.core.ISearchResultCollector addMatch,addMatches
+com._1c.g5.v8.dt.search.core.SearchFor
 com._1c.g5.v8.dt.search.core.SearchIn
 com._1c.g5.v8.dt.search.core.SimpleSearchResultCollector
 com._1c.g5.v8.dt.search.core.TextSearchScopeSettings
