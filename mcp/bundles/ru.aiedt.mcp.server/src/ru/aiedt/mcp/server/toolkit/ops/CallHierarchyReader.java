@@ -698,7 +698,7 @@ public class CallHierarchyReader
     private String findCallees(String projectName, String modulePath, String methodName, int limit,
         WatchForCancel watch)
     {
-        if (watch != null && watch.raised())
+        if (watch.raised())
         {
             return cancelled(watch);
         }
@@ -730,7 +730,7 @@ public class CallHierarchyReader
         Iterator<EObject> iter = method.eAllContents();
         while (iter.hasNext())
         {
-            if (watch != null && watch.stopHere())
+            if (watch.raised())
             {
                 break;
             }

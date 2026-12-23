@@ -28,17 +28,26 @@ import java.util.concurrent.atomic.AtomicReference;
 import org.eclipse.core.resources.IFile;
 import org.eclipse.core.resources.IProject;
 import org.eclipse.core.runtime.IProgressMonitor;
-import com._1c.g5.v8.dt.bsl.model.BslFactory;
-import com._1c.g5.v8.dt.bsl.model.Module;
 import org.eclipse.core.runtime.OperationCanceledException;
+import org.eclipse.emf.common.util.BasicEList;
+import org.eclipse.emf.common.util.TreeIterator;
 import org.eclipse.emf.common.util.URI;
+import org.eclipse.emf.ecore.EObject;
 import org.eclipse.emf.ecore.resource.ResourceSet;
+import org.eclipse.emf.ecore.util.EcoreUtil;
 import org.eclipse.swt.widgets.Display;
 import org.eclipse.xtext.resource.IReferenceDescription;
 import org.eclipse.xtext.resource.IResourceServiceProvider;
 import org.eclipse.xtext.ui.editor.findrefs.IReferenceFinder;
 import org.eclipse.xtext.util.IAcceptor;
 import org.junit.Test;
+
+import com._1c.g5.v8.dt.bsl.model.BslFactory;
+import com._1c.g5.v8.dt.bsl.model.Invocation;
+import com._1c.g5.v8.dt.bsl.model.Module;
+import com._1c.g5.v8.dt.bsl.model.Procedure;
+import com._1c.g5.v8.dt.bsl.model.SimpleStatement;
+import com._1c.g5.v8.dt.bsl.model.StaticFeatureAccess;
 
 import ru.aiedt.mcp.server.support.ToolCallScope;
 
@@ -450,6 +459,67 @@ public class ACallHierarchyWalkLeavesTheUiThreadTest
         assertTrue(answer, answer.contains("cancelled by the operator")); //$NON-NLS-1$
         assertFalse(answer, answer.contains("This method does not call anything.")); //$NON-NLS-1$
         assertFalse(answer, answer.contains("could not load")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void cancellationDuringCalleeWalkKeepsTheFoundCallWithoutCountingModules() throws Exception
+    {
+        ToolCallScope.Cancellation flag = new ToolCallScope.Cancellation();
+        Module fixture = moduleNamed("Post"); //$NON-NLS-1$
+        Procedure post = (Procedure)fixture.getMethods().get(0);
+        Invocation first = (Invocation)((SimpleStatement)post.getStatements().get(0)).getLeft();
+        Invocation later = EcoreUtil.copy(first);
+        ((StaticFeatureAccess)later.getMethodAccess()).setName("NeverRead"); //$NON-NLS-1$
+        TreeIterator<EObject> calls = EcoreUtil.getAllContents(List.of(first, later));
+        TreeIterator<EObject> interrupted = new TreeIterator<>()
+        {
+            @Override
+            public boolean hasNext()
+            {
+                return calls.hasNext();
+            }
+
+            @Override
+            public EObject next()
+            {
+                EObject node = calls.next();
+                if (node == first)
+                {
+                    // The loop has passed its cancellation check for this node, but not the next.
+                    flag.cancel("operator"); //$NON-NLS-1$
+                }
+                return node;
+            }
+
+            @Override
+            public void prune()
+            {
+                calls.prune();
+            }
+        };
+        Procedure methodWithCancel = (Procedure)Proxy.newProxyInstance(Procedure.class.getClassLoader(),
+            new Class<?>[] {Procedure.class}, (proxy, method, args) -> switch (method.getName()) {
+                case "getName" -> post.getName(); //$NON-NLS-1$
+                case "eAllContents" -> interrupted; //$NON-NLS-1$
+                default -> plain(method);
+            });
+        Module module = (Module)Proxy.newProxyInstance(Module.class.getClassLoader(),
+            new Class<?>[] {Module.class}, (proxy, method, args) -> "allMethods".equals(method.getName()) //$NON-NLS-1$
+                ? new BasicEList<>(List.of(methodWithCancel)) : plain(method));
+        CallHierarchyReader reader = new TestReader()
+        {
+            @Override
+            Module loadModule(IProject project, String path)
+            {
+                return module;
+            }
+        };
+
+        String answer = under(flag, () -> reader.execute(call("callees", null))); //$NON-NLS-1$
+        assertTrue(answer, answer.contains("| Write |")); //$NON-NLS-1$
+        assertFalse(answer, answer.contains("NeverRead")); //$NON-NLS-1$
+        assertTrue(answer, answer.contains("**Incomplete:** Error: cancelled by the operator")); //$NON-NLS-1$
+        assertFalse(answer, answer.contains("cancelled by the operator after")); //$NON-NLS-1$
     }
 
     private static Probe probe(List<Thread> reads)
