@@ -10,6 +10,8 @@ import java.util.Locale;
 import java.util.Map;
 
 import org.eclipse.equinox.p2.metadata.Version;
+import org.osgi.framework.Bundle;
+import org.osgi.framework.FrameworkUtil;
 
 import ru.aiedt.mcp.server.toolkit.IMcpTool;
 import ru.aiedt.mcp.server.upkeep.ReleaseJobs;
@@ -334,6 +336,11 @@ public class SelfUpkeepTool
             .put("managed", offer.managed()) //$NON-NLS-1$
             .put("watcherRunning", watcherRunning) //$NON-NLS-1$
             .put("canInstall", offer.hasUpdate()); //$NON-NLS-1$
+        String runningVersion = runningVersion();
+        if (runningVersion != null)
+        {
+            result.put("runningVersion", runningVersion); //$NON-NLS-1$
+        }
         if (offer.site() != null)
         {
             result.put("site", offer.site().toString()); //$NON-NLS-1$
@@ -358,6 +365,27 @@ public class SelfUpkeepTool
             result.put("note", offer.note()); //$NON-NLS-1$
         }
         return result.put("nextStep", nextStep(offer.state(), offer.managed())).toJson(); //$NON-NLS-1$
+    }
+
+    /**
+     * The version of the bundle this class was loaded from, qualifier included.
+     * <p>
+     * This is the code answering the call, not the version p2 records in the profile. A profile can
+     * already hold a newer build while this process still runs the old one, and the handshake drops
+     * the qualifier on purpose. Neither source is substituted here. With no bundle or no version
+     * there is nothing honest to publish, so the field stays absent.
+     * </p>
+     *
+     * @return the loaded bundle version, or <code>null</code> when it cannot be read
+     */
+    static String runningVersion()
+    {
+        Bundle bundle = FrameworkUtil.getBundle(SelfUpkeepTool.class);
+        if (bundle == null || bundle.getVersion() == null)
+        {
+            return null;
+        }
+        return bundle.getVersion().toString();
     }
 
     /**

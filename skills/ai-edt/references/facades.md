@@ -991,8 +991,10 @@ deadline expires. When the saved address is empty or rejected, or the state forb
 (`ledger.current()`), publishing no new state and not replacing `note`. In `restart_pending` it
 starts nothing and returns the current state as well. Neither `status` nor `check` issues a
 `runKey`. The answer carries `state`, `updateAvailable`, `canInstall`, `managed`, `watcherRunning`
-and `nextStep`, and, when known, `site`, `installedVersion`, `offeredVersion`, `checkedAtMillis` and
-`note`. In `restart_pending` the version awaiting the next start is
+and `nextStep`, and, when the loaded OSGi bundle has a version, `runningVersion` with that bundle's
+full qualifier. It also carries, when known, `site`, `installedVersion`, `offeredVersion`,
+`checkedAtMillis` and `note`. `runningVersion` is the code answering the call, not a substitute for
+the p2 profile fields. In `restart_pending` the version awaiting the next start is
 `pendingVersion` instead of `offeredVersion`. `check_failed`, `cancelled` and `timed_out` are errors
 (`success: false`), with the reason in `note` when present and the next step in `nextStep`.
 
