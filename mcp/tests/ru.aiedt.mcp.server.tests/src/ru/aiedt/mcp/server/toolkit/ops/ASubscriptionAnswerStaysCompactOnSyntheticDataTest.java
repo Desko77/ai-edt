@@ -6,6 +6,7 @@
 package ru.aiedt.mcp.server.toolkit.ops;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 import java.nio.charset.StandardCharsets;
@@ -56,5 +57,94 @@ public class ASubscriptionAnswerStaysCompactOnSyntheticDataTest
         assertEquals(0, matches.get(199).getAsJsonObject().get("handler").getAsInt());
         assertEquals(0, matches.get(199).getAsJsonObject().getAsJsonArray("reasons").get(0).getAsInt());
         assertTrue("actual JSON byte size", json.getBytes(StandardCharsets.UTF_8).length < 22_000);
+    }
+
+    @Test
+    public void aTypoIsDistinguishedFromAnEventDeclaredForAnotherObject()
+    {
+        var config = fixture();
+        add(config, "OnWrite", "CatalogObject.Other");
+        for (int i = 0; i < 12; i++)
+        {
+            add(config, "Other" + i, "CatalogObject.Other");
+        }
+        add(config, "BeforeWrite", "CatalogObject.Products");
+        var typo = answer(config, "BeforWrite");
+        assertEquals(0, typo.get("matchCount").getAsInt());
+        assertTrue(typo.has("eventDeclared"));
+        assertFalse(typo.get("eventDeclared").getAsBoolean());
+        assertEquals(10, typo.getAsJsonArray("declaredEvents").size());
+        assertEquals("BeforeWrite", typo.getAsJsonArray("declaredEvents").get(0).getAsString());
+
+        var known = answer(config, "OnWrite");
+        assertEquals(0, known.get("matchCount").getAsInt());
+        assertFalse(known.has("eventDeclared"));
+        assertFalse(known.has("declaredEvents"));
+        assertFalse(answer(config, "ПередЗаписью").has("eventDeclared"));
+    }
+
+    @Test
+    public void aStoppedScanDoesNotClaimThatAnEventIsMissing()
+    {
+        var config = fixture();
+        add(config, "OnWrite", "CatalogObject.Other");
+        add(config, "BeforeWrite", "CatalogObject.Products");
+        var polls = new java.util.concurrent.atomic.AtomicInteger();
+        var snapshot = SubscriptionHandlersTool.scan(config, "Catalog", "Products", "BeforeWrite", 20,
+            () -> polls.incrementAndGet() >= 5 ? "cancelled" : null);
+        var answer = JsonParser.parseString(SubscriptionHandlersTool.answer("Demo", false, 20, snapshot)).getAsJsonObject();
+        assertFalse(answer.get("countsComplete").getAsBoolean());
+        assertFalse(answer.has("eventDeclared"));
+        assertFalse(answer.has("declaredEvents"));
+    }
+
+    @Test
+    public void aMissingEventDoesNotMakeAReadSourcePartial()
+    {
+        var config = fixture();
+        add(config, null, "CatalogObject.Products");
+        var answer = answer(config, null);
+        assertEquals(1, answer.get("matchCount").getAsInt());
+        assertEquals(0, answer.get("partialMatchCount").getAsInt());
+        var match = answer.getAsJsonArray("matches").get(0).getAsJsonObject();
+        assertTrue(match.get("missingEvent").getAsBoolean());
+        assertFalse(match.has("unreadSource"));
+
+        var filtered = answer(config, "BeforeWrite");
+        assertEquals(0, filtered.get("matchCount").getAsInt());
+        var unresolved = filtered.getAsJsonArray("unresolved").get(0).getAsJsonObject();
+        assertTrue(unresolved.get("missingEvent").getAsBoolean());
+        assertFalse(unresolved.has("issues"));
+    }
+
+    private static com._1c.g5.v8.dt.metadata.mdclass.Configuration fixture()
+    {
+        var config = MdClassFactory.eINSTANCE.createConfiguration();
+        for (String name : java.util.List.of("Products", "Other"))
+        {
+            var catalog = MdClassFactory.eINSTANCE.createCatalog();
+            catalog.setName(name);
+            config.getCatalogs().add(catalog);
+        }
+        return config;
+    }
+
+    private static void add(com._1c.g5.v8.dt.metadata.mdclass.Configuration config, String event, String address)
+    {
+        var subscription = MdClassFactory.eINSTANCE.createEventSubscription();
+        subscription.setName("S" + config.getEventSubscriptions().size());
+        subscription.setEvent(event);
+        var source = McoreFactory.eINSTANCE.createTypeDescription();
+        var type = McoreFactory.eINSTANCE.createType();
+        type.setName(address);
+        source.getTypes().add(type);
+        subscription.setSource(source);
+        config.getEventSubscriptions().add(subscription);
+    }
+
+    private static com.google.gson.JsonObject answer(com._1c.g5.v8.dt.metadata.mdclass.Configuration config, String event)
+    {
+        var snapshot = SubscriptionHandlersTool.scan(config, "Catalog", "Products", event, 20, () -> null);
+        return JsonParser.parseString(SubscriptionHandlersTool.answer("Demo", false, 20, snapshot)).getAsJsonObject();
     }
 }

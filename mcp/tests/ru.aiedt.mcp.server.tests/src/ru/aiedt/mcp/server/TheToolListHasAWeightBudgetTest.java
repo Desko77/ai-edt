@@ -413,8 +413,8 @@ public class TheToolListHasAWeightBudgetTest
      * not move.
      * </p>
      */
-    // F92 adds one measured 2,957-byte per-operation contract; tools/list does not get more room.
-    private static final int HELP_CONTRACTS_BUDGET = 1934652 + 2957;
+    // F92 adds one measured 3,053-byte per-operation contract including the event hint; tools/list does not get more room.
+    private static final int HELP_CONTRACTS_BUDGET = 1934652 + 3053;
 
     /**
      * The number of operation topics that answered with a structured contract in the merged-tree

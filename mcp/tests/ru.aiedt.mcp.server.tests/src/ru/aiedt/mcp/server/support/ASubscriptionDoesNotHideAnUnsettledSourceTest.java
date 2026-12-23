@@ -24,13 +24,17 @@ public class ASubscriptionDoesNotHideAnUnsettledSourceTest
     {
         var config = fixture();
         add(config, "AnyCatalog", "BeforeWrite", set("CatalogObject"));
-        add(config, "AnyDocument", "BeforeWrite", set("DocumentObject"));
+        add(config, "AnyCatalogAsType", "BeforeWrite", type("CatalogObject"));
+        add(config, "AnyDocument", "BeforeWrite", type("DocumentObject"));
 
         var result = SubscriptionSourceMatch.match(config, "Catalog", "Goods", null, 20, () -> null);
-        assertEquals(1, result.matchCount());
+        assertEquals(2, result.matchCount());
         assertEquals(0, result.unresolvedCount());
-        assertEquals(List.of(new SubscriptionSourceMatch.Reason("commonType", "CatalogObject", List.of())),
-            result.matches().get(0).reasons());
+        for (var match : result.matches())
+        {
+            assertEquals(List.of(new SubscriptionSourceMatch.Reason("commonType", "CatalogObject", List.of())),
+                match.reasons());
+        }
     }
 
     @Test
@@ -86,6 +90,93 @@ public class ASubscriptionDoesNotHideAnUnsettledSourceTest
             result.unresolved().stream().map(SubscriptionSourceMatch.Unresolved::subscription).toList());
         assertTrue(result.truncated());
         assertTrue(result.countsComplete());
+    }
+
+    @Test
+    public void aSharedDefinitionIsReadOnceAndItsPathIsRebasedForEachCaller()
+    {
+        var config = fixture();
+        define(config, "Shared", type("CatalogObject.Goods"), set("DefinedType.Missing"));
+        define(config, "Outer", set("DefinedType.Shared"));
+        var reads = new java.util.concurrent.atomic.AtomicInteger();
+        var definitions = new org.eclipse.emf.common.util.BasicEList<>(config.getDefinedTypes());
+        var shared = definitions.get(0);
+        definitions.set(0, observing(com._1c.g5.v8.dt.metadata.mdclass.DefinedType.class, (method, args) -> {
+            if ("getType".equals(method.getName()))
+            {
+                reads.incrementAndGet();
+            }
+            return method.invoke(shared, args);
+        }));
+        var reading = observing(com._1c.g5.v8.dt.metadata.mdclass.Configuration.class, (method, args) -> {
+            if ("eGet".equals(method.getName()) && args[0] == com._1c.g5.v8.dt.metadata.mdclass.MdClassPackage
+                .Literals.CONFIGURATION__DEFINED_TYPES)
+            {
+                return definitions;
+            }
+            return method.invoke(config, args);
+        });
+        for (int i = 0; i < 20; i++)
+        {
+            add(config, "Via" + i, "BeforeWrite", set(i % 2 == 0 ? "DefinedType.Outer" : "DefinedType.Shared"));
+        }
+        var result = SubscriptionSourceMatch.match(reading, "Catalog", "Goods", null, 20, () -> null);
+        assertEquals(1, reads.get());
+        assertEquals(20, result.matchCount());
+        assertEquals(20, result.partialMatchCount());
+        for (int i = 0; i < 20; i++)
+        {
+            var match = result.matches().get(i);
+            List<String> expected = i % 2 == 0 ? List.of("DefinedType.Outer", "DefinedType.Shared")
+                : List.of("DefinedType.Shared");
+            assertEquals(List.of(new SubscriptionSourceMatch.Reason("definedType", "CatalogObject.Goods", expected)),
+                match.reasons());
+            assertEquals(List.of("missingDefinedType"), match.issues());
+        }
+    }
+
+    @Test
+    public void aDepthCutNeitherReusesANonFittingResultNorPoisonsLaterCalls()
+    {
+        var config = fixture();
+        define(config, "Leaf", type("CatalogObject.Goods"));
+        define(config, "Shared", set("DefinedType.Leaf"));
+        for (int i = 62; i >= 0; i--)
+        {
+            define(config, "Hop" + i, set(i == 62 ? "DefinedType.Shared" : "DefinedType.Hop" + (i + 1)));
+        }
+        add(config, "CutBeforeCache", "BeforeWrite", set("DefinedType.Hop0"));
+        add(config, "Fits", "BeforeWrite", set("DefinedType.Shared"));
+        add(config, "CutAfterCache", "BeforeWrite", set("DefinedType.Hop0"));
+        var result = SubscriptionSourceMatch.match(config, "Catalog", "Goods", null, 20, () -> null);
+        assertEquals(1, result.matchCount());
+        assertEquals("EventSubscription.Fits", result.matches().get(0).subscription());
+        assertEquals(2, result.unresolvedCount());
+        for (var row : result.unresolved())
+        {
+            assertEquals(List.of("definedTypeDepthLimit"), row.issues());
+        }
+    }
+
+    @FunctionalInterface
+    private interface ModelRead
+    {
+        Object read(java.lang.reflect.Method method, Object[] args) throws ReflectiveOperationException;
+    }
+
+    private static <T> T observing(Class<T> type, ModelRead read)
+    {
+        return type.cast(java.lang.reflect.Proxy.newProxyInstance(type.getClassLoader(), new Class<?>[] {type},
+            (proxy, method, args) -> {
+                try
+                {
+                    return read.read(method, args);
+                }
+                catch (java.lang.reflect.InvocationTargetException failure)
+                {
+                    throw failure.getCause();
+                }
+            }));
     }
 
     @Test

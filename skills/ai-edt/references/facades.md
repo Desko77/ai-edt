@@ -866,7 +866,10 @@ and is not repeated in `unresolved`. Each match indexes the `handlers` and `reas
 starting at zero. Handler names are declarations; `handlerVerification: "notChecked"` does not
 confirm method existence. `limit` caps each list (default 50, maximum 200), not the counts;
 `truncated` flags omitted rows. With `countsComplete: false`, counts are partial because of a
-stop. With `baseConfigurationScanned: false`, the answer covers the extension only.
+stop. Only after a full scan, `eventDeclared: false` means no read subscription declares the
+requested event; `declaredEvents` suggests up to 10 event names from the project. `missingEvent`
+on a row describes the subscription's own missing event, not an unread source. With
+`baseConfigurationScanned: false`, the answer covers the extension only.
 
 `tools/list` publishes MCP `annotations`: `readOnlyHint` and `idempotentHint` on the tools that
 change nothing, `openWorldHint=false` on everything that stays on the machine. The class is read off

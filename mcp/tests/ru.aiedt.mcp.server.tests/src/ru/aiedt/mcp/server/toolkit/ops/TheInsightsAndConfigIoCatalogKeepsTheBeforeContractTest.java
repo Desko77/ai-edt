@@ -70,7 +70,7 @@ public class TheInsightsAndConfigIoCatalogKeepsTheBeforeContractTest
     private static final int INSIGHTS_BEFORE_BYTES = 8998;
 
     // F92 adds event and the operation name; redundant routing labels were removed to pay for them.
-    private static final int INSIGHTS_AFTER_BYTES = 8660;
+    private static final int INSIGHTS_AFTER_BYTES = 8673;
 
     private static final int CONFIG_IO_BEFORE_BYTES = 6777;
 
@@ -273,8 +273,6 @@ public class TheInsightsAndConfigIoCatalogKeepsTheBeforeContractTest
             expected.getAsJsonObject("decisionsFrom").addProperty("description", //$NON-NLS-1$ //$NON-NLS-2$
                 "A settings file (.zip) written earlier whose decisions and " //$NON-NLS-1$
                     + "hand-made object correspondences are applied to this comparison."); //$NON-NLS-1$
-            expected.getAsJsonObject("offset").addProperty("description", //$NON-NLS-1$ //$NON-NLS-2$
-                "Skip: how many matching objects to skip."); //$NON-NLS-1$
             expected.getAsJsonObject("sectionsOffset").addProperty("description", //$NON-NLS-1$ //$NON-NLS-2$
                 "Skip: module pieces to skip in sections."); //$NON-NLS-1$
         }

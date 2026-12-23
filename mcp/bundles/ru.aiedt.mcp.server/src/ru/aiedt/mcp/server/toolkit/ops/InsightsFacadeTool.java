@@ -239,7 +239,7 @@ public class InsightsFacadeTool implements IMcpTool
                 "compare_three_way: list only objects the environment says must take part in a " //$NON-NLS-1$
                     + "merge.") //$NON-NLS-1$
             .integerProperty("offset", //$NON-NLS-1$
-                "Skip: how many matching objects to skip.") //$NON-NLS-1$
+                "compare_three_way: how many matching objects to skip.") //$NON-NLS-1$
             .integerProperty("sectionsOffset", //$NON-NLS-1$
                 "Skip: module pieces to skip in sections.") //$NON-NLS-1$
             .booleanProperty("ignoreOriginMismatch", //$NON-NLS-1$
@@ -493,6 +493,7 @@ public class InsightsFacadeTool implements IMcpTool
                 "event", "Platform token or known Russian name. Omit for all events.", //$NON-NLS-1$ //$NON-NLS-2$
                 "limit", "Per list: default 50, maximum 200. Counts ignore the limit."), //$NON-NLS-1$ //$NON-NLS-2$
                 NAME, null, "Find declared event handlers for one object. Unresolved sources are listed separately. " //$NON-NLS-1$
+                    + "After a full scan, eventDeclared=false means no read subscription declares the requested event. " //$NON-NLS-1$
                     + "The scan budget and cancellation are checked between reads; they do not interrupt a wait for a BM lock."); //$NON-NLS-1$
         }
         Map<String, String> rules = NARROWING_RULES.get(topic);

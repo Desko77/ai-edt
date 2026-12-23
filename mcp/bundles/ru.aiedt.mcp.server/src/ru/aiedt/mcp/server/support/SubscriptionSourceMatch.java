@@ -6,8 +6,10 @@
 package ru.aiedt.mcp.server.support;
 
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
@@ -51,12 +53,12 @@ public final class SubscriptionSourceMatch
     public record Reason(String kind, String sourceType, List<String> definedTypes) { }
 
     public record Match(String subscription, String event, String handler, List<Reason> reasons,
-        List<String> issues, boolean handlerUnreadable) { }
+        List<String> issues, boolean handlerUnreadable, boolean missingEvent) { }
 
-    public record Unresolved(String subscription, String event, List<String> issues) { }
+    public record Unresolved(String subscription, String event, List<String> issues, boolean missingEvent) { }
 
     public record Result(List<Match> matches, List<Unresolved> unresolved, int matchCount,
-        int unresolvedCount, int partialMatchCount, String stopped)
+        int unresolvedCount, int partialMatchCount, String stopped, List<String> undeclaredEventSuggestions)
     {
         public boolean countsComplete()
         {
@@ -79,6 +81,8 @@ public final class SubscriptionSourceMatch
     {
         Resolver resolver = new Resolver(config, kind, name, stop);
         String eventFilter = event == null || event.isBlank() ? null : eventKey(event);
+        Map<String, String> declaredEvents = new LinkedHashMap<>();
+        boolean eventDeclared = false;
         List<Match> matches = new ArrayList<>();
         List<Unresolved> unresolved = new ArrayList<>();
         int matchCount = 0;
@@ -95,6 +99,7 @@ public final class SubscriptionSourceMatch
                 resolver.check();
                 String subscription = "EventSubscription[#" + (i + 1) + "]"; //$NON-NLS-1$ //$NON-NLS-2$
                 String savedEvent = null;
+                boolean missingEvent = false;
                 String handler = null;
                 Source source = new Source();
                 try
@@ -105,17 +110,22 @@ public final class SubscriptionSourceMatch
                         subscription = "EventSubscription." + row.getName(); //$NON-NLS-1$
                     }
                     savedEvent = row.getEvent();
-                    boolean noEvent = savedEvent == null || savedEvent.isBlank();
-                    if (!noEvent && eventFilter != null && !eventFilter.equals(eventKey(savedEvent)))
+                    missingEvent = savedEvent == null || savedEvent.isBlank();
+                    if (!missingEvent && eventFilter != null)
                     {
-                        continue;
+                        String key = eventKey(savedEvent);
+                        if (!eventFilter.equals(key))
+                        {
+                            if (!eventDeclared)
+                            {
+                                declaredEvents.putIfAbsent(key, savedEvent.strip());
+                            }
+                            continue;
+                        }
+                        eventDeclared = true;
                     }
-                    resolver.read(row.getSource(), new ArrayList<>(), source);
-                    if (noEvent && (!source.reasons.isEmpty() || !source.issues.isEmpty()))
-                    {
-                        source.issues.add("missingEvent"); //$NON-NLS-1$
-                    }
-                    if (!source.reasons.isEmpty() && matchCount < limit && (eventFilter == null || !noEvent))
+                    resolver.read(row.getSource(), 0, source);
+                    if (!source.reasons.isEmpty() && matchCount < limit && (eventFilter == null || !missingEvent))
                     {
                         try
                         {
@@ -145,18 +155,18 @@ public final class SubscriptionSourceMatch
                     if (matchCount++ < limit)
                     {
                         matches.add(new Match(subscription, savedEvent, handler, List.copyOf(source.reasons),
-                            List.copyOf(source.issues), source.handlerUnreadable));
+                            List.copyOf(source.issues), source.handlerUnreadable, missingEvent));
                     }
                     if (!source.issues.isEmpty())
                     {
                         partialMatchCount++;
                     }
                 }
-                else if (!source.issues.isEmpty())
+                else if (!source.issues.isEmpty() || missingEvent && !source.reasons.isEmpty())
                 {
                     if (unresolvedCount++ < limit)
                     {
-                        unresolved.add(new Unresolved(subscription, savedEvent, List.copyOf(source.issues)));
+                        unresolved.add(new Unresolved(subscription, savedEvent, List.copyOf(source.issues), missingEvent));
                     }
                 }
             }
@@ -169,8 +179,25 @@ public final class SubscriptionSourceMatch
         {
             stopped = "cancelled"; //$NON-NLS-1$
         }
+        List<String> suggestions = eventFilter == null || eventDeclared || stopped != null ? null
+            : closestEvents(eventFilter, declaredEvents);
         return new Result(List.copyOf(matches), List.copyOf(unresolved), matchCount,
-            unresolvedCount, partialMatchCount, stopped);
+            unresolvedCount, partialMatchCount, stopped, suggestions);
+    }
+
+    private static List<String> closestEvents(String requested, Map<String, String> declared)
+    {
+        // Bound the cost of edit distance even on malformed inputs and keep the original spelling.
+        if (requested.length() > 128 || declared.size() > 1000)
+        {
+            return declared.values().stream().limit(10).toList();
+        }
+        record Candidate(String name, int distance) { }
+        return declared.entrySet().stream()
+            .map(entry -> new Candidate(entry.getValue(), entry.getKey().length() > 128 ? Integer.MAX_VALUE
+                : TextSuggest.levenshtein(requested, entry.getKey())))
+            .sorted(Comparator.comparingInt(Candidate::distance))
+            .limit(10).map(Candidate::name).toList();
     }
 
     private static final class Source
@@ -178,7 +205,18 @@ public final class SubscriptionSourceMatch
         private final Set<Reason> reasons = new LinkedHashSet<>();
         private final Set<String> issues = new LinkedHashSet<>();
         private boolean handlerUnreadable;
+        private int definedDepth;
+
+        private void merge(Definition definition)
+        {
+            reasons.addAll(definition.reasons());
+            issues.addAll(definition.issues());
+            definedDepth = Math.max(definedDepth, definition.depth());
+        }
     }
+
+    /** Outcome local to the definition, excluding the path of any caller. */
+    private record Definition(List<Reason> reasons, List<String> issues, int depth) { }
 
     private static final class Resolver
     {
@@ -187,6 +225,8 @@ public final class SubscriptionSourceMatch
         private final String name;
         private final Supplier<String> stop;
         private final Map<String, DefinedType> definitions = new HashMap<>();
+        // This resolver is local to one call and one target (kind, name).
+        private final Map<String, Definition> definitionResults = new HashMap<>();
         private final Set<String> activeDefinitions = new HashSet<>();
         private final Map<String, Boolean> knownOwners = new HashMap<>();
 
@@ -207,11 +247,11 @@ public final class SubscriptionSourceMatch
             }
         }
 
-        private void read(TypeDescription description, List<String> path, Source result)
+        private void read(TypeDescription description, int depth, Source result)
         {
             if (description == null || description.eIsProxy() || description.getTypes().isEmpty())
             {
-                result.issues.add(path.isEmpty() ? "emptySource" : "emptyDefinedType"); //$NON-NLS-1$ //$NON-NLS-2$
+                result.issues.add(depth == 0 ? "emptySource" : "emptyDefinedType"); //$NON-NLS-1$ //$NON-NLS-2$
                 return;
             }
             var types = description.getTypes();
@@ -220,7 +260,7 @@ public final class SubscriptionSourceMatch
                 check();
                 try
                 {
-                    readItem(types.get(i), path, result);
+                    readItem(types.get(i), depth, result);
                 }
                 catch (Stopped | OperationCanceledException stopNow)
                 {
@@ -233,7 +273,7 @@ public final class SubscriptionSourceMatch
             }
         }
 
-        private void readItem(TypeItem item, List<String> path, Source result)
+        private void readItem(TypeItem item, int depth, Source result)
         {
             if (!(item instanceof Type || item instanceof TypeSet))
             {
@@ -249,7 +289,7 @@ public final class SubscriptionSourceMatch
             int dot = address.indexOf('.');
             if (dot > 0 && address.regionMatches(true, 0, DEFINED, 0, DEFINED.length()))
             {
-                readDefined(address.substring(dot + 1), path, result);
+                readDefined(address.substring(dot + 1), depth, result);
                 return;
             }
             String category = dot < 0 ? address : address.substring(0, dot);
@@ -258,25 +298,25 @@ public final class SubscriptionSourceMatch
             {
                 // A reference can be a valid member of a DefinedType, but cannot act as an
                 // event source. Do not equate it with the object merely because the owner agrees.
-                if (!path.isEmpty() && nonSourceMember(category))
+                if (depth != 0 && nonSourceMember(category))
                 {
                     return;
                 }
                 result.issues.add("unsupportedSourceType"); //$NON-NLS-1$
                 return;
             }
-            if (dot < 0 && item instanceof TypeSet)
+            if (dot < 0)
             {
-                // The category itself denotes all of this value kind. A TypeSet need not store
-                // any members and its optional project index is not evidence to the contrary.
+                // The category name denotes the whole value kind in either representation.
+                // A TypeSet need not store members, and no project index is needed to match it.
                 if (kind.equals(ownerKind))
                 {
-                    result.reasons.add(new Reason(path.isEmpty() ? "commonType" : "definedType", //$NON-NLS-1$ //$NON-NLS-2$
-                        address, List.copyOf(path)));
+                    result.reasons.add(new Reason(depth == 0 ? "commonType" : "definedType", //$NON-NLS-1$ //$NON-NLS-2$
+                        address, List.of()));
                 }
                 return;
             }
-            if (!(item instanceof Type) || dot < 0 || dot == address.length() - 1
+            if (!(item instanceof Type) || dot == address.length() - 1
                 || address.indexOf('.', dot + 1) >= 0)
             {
                 result.issues.add("unsupportedSourceType"); //$NON-NLS-1$
@@ -285,8 +325,8 @@ public final class SubscriptionSourceMatch
             String ownerName = address.substring(dot + 1);
             if (kind.equals(ownerKind) && name.equalsIgnoreCase(ownerName))
             {
-                result.reasons.add(new Reason(path.isEmpty() ? "direct" : "definedType", //$NON-NLS-1$ //$NON-NLS-2$
-                    address, List.copyOf(path)));
+                result.reasons.add(new Reason(depth == 0 ? "direct" : "definedType", //$NON-NLS-1$ //$NON-NLS-2$
+                    address, List.of()));
             }
             else if (!knownOwners.computeIfAbsent(fold(ownerKind + "." + ownerName), //$NON-NLS-1$
                 key -> MetadataTypeCatalog.findObject(config, ownerKind, ownerName) != null))
@@ -295,7 +335,7 @@ public final class SubscriptionSourceMatch
             }
         }
 
-        private void readDefined(String alias, List<String> path, Source result)
+        private void readDefined(String alias, int depth, Source result)
         {
             String key = fold(alias);
             if (activeDefinitions.contains(key))
@@ -303,9 +343,15 @@ public final class SubscriptionSourceMatch
                 result.issues.add("definedTypeCycle"); //$NON-NLS-1$
                 return;
             }
-            if (path.size() >= MAX_DEFINED_DEPTH)
+            if (depth >= MAX_DEFINED_DEPTH)
             {
                 result.issues.add("definedTypeDepthLimit"); //$NON-NLS-1$
+                return;
+            }
+            Definition cached = definitionResults.get(key);
+            if (cached != null && depth + cached.depth() <= MAX_DEFINED_DEPTH)
+            {
+                result.merge(cached);
                 return;
             }
             if (!definitions.containsKey(key))
@@ -315,20 +361,38 @@ public final class SubscriptionSourceMatch
             DefinedType type = definitions.get(key);
             if (type == null)
             {
-                result.issues.add("missingDefinedType"); //$NON-NLS-1$
+                result.merge(new Definition(List.of(), List.of("missingDefinedType"), 1)); //$NON-NLS-1$
                 return;
             }
-            path.add(DEFINED + type.getName());
+            Source local = new Source();
             activeDefinitions.add(key);
             try
             {
-                read(type.getType(), path, result);
+                read(type.getType(), depth + 1, local);
             }
             finally
             {
                 activeDefinitions.remove(key);
-                path.remove(path.size() - 1);
             }
+            String element = DEFINED + type.getName();
+            List<Reason> relative = new ArrayList<>();
+            for (Reason reason : local.reasons)
+            {
+                List<String> path = new ArrayList<>(reason.definedTypes().size() + 1);
+                path.add(element);
+                path.addAll(reason.definedTypes());
+                relative.add(new Reason(reason.kind(), reason.sourceType(), List.copyOf(path)));
+            }
+            var resolved = new Definition(List.copyOf(relative), List.copyOf(local.issues), local.definedDepth + 1);
+            // A complete acyclic subgraph cannot lead back to an active ancestor: that ancestor
+            // already leads here. Cut branches are caller-dependent; failures to read may hide a
+            // link, so neither kind of outcome is reused. Depth includes nonmatching paths too.
+            if (!local.issues.contains("definedTypeCycle") && !local.issues.contains("definedTypeDepthLimit") //$NON-NLS-1$ //$NON-NLS-2$
+                && !local.issues.contains("unreadableSourceType")) //$NON-NLS-1$
+            {
+                definitionResults.put(key, resolved);
+            }
+            result.merge(resolved);
         }
     }
 

@@ -162,8 +162,7 @@ final class SubscriptionHandlersTool implements IMcpTool
             return Snapshot.stopped(kind, name, stopped);
         }
         return new Snapshot(kind + "." + (object == null ? name : object.getName()), object == null ? null //$NON-NLS-1$
-            : SubscriptionSourceMatch.match(config, kind, object.getName(),
-                event == null || event.isBlank() ? null : SubscriptionSourceMatch.eventKey(event), limit, check));
+            : SubscriptionSourceMatch.match(config, kind, object.getName(), event, limit, check));
     }
 
     record Snapshot(String object, SubscriptionSourceMatch.Result result)
@@ -171,7 +170,7 @@ final class SubscriptionHandlersTool implements IMcpTool
         private static Snapshot stopped(String kind, String name, String stopped)
         {
             return new Snapshot(kind + "." + name, //$NON-NLS-1$
-                new SubscriptionSourceMatch.Result(List.of(), List.of(), 0, 0, 0, stopped));
+                new SubscriptionSourceMatch.Result(List.of(), List.of(), 0, 0, 0, stopped, null));
         }
     }
 
@@ -193,6 +192,10 @@ final class SubscriptionHandlersTool implements IMcpTool
             if (match.event() != null && !match.event().isBlank())
             {
                 row.put("event", match.event()); //$NON-NLS-1$
+            }
+            if (match.missingEvent())
+            {
+                row.put("missingEvent", true); //$NON-NLS-1$
             }
             Map<String, String> handler = declaredHandler(match.handler(), match.handlerUnreadable());
             row.put("handler", handlers.computeIfAbsent(handler, key -> handlers.size())); //$NON-NLS-1$
@@ -220,12 +223,23 @@ final class SubscriptionHandlersTool implements IMcpTool
                 {
                     row.put("event", item.event()); //$NON-NLS-1$
                 }
-                row.put("issues", item.issues()); //$NON-NLS-1$
+                if (item.missingEvent())
+                {
+                    row.put("missingEvent", true); //$NON-NLS-1$
+                }
+                if (!item.issues().isEmpty())
+                {
+                    row.put("issues", item.issues()); //$NON-NLS-1$
+                }
                 return row;
             }).toList());
         if (result.stopped() != null)
         {
             answer.put("stopped", result.stopped()); //$NON-NLS-1$
+        }
+        if (result.undeclaredEventSuggestions() != null)
+        {
+            answer.put("eventDeclared", false).put("declaredEvents", result.undeclaredEventSuggestions()); //$NON-NLS-1$ //$NON-NLS-2$
         }
         if (extension)
         {
