@@ -76,8 +76,8 @@ public class SelfUpkeepToolTest
     }
 
     /**
-     * {@code runningVersion} is the version of the bundle this class was loaded from, qualifier
-     * included. It is not the p2 profile version and must not appear under the profile's names.
+     * {@code runningVersion} is the version of the bundle this class was loaded from, as the bundle
+     * states it. It is not read from the p2 profile, though the two may be equal.
      */
     @Test
     public void statusNamesTheLoadedBundleVersionWithoutReplacingTheProfileFields()
