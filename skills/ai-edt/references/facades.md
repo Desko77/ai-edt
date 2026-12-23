@@ -40,7 +40,7 @@ The resource does not replace operation help or the call's own checks.
 | Facade | Operations |
 |---|---|
 | `code_search` | `text_search`, `object_references`, `method_references`, `resolve_symbol`, `call_hierarchy`, `symbol_info`, `content_assist`, `outgoing_structures`, `help` |
-| `insights` | `project_metrics`, `dependency_graph`, `compare_configurations`, `compare_three_way`, `detect_query_anti_patterns`, `generate_health_snapshot`, `impact_analysis`, `object_summary`, `describe_db_tables`, `semantic_metadata_search`, `help` |
+| `insights` | `project_metrics`, `dependency_graph`, `compare_configurations`, `compare_three_way`, `detect_query_anti_patterns`, `generate_health_snapshot`, `impact_analysis`, `object_summary`, `describe_db_tables`, `semantic_metadata_search`, `subscription_handlers`, `help` |
 | `security_audit` | `audit_role_rights`, `find_rls_violations`, `sensitive_data_scan`, `help` |
 | `support_registry` | `status`, `list_objects`, `object_mode`, `snapshot_modes`, `restore_modes`, `help` |
 
@@ -849,6 +849,14 @@ ready to send, with a detail beside it when there is one. A project that is not 
 `project_admin operation=list_projects` and names `suggestedProjectName` when an open project is
 close to the name given; an owner that is not found in a metadata write hints
 `insights operation=semantic_metadata_search` with the object's name as the query.
+
+`insights operation=subscription_handlers` reads subscriptions of the selected project only.
+Pass `metadataType` as the canonical kind (`Catalog`), `objectFqn` as `Catalog.Products` or the
+object name, and `methodName` as the exact platform event token. The handler in the answer is the
+declared string, not a method body. `complete: false` with `unresolved` means a source was empty,
+cyclic or not proven; that is not zero matches. `limit` cuts returned matches and still reports
+later unsettled sources. A DefinedType source is followed only through its saved type composition;
+a live expansion that EDT has not proven stays unresolved.
 
 `tools/list` publishes MCP `annotations`: `readOnlyHint` and `idempotentHint` on the tools that
 change nothing, `openWorldHint=false` on everything that stays on the machine. The class is read off

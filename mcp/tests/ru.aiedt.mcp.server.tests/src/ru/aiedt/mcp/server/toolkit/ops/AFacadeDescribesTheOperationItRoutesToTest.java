@@ -102,7 +102,7 @@ public class AFacadeDescribesTheOperationItRoutesToTest
         List<String> expected = Arrays.asList("compare_configurations", "compare_three_way",
             "dependency_graph", "describe_db_tables", "detect_query_anti_patterns",
             "generate_health_snapshot", "impact_analysis", "object_summary", "project_metrics",
-            "semantic_metadata_search");
+            "semantic_metadata_search", "subscription_handlers");
         List<String> offered = new ArrayList<>(catalogued());
         Collections.sort(offered);
 
@@ -112,6 +112,7 @@ public class AFacadeDescribesTheOperationItRoutesToTest
         // never see one described here and offered nowhere - help would answer for an operation no
         // caller can reach through this facade.
         List<String> describable = new ArrayList<>(InsightsFacadeTool.describedOperations());
+        describable.add("subscription_handlers");
         Collections.sort(describable);
         assertEquals("the operations this facade can describe have changed", expected, describable);
     }
@@ -121,6 +122,11 @@ public class AFacadeDescribesTheOperationItRoutesToTest
     {
         for (String operation : catalogued())
         {
+            if ("subscription_handlers".equals(operation))
+            {
+                // The facade answers this read itself. A delegate of the same name does not exist.
+                continue;
+            }
             IMcpTool routed = InsightsFacadeTool.delegateFor(operation);
             assertNotNull("the catalogue offers '" + operation + "' and nothing describes it",
                 routed);
@@ -174,7 +180,8 @@ public class AFacadeDescribesTheOperationItRoutesToTest
             // The facade returns what the delegate returned, so calling the tool the map names
             // with the same arguments must produce the same string - and a different tool refuses
             // in its own words.
-            IMcpTool named = InsightsFacadeTool.delegateFor(operation);
+            IMcpTool named = "subscription_handlers".equals(operation)
+                ? new InsightsFacadeTool() : InsightsFacadeTool.delegateFor(operation);
             String direct = named == null ? null : answerOrThrow(named, call);
             if (answer != null && !answer.equals(direct))
             {

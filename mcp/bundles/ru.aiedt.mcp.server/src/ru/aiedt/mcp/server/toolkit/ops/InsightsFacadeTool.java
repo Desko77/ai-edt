@@ -15,6 +15,11 @@ import java.util.Map;
 import java.util.Set;
 import java.util.function.Supplier;
 
+import org.eclipse.core.resources.IProject;
+
+import ru.aiedt.mcp.server.Activator;
+import ru.aiedt.mcp.server.support.ProjectResolver;
+import ru.aiedt.mcp.server.support.SubscriptionSourceMatch;
 import ru.aiedt.mcp.server.wire.SchemaComposer;
 import ru.aiedt.mcp.server.wire.JsonUtils;
 import ru.aiedt.mcp.server.support.FacadeHelpSearch;
@@ -274,7 +279,8 @@ public class InsightsFacadeTool implements IMcpTool
                 + "dependency_graph / compare_configurations / compare_three_way / " //$NON-NLS-1$
                 + "detect_query_anti_patterns / " //$NON-NLS-1$
                 + "generate_health_snapshot / impact_analysis / object_summary / " //$NON-NLS-1$
-                + "describe_db_tables / semantic_metadata_search / help.").toJson(); //$NON-NLS-1$
+                + "describe_db_tables / semantic_metadata_search / subscription_handlers / " //$NON-NLS-1$
+                + "help.").toJson(); //$NON-NLS-1$
         }
         operation = JsonUtils.normalizeOperationToken(operation);
         if ("help".equals(operation)) //$NON-NLS-1$
@@ -321,9 +327,106 @@ public class InsightsFacadeTool implements IMcpTool
                 return new DbTablesReader().execute(params);
             case "semantic_metadata_search": //$NON-NLS-1$
                 return new SemanticMetadataSearchTool().execute(params);
+            case "subscription_handlers": //$NON-NLS-1$
+                return subscriptionHandlers(params);
             default:
                 return ToolResult.error("Unhandled operation: " + operation + ". Allowed: " //$NON-NLS-1$ //$NON-NLS-2$
                     + String.join(" / ", OPS.keySet()) + " / help.").toJson(); //$NON-NLS-1$ //$NON-NLS-2$
+        }
+    }
+
+    /**
+     * Reads subscriptions whose source names the selected object. The facade runs this itself:
+     * there is no standalone tool to advertise.
+     *
+     * @param params the call arguments
+     * @return compact JSON; an unsettled source stays visible and is not a zero
+     */
+    private static String subscriptionHandlers(Map<String, String> params)
+    {
+        String projectName = JsonUtils.extractStringArgument(params, "projectName"); //$NON-NLS-1$
+        if (projectName == null || projectName.isBlank())
+        {
+            return ToolResult.error("projectName is required").toJson(); //$NON-NLS-1$
+        }
+        String metadataType = JsonUtils.extractStringArgument(params, "metadataType"); //$NON-NLS-1$
+        String objectFqn = JsonUtils.extractStringArgument(params, "objectFqn"); //$NON-NLS-1$
+        String event = JsonUtils.extractStringArgument(params, "methodName"); //$NON-NLS-1$
+        if (metadataType == null || metadataType.isBlank() || objectFqn == null
+            || objectFqn.isBlank() || event == null || event.isBlank())
+        {
+            return ToolResult.error("metadataType, objectFqn and methodName are required") //$NON-NLS-1$
+                .toJson();
+        }
+        String objectName = objectFqn.startsWith(metadataType + ".") //$NON-NLS-1$
+            ? objectFqn.substring(metadataType.length() + 1) : objectFqn;
+        if (objectName.isBlank() || objectName.indexOf('.') >= 0)
+        {
+            return ToolResult.error("objectFqn must name one " + metadataType + " object") //$NON-NLS-1$ //$NON-NLS-2$
+                .toJson();
+        }
+        IProject project = ProjectResolver.resolve(projectName);
+        if (project == null)
+        {
+            return ToolResult.error("Project not found: " + projectName).toJson(); //$NON-NLS-1$
+        }
+        com._1c.g5.v8.dt.metadata.mdclass.Configuration configuration = configurationOf(project);
+        if (configuration == null)
+        {
+            return ToolResult.error("Configuration is not available for " + projectName) //$NON-NLS-1$
+                .put("complete", Boolean.FALSE).toJson(); //$NON-NLS-1$
+        }
+        int limit = 50;
+        String asked = JsonUtils.extractStringArgument(params, "limit"); //$NON-NLS-1$
+        if (asked != null && !asked.isBlank())
+        {
+            try
+            {
+                limit = Integer.parseInt(asked.trim());
+            }
+            catch (NumberFormatException bad)
+            {
+                return ToolResult.error("limit must be an integer").toJson(); //$NON-NLS-1$
+            }
+        }
+        SubscriptionSourceMatch.Result found = SubscriptionSourceMatch.match(configuration,
+            metadataType, objectName, event, limit);
+        List<Map<String, Object>> matches = new ArrayList<>();
+        for (SubscriptionSourceMatch.Match match : found.matches)
+        {
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("subscription", match.subscription); //$NON-NLS-1$
+            row.put("handler", match.handler); //$NON-NLS-1$
+            row.put("reason", match.reason); //$NON-NLS-1$
+            row.put("matchedTypes", match.matchedTypes); //$NON-NLS-1$
+            matches.add(row);
+        }
+        return ToolResult.success()
+            .put("complete", Boolean.valueOf(found.complete)) //$NON-NLS-1$
+            .put("matches", matches) //$NON-NLS-1$
+            .put("unresolved", found.unresolved) //$NON-NLS-1$
+            .put("unresolvedReasons", found.unresolvedReasons) //$NON-NLS-1$
+            .put("truncated", Boolean.valueOf(found.truncated)) //$NON-NLS-1$
+            .toJson();
+    }
+
+    /**
+     * The project's configuration, or {@code null} when the provider cannot answer.
+     *
+     * @param project the selected project
+     * @return its configuration
+     */
+    private static com._1c.g5.v8.dt.metadata.mdclass.Configuration configurationOf(IProject project)
+    {
+        try
+        {
+            Activator activator = Activator.getDefault();
+            return activator == null || activator.getConfigurationProvider() == null ? null
+                : activator.getConfigurationProvider().getConfiguration(project);
+        }
+        catch (Exception unavailable)
+        {
+            return null;
         }
     }
 
@@ -373,7 +476,14 @@ public class InsightsFacadeTool implements IMcpTool
         {
             return null;
         }
-        Supplier<IMcpTool> delegate = DESCRIBED.get(JsonUtils.normalizeOperationToken(operation));
+        String normalized = JsonUtils.normalizeOperationToken(operation);
+        if ("subscription_handlers".equals(normalized)) //$NON-NLS-1$
+        {
+            // The facade runs this read itself. Naming a delegate would advertise a tool that
+            // does not exist.
+            return normalized;
+        }
+        Supplier<IMcpTool> delegate = DESCRIBED.get(normalized);
         return delegate == null ? null : delegate.get().getName();
     }
 
@@ -441,6 +551,7 @@ public class InsightsFacadeTool implements IMcpTool
                 + "and the fields of each, in both languages.\n"); //$NON-NLS-1$
             sb.append("- **semantic_metadata_search** - free-text search over object " //$NON-NLS-1$
                 + "names, synonyms and comments.\n"); //$NON-NLS-1$
+            sb.append("- **subscription_handlers** - declared handlers; unsettled is not zero.\n"); //$NON-NLS-1$
             sb.append("- **help** - this catalog. Pass topic=workflow for the " //$NON-NLS-1$
                 + "operation-picker guide, or topic=<operation> for that operation's " //$NON-NLS-1$
                 + "parameters. The standalone tools behind the operations stay callable.\n"); //$NON-NLS-1$
@@ -469,12 +580,18 @@ public class InsightsFacadeTool implements IMcpTool
                 + "describe_db_tables |\n"); //$NON-NLS-1$
             sb.append("| Find an object by what it is, not what it is called | " //$NON-NLS-1$
                 + "semantic_metadata_search |\n"); //$NON-NLS-1$
+            sb.append("| Subscriptions for one object event | subscription_handlers |\n"); //$NON-NLS-1$
             return sb.toString();
         }
         // The parameters of an operation reached through this facade are the parameters of the tool
         // it routes to, and this facade's own schema does not repeat them. Without this, the detail
         // is reachable only by calling the standalone tool - which a caller who found the operation
         // here has no reason to know exists.
+        if ("subscription_handlers".equals(topic)) //$NON-NLS-1$
+        {
+            return FacadeParameterHelp.fromTheMap(topic, "InsightsFacadeTool", schema, //$NON-NLS-1$
+                NARROWING_RULES.get(topic), NAME, null, "Unsettled source is not zero."); //$NON-NLS-1$
+        }
         Map<String, String> rules = NARROWING_RULES.get(topic);
         return FacadeParameterHelp.answer(topic, DESCRIBED, OPS.keySet(),
             "workflow", "InsightsFacadeTool", schema, //$NON-NLS-1$ //$NON-NLS-2$
@@ -492,85 +609,87 @@ public class InsightsFacadeTool implements IMcpTool
         Map<String, String> metrics = new LinkedHashMap<>();
         metrics.put("scope", //$NON-NLS-1$
             "scope=project rejects subsystemName. scope=subsystem requires it. An unknown " //$NON-NLS-1$
-                + "subsystem or scope word is refused by name and the project is not scanned."); //$NON-NLS-1$
+                + "subsystem or scope word is refused by name; the project is not scanned."); //$NON-NLS-1$
         metrics.put("subsystemName", //$NON-NLS-1$
-            "Required for scope=subsystem. Without scope it selects the subsystem on its own. " //$NON-NLS-1$
-                + "Nested subsystems are included; the answer names that and how many objects " //$NON-NLS-1$
-                + "the composition holds. An unknown subsystem is refused by name."); //$NON-NLS-1$
+            "Required for scope=subsystem. Without scope it selects the subsystem itself. " //$NON-NLS-1$
+                + "Nested subsystems are included; the answer names that and the object count. " //$NON-NLS-1$
+                + "An unknown subsystem is refused by name."); //$NON-NLS-1$
         rules.put("project_metrics", Collections.unmodifiableMap(metrics)); //$NON-NLS-1$
         Map<String, String> queries = new LinkedHashMap<>();
         queries.put("scope", //$NON-NLS-1$
             "scope=project rejects every selector. scope=module requires moduleFqn and rejects " //$NON-NLS-1$
                 + "methodName. scope=method requires both. An unknown module, method or scope " //$NON-NLS-1$
-                + "word is refused by name and the project is not scanned."); //$NON-NLS-1$
+                + "word is refused by name; the project is not scanned."); //$NON-NLS-1$
         queries.put("moduleFqn", //$NON-NLS-1$
             "Required for scope=module and scope=method. Without scope it selects the module " //$NON-NLS-1$
-                + "on its own. Refused when that module is unknown."); //$NON-NLS-1$
+                + "itself. Refused when that module is unknown."); //$NON-NLS-1$
         queries.put("methodName", //$NON-NLS-1$
-            "Required for scope=method. Refused when moduleFqn is absent, and refused when the " //$NON-NLS-1$
-                + "method is not in the module. Without scope, moduleFqn plus methodName selects " //$NON-NLS-1$
-                + "that method."); //$NON-NLS-1$
+            "Required for scope=method. Refused without moduleFqn, and when the method is not " //$NON-NLS-1$
+                + "in the module. Without scope, moduleFqn plus methodName selects that method."); //$NON-NLS-1$
         rules.put("detect_query_anti_patterns", Collections.unmodifiableMap(queries)); //$NON-NLS-1$
         Map<String, String> graph = new LinkedHashMap<>();
         graph.put("scope", //$NON-NLS-1$
-            "Absent, the selectors decide the root: objectFqn an object, moduleFqn a module, " //$NON-NLS-1$
-                + "subsystemName a subsystem, and nothing the whole project. Two selectors " //$NON-NLS-1$
-                + "together are refused: they name different roots. scope=project rejects every " //$NON-NLS-1$
-                + "selector; a scope that disagrees with its selector, or a scope without the " //$NON-NLS-1$
-                + "argument that names its root, is refused by name."); //$NON-NLS-1$
+            "Absent, selectors decide the root: objectFqn an object, moduleFqn a module, " //$NON-NLS-1$
+                + "subsystemName a subsystem, and nothing the project. Two selectors together " //$NON-NLS-1$
+                + "are refused: they name different roots. scope=project rejects every selector. " //$NON-NLS-1$
+                + "A scope that disagrees with its selector, or lacks the argument naming its " //$NON-NLS-1$
+                + "root, is refused by name."); //$NON-NLS-1$
         graph.put("objectFqn", //$NON-NLS-1$
-            "Required for scope=object. Without scope it selects the object on its own."); //$NON-NLS-1$
+            "Required for scope=object. Without scope it selects the object itself."); //$NON-NLS-1$
         graph.put("moduleFqn", //$NON-NLS-1$
-            "Required for scope=module. Without scope it selects the module on its own."); //$NON-NLS-1$
+            "Required for scope=module. Without scope it selects the module itself."); //$NON-NLS-1$
         graph.put("subsystemName", //$NON-NLS-1$
-            "Required for scope=subsystem. Without scope it selects the subsystem on its own."); //$NON-NLS-1$
+            "Required for scope=subsystem. Without scope it selects the subsystem itself."); //$NON-NLS-1$
         graph.put("edgeKinds", //$NON-NLS-1$
-            "On metadata and mixed an edge is judged on BOTH ends: an end that is not an object " //$NON-NLS-1$
-                + "of the level is dropped, as the target and as the source, and is not queued; " //$NON-NLS-1$
-                + "internalEdgesDropped counts the dropped edges when any were. A root that is " //$NON-NLS-1$
-                + "not an object of the level is no node either, and the answer names it in " //$NON-NLS-1$
-                + "internalRootsDropped. The metadata level carries metadata objects; the mixed " //$NON-NLS-1$
-                + "level carries metadata objects and BSL modules, so a module end is kept on " //$NON-NLS-1$
-                + "mixed and dropped on metadata. Edges with the same from, to and via become one " //$NON-NLS-1$
-                + "edge, and count is written when it is greater than 1. maxEdges counts after " //$NON-NLS-1$
-                + "that merge. This argument keeps only the named via values; any other kind is " //$NON-NLS-1$
-                + "not queued on its own, and a target already reached by a kept kind stays. The " //$NON-NLS-1$
-                + "answer repeats edgeKinds as understood, edgesDroppedByKind, and unmatchedKinds " //$NON-NLS-1$
-                + "for a named kind the walk never saw - that is not a refusal. Omit the argument, " //$NON-NLS-1$
-                + "or pass an empty list, to keep every kind: an empty list keeps every kind the " //$NON-NLS-1$
-                + "way an absent argument does, and the answer writes no edgeKinds field for it. " //$NON-NLS-1$
-                + "On level=modules a non-empty argument is not applied and the " //$NON-NLS-1$
-                + "answer says notApplied; calls edges merge the same way. Other operations do " //$NON-NLS-1$
-                + "not read it."); //$NON-NLS-1$
+            "On metadata and mixed, both ends must fit the level or the edge is dropped and " //$NON-NLS-1$
+                + "not queued; internalEdgesDropped counts those edges. A root outside the level " //$NON-NLS-1$
+                + "is no node; the answer names it in internalRootsDropped. Metadata keeps " //$NON-NLS-1$
+                + "metadata objects. Mixed keeps metadata objects and BSL modules, so a module " //$NON-NLS-1$
+                + "end stays on mixed and drops on metadata. Same from, to and via become one " //$NON-NLS-1$
+                + "edge; count is written above 1, and maxEdges counts after that merge. Named " //$NON-NLS-1$
+                + "via values stay; another kind is not queued alone, while a target reached by " //$NON-NLS-1$
+                + "a kept kind stays. The answer repeats edgeKinds, edgesDroppedByKind and " //$NON-NLS-1$
+                + "unmatchedKinds. An unseen named kind is not a refusal. Omit the argument, or " //$NON-NLS-1$
+                + "pass an empty list, to keep every kind; the answer writes no edgeKinds field " //$NON-NLS-1$
+                + "for it. On level=modules a non-empty argument is not applied and the answer " //$NON-NLS-1$
+                + "says notApplied; calls edges merge the same way. Other operations do not read " //$NON-NLS-1$
+                + "it."); //$NON-NLS-1$
         rules.put("dependency_graph", Collections.unmodifiableMap(graph)); //$NON-NLS-1$
         Map<String, String> comparison = new LinkedHashMap<>();
         comparison.put("projectName", //$NON-NLS-1$
-            "mode=projects: name of the first open project, and target names the second. " //$NON-NLS-1$
-                + "mode=files: path of the first export - a module or template file, or the " //$NON-NLS-1$
-                + "directory of an export - and target is the path of the second export."); //$NON-NLS-1$
+            "mode=projects: first open project; target names the second. mode=files: path of " //$NON-NLS-1$
+                + "the first export, a module or template file or an export directory; target " //$NON-NLS-1$
+                + "is the second export path."); //$NON-NLS-1$
         comparison.put("target", //$NON-NLS-1$
-            "Both sides have to be of the same kind: two files or two directories. A file on " //$NON-NLS-1$
-                + "one side and a directory on the other is refused by name, as is a path that " //$NON-NLS-1$
-                + "is a symbolic link, which this comparison does not follow."); //$NON-NLS-1$
+            "Both sides must be the same kind: two files or two directories. A file on one " //$NON-NLS-1$
+                + "side and a directory on the other is refused by name, as is a symbolic link, " //$NON-NLS-1$
+                + "which this comparison does not follow."); //$NON-NLS-1$
         comparison.put("mode", //$NON-NLS-1$
-            "Required. mode=files answers with failed and failedCount beside the diff: files " //$NON-NLS-1$
-                + "that could not be read, directories whose listing failed together with " //$NON-NLS-1$
-                + "everything under them, and symbolic links. success:true with failedCount " //$NON-NLS-1$
-                + "above zero is an incomplete diff, not a clean one. truncated says the four " //$NON-NLS-1$
-                + "lists were cut at the entry cap while addedCount, removedCount, " //$NON-NLS-1$
-                + "modifiedCount and failedCount carry the totals that were found. cancelled " //$NON-NLS-1$
-                + "says the operator stopped the scan, and what is below is what had been " //$NON-NLS-1$
-                + "found by then."); //$NON-NLS-1$
+            "Required. mode=files answers with failed and failedCount: unreadable files, " //$NON-NLS-1$
+                + "directories whose listing failed together with everything under them, and " //$NON-NLS-1$
+                + "symbolic links. success:true with failedCount above zero is an incomplete " //$NON-NLS-1$
+                + "diff, not a clean one. truncated says the four lists were cut at the entry " //$NON-NLS-1$
+                + "cap; addedCount, removedCount, modifiedCount and failedCount carry the totals " //$NON-NLS-1$
+                + "found. cancelled says the operator stopped the scan; the answer is what had " //$NON-NLS-1$
+                + "been found by then."); //$NON-NLS-1$
         comparison.put("level", //$NON-NLS-1$
-            "attribute needs mode=projects. On mode=files with two single files the level has " //$NON-NLS-1$
-                + "to fit both names: a .mdo named with level=module, or a .bsl named with " //$NON-NLS-1$
-                + "level=template, is refused rather than compared as a file of that kind."); //$NON-NLS-1$
+            "attribute needs mode=projects. On mode=files with two files, the level must fit " //$NON-NLS-1$
+                + "both names. A .mdo with level=module, or a .bsl with level=template, is " //$NON-NLS-1$
+                + "refused rather than compared as a file of that kind."); //$NON-NLS-1$
         comparison.put("scope", //$NON-NLS-1$
-            "scope=objectFqn narrows a comparison of two export directories, and needs " //$NON-NLS-1$
-                + "objectFqn; two single files are already as narrow as this comparison gets. " //$NON-NLS-1$
-                + "The answer repeats the name it narrowed to in narrowedTo, in the canonical " //$NON-NLS-1$
-                + "singular spelling (Catalog.Goods), whatever spelling was passed."); //$NON-NLS-1$
+            "scope=objectFqn narrows a comparison of two export directories and needs " //$NON-NLS-1$
+                + "objectFqn. Two files are already as narrow as this comparison gets. The " //$NON-NLS-1$
+                + "answer repeats the narrowed name in narrowedTo, in canonical singular " //$NON-NLS-1$
+                + "spelling (Catalog.Goods), whatever spelling was passed."); //$NON-NLS-1$
         rules.put("compare_configurations", Collections.unmodifiableMap(comparison)); //$NON-NLS-1$
+        Map<String, String> subscriptions = new LinkedHashMap<>();
+        subscriptions.put("projectName", //$NON-NLS-1$
+            "Selected project only."); //$NON-NLS-1$
+        subscriptions.put("metadataType", "Canonical kind, such as Catalog."); //$NON-NLS-1$ //$NON-NLS-2$
+        subscriptions.put("objectFqn", "One object: Catalog.Products or its name."); //$NON-NLS-1$ //$NON-NLS-2$
+        subscriptions.put("methodName", "Exact platform event token, not a method body."); //$NON-NLS-1$ //$NON-NLS-2$
+        subscriptions.put("limit", "Max matches, default 50; unsettled sources stay visible."); //$NON-NLS-1$ //$NON-NLS-2$
+        rules.put("subscription_handlers", Collections.unmodifiableMap(subscriptions)); //$NON-NLS-1$
         return Collections.unmodifiableMap(rules);
     }
 
@@ -583,7 +702,7 @@ public class InsightsFacadeTool implements IMcpTool
             "detect_query_anti_patterns", //$NON-NLS-1$
             "generate_health_snapshot", "impact_analysis", //$NON-NLS-1$ //$NON-NLS-2$
             "object_summary", "describe_db_tables", //$NON-NLS-1$ //$NON-NLS-2$
-            "semantic_metadata_search")) //$NON-NLS-1$
+            "semantic_metadata_search", "subscription_handlers")) //$NON-NLS-1$ //$NON-NLS-2$
         {
             m.put(op, op);
         }

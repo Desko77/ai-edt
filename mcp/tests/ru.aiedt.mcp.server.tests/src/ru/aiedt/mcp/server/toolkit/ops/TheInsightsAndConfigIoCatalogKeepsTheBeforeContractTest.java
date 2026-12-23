@@ -368,6 +368,8 @@ public class TheInsightsAndConfigIoCatalogKeepsTheBeforeContractTest
             "dependency_graph", "describe_db_tables", "detect_query_anti_patterns", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             "generate_health_snapshot", "impact_analysis", "object_summary", "project_metrics", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
             "semantic_metadata_search"), insights); //$NON-NLS-1$
+        assertEquals("subscription_handlers", new InsightsFacadeTool().routesTo(Map.of(
+            "operation", "subscription_handlers"))); //$NON-NLS-1$ //$NON-NLS-2$
 
         List<String> configIo = new ArrayList<>(ConfigIoFacadeTool.describedOperations().keySet());
         Collections.sort(configIo);

@@ -277,7 +277,8 @@ public class TheCatalogProseCutKeepsShapeAndConditionsTest
     private static final String[] INSIGHTS_TOPICS =
         {"project_metrics", "dependency_graph", "compare_configurations", "compare_three_way",
             "detect_query_anti_patterns", "generate_health_snapshot", "impact_analysis",
-            "object_summary", "describe_db_tables", "semantic_metadata_search", "workflow"};
+            "object_summary", "describe_db_tables", "semantic_metadata_search",
+            "subscription_handlers", "workflow"};
 
     private static final String[] CONFIG_IO_TOPICS =
         {"export_configuration_to_xml", "import_configuration_from_xml",
