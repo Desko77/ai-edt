@@ -109,6 +109,93 @@ public class ExportConfigurationSafetyTest
         assertNull(BmInfobaseExtensionHelper.occupiedOutputRefusal(dir.resolve("absent.cf"), false));
     }
 
+    // -- the pre-export baseline of the target file --
+
+    @Test
+    public void aConfigurationExportWithAnUnreadableTargetBaselineIsRefusedBeforeThePlatform()
+    {
+        Path output = dir.resolve("x".repeat(300)); //$NON-NLS-1$
+
+        BmInfobaseExtensionHelper.ExportResult r = BmInfobaseExtensionHelper
+            .exportDatabaseConfiguration("aiedt-no-such-project", null, output.toString(), //$NON-NLS-1$
+                true, true);
+        assertUnreadableBaselineRefused(r, output);
+    }
+
+    @Test
+    public void anExtensionExportWithAnUnreadableTargetBaselineIsRefusedBeforeThePlatform()
+    {
+        Path output = dir.resolve("y".repeat(300)); //$NON-NLS-1$
+
+        BmInfobaseExtensionHelper.ExportResult r = BmInfobaseExtensionHelper
+            .exportDatabaseExtension("aiedt-no-such-project", null, "ProbeExtension", //$NON-NLS-1$ //$NON-NLS-2$
+                output.toString(), true, true);
+        assertUnreadableBaselineRefused(r, output);
+    }
+
+    @Test
+    public void aLegacyConfigurationExportWithAnUnreadableTargetBaselineIsRefusedBeforeThePlatform()
+    {
+        Path output = dir.resolve("u".repeat(300)); //$NON-NLS-1$
+
+        BmInfobaseExtensionHelper.ExportResult r = BmInfobaseExtensionHelper
+            .exportConfigurationCf("aiedt-no-such-project", null, output.toString()); //$NON-NLS-1$
+        assertUnreadableBaselineRefused(r, output);
+    }
+
+    @Test
+    public void aLegacyExtensionExportWithAnUnreadableTargetBaselineIsRefusedBeforeThePlatform()
+    {
+        Path output = dir.resolve("v".repeat(300)); //$NON-NLS-1$
+
+        BmInfobaseExtensionHelper.ExportResult r = BmInfobaseExtensionHelper
+            .exportExtension("aiedt-no-such-project", null, "ProbeExtension", output.toString()); //$NON-NLS-1$ //$NON-NLS-2$
+        assertUnreadableBaselineRefused(r, output);
+    }
+
+    @Test
+    public void aMissingTargetIsNotAnUnreadableBaseline()
+    {
+        Path output = dir.resolve("absent-export.cf"); //$NON-NLS-1$
+
+        BmInfobaseExtensionHelper.ExportResult r = BmInfobaseExtensionHelper
+            .exportDatabaseConfiguration("aiedt-no-such-project", null, output.toString(), //$NON-NLS-1$
+                true, true);
+
+        assertFalse(r.ok);
+        assertFalse("a missing file is absent, not unreadable: " + r.error, //$NON-NLS-1$
+            ErrorTags.INVALID_OUTPUT_PATH.wire().equals(r.failureKind));
+        assertFalse(r.error, r.error.contains("could not be read")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void aReadableOccupiedTargetIsNotRefusedAsUnreadable() throws Exception
+    {
+        Path dest = file("existing.cf", "previous"); //$NON-NLS-1$ //$NON-NLS-2$
+
+        BmInfobaseExtensionHelper.ExportResult r = BmInfobaseExtensionHelper
+            .exportDatabaseConfiguration("aiedt-no-such-project", null, dest.toString(), //$NON-NLS-1$
+                true, true);
+
+        assertFalse(r.ok);
+        assertFalse("a readable target has a baseline: " + r.error, //$NON-NLS-1$
+            ErrorTags.INVALID_OUTPUT_PATH.wire().equals(r.failureKind));
+        assertEquals("the existing file is untouched by the refused call", "previous", content(dest)); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    private static void assertUnreadableBaselineRefused(
+        BmInfobaseExtensionHelper.ExportResult r, Path output)
+    {
+        assertFalse(r.ok);
+        assertEquals("the unreadable snapshot is an invalid output path", //$NON-NLS-1$
+            ErrorTags.INVALID_OUTPUT_PATH.wire(), r.failureKind);
+        assertEquals(output.toString(), r.outputPath);
+        assertTrue(r.error, r.error.contains("The export was not started")); //$NON-NLS-1$
+        assertTrue(r.error, r.error.contains("before the export could not be read")); //$NON-NLS-1$
+        assertFalse("no launcher or platform error is reported: " + r.error, //$NON-NLS-1$
+            r.error.contains("No project") || r.error.contains("not open")); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
     // -- the freshness judgement: the branch that refused the false success --
 
     @Test

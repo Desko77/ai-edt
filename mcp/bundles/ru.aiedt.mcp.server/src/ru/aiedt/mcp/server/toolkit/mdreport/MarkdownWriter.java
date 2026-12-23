@@ -31,12 +31,13 @@ import ru.aiedt.mcp.server.wire.MarkdownContainment;
  * pipe.</li>
  * </ul>
  * <p>
- * The escaping is deliberately narrow: a pipe would end the cell and a line feed would end the row, so
- * both are neutralized, and nothing else is. A carriage return survives, and so do markdown's own
- * metacharacters - an asterisk in a synonym reaches the agent as emphasis. That is the wire as it
- * stands, and widening the escaping here would silently rewrite every comment and synonym in every
- * answer. {@code MarkdownTableHelper.escapeForTable} is close but not the same: it drops the carriage return
- * and renders an absent value as nothing, where this renders it as a dash.
+ * The escaping is deliberately narrow: a pipe would end the cell and a line ending would end the row,
+ * so both are neutralized, and nothing else is. Every line ending - CRLF, CR or LF - becomes one
+ * space; markdown's own metacharacters still survive - an asterisk in a synonym reaches the agent as
+ * emphasis. That is the wire as it stands, and widening the escaping here would silently rewrite every
+ * comment and synonym in every answer. {@code MarkdownTableHelper.escapeForTable} is close but not
+ * the same: it renders an absent value as nothing, where this renders it as a dash. Both escape a
+ * bar and turn every line ending - CRLF, CR or LF - into one space.
  * </p>
  */
 final class MarkdownWriter
@@ -326,7 +327,8 @@ final class MarkdownWriter
     }
 
     /**
-     * Makes a value safe to sit in a single cell.
+     * Makes a value safe to sit in a single cell. A pipe is escaped, and CRLF, CR and LF each become
+     * one space.
      *
      * @param value the value; may be <code>null</code>
      * @return the escaped value, or a dash when there was none
@@ -338,7 +340,9 @@ final class MarkdownWriter
             return DASH;
         }
         return value.replace("|", "\\|") //$NON-NLS-1$ //$NON-NLS-2$
-            .replace("\n", " "); //$NON-NLS-1$ //$NON-NLS-2$
+            .replace("\r\n", " ") //$NON-NLS-1$ //$NON-NLS-2$
+            .replace('\r', ' ')
+            .replace('\n', ' ');
     }
 
     /**

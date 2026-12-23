@@ -73,6 +73,60 @@ public class ExportVerificationTest
     }
 
     @Test
+    public void aMissingDirectoryIsAnEmptyBaselineNotAnUnreadableOne()
+    {
+        Path output = dir.resolve("not-created-yet"); //$NON-NLS-1$
+        ExportVerification.Before before = ExportVerification.captureDirectory(output);
+
+        assertTrue("an absent directory is a readable empty baseline", before.isReadable()); //$NON-NLS-1$
+        assertFalse("and it is not there", before.exists); //$NON-NLS-1$
+        assertNull("so there is nothing to explain", before.getReadError()); //$NON-NLS-1$
+    }
+
+    @Test
+    public void aMissingFileIsAReadableEmptyBaselineNotAnUnreadableOne()
+    {
+        Path output = dir.resolve("not-created-yet.cf"); //$NON-NLS-1$
+        ExportVerification.Before before = ExportVerification.captureFile(output);
+
+        assertTrue("an absent file is a readable empty baseline", before.isReadable()); //$NON-NLS-1$
+        assertFalse("and it is not there", before.exists); //$NON-NLS-1$
+        assertNull("so there is nothing to explain", before.getReadError()); //$NON-NLS-1$
+    }
+
+    @Test
+    public void aFileWhoseStateCannotBeReadIsNotAFreeBaseline()
+    {
+        Path output = dir.resolve("x".repeat(300)); //$NON-NLS-1$
+        ExportVerification.Before before = ExportVerification.captureFile(output);
+
+        assertFalse("a name the file system refuses is no baseline", before.isReadable()); //$NON-NLS-1$
+        assertNotNull("the unreadable snapshot says why", before.getReadError()); //$NON-NLS-1$
+    }
+
+    @Test
+    public void aDirectoryWhoseTraversalFailsIsUnreadableNotAbsent() throws Exception
+    {
+        Path output = Files.createDirectory(dir.resolve("xml")); //$NON-NLS-1$
+        write("xml/Goods.xml", "<Goods/>"); //$NON-NLS-1$ //$NON-NLS-2$
+        ExportVerification.vanishedEntryForTest =
+            path -> "Goods.xml".equals(String.valueOf(path.getFileName())); //$NON-NLS-1$
+        try
+        {
+            ExportVerification.Before before = ExportVerification.captureDirectory(output);
+
+            assertFalse("a walk cut short by a vanished child is no baseline", //$NON-NLS-1$
+                before.isReadable());
+            assertTrue("the root itself was read before the walk", before.exists); //$NON-NLS-1$
+            assertNotNull("the failed snapshot says why", before.getReadError()); //$NON-NLS-1$
+        }
+        finally
+        {
+            ExportVerification.vanishedEntryForTest = null;
+        }
+    }
+
+    @Test
     public void aNewFileProvesTheWriteCreatedIt() throws Exception
     {
         Path file = dir.resolve("new.cf"); //$NON-NLS-1$

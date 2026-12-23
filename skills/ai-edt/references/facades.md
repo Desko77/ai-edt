@@ -39,7 +39,7 @@ The resource does not replace operation help or the call's own checks.
 
 | Facade | Operations |
 |---|---|
-| `code_search` | `text_search`, `object_references`, `method_references`, `resolve_symbol`, `call_hierarchy`, `symbol_info`, `content_assist`, `outgoing_structures`, `help` |
+| `code_search` | `text_search`, `object_references`, `method_references` (text candidates; use `call_hierarchy` when the module and method are known), `resolve_symbol`, `call_hierarchy`, `symbol_info`, `content_assist`, `outgoing_structures`, `help` |
 | `insights` | `project_metrics`, `dependency_graph`, `compare_configurations`, `compare_three_way`, `detect_query_anti_patterns`, `generate_health_snapshot`, `impact_analysis`, `object_summary`, `describe_db_tables`, `semantic_metadata_search`, `help` |
 | `security_audit` | `audit_role_rights`, `find_rls_violations`, `sensitive_data_scan`, `help` |
 | `support_registry` | `status`, `list_objects`, `object_mode`, `snapshot_modes`, `restore_modes`, `help` |
@@ -991,8 +991,10 @@ deadline expires. When the saved address is empty or rejected, or the state forb
 (`ledger.current()`), publishing no new state and not replacing `note`. In `restart_pending` it
 starts nothing and returns the current state as well. Neither `status` nor `check` issues a
 `runKey`. The answer carries `state`, `updateAvailable`, `canInstall`, `managed`, `watcherRunning`
-and `nextStep`, and, when known, `site`, `installedVersion`, `offeredVersion`, `checkedAtMillis` and
-`note`. In `restart_pending` the version awaiting the next start is
+and `nextStep`, and, when the loaded OSGi bundle has a version, `runningVersion` with that bundle's
+full qualifier. It also carries, when known, `site`, `installedVersion`, `offeredVersion`,
+`checkedAtMillis` and `note`. `runningVersion` is the code answering the call, not a substitute for
+the p2 profile fields. In `restart_pending` the version awaiting the next start is
 `pendingVersion` instead of `offeredVersion`. `check_failed`, `cancelled` and `timed_out` are errors
 (`success: false`), with the reason in `note` when present and the next step in `nextStep`.
 

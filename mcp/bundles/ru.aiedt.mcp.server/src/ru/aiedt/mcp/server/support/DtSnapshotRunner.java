@@ -456,6 +456,17 @@ public final class DtSnapshotRunner
         }
         else
         {
+            ExportVerification.Before before = ExportVerification.captureFile(path);
+            if (!before.isReadable())
+            {
+                // Without a baseline there is nothing this call's write could be proven against.
+                // The refusal comes before the run is registered, the infobase is claimed or the
+                // platform is called, so an unreadable state starts neither a write nor an export.
+                return ToolResult.error("The export was not started: " + before.getReadError()) //$NON-NLS-1$
+                    .put("operation", operation) //$NON-NLS-1$
+                    .put("path", path.toString()) //$NON-NLS-1$
+                    .put(ErrorTags.INVALID_OUTPUT_PATH.wire(), Boolean.TRUE).toJson();
+            }
             String occupied = destinationProblem(path);
             if (occupied != null)
             {
@@ -679,6 +690,13 @@ public final class DtSnapshotRunner
             }
         }
         ExportVerification.Before before = ExportVerification.captureFile(dest);
+        if (!backup && !before.isReadable())
+        {
+            // A dump may not start when the state of its destination cannot be captured: without
+            // that baseline the write could not be proven. A load's backup keeps its own path.
+            return new WriteFailure("The export was not started: " + before.getReadError(), //$NON-NLS-1$
+                ErrorTags.INVALID_OUTPUT_PATH.wire());
+        }
         Path temp;
         try
         {

@@ -86,12 +86,32 @@ public class CodeTextSearcher
         void beforePass(int pass);
     }
 
+    /**
+     * Walk failure the next resource visit throws. A test sets it from {@link PassProbe} so a
+     * {@link CoreException} leaves the flexible-whitespace retry through {@code src.accept}, which
+     * {@link PassProbe} itself cannot do. Production leaves it null. Cleared when thrown and at the
+     * start of each search.
+     */
+    static volatile CoreException injectedWalkFailure;
+
+    /**
+     * When non-zero, the flexible-whitespace retry uses this deadline instead of the caller's. A
+     * test sets it from {@link PassProbe} so the retry stops before it counts a file, and the banner
+     * can be told apart from the completed first pass. Production leaves it at zero. Cleared when
+     * read and at the start of each search.
+     */
+    static volatile long retryDeadlineOverride;
+
     /** What the flexible-whitespace retry produced, filled by the guarded worker. */
     private static final class RetryRun
     {
         SearchCollector collector;
 
-        boolean interrupted;
+        /** An {@link OperationCanceledException} left the walk without a recorded budget or cancel. */
+        boolean stoppedByCancelSignal;
+
+        /** The walk itself failed. Not a spent time budget and not an interrupt. */
+        CoreException walkFailure;
     }
 
     @Override
@@ -193,6 +213,8 @@ public class CodeTextSearcher
     String execute(Map<String, String> params, RegexStackGuard.PatternCompiler patternCompiler,
         PassProbe passProbe)
     {
+        injectedWalkFailure = null;
+        retryDeadlineOverride = 0;
         String projectName = JsonUtils.extractStringArgument(params, "projectName"); //$NON-NLS-1$
         String query = JsonUtils.extractStringArgument(params, "query"); //$NON-NLS-1$
 
@@ -380,6 +402,8 @@ public class CodeTextSearcher
         // or indentation differ from the on-disk source. Not applied to regex/wholeWord.
         boolean relaxedRetry = false;
         boolean retryCutShort = false;
+        boolean retryInterrupted = false;
+        CoreException retryWalkFailure = null;
         if (collector.totalMatches == 0 && !collector.cancelled && !isRegex && !wholeWord
             && hasFlexibleWhitespace(query))
         {
@@ -404,8 +428,10 @@ public class CodeTextSearcher
                 {
                     return null;
                 }
+                long deadlineForRetry = retryDeadlineOverride != 0 ? retryDeadlineOverride : retryDeadline;
+                retryDeadlineOverride = 0;
                 SearchCollector retry = new SearchCollector(relaxed, retryFileMask, retryMetadataFolderPrefix,
-                    retryCollectDetails, retryMaxResults, retryLinesBefore, retryLinesAfter, retryDeadline,
+                    retryCollectDetails, retryMaxResults, retryLinesBefore, retryLinesAfter, deadlineForRetry,
                     retryCancellation);
                 retried.collector = retry;
                 try
@@ -416,9 +442,15 @@ public class CodeTextSearcher
                         retry.scanProvided(src.getProject());
                     }
                 }
-                catch (OperationCanceledException | CoreException e)
+                catch (OperationCanceledException e)
                 {
-                    retried.interrupted = true;
+                    // A spent budget and an operator cancel are already on the collector. This signal
+                    // alone is not a timeout.
+                    retried.stoppedByCancelSignal = true;
+                }
+                catch (CoreException e)
+                {
+                    retried.walkFailure = e;
                 }
                 return null;
             });
@@ -445,12 +477,33 @@ public class CodeTextSearcher
                 {
                     // Cancelled mid-retry: surface the cancel banner, not a time-budget one.
                     collector.cancelled = true;
+                    copyRetryProgress(collector, retry);
                 }
-                else if (retry.timedOut || retried.interrupted)
+                else if (retry.timedOut)
                 {
-                    // Retry found nothing but did not finish - a plain "no matches" would hide
-                    // that the flexible-whitespace pass was cut short by the time budget.
+                    // Only a spent retry budget may tell the caller to raise timeoutSeconds.
                     retryCutShort = true;
+                    collector.timedOut = true;
+                    copyRetryProgress(collector, retry);
+                }
+                else if (retry.wasInterrupted)
+                {
+                    retryInterrupted = true;
+                    collector.wasInterrupted = true;
+                    copyRetryProgress(collector, retry);
+                }
+                else if (retried.walkFailure != null)
+                {
+                    retryWalkFailure = retried.walkFailure;
+                    collector.walkFailed = true;
+                    copyRetryProgress(collector, retry);
+                }
+                else if (retried.stoppedByCancelSignal)
+                {
+                    // The walk stopped on a cancel signal that named neither a budget nor the operator.
+                    retryInterrupted = true;
+                    collector.wasInterrupted = true;
+                    copyRetryProgress(collector, retry);
                 }
             }
         }
@@ -478,6 +531,21 @@ public class CodeTextSearcher
         {
             formatted = "_No exact match; a flexible-whitespace retry started but was cut short " //$NON-NLS-1$
                 + "by the time budget - narrow the query or metadataType and try again._\n\n" + formatted; //$NON-NLS-1$
+        }
+        else if (retryWalkFailure != null)
+        {
+            String detail = retryWalkFailure.getMessage();
+            if (detail == null || detail.isBlank())
+            {
+                detail = "the walk failed"; //$NON-NLS-1$
+            }
+            formatted = "_No exact match; the flexible-whitespace retry did not finish because the " //$NON-NLS-1$
+                + "walk failed: " + detail + "._\n\n" + formatted; //$NON-NLS-1$ //$NON-NLS-2$
+        }
+        else if (retryInterrupted)
+        {
+            formatted = "_No exact match; the flexible-whitespace retry was interrupted before it " //$NON-NLS-1$
+                + "finished._\n\n" + formatted; //$NON-NLS-1$
         }
 
         if (searched.size() > 1)
@@ -620,8 +688,7 @@ public class CodeTextSearcher
     {
         StringBuilder builder = new StringBuilder();
         builder.append("## Hit Count for \"").append(MarkdownContainment.data(query)).append("\"\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
-        builder.append("**Total hits:** ").append(collector.totalMatches).append(" across **") //$NON-NLS-1$ //$NON-NLS-2$
-            .append(collector.totalMatchedFiles).append("** modules\n"); //$NON-NLS-1$
+        appendHitTotal(builder, collector);
         if (collector.skippedFiles > 0)
         {
             builder.append("**Caution:** ").append(collector.skippedFiles) //$NON-NLS-1$
@@ -645,8 +712,8 @@ public class CodeTextSearcher
     {
         StringBuilder builder = new StringBuilder();
         builder.append("## Matched Modules for \"").append(MarkdownContainment.data(query)).append("\"\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
-        builder.append("**Total hits:** ").append(collector.totalMatches).append(" across **") //$NON-NLS-1$ //$NON-NLS-2$
-            .append(collector.totalMatchedFiles).append("** modules\n\n"); //$NON-NLS-1$
+        appendHitTotal(builder, collector);
+        builder.append("\n"); //$NON-NLS-1$
         if (collector.skippedFiles > 0)
         {
             builder.append("**Caution:** ").append(collector.skippedFiles) //$NON-NLS-1$
@@ -658,7 +725,8 @@ public class CodeTextSearcher
         }
         if (collector.matchCountByFile.isEmpty())
         {
-            builder.append("Nothing matched.\n"); //$NON-NLS-1$
+            builder.append(unfinished(collector) ? "No hits were collected before the scan stopped.\n" //$NON-NLS-1$
+                : "Nothing matched.\n"); //$NON-NLS-1$
             return builder.toString();
         }
         builder.append("| Module | Hits |\n"); //$NON-NLS-1$
@@ -683,8 +751,15 @@ public class CodeTextSearcher
     {
         StringBuilder builder = new StringBuilder();
         builder.append("## Search Hits for \"").append(MarkdownContainment.data(query)).append("\"\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
-        builder.append("**Overall:** ").append(collector.totalMatches).append(" hits across ") //$NON-NLS-1$ //$NON-NLS-2$
-            .append(collector.totalMatchedFiles).append(" modules"); //$NON-NLS-1$
+        if (unfinished(collector) && collector.totalMatches == 0)
+        {
+            builder.append("**Overall:** 0 hits collected before the scan stopped"); //$NON-NLS-1$
+        }
+        else
+        {
+            builder.append("**Overall:** ").append(collector.totalMatches).append(" hits across ") //$NON-NLS-1$ //$NON-NLS-2$
+                .append(collector.totalMatchedFiles).append(" modules"); //$NON-NLS-1$
+        }
         if (collector.collectedMatches < collector.totalMatches)
         {
             builder.append(" (limited to the first ").append(collector.collectedMatches).append(")"); //$NON-NLS-1$ //$NON-NLS-2$
@@ -703,7 +778,8 @@ public class CodeTextSearcher
 
         if (collector.totalMatches == 0)
         {
-            builder.append("Nothing matched.\n"); //$NON-NLS-1$
+            builder.append(unfinished(collector) ? "No hits were collected before the scan stopped.\n" //$NON-NLS-1$
+                : "Nothing matched.\n"); //$NON-NLS-1$
             return builder.toString();
         }
 
@@ -758,6 +834,42 @@ public class CodeTextSearcher
         }
         builder.append("\n"); //$NON-NLS-1$
         return builder.toString();
+    }
+
+    /**
+     * Writes the hit total. A scan that stopped before it finished does not present a collected
+     * zero as the total of a finished search.
+     *
+     * @param builder the answer being written
+     * @param collector the collector the answer is read from
+     */
+    private static void appendHitTotal(StringBuilder builder, SearchCollector collector)
+    {
+        if (unfinished(collector) && collector.totalMatches == 0)
+        {
+            builder.append("**Total hits:** 0 collected before the scan stopped (not a finished total)\n"); //$NON-NLS-1$
+            return;
+        }
+        builder.append("**Total hits:** ").append(collector.totalMatches).append(" across **") //$NON-NLS-1$ //$NON-NLS-2$
+            .append(collector.totalMatchedFiles).append("** modules\n"); //$NON-NLS-1$
+    }
+
+    /**
+     * Copies the retry's own progress onto the answer. A cut-short retry must not report the files
+     * the completed first pass already scanned.
+     */
+    private static void copyRetryProgress(SearchCollector collector, SearchCollector retry)
+    {
+        collector.scannedFiles = retry.scannedFiles;
+        collector.interruptedModule = retry.interruptedModule;
+    }
+
+    /**
+     * True when the walk stopped on the budget, an interrupt, an operator cancel or a failed walk.
+     */
+    private static boolean unfinished(SearchCollector collector)
+    {
+        return collector.timedOut || collector.wasInterrupted || collector.cancelled || collector.walkFailed;
     }
 
     /**
@@ -1044,6 +1156,9 @@ public class CodeTextSearcher
 
         boolean cancelled;
 
+        /** The flexible-whitespace walk failed. Not a timeout and not an interrupt. */
+        boolean walkFailed;
+
         /**
          * The module whose match the budget stopped, or <code>null</code> when the scan stopped
          * between files. Named in the banner so the caller knows which module is incomplete.
@@ -1076,12 +1191,18 @@ public class CodeTextSearcher
         }
 
         @Override
-        public boolean visit(IResource resource)
+        public boolean visit(IResource resource) throws CoreException
         {
             if (wasInterrupted || Thread.currentThread().isInterrupted())
             {
                 wasInterrupted = true;
                 return false;
+            }
+            CoreException injected = injectedWalkFailure;
+            if (injected != null)
+            {
+                injectedWalkFailure = null;
+                throw injected;
             }
             if (cancellation != null && cancellation.isCancelled())
             {

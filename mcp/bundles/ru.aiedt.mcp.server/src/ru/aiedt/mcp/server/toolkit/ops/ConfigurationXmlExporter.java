@@ -102,6 +102,18 @@ public class ConfigurationXmlExporter implements IMcpTool
         // The directory's files before the platform call. A directory that already holds the
         // output of an earlier export is not evidence that this call wrote anything.
         ExportVerification.Before before = ExportVerification.captureDirectory(out);
+        if (!before.isReadable())
+        {
+            // Without a baseline there is nothing this call's write could be proven against. The
+            // refusal comes before the output directory is created and before the platform is
+            // called, so an unreadable state starts neither a write nor a long export.
+            return ToolResult.error("The export was not started: " + before.getReadError()) //$NON-NLS-1$
+                .put("operation", "export_configuration_to_xml") //$NON-NLS-1$ //$NON-NLS-2$
+                .put("projectName", projectName) //$NON-NLS-1$
+                .put("outputPath", out.toString()) //$NON-NLS-1$
+                .put(ErrorTags.INVALID_OUTPUT_PATH.wire(), Boolean.TRUE)
+                .toJson();
+        }
         try
         {
             Files.createDirectories(out);
