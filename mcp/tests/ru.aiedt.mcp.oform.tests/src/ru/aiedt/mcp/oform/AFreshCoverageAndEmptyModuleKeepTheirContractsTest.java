@@ -35,10 +35,9 @@ import org.junit.Test;
  * now, not what it held half a minute ago.
  * <p>
  * The project is a workspace project over a synthetic temporary directory that starts with an
- * empty {@code src}. Each test builds the forms it needs on disk, refreshes the project, and
- * takes them away again in a finally, so neither contract sees the other's files and no real
- * project is touched. The coverage test never resets the cache and never waits: the counts it
- * asserts are the fresh facts of the moment, whatever holds them.
+ * empty {@code src}. Each test builds the forms it needs on disk and takes them away again in a
+ * finally. The coverage test neither refreshes the project nor waits between disk changes and
+ * assertions: each count must see the current files.
  * </p>
  */
 public class AFreshCoverageAndEmptyModuleKeepTheirContractsTest
@@ -114,6 +113,7 @@ public class AFreshCoverageAndEmptyModuleKeepTheirContractsTest
         try
         {
             writeForm(PICKER, ""); //$NON-NLS-1$
+            project.refreshLocal(IResource.DEPTH_INFINITE, new NullProgressMonitor());
 
             OrdinaryFormModule module = OrdinaryFormModule.locate(project, PICKER_MODULE);
             assertNotNull("a container with an empty module is an ordinary form module", module); //$NON-NLS-1$
@@ -180,7 +180,7 @@ public class AFreshCoverageAndEmptyModuleKeepTheirContractsTest
     }
 
     /**
-     * Writes a form container with the given module text and tells the workspace about it.
+     * Writes a form container with the given module text directly to disk.
      *
      * @param container the src-relative path of the {@code Form.oform}, forward slashes
      * @param module the module text; empty for a form without a line of code
@@ -190,12 +190,10 @@ public class AFreshCoverageAndEmptyModuleKeepTheirContractsTest
         Path file = src.resolve(container);
         Files.createDirectories(file.getParent());
         Files.write(file, container(LAYOUT, module));
-        project.refreshLocal(IResource.DEPTH_INFINITE, new NullProgressMonitor());
     }
 
     /**
-     * Takes a form's directory away and tells the workspace about it, so the next look at the
-     * project starts from what is really on disk.
+     * Removes a form container and its directory if empty, without refreshing the workspace.
      *
      * @param container the src-relative path of the {@code Form.oform}, forward slashes
      */
@@ -216,7 +214,6 @@ public class AFreshCoverageAndEmptyModuleKeepTheirContractsTest
                 }
             }
         }
-        project.refreshLocal(IResource.DEPTH_INFINITE, new NullProgressMonitor());
     }
 
     /**
