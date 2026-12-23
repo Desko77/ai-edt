@@ -22,6 +22,7 @@ import java.util.Map;
 public final class EventStubGenerator
 {
     /** Known platform events with their canonical signatures (Russian + English keys). */
+    private static final Map<String, String> EVENT_NAMES = new HashMap<>();
     private static final Map<String, String> KNOWN_EVENTS = buildKnownEvents();
 
     private EventStubGenerator()
@@ -96,6 +97,13 @@ public final class EventStubGenerator
         return stub;
     }
 
+    /** Canonical English token for a known object event; preserves unlisted platform tokens. */
+    public static String canonicalEventName(String event)
+    {
+        String trimmed = event.trim();
+        return EVENT_NAMES.getOrDefault(trimmed.toLowerCase(java.util.Locale.ROOT), trimmed);
+    }
+
     private static Map<String, String> buildKnownEvents()
     {
         Map<String, String> m = new HashMap<>();
@@ -132,5 +140,7 @@ public final class EventStubGenerator
     {
         m.put(ru, signature);
         m.put(en, signature);
+        EVENT_NAMES.put(ru.toLowerCase(java.util.Locale.ROOT), en);
+        EVENT_NAMES.put(en.toLowerCase(java.util.Locale.ROOT), en);
     }
 }

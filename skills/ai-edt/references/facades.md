@@ -855,13 +855,18 @@ ready to send, with a detail beside it when there is one. A project that is not 
 close to the name given; an owner that is not found in a metadata write hints
 `insights operation=semantic_metadata_search` with the object's name as the query.
 
-`insights operation=subscription_handlers` reads subscriptions of the selected project only.
-Pass `metadataType` as the canonical kind (`Catalog`), `objectFqn` as `Catalog.Products` or the
-object name, and `methodName` as the exact platform event token. The handler in the answer is the
-declared string, not a method body. `complete: false` with `unresolved` means a source was empty,
-cyclic or not proven; that is not zero matches. `limit` cuts returned matches and still reports
-later unsettled sources. A DefinedType source is followed only through its saved type composition;
-a live expansion that EDT has not proven stays unresolved.
+`insights operation=subscription_handlers` finds applicable event subscriptions in one selected
+`projectName`. Pass `objectFqn=Catalog.Products` or `Справочник.Products` and optionally
+`event=BeforeWrite` or `ПередЗаписью`. Omit `event` for all events. The operation matches full
+source types (object, manager, record set and similar value kinds), common categories and
+nested defined types. It does not confuse `CatalogRef.Products` with `CatalogObject.Products`.
+
+Read `matches` and `unresolved` together. A match with an unread branch carries `unreadSource`
+and is not repeated in `unresolved`. Each match indexes the `handlers` and `reasons` arrays
+starting at zero. Handler names are declarations; `handlerVerification: "notChecked"` does not
+confirm method existence. `limit` caps each list (default 50, maximum 200), not the counts;
+`truncated` flags omitted rows. With `countsComplete: false`, counts are partial because of a
+stop. With `baseConfigurationScanned: false`, the answer covers the extension only.
 
 `tools/list` publishes MCP `annotations`: `readOnlyHint` and `idempotentHint` on the tools that
 change nothing, `openWorldHint=false` on everything that stays on the machine. The class is read off

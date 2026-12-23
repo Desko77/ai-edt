@@ -8,165 +8,104 @@ package ru.aiedt.mcp.server.support;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
+import static ru.aiedt.mcp.server.support.ASubscriptionMatchesItsSourceDirectlyTest.*;
 
 import java.util.List;
+import java.util.function.Supplier;
 
+import org.eclipse.emf.common.util.URI;
+import org.eclipse.emf.ecore.InternalEObject;
 import org.junit.Test;
 
-import com._1c.g5.v8.dt.mcore.McoreFactory;
-import com._1c.g5.v8.dt.mcore.Type;
-import com._1c.g5.v8.dt.mcore.TypeDescription;
-import com._1c.g5.v8.dt.mcore.TypeSet;
-import com._1c.g5.v8.dt.metadata.mdclass.Catalog;
-import com._1c.g5.v8.dt.metadata.mdclass.Configuration;
-import com._1c.g5.v8.dt.metadata.mdclass.DefinedType;
-import com._1c.g5.v8.dt.metadata.mdclass.EventSubscription;
-import com._1c.g5.v8.dt.metadata.mdclass.MdClassFactory;
-
-/**
- * A source this reader cannot settle stays visible. It is neither a match nor a miss, and a result
- * limit does not hide that fact.
- */
 public class ASubscriptionDoesNotHideAnUnsettledSourceTest
 {
     @Test
-    public void aCommonCatalogTypeMatchesEveryCatalogAndSaysWhy()
+    public void aCommonTypeDoesNotRequireMaterializedMembersAndKeepsItsKind()
     {
-        Configuration configuration = MdClassFactory.eINSTANCE.createConfiguration();
-        catalog(configuration, "Products"); //$NON-NLS-1$
-        catalog(configuration, "Partners"); //$NON-NLS-1$
-        TypeSet catalogs = McoreFactory.eINSTANCE.createTypeSet();
-        catalogs.setName("CatalogObject"); //$NON-NLS-1$
-        catalogs.getTypes().add(type("CatalogObject.Products")); //$NON-NLS-1$
-        catalogs.getTypes().add(type("CatalogObject.Partners")); //$NON-NLS-1$
-        TypeDescription source = McoreFactory.eINSTANCE.createTypeDescription();
-        source.getTypes().add(catalogs);
-        subscription(configuration, "BeforeWriteAnyCatalog", "BeforeWrite", //$NON-NLS-1$ //$NON-NLS-2$
-            "CommonModule.CatalogHandlers.BeforeWrite", source); //$NON-NLS-1$
+        var config = fixture();
+        add(config, "AnyCatalog", "BeforeWrite", set("CatalogObject"));
+        add(config, "AnyDocument", "BeforeWrite", set("DocumentObject"));
 
-        SubscriptionSourceMatch.Result products = SubscriptionSourceMatch.match(configuration,
-            "Catalog", "Products", "BeforeWrite", 20); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-        SubscriptionSourceMatch.Result partners = SubscriptionSourceMatch.match(configuration,
-            "Catalog", "Partners", "BeforeWrite", 20); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-
-        assertTrue(products.complete);
-        assertEquals("commonType", products.matches.get(0).reason); //$NON-NLS-1$
-        assertEquals(List.of("CatalogObject.Products"), products.matches.get(0).matchedTypes); //$NON-NLS-1$
-        assertEquals("commonType", partners.matches.get(0).reason); //$NON-NLS-1$
+        var result = SubscriptionSourceMatch.match(config, "Catalog", "Goods", null, 20, () -> null);
+        assertEquals(1, result.matchCount());
+        assertEquals(0, result.unresolvedCount());
+        assertEquals(List.of(new SubscriptionSourceMatch.Reason("commonType", "CatalogObject", List.of())),
+            result.matches().get(0).reasons());
     }
 
     @Test
-    public void anEmptySourceIsUnresolvedRatherThanAMiss()
+    public void emptyMissingUnknownAndCyclicSourcesAreNotMisses()
     {
-        Configuration configuration = MdClassFactory.eINSTANCE.createConfiguration();
-        subscription(configuration, "BeforeWriteBlank", "BeforeWrite", //$NON-NLS-1$ //$NON-NLS-2$
-            "CommonModule.CatalogHandlers.BeforeWrite", //$NON-NLS-1$
-            McoreFactory.eINSTANCE.createTypeDescription());
+        var config = fixture();
+        add(config, "Empty", "BeforeWrite");
+        add(config, "MissingDefinition", "BeforeWrite", set("DefinedType.Missing"));
+        add(config, "UnknownCategory", "BeforeWrite", set("FutureRegisterObject"));
+        define(config, "Left", set("DefinedType.Right"));
+        define(config, "Right", set("DefinedType.Left"));
+        add(config, "Cycle", "BeforeWrite", set("DefinedType.Left"));
+        var proxy = type(null);
+        ((InternalEObject)proxy).eSetProxyURI(URI.createURI("unknown:/missing"));
+        add(config, "Proxy", "BeforeWrite", proxy);
 
-        SubscriptionSourceMatch.Result result = SubscriptionSourceMatch.match(configuration,
-            "Catalog", "Products", "BeforeWrite", 20); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-
-        assertFalse(result.complete);
-        assertTrue(result.matches.isEmpty());
-        assertEquals(List.of("EventSubscription.BeforeWriteBlank"), result.unresolved); //$NON-NLS-1$
+        var result = SubscriptionSourceMatch.match(config, "Catalog", "Goods", "BeforeWrite", 20, () -> null);
+        assertEquals(0, result.matchCount());
+        assertEquals(5, result.unresolvedCount());
+        assertTrue(result.countsComplete());
+        assertEquals(List.of("emptySource", "missingDefinedType", "unsupportedSourceType", "definedTypeCycle",
+            "unreadableSourceType"), result.unresolved().stream().map(row -> row.issues().get(0)).toList());
     }
 
     @Test
-    public void aTypeSetIsNotTreatedAsADirectMatchOrAMiss()
+    public void aProvenMatchWithAnUnreadBranchIsNotDuplicatedInUnresolved()
     {
-        Configuration configuration = MdClassFactory.eINSTANCE.createConfiguration();
-        TypeDescription source = McoreFactory.eINSTANCE.createTypeDescription();
-        TypeSet set = McoreFactory.eINSTANCE.createTypeSet();
-        set.setName("DefinedType.AnyRef"); //$NON-NLS-1$
-        source.getTypes().add(set);
-        subscription(configuration, "BeforeWriteSet", "BeforeWrite", //$NON-NLS-1$ //$NON-NLS-2$
-            "CommonModule.CatalogHandlers.BeforeWrite", source); //$NON-NLS-1$
+        var config = fixture();
+        add(config, "Partial", "BeforeWrite", type("CatalogObject.Goods"), set("DefinedType.Missing"));
 
-        SubscriptionSourceMatch.Result result = SubscriptionSourceMatch.match(configuration,
-            "Catalog", "Products", "BeforeWrite", 20); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-
-        assertFalse("a TypeSet is not proof of a match or of a miss", result.complete); //$NON-NLS-1$
-        assertTrue(result.matches.isEmpty());
-        assertEquals(List.of("EventSubscription.BeforeWriteSet"), result.unresolved); //$NON-NLS-1$
+        var result = SubscriptionSourceMatch.match(config, "Catalog", "Goods", null, 20, () -> null);
+        assertEquals(1, result.matchCount());
+        assertEquals(List.of("missingDefinedType"), result.matches().get(0).issues());
+        assertEquals(0, result.unresolvedCount());
+        assertEquals(1, result.partialMatchCount());
     }
 
     @Test
-    public void aDefinedTypeCycleStaysUnresolved()
+    public void aLimitCutsBothListsButNotTheirCounts()
     {
-        Configuration configuration = MdClassFactory.eINSTANCE.createConfiguration();
-        DefinedType left = definedType(configuration, "Left"); //$NON-NLS-1$
-        DefinedType right = definedType(configuration, "Right"); //$NON-NLS-1$
-        left.setType(description(type("DefinedType.Right"))); //$NON-NLS-1$
-        right.setType(description(type("DefinedType.Left"))); //$NON-NLS-1$
-        subscription(configuration, "BeforeWriteCycle", "BeforeWrite", //$NON-NLS-1$ //$NON-NLS-2$
-            "CommonModule.CatalogHandlers.BeforeWrite", description(type("DefinedType.Left"))); //$NON-NLS-1$ //$NON-NLS-2$
+        var config = fixture();
+        add(config, "First", "BeforeWrite", type("CatalogObject.Goods"));
+        add(config, "Second", "BeforeWrite", type("CatalogManager.Goods"));
+        add(config, "UnreadOne", "BeforeWrite");
+        add(config, "UnreadTwo", "BeforeWrite");
 
-        SubscriptionSourceMatch.Result result = SubscriptionSourceMatch.match(configuration,
-            "Catalog", "Products", "BeforeWrite", 20); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-
-        assertFalse(result.complete);
-        assertTrue(result.matches.isEmpty());
-        assertEquals("cycle", result.unresolvedReasons.get("EventSubscription.BeforeWriteCycle")); //$NON-NLS-1$ //$NON-NLS-2$
+        var result = SubscriptionSourceMatch.match(config, "Catalog", "Goods", null, 1, () -> null);
+        assertEquals(2, result.matchCount());
+        assertEquals(2, result.unresolvedCount());
+        assertEquals(List.of("EventSubscription.First"),
+            result.matches().stream().map(SubscriptionSourceMatch.Match::subscription).toList());
+        assertEquals(List.of("EventSubscription.UnreadOne"),
+            result.unresolved().stream().map(SubscriptionSourceMatch.Unresolved::subscription).toList());
+        assertTrue(result.truncated());
+        assertTrue(result.countsComplete());
     }
 
     @Test
-    public void aLimitDoesNotHideAnUnsettledSourceBeyondIt()
+    public void cancellationOrDeadlineInsideATypeDoesNotCountAnUnfinishedRow()
     {
-        Configuration configuration = MdClassFactory.eINSTANCE.createConfiguration();
-        subscription(configuration, "First", "BeforeWrite", //$NON-NLS-1$ //$NON-NLS-2$
-            "CommonModule.CatalogHandlers.First", description(type("CatalogObject.Products"))); //$NON-NLS-1$ //$NON-NLS-2$
-        subscription(configuration, "Second", "BeforeWrite", //$NON-NLS-1$ //$NON-NLS-2$
-            "CommonModule.CatalogHandlers.Second", description(type("CatalogObject.Products"))); //$NON-NLS-1$ //$NON-NLS-2$
-        subscription(configuration, "Unsettled", "BeforeWrite", //$NON-NLS-1$ //$NON-NLS-2$
-            "CommonModule.CatalogHandlers.Unsettled", McoreFactory.eINSTANCE.createTypeDescription()); //$NON-NLS-1$
-
-        SubscriptionSourceMatch.Result result = SubscriptionSourceMatch.match(configuration,
-            "Catalog", "Products", "BeforeWrite", 1); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-
-        assertEquals(1, result.matches.size());
-        assertFalse("stopping at the limit is not a complete answer", result.complete); //$NON-NLS-1$
-        assertTrue("a source beyond the returned match stays visible", //$NON-NLS-1$
-            result.unresolved.contains("EventSubscription.Unsettled")); //$NON-NLS-1$
-        assertTrue(result.truncated);
-    }
-
-    private static void catalog(Configuration configuration, String name)
-    {
-        Catalog catalog = MdClassFactory.eINSTANCE.createCatalog();
-        catalog.setName(name);
-        configuration.getCatalogs().add(catalog);
-    }
-
-    private static DefinedType definedType(Configuration configuration, String name)
-    {
-        DefinedType definedType = MdClassFactory.eINSTANCE.createDefinedType();
-        definedType.setName(name);
-        configuration.getDefinedTypes().add(definedType);
-        return definedType;
-    }
-
-    private static Type type(String name)
-    {
-        Type type = McoreFactory.eINSTANCE.createType();
-        type.setName(name);
-        return type;
-    }
-
-    private static TypeDescription description(Type type)
-    {
-        TypeDescription description = McoreFactory.eINSTANCE.createTypeDescription();
-        description.getTypes().add(type);
-        return description;
-    }
-
-    private static void subscription(Configuration configuration, String name, String event,
-        String handler, TypeDescription source)
-    {
-        EventSubscription subscription = MdClassFactory.eINSTANCE.createEventSubscription();
-        subscription.setName(name);
-        subscription.setEvent(event);
-        subscription.setHandler(handler);
-        subscription.setSource(source);
-        configuration.getEventSubscriptions().add(subscription);
+        var config = fixture();
+        add(config, "BeforeStop", "BeforeWrite", type("CatalogObject.Goods"));
+        define(config, "Nested", type("CatalogObject.Goods"));
+        add(config, "Stopped", "BeforeWrite", set("DefinedType.Nested"));
+        for (String stop : List.of("cancelled", "timeBudget"))
+        {
+            var nested = config.getDefinedTypes().get(0).getType().getTypes().get(0);
+            var polled = new java.util.concurrent.atomic.AtomicInteger();
+            Supplier<String> check = () -> polled.incrementAndGet() >= 5 ? stop : null;
+            var result = SubscriptionSourceMatch.match(config, "Catalog", "Goods", null, 20, check);
+            assertFalse(result.countsComplete());
+            assertEquals(stop, result.stopped());
+            assertEquals(1, result.matchCount());
+            assertEquals(0, result.unresolvedCount());
+            assertEquals("CatalogObject.Goods", nested.getName());
+        }
     }
 }

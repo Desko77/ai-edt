@@ -7,12 +7,12 @@ other than the server are named with the bundle in front (`oform:ops`).
 | Bucket | Classes | Meaning |
 |---|---:|---|
 | direct | 204 | a test class named after it |
-| exercised | 341 | reached by some other test |
+| exercised | 342 | reached by some other test |
 | tool-sweep | 22 | declaration checked by the registry-wide contract sweep |
 | ui-bound | 40 | needs a display or an extension point |
 | workspace-bound | 20 | drives a live EDT project or debug session |
 | untested | 0 | plain logic nothing touches |
-| **total** | **627** | across 1100 test classes |
+| **total** | **628** | across 1100 test classes |
 
 ## untested (0)
 
@@ -144,7 +144,7 @@ _none_
 - SelfStatusTool
 - UninstallExtensionTool
 
-## exercised (341)
+## exercised (342)
 
 **(root)**
 - Activator
@@ -504,6 +504,7 @@ _none_
 - ServiceOps
 - SetExceptionBreakpointTool
 - SpecializedOps
+- SubscriptionHandlersTool
 - SuspendWaiter
 - SymbolInfoReader
 - SyncControlTool
@@ -795,9 +796,9 @@ closes.
 | 9-16 | 74 |
 | 17+ | 45 |
 
-7981 test methods across 1100 test classes; 204 classes have a test of their own, median 10 methods each.
+7985 test methods across 1100 test classes; 204 classes have a test of their own, median 10 methods each.
 
-Read the total against the width table, not on its own. Where a class has a named test it is not thin, but only 204 of 627 classes have one: 22 are covered by the registry-wide contract sweep and 20 need a live EDT project, so their assurance comes from live verification rather than from this number. Comparing the total with another suite compares how much is unit-testable as much as how much is tested.
+Read the total against the width table, not on its own. Where a class has a named test it is not thin, but only 204 of 628 classes have one: 22 are covered by the registry-wide contract sweep and 20 need a live EDT project, so their assurance comes from live verification rather than from this number. Comparing the total with another suite compares how much is unit-testable as much as how much is tested.
 
 ### Resting on 2 test method(s) or fewer (5)
 

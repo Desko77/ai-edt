@@ -364,7 +364,7 @@
 | `InsightsFacadeTool` | `object_summary` | `includeErrors:boolean`, `includeReferences:boolean`, `objectFqn:string`, `projectName:string` | delegate ObjectSummaryTool |
 | `InsightsFacadeTool` | `project_metrics` | `format:string`, `includeDebtList:boolean`, `projectName:string`, `scope:string`, `subsystemName:string`, `timeoutSeconds:integer` | delegate ProjectMetricsTool |
 | `InsightsFacadeTool` | `semantic_metadata_search` | `limit:integer`, `metadataType:string`, `projectName:string`, `query:string` | delegate SemanticMetadataSearchTool |
-| `InsightsFacadeTool` | `subscription_handlers` | `limit:integer`, `metadataType:string`, `methodName:string`, `objectFqn:string`, `projectName:string` | read in place |
+| `InsightsFacadeTool` | `subscription_handlers` | `event:string`, `limit:integer`, `objectFqn:string`, `projectName:string` | delegate SubscriptionHandlersTool |
 | `LaunchDebuggerTool` | `add_breakpoint` | `action:string`, `find:string`, `topic:string` | read in place |
 | `LaunchDebuggerTool` | `debug_launch` | `action:string`, `applicationId:string`, `clientType:string`, `debugServerPort:integer`, `enableExternalObjectDump:boolean`, `endpointTimeoutSeconds:integer`, `externalObjectName:string`, `externalObjectProject:string`, `launchConfigurationName:string`, `projectName:string`, `runKey:string`, `runMode:string`, `startupOption:string`, `updateBeforeLaunch:boolean`, `waitForEndpoint:string` | delegate DebugSessionStarter |
 | `LaunchDebuggerTool` | `debug_status` | `action:string`, `applicationId:string` | delegate DebugStateReader |
