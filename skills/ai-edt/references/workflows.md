@@ -13,8 +13,10 @@ its actual response decide whether the chosen arguments are accepted.
 3. `get_module_structure` for the module that matters, then `read_method_source` for the two or
    three methods that matter. Do not read whole modules.
 4. `code_search operation=call_hierarchy` with `direction=incoming` to learn who calls a method,
-   `outgoing` to see what it calls. `depth` walks past the immediate neighbours, up to
-   five levels; cycles are dropped rather than followed.
+   `outgoing` to see what it calls. For incoming calls, `depth` follows up to five levels
+   and skips cycles. Treat `cancelled by the operator` as an incomplete answer, not as evidence
+   that a method has no calls. Some rows may show only the module path. If the code changed
+   during the search, wait for EDT to update its index and retry.
 5. `code_search operation=object_references` for everything that touches a metadata object,
    including forms, roles and subsystems - references a text search cannot find.
 
