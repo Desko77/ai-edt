@@ -560,8 +560,9 @@ public class CodeSearchTool implements IMcpTool
             sb.append("- **object_references** - find every reference to a metadata FQN " //$NON-NLS-1$
                 + "(Catalog.X / Document.Y / CommonModule.Z), with sister-project " //$NON-NLS-1$
                 + "auto-scope when projectName is omitted.\n"); //$NON-NLS-1$
-            sb.append("- **method_references** - find calls to a specific method by name; " //$NON-NLS-1$
-                + "wholeWord=true is forced so prefix matches do not leak in.\n"); //$NON-NLS-1$
+            sb.append("- **method_references** - text candidates for a method name; " //$NON-NLS-1$
+                + "wholeWord=true is forced so prefix matches do not leak in. When the module " //$NON-NLS-1$
+                + "and the method are both known, use call_hierarchy instead.\n"); //$NON-NLS-1$
             sb.append("- **resolve_symbol** - go-to-definition for a method symbol " //$NON-NLS-1$
                 + "(e.g. ОбщегоНазначения.СообщитьПользователю).\n"); //$NON-NLS-1$
             sb.append("- **call_hierarchy** - direct incoming (callers) or outgoing (callees) calls of a method.\n"); //$NON-NLS-1$
@@ -583,7 +584,8 @@ public class CodeSearchTool implements IMcpTool
                 sb.append("|------|-----------|\n"); //$NON-NLS-1$
                 sb.append("| Find a string anywhere in BSL | text_search |\n"); //$NON-NLS-1$
                 sb.append("| Where is `Catalog.Контрагенты` used | object_references |\n"); //$NON-NLS-1$
-                sb.append("| Where is `СообщитьПользователю` called | method_references |\n"); //$NON-NLS-1$
+                sb.append("| Where is `СообщитьПользователю` called, module unknown | method_references |\n"); //$NON-NLS-1$
+                sb.append("| Who calls a method in a known module | call_hierarchy |\n"); //$NON-NLS-1$
                 sb.append("| Open the source of a symbol | resolve_symbol |\n"); //$NON-NLS-1$
                 sb.append("| Map calls in/out of a method | call_hierarchy |\n"); //$NON-NLS-1$
                 sb.append("| Type / hover at a position | symbol_info |\n"); //$NON-NLS-1$
@@ -616,9 +618,9 @@ public class CodeSearchTool implements IMcpTool
                     + "predefined / fields (attribute/dimension refs) / bsl (BSL code).\n"); //$NON-NLS-1$
                 return sb.toString() + parametersOf(topic);
             case "method_references": //$NON-NLS-1$
-                sb.append("# code_search operation=method_references\n\nDelegates to search_in_code " //$NON-NLS-1$
-                    + "with wholeWord=true. Pass methodName (or query) plus projectName. " //$NON-NLS-1$
-                    + "fileMask narrows to a metadata folder if needed.\n"); //$NON-NLS-1$
+                sb.append("# code_search operation=method_references\n\nText candidates, not " //$NON-NLS-1$
+                    + "confirmed calls. use call_hierarchy when the module and method are " //$NON-NLS-1$
+                    + "known. wholeWord=true.\n"); //$NON-NLS-1$
                 return sb.toString() + parametersOf(topic);
             case "resolve_symbol": //$NON-NLS-1$
                 sb.append("# code_search operation=resolve_symbol\n\nDelegates to go_to_definition. " //$NON-NLS-1$

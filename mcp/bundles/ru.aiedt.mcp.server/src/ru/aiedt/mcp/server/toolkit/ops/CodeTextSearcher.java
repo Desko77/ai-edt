@@ -451,6 +451,11 @@ public class CodeTextSearcher
                     // Retry found nothing but did not finish - a plain "no matches" would hide
                     // that the flexible-whitespace pass was cut short by the time budget.
                     retryCutShort = true;
+                    collector.timedOut = true;
+                    if (collector.interruptedModule == null)
+                    {
+                        collector.interruptedModule = retry.interruptedModule;
+                    }
                 }
             }
         }
@@ -620,8 +625,7 @@ public class CodeTextSearcher
     {
         StringBuilder builder = new StringBuilder();
         builder.append("## Hit Count for \"").append(MarkdownContainment.data(query)).append("\"\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
-        builder.append("**Total hits:** ").append(collector.totalMatches).append(" across **") //$NON-NLS-1$ //$NON-NLS-2$
-            .append(collector.totalMatchedFiles).append("** modules\n"); //$NON-NLS-1$
+        appendHitTotal(builder, collector);
         if (collector.skippedFiles > 0)
         {
             builder.append("**Caution:** ").append(collector.skippedFiles) //$NON-NLS-1$
@@ -645,8 +649,8 @@ public class CodeTextSearcher
     {
         StringBuilder builder = new StringBuilder();
         builder.append("## Matched Modules for \"").append(MarkdownContainment.data(query)).append("\"\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
-        builder.append("**Total hits:** ").append(collector.totalMatches).append(" across **") //$NON-NLS-1$ //$NON-NLS-2$
-            .append(collector.totalMatchedFiles).append("** modules\n\n"); //$NON-NLS-1$
+        appendHitTotal(builder, collector);
+        builder.append("\n"); //$NON-NLS-1$
         if (collector.skippedFiles > 0)
         {
             builder.append("**Caution:** ").append(collector.skippedFiles) //$NON-NLS-1$
@@ -658,7 +662,8 @@ public class CodeTextSearcher
         }
         if (collector.matchCountByFile.isEmpty())
         {
-            builder.append("Nothing matched.\n"); //$NON-NLS-1$
+            builder.append(unfinished(collector) ? "No hits were collected before the scan stopped.\n" //$NON-NLS-1$
+                : "Nothing matched.\n"); //$NON-NLS-1$
             return builder.toString();
         }
         builder.append("| Module | Hits |\n"); //$NON-NLS-1$
@@ -683,8 +688,15 @@ public class CodeTextSearcher
     {
         StringBuilder builder = new StringBuilder();
         builder.append("## Search Hits for \"").append(MarkdownContainment.data(query)).append("\"\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
-        builder.append("**Overall:** ").append(collector.totalMatches).append(" hits across ") //$NON-NLS-1$ //$NON-NLS-2$
-            .append(collector.totalMatchedFiles).append(" modules"); //$NON-NLS-1$
+        if (unfinished(collector) && collector.totalMatches == 0)
+        {
+            builder.append("**Overall:** 0 hits collected before the scan stopped"); //$NON-NLS-1$
+        }
+        else
+        {
+            builder.append("**Overall:** ").append(collector.totalMatches).append(" hits across ") //$NON-NLS-1$ //$NON-NLS-2$
+                .append(collector.totalMatchedFiles).append(" modules"); //$NON-NLS-1$
+        }
         if (collector.collectedMatches < collector.totalMatches)
         {
             builder.append(" (limited to the first ").append(collector.collectedMatches).append(")"); //$NON-NLS-1$ //$NON-NLS-2$
@@ -703,7 +715,8 @@ public class CodeTextSearcher
 
         if (collector.totalMatches == 0)
         {
-            builder.append("Nothing matched.\n"); //$NON-NLS-1$
+            builder.append(unfinished(collector) ? "No hits were collected before the scan stopped.\n" //$NON-NLS-1$
+                : "Nothing matched.\n"); //$NON-NLS-1$
             return builder.toString();
         }
 
@@ -758,6 +771,30 @@ public class CodeTextSearcher
         }
         builder.append("\n"); //$NON-NLS-1$
         return builder.toString();
+    }
+
+    /**
+     * Writes the hit total. A scan that stopped before it finished does not present a collected
+     * zero as the total of a finished search.
+     *
+     * @param builder the answer being written
+     * @param collector the collector the answer is read from
+     */
+    private static void appendHitTotal(StringBuilder builder, SearchCollector collector)
+    {
+        if (unfinished(collector) && collector.totalMatches == 0)
+        {
+            builder.append("**Total hits:** 0 collected before the scan stopped (not a finished total)\n"); //$NON-NLS-1$
+            return;
+        }
+        builder.append("**Total hits:** ").append(collector.totalMatches).append(" across **") //$NON-NLS-1$ //$NON-NLS-2$
+            .append(collector.totalMatchedFiles).append("** modules\n"); //$NON-NLS-1$
+    }
+
+    /** True when the walk stopped on the budget, an interrupt or an operator cancel. */
+    private static boolean unfinished(SearchCollector collector)
+    {
+        return collector.timedOut || collector.wasInterrupted || collector.cancelled;
     }
 
     /**
