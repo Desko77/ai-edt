@@ -17,6 +17,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 import org.eclipse.core.resources.IProject;
@@ -46,12 +47,6 @@ import com._1c.g5.v8.dt.bsl.model.Module;
  * {@link Method} nodes. The text then goes through the public {@code read_method_source}
  * {@code methodBatch} route against a plain file on disk. The annotated method is an ordinary
  * server procedure of a managed form; the second method is the control without a pragma.
- * </p>
- * <p>
- * On the current base the control agrees and the annotated method does not: the parsed node starts
- * on {@code &НаСервере}, while the batch block starts on the declaration one line below. The
- * annotated test is therefore the red reproduction of that difference, and the control pins the
- * otherwise equal boundary.
  * </p>
  */
 public class ABatchMethodBlockStartsWhereItsParsedNodeStartsTest
@@ -172,6 +167,180 @@ public class ABatchMethodBlockStartsWhereItsParsedNodeStartsTest
             startLine + emitted.length - 1);
         assertEquals("the control span is returned whole", //$NON-NLS-1$
             String.join("\n", java.util.Arrays.copyOfRange(LINES, startLine - 1, endLine)), block); //$NON-NLS-1$
+    }
+
+    @Test
+    public void leadingAndInterleavedCommentsAndWhitespaceKeepTheModelBoundary() throws Exception
+    {
+        String unrelated = "// Module heading\n\n"; //$NON-NLS-1$
+        String prefix = "\t// Leading method comment\n\t&НаКлиенте // &NotAnotherPragma\n\n" //$NON-NLS-1$
+            + "\t// Between pragmas\n\t&Перед(\"Обработать\")\n\n\t// After the pragmas\n\n"; //$NON-NLS-1$
+        assertModelBlock("Interleaved", unrelated + prefix + RUSSIAN_METHOD, prefix + RUSSIAN_METHOD); //$NON-NLS-1$
+    }
+
+    @Test
+    public void consecutivePragmasStartAtTheFirstAmpersand() throws Exception
+    {
+        String expected = "&AtClient &Before(\"Target\")\n&AtServerNoContext\n" + ENGLISH_METHOD; //$NON-NLS-1$
+        assertModelBlock("Consecutive", expected, expected); //$NON-NLS-1$
+    }
+
+    @Test
+    public void aDetachedCommentIsNotLeadingDocumentationEvenForTheFirstMethod() throws Exception
+    {
+        String expected = "&AtServer\n\n" + ENGLISH_METHOD; //$NON-NLS-1$
+        assertModelBlock("First", "// Module heading\n\t\n" + expected, expected); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    @Test
+    public void interceptionPragmasKeepTheirStringArgumentInBothLanguages() throws Exception
+    {
+        String[] pragmas = { "&Перед", "&После", "&Вместо", "&ИзменениеИКонтроль", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            "&Before", "&After", "&Around", "&ChangeAndValidate" }; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        for (int i = 0; i < pragmas.length; i++)
+        {
+            String expected = pragmas[i] + "(\"Target\")\n" + ENGLISH_METHOD; //$NON-NLS-1$
+            assertModelBlock("Interception" + i, expected, expected); //$NON-NLS-1$
+        }
+    }
+
+    @Test
+    public void multilinePragmaMayContainCommentAndPragmaCharactersInItsArgument() throws Exception
+    {
+        String expected = "&Before\n\t( // before the argument\n\t\"Part // &AtClient \"\"rest\"\"\"\n" //$NON-NLS-1$
+            + "\t) // after the argument\n" + ENGLISH_METHOD; //$NON-NLS-1$
+        assertModelBlock("Multiline", expected, expected); //$NON-NLS-1$
+    }
+
+    @Test
+    public void aPragmaOnTheDeclarationLineKeepsThatMethodInTheBatch() throws Exception
+    {
+        String expected = "&AtServer\n\t&Before(\"Target\") " + ENGLISH_METHOD; //$NON-NLS-1$
+        assertModelBlock("Inline", expected, expected); //$NON-NLS-1$
+    }
+
+    @Test
+    public void aFirstLinePragmaSurvivesTabsCrLfAndByteOrderMark() throws Exception
+    {
+        String expected = "\t&НаСервере\n\t" + RUSSIAN_METHOD; //$NON-NLS-1$
+        assertModelBlock("Bom", "\uFEFF" + expected.replace("\n", "\r\n"), expected); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+    }
+
+    @Test
+    public void adjacentMethodsDoNotSharePragmasOrComments() throws Exception
+    {
+        String expected = "\t// Current method\n\t&AtServer\n" + ENGLISH_METHOD; //$NON-NLS-1$
+        String foreign = "&AtClient\nProcedure Previous()\n\tValue = \"&Before\n" //$NON-NLS-1$
+            + "\t|&After\"; // &Around\n\t// &ChangeAndValidate(\"NotAPragma\")\nEndProcedure // &AtClient\n"; //$NON-NLS-1$
+        assertModelBlock("Adjacent", foreign + expected, expected); //$NON-NLS-1$
+    }
+
+    @Test
+    public void preprocessorLinesAreHardBoundariesForTheBatch() throws Exception
+    {
+        String expected = "// Method comment\n&НаСервере\n" + RUSSIAN_METHOD; //$NON-NLS-1$
+        String conditional = "// Outside conditional\n#Если Сервер Тогда\n" + expected + "\n#КонецЕсли"; //$NON-NLS-1$ //$NON-NLS-2$
+        String region = "// Outside region\n#Область Example\n" + expected + "\n#КонецОбласти"; //$NON-NLS-1$ //$NON-NLS-2$
+        assertModelBlock("Conditional", conditional, expected); //$NON-NLS-1$
+        assertModelBlock("Region", region, expected); //$NON-NLS-1$
+    }
+
+    @Test
+    public void controlledChangesAreNotInterpretedAcrossTheirMarkers() throws Exception
+    {
+        String path = writeModule("Controlled", "&ИзменениеИКонтроль(\"Target\")\n" //$NON-NLS-1$ //$NON-NLS-2$
+            + "#Вставка\n" + RUSSIAN_METHOD + "\n#КонецВставки\n" //$NON-NLS-1$ //$NON-NLS-2$
+            + "&НаКлиенте\n#Удаление\n" + ENGLISH_METHOD + "\n#КонецУдаления"); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals(RUSSIAN_METHOD, batchBlock(batchAnswer(path, "Example", false), "Example")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals(ENGLISH_METHOD, batchBlock(batchAnswer(path, "ExampleEn", false), "ExampleEn")); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    @Test
+    public void anIncompletePragmaDoesNotWidenTheMethodBlock() throws Exception
+    {
+        String path = writeModule("Incomplete", "&AtClient\n&Before(\"Target\"\n" + ENGLISH_METHOD); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals(ENGLISH_METHOD, batchBlock(batchAnswer(path, "ExampleEn", false), "ExampleEn")); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    @Test
+    public void parsedDocumentationUsesTheLeadingCommentOtherwiseKeepsTheOldBatchComment() throws Exception
+    {
+        String above = "// Above the pragma.\n"; //$NON-NLS-1$
+        String between = "// Below the pragma.\n"; //$NON-NLS-1$
+        String pragma = "&AtServer\n"; //$NON-NLS-1$
+        assertDocumentation("DocAbove", above + pragma, "Above the pragma.", "Above the pragma."); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        assertDocumentation("DocBelow", pragma + between, null, "Below the pragma."); //$NON-NLS-1$ //$NON-NLS-2$
+        assertDocumentation("DocBoth", above + pragma + between, "Above the pragma.", "Above the pragma."); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        assertDocumentation("DocNone", pragma, null, null); //$NON-NLS-1$
+        assertDocumentation("DocDetached", above + "\n" + pragma, null, null); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    private static final String RUSSIAN_METHOD = "Асинх Процедура Example()\n\tРезультат = 1;\nКонецПроцедуры"; //$NON-NLS-1$
+
+    private static final String ENGLISH_METHOD = "Async Function ExampleEn()\n\tReturn 1;\nEndFunction"; //$NON-NLS-1$
+
+    private static void assertModelBlock(String fixture, String text, String expected) throws Exception
+    {
+        String name = expected.endsWith("EndFunction") ? "ExampleEn" : "Example"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        String path = writeModule(fixture, text);
+        String single = renderSingleFromModel(text, path, name, false);
+        int codeStart = single.indexOf("```bsl\n") + "```bsl\n".length(); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("model-backed single read in " + fixture, expected, //$NON-NLS-1$
+            single.substring(codeStart, single.indexOf("\n```", codeStart))); //$NON-NLS-1$
+        assertEquals("batch in " + fixture, expected, batchBlock(batchAnswer(path, name, false), name)); //$NON-NLS-1$
+    }
+
+    private static void assertDocumentation(String fixture, String prefix, String singleDescription,
+        String batchDescription) throws Exception
+    {
+        String text = prefix + ENGLISH_METHOD;
+        String path = writeModule(fixture, text);
+        String name = "ExampleEn"; //$NON-NLS-1$
+        assertEquals("model-backed single documentation in " + fixture, singleDescription, //$NON-NLS-1$
+            parsedDescription(renderSingleFromModel(text, path, name, true)));
+        assertEquals("batch documentation in " + fixture, batchDescription, //$NON-NLS-1$
+            parsedDescription(batchAnswer(path, name, true)));
+    }
+
+    private static String parsedDescription(String answer)
+    {
+        String header = "## Parsed Documentation\n\n"; //$NON-NLS-1$
+        int start = answer.indexOf(header);
+        return start < 0 ? null : answer.substring(start + header.length()).strip();
+    }
+
+    // No EDT project or UI is needed: the real Xtext node drives the unchanged single-read renderer.
+    private static String renderSingleFromModel(String text, String path, String name, boolean includeDoc)
+        throws Exception
+    {
+        String normalized = text.replace("\r\n", "\n"); //$NON-NLS-1$ //$NON-NLS-2$
+        if (normalized.startsWith("\uFEFF")) //$NON-NLS-1$
+        {
+            normalized = normalized.substring(1);
+        }
+        Method method = BslModuleAccess.findMethod(parse(normalized), name);
+        assertNotNull("the BSL parser found " + name, method); //$NON-NLS-1$
+        var render = MethodSourceReader.class.getDeclaredMethod("renderMethodViaEmf", Method.class, //$NON-NLS-1$
+            String.class, String.class, boolean.class, List.class);
+        render.setAccessible(true);
+        return (String)render.invoke(new MethodSourceReader(), method, path, PROJECT, includeDoc,
+            List.of(normalized.split("\n", -1))); //$NON-NLS-1$
+    }
+
+    private static String writeModule(String fixture, String text) throws Exception
+    {
+        String path = "Forms/" + fixture + "/Module.bsl"; //$NON-NLS-1$ //$NON-NLS-2$
+        Path file = root.resolve(PROJECT).resolve("src").resolve(path); //$NON-NLS-1$
+        Files.createDirectories(file.getParent());
+        Files.writeString(file, text, StandardCharsets.UTF_8);
+        project.refreshLocal(IResource.DEPTH_INFINITE, new NullProgressMonitor());
+        return path;
+    }
+
+    private static String batchAnswer(String path, String name, boolean includeDoc)
+    {
+        return new MethodSourceReader().execute(Map.of("projectName", PROJECT, "modulePath", path, //$NON-NLS-1$ //$NON-NLS-2$
+            "methodBatch", "[\"" + name + "\"]", "includeDoc", Boolean.toString(includeDoc))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
     }
 
     /**
