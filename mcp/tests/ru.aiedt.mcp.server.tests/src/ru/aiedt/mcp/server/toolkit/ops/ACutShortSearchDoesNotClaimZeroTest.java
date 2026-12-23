@@ -17,6 +17,7 @@ import java.util.Map;
 
 import org.eclipse.core.resources.IProject;
 import org.eclipse.core.resources.IProjectDescription;
+import org.eclipse.core.resources.IResource;
 import org.eclipse.core.resources.IWorkspace;
 import org.eclipse.core.resources.ResourcesPlugin;
 import org.eclipse.core.runtime.CoreException;
@@ -47,7 +48,7 @@ public class ACutShortSearchDoesNotClaimZeroTest
      * twenty seconds, so a five-second budget ends inside the first module, before the later
      * module that holds the call has been read.
      */
-    private static final String RUNAWAY = "a".repeat(100) + "\r\n"; //$NON-NLS-1$
+    private static final String RUNAWAY = "a".repeat(100) + "\r\na\ta\r\n"; //$NON-NLS-1$
 
     private static final String CALL = "Процедура СообщитьПользователю() Экспорт\r\n" //$NON-NLS-1$
         + "\tСообщитьПользователю();\r\n" //$NON-NLS-1$
@@ -194,33 +195,45 @@ public class ACutShortSearchDoesNotClaimZeroTest
     @Test
     public void aRetryWalkFailureIsNotASpentBudget()
     {
-        try
-        {
-            String answer = new CodeTextSearcher().execute(args("projectName", PROJECT, //$NON-NLS-1$
-                "query", "Сообщить Пользователю", //$NON-NLS-1$ //$NON-NLS-2$
-                "outputMode", "full", //$NON-NLS-1$ //$NON-NLS-2$
-                "timeoutSeconds", "5"), //$NON-NLS-1$ //$NON-NLS-2$
-                java.util.regex.Pattern::compile, pass ->
+        String answer = retryWithWalkFailure("src", "the retry walk could not read the module\n# Data heading"); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(answer, answer.contains("the retry walk could not read the module\n\\# Data heading")); //$NON-NLS-1$
+        assertTrue(answer, answer.contains("walk failed")); //$NON-NLS-1$
+        assertCollectedBeforeTheScanStopped(answer);
+        assertFalse(answer, answer.contains("SCAN CUT SHORT")); //$NON-NLS-1$
+        assertFalse(answer, answer.contains("timeoutSeconds")); //$NON-NLS-1$
+        assertNotAFinishedZero(answer);
+    }
+
+    @Test
+    public void aRetryWalkFailureAfterAHitReportsPartialResults()
+    {
+        String answer = retryWithWalkFailure("src/CommonModules/Later", "the retry walk stopped"); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(answer, answer.contains("**Overall:** 1 hits across 1 modules")); //$NON-NLS-1$
+        assertTrue(answer, answer.contains("partial hits")); //$NON-NLS-1$
+        assertTrue(answer, answer.contains("walk failed: the retry walk stopped")); //$NON-NLS-1$
+        assertFalse(answer, answer.contains("SCAN CUT SHORT")); //$NON-NLS-1$
+    }
+
+    private static String retryWithWalkFailure(String atPath, String message)
+    {
+        return new CodeTextSearcher().execute(args("projectName", PROJECT, //$NON-NLS-1$
+            "query", "a a", "outputMode", "full"), java.util.regex.Pattern::compile, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            new CodeTextSearcher.PassProbe()
+            {
+                @Override
+                public void beforePass(int pass)
                 {
-                    if (pass == 2)
+                }
+
+                @Override
+                public void beforeVisit(int pass, IResource resource) throws CoreException
+                {
+                    if (pass == 2 && atPath.equals(resource.getProjectRelativePath().toString()))
                     {
-                        CodeTextSearcher.injectedWalkFailure = new CoreException(new Status(IStatus.ERROR,
-                            "ru.aiedt.mcp.server", "the retry walk could not read the module")); //$NON-NLS-1$ //$NON-NLS-2$
+                        throw new CoreException(new Status(IStatus.ERROR, "ru.aiedt.mcp.server", message)); //$NON-NLS-1$
                     }
-                });
-            assertTrue(answer, answer.contains("the retry walk could not read the module")); //$NON-NLS-1$
-            assertTrue(answer, answer.contains("walk failed")); //$NON-NLS-1$
-            assertCollectedBeforeTheScanStopped(answer);
-            assertFalse(answer, answer.contains("SCAN CUT SHORT")); //$NON-NLS-1$
-            assertFalse(answer, answer.contains("timeoutSeconds")); //$NON-NLS-1$
-            assertFalse(answer, answer.contains("Nothing matched.")); //$NON-NLS-1$
-            assertFalse(answer,
-                answer.contains("**Total hits:** 0 across") || answer.contains("**Overall:** 0 hits across")); //$NON-NLS-1$ //$NON-NLS-2$
-        }
-        finally
-        {
-            CodeTextSearcher.injectedWalkFailure = null;
-        }
+                }
+            });
     }
 
     /**
@@ -230,28 +243,25 @@ public class ACutShortSearchDoesNotClaimZeroTest
     @Test
     public void aCutShortRetryCountsTheFilesItScanned()
     {
-        try
-        {
-            String answer = new CodeTextSearcher().execute(args("projectName", PROJECT, //$NON-NLS-1$
-                "query", "Сообщить Пользователю", //$NON-NLS-1$ //$NON-NLS-2$
-                "outputMode", "full", //$NON-NLS-1$ //$NON-NLS-2$
-                "timeoutSeconds", "5"), //$NON-NLS-1$ //$NON-NLS-2$
-                java.util.regex.Pattern::compile, pass ->
+        String answer = new CodeTextSearcher().execute(args("projectName", PROJECT, //$NON-NLS-1$
+            "query", "Сообщить Пользователю", "outputMode", "full", "timeoutSeconds", "5"), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$
+            java.util.regex.Pattern::compile, new CodeTextSearcher.PassProbe()
+            {
+                @Override
+                public void beforePass(int pass)
                 {
-                    if (pass == 2)
-                    {
-                        CodeTextSearcher.retryDeadlineOverride = 1L;
-                    }
-                });
-            assertTrue(answer, answer.contains("~0 files scanned so far")); //$NON-NLS-1$
-            assertFalse(answer, answer.contains("~2 files scanned so far")); //$NON-NLS-1$
-            assertCollectedBeforeTheScanStopped(answer);
-            assertFalse(answer, answer.contains("Nothing matched.")); //$NON-NLS-1$
-        }
-        finally
-        {
-            CodeTextSearcher.retryDeadlineOverride = 0L;
-        }
+                }
+
+                @Override
+                public long retryDeadline(long deadline)
+                {
+                    return System.nanoTime() - 1;
+                }
+            });
+        assertTrue(answer, answer.contains("~0 files scanned so far")); //$NON-NLS-1$
+        assertFalse(answer, answer.contains("~2 files scanned so far")); //$NON-NLS-1$
+        assertCollectedBeforeTheScanStopped(answer);
+        assertFalse(answer, answer.contains("Nothing matched.")); //$NON-NLS-1$
     }
 
     /**

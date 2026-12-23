@@ -84,23 +84,17 @@ public class CodeTextSearcher
          * @param pass 1 for the initial scan, 2 for the flexible-whitespace retry
          */
         void beforePass(int pass);
+
+        default long retryDeadline(long deadline)
+        {
+            return deadline;
+        }
+
+        default void beforeVisit(int pass, IResource resource) throws CoreException
+        {
+            // No-op in production.
+        }
     }
-
-    /**
-     * Walk failure the next resource visit throws. A test sets it from {@link PassProbe} so a
-     * {@link CoreException} leaves the flexible-whitespace retry through {@code src.accept}, which
-     * {@link PassProbe} itself cannot do. Production leaves it null. Cleared when thrown and at the
-     * start of each search.
-     */
-    static volatile CoreException injectedWalkFailure;
-
-    /**
-     * When non-zero, the flexible-whitespace retry uses this deadline instead of the caller's. A
-     * test sets it from {@link PassProbe} so the retry stops before it counts a file, and the banner
-     * can be told apart from the completed first pass. Production leaves it at zero. Cleared when
-     * read and at the start of each search.
-     */
-    static volatile long retryDeadlineOverride;
 
     /** What the flexible-whitespace retry produced, filled by the guarded worker. */
     private static final class RetryRun
@@ -213,8 +207,6 @@ public class CodeTextSearcher
     String execute(Map<String, String> params, RegexStackGuard.PatternCompiler patternCompiler,
         PassProbe passProbe)
     {
-        injectedWalkFailure = null;
-        retryDeadlineOverride = 0;
         String projectName = JsonUtils.extractStringArgument(params, "projectName"); //$NON-NLS-1$
         String query = JsonUtils.extractStringArgument(params, "query"); //$NON-NLS-1$
 
@@ -322,6 +314,9 @@ public class CodeTextSearcher
             throw RegexStackGuard.unchecked(compiled.failure);
         }
         Pattern pattern = compiled.value;
+        LiteralSearchPrefilter prefilter = !isRegex && expression.equals(pattern.pattern())
+            && pattern.flags() == (patternFlags | Pattern.UNICODE_CASE)
+                ? LiteralSearchPrefilter.compile(query, caseSensitive) : null;
 
         String metadataFolderPrefix = null;
         if (metadataType != null && !metadataType.isEmpty())
@@ -344,7 +339,7 @@ public class CodeTextSearcher
         ToolCallScope scope = ToolCallScope.current();
         ToolCallScope.Cancellation cancellation = scope != null ? scope.cancellation() : null;
         SearchCollector collector = new SearchCollector(pattern, fileMask, metadataFolderPrefix,
-            collectDetails, maxResults, linesBefore, linesAfter, deadline, cancellation);
+            collectDetails, maxResults, linesBefore, linesAfter, deadline, cancellation, prefilter, passProbe, 1);
 
         List<IResource> roots = new ArrayList<>();
         for (IProject project : searched)
@@ -384,7 +379,7 @@ public class CodeTextSearcher
         }
         if (scanned.failure instanceof CoreException)
         {
-            return "Error: the project search failed: " + scanned.failure.getMessage(); //$NON-NLS-1$
+            return "Error: the project search failed: " + MarkdownContainment.data(scanned.failure.getMessage()); //$NON-NLS-1$
         }
         if (scanned.failure != null)
         {
@@ -428,11 +423,10 @@ public class CodeTextSearcher
                 {
                     return null;
                 }
-                long deadlineForRetry = retryDeadlineOverride != 0 ? retryDeadlineOverride : retryDeadline;
-                retryDeadlineOverride = 0;
+                long deadlineForRetry = passProbe.retryDeadline(retryDeadline);
                 SearchCollector retry = new SearchCollector(relaxed, retryFileMask, retryMetadataFolderPrefix,
                     retryCollectDetails, retryMaxResults, retryLinesBefore, retryLinesAfter, deadlineForRetry,
-                    retryCancellation);
+                    retryCancellation, null, passProbe, 2);
                 retried.collector = retry;
                 try
                 {
@@ -468,6 +462,8 @@ public class CodeTextSearcher
             SearchCollector retry = retried.collector;
             if (retry != null)
             {
+                retryWalkFailure = retried.walkFailure;
+                retry.walkFailed = retryWalkFailure != null;
                 if (retry.totalMatches > 0)
                 {
                     collector = retry;
@@ -492,9 +488,8 @@ public class CodeTextSearcher
                     collector.wasInterrupted = true;
                     copyRetryProgress(collector, retry);
                 }
-                else if (retried.walkFailure != null)
+                else if (retryWalkFailure != null)
                 {
-                    retryWalkFailure = retried.walkFailure;
                     collector.walkFailed = true;
                     copyRetryProgress(collector, retry);
                 }
@@ -522,7 +517,7 @@ public class CodeTextSearcher
             formatted = formatFullOutput(query, collector, compact);
         }
 
-        if (relaxedRetry)
+        if (relaxedRetry && retryWalkFailure == null)
         {
             formatted = "_No exact match; retried with flexible whitespace (\\\\s+ between tokens) " //$NON-NLS-1$
                 + "and this is what came up._\n\n" + formatted; //$NON-NLS-1$
@@ -532,7 +527,7 @@ public class CodeTextSearcher
             formatted = "_No exact match; a flexible-whitespace retry started but was cut short " //$NON-NLS-1$
                 + "by the time budget - narrow the query or metadataType and try again._\n\n" + formatted; //$NON-NLS-1$
         }
-        else if (retryWalkFailure != null)
+        if (retryWalkFailure != null)
         {
             String detail = retryWalkFailure.getMessage();
             if (detail == null || detail.isBlank())
@@ -540,7 +535,8 @@ public class CodeTextSearcher
                 detail = "the walk failed"; //$NON-NLS-1$
             }
             formatted = "_No exact match; the flexible-whitespace retry did not finish because the " //$NON-NLS-1$
-                + "walk failed: " + detail + "._\n\n" + formatted; //$NON-NLS-1$ //$NON-NLS-2$
+                + "walk failed: " + MarkdownContainment.data(detail) //$NON-NLS-1$
+                + (relaxedRetry ? ". The partial hits are shown below._\n\n" : "._\n\n") + formatted; //$NON-NLS-1$ //$NON-NLS-2$
         }
         else if (retryInterrupted)
         {
@@ -1124,6 +1120,12 @@ public class CodeTextSearcher
     {
         private final Pattern pattern;
 
+        private final LiteralSearchPrefilter prefilter;
+
+        private final PassProbe passProbe;
+
+        private final int pass;
+
         private final String fileMask;
 
         private final String metadataFolderPrefix;
@@ -1177,9 +1179,12 @@ public class CodeTextSearcher
 
         SearchCollector(Pattern pattern, String fileMask, String metadataFolderPrefix,
             boolean collectDetails, int maxResults, int linesBefore, int linesAfter, long deadline,
-            ToolCallScope.Cancellation cancellation)
+            ToolCallScope.Cancellation cancellation, LiteralSearchPrefilter prefilter, PassProbe passProbe, int pass)
         {
             this.pattern = pattern;
+            this.prefilter = prefilter;
+            this.passProbe = passProbe;
+            this.pass = pass;
             this.fileMask = fileMask;
             this.metadataFolderPrefix = metadataFolderPrefix;
             this.collectDetails = collectDetails;
@@ -1198,12 +1203,7 @@ public class CodeTextSearcher
                 wasInterrupted = true;
                 return false;
             }
-            CoreException injected = injectedWalkFailure;
-            if (injected != null)
-            {
-                injectedWalkFailure = null;
-                throw injected;
-            }
+            passProbe.beforeVisit(pass, resource);
             if (cancellation != null && cancellation.isCancelled())
             {
                 // The operator cancelled: stop the scan at this file boundary and keep whatever was
@@ -1330,10 +1330,20 @@ public class CodeTextSearcher
         private void searchInText(String content, String displayPath)
         {
             scanningModule = displayPath;
-            Matcher matcher = pattern.matcher(new BudgetCheckedText(content, deadline));
             int fileMatches = 0;
             try
             {
+                if (prefilter != null && !prefilter.mayMatch(content, () ->
+                {
+                    if (System.nanoTime() - deadline > 0)
+                    {
+                        throw new MatchBudgetSpentException();
+                    }
+                }))
+                {
+                    return;
+                }
+                Matcher matcher = pattern.matcher(new BudgetCheckedText(content, deadline));
                 if (!matcher.find())
                 {
                     return;
