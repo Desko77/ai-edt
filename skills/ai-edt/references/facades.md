@@ -44,6 +44,11 @@ The resource does not replace operation help or the call's own checks.
 | `security_audit` | `audit_role_rights`, `find_rls_violations`, `sensitive_data_scan`, `help` |
 | `support_registry` | `status`, `list_objects`, `object_mode`, `snapshot_modes`, `restore_modes`, `help` |
 
+`code_search operation=text_search` preserves walk order even when reading files in parallel.
+`maxResults` caps the first hits shown, not the total counted. A budget or operator stop keeps
+only the prefix of the scan, and a failed flexible-whitespace retry can report partial hits.
+Do not treat these partial results as a complete search.
+
 `detect_query_anti_patterns` and `find_rls_violations` narrow to a module (`moduleFqn`) and a method
 (`methodName`), `project_metrics` to a subsystem (`subsystemName`, nested ones included),
 `sensitive_data_scan` to a module or a subsystem. An unknown target, or a selector that disagrees with

@@ -57,7 +57,7 @@ final class LiteralSearchPrefilter
     }
 
     /**
-     * Java 17 Pattern's Unicode literal slice accepts a raw code unit equal to its compiled fold,
+     * The Java 17 and 25 Pattern Unicode literal slice accepts a raw code unit equal to its compiled fold,
      * or one whose upper-then-lower simple fold equals it. Our needle's folds are fixed points,
      * so either case necessarily appears in the folded view inspected here. Case-sensitive slices
      * need exact code units. A word boundary can only rule out candidates; the matcher still checks
