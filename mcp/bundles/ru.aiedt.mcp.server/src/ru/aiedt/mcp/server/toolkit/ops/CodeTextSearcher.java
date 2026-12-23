@@ -88,6 +88,22 @@ public class CodeTextSearcher
      */
     private static final int MATCH_CLOCK_STRIDE = 1 << 12;
 
+    private final Semaphore extraFileWorkers;
+
+    /** Creates a searcher using the shared process-wide worker allowance. */
+    public CodeTextSearcher()
+    {
+        this(EXTRA_FILE_WORKERS);
+    }
+
+    /**
+     * @param extraFileWorkers the shared allowance used by this searcher and any competing searchers
+     */
+    CodeTextSearcher(Semaphore extraFileWorkers)
+    {
+        this.extraFileWorkers = extraFileWorkers;
+    }
+
     /**
      * A checkpoint called before each scan pass. Production passes a no-op; a test may raise the
      * cancellation flag or throw at a chosen pass without building a pattern that exhausts the
@@ -1190,7 +1206,7 @@ public class CodeTextSearcher
     }
 
     /** Coordinates one pass. Only the visitor submits, and only it can merge in walk order. */
-    private static final class SearchCollector
+    private final class SearchCollector
         implements IResourceVisitor
     {
         private final Pattern pattern;
@@ -1253,7 +1269,7 @@ public class CodeTextSearcher
                 checkBeforeNextModule();
                 // No search ever waits for another search's workers. Single-worker calls run
                 // directly on the already stack-guarded coordinator.
-                while (borrowed < MAX_FILE_WORKERS - 1 && EXTRA_FILE_WORKERS.tryAcquire())
+                while (borrowed < MAX_FILE_WORKERS - 1 && extraFileWorkers.tryAcquire())
                 {
                     borrowed++;
                 }
@@ -1276,8 +1292,18 @@ public class CodeTextSearcher
                     catch (CoreException | OperationCanceledException failure)
                     {
                         // The failed resource follows every file already offered by the visitor.
-                        // A stopped module earlier in the prefix takes precedence over that failure.
-                        drain();
+                        // An earlier module that cannot finish ends the prefix first. Keep a
+                        // diagnostic for the later walk failure without changing the reply.
+                        try
+                        {
+                            drain();
+                        }
+                        catch (RuntimeException | Error earlier)
+                        {
+                            Activator.logError("search_in_code: a later resource walk also failed: " //$NON-NLS-1$
+                                + failure.getMessage(), failure);
+                            throw earlier;
+                        }
                         throw failure;
                     }
                     drain();
@@ -1295,7 +1321,7 @@ public class CodeTextSearcher
                 }
                 finally
                 {
-                    EXTRA_FILE_WORKERS.release(borrowed);
+                    extraFileWorkers.release(borrowed);
                 }
             }
         }
@@ -1391,7 +1417,7 @@ public class CodeTextSearcher
                     }
                     catch (InterruptedException stopped)
                     {
-                        interrupted = true;
+                        interruptReaders();
                     }
                 }
             }
@@ -1408,11 +1434,22 @@ public class CodeTextSearcher
             }
         }
 
+        private void interruptReaders()
+        {
+            if (!interrupted)
+            {
+                // Publish the reason first: an interrupted read may throw IOException and clear
+                // the worker's interrupt flag. It must not be reported as an unreadable module.
+                interrupted = true;
+                workerThreads.forEach(Thread::interrupt);
+            }
+        }
+
         private void checkBeforeNextModule()
         {
             if (Thread.currentThread().isInterrupted())
             {
-                interrupted = true;
+                interruptReaders();
             }
             StopReason stop = stopReason();
             if (stop != null)
