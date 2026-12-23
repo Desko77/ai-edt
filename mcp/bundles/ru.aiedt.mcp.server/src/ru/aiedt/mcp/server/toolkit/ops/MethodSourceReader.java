@@ -662,6 +662,11 @@ public class MethodSourceReader
                     continue;
                 }
             }
+            else if (hasPrefix && !line.substring(0, prefix.nextColumn).isBlank())
+            {
+                // A dangling '&' can mistake the next line's Async for a pragma name.
+                hasPrefix = false;
+            }
             String name = matcher.group(1);
             available.add(name);
             String key = name.toLowerCase(Locale.ROOT);

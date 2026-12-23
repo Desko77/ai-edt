@@ -263,6 +263,59 @@ public class ABatchMethodBlockStartsWhereItsParsedNodeStartsTest
     }
 
     @Test
+    public void anInvalidAmpersandLineBeforeAMethodDoesNotWidenItsBlock() throws Exception
+    {
+        String[] invalidPrefixes = { "&\n", "& 1\n", "&(\n", "& // Incomplete pragma\n", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            "&\n\n", "&НаСервере\n&\n" }; //$NON-NLS-1$ //$NON-NLS-2$
+        String plain = "Процедура ExampleEn()\nКонецПроцедуры"; //$NON-NLS-1$
+        for (int i = 0; i < invalidPrefixes.length; i++)
+        {
+            String prefix = invalidPrefixes[i];
+            // EDT can treat Async as a pragma name across a line break. Batch keeps the declaration.
+            assertBatchRejectsAnIncompletePrefix("InvalidAsyncPrefix" + i, prefix, ENGLISH_METHOD); //$NON-NLS-1$
+            assertBatchRejectsAnIncompletePrefix("InvalidPlainPrefix" + i, prefix, plain); //$NON-NLS-1$
+        }
+    }
+
+    private static void assertBatchRejectsAnIncompletePrefix(String fixture, String prefix, String method)
+        throws Exception
+    {
+        String next = "&AtServer\nProcedure Next()\nEndProcedure"; //$NON-NLS-1$
+        String text = prefix + method + "\n" + next; //$NON-NLS-1$
+        String path = writeModule(fixture, text);
+        String answer = new MethodSourceReader().execute(Map.of("projectName", PROJECT, "modulePath", path, //$NON-NLS-1$ //$NON-NLS-2$
+            "methodBatch", "[\"ExampleEn\",\"Next\",\"Missing\"]")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals(fixture, method, batchBlock(answer, "ExampleEn")); //$NON-NLS-1$
+        assertEquals(fixture, next, batchBlock(answer, "Next")); //$NON-NLS-1$
+        assertTrue(answer, answer.contains("**Methods available** (2):\n\n- ExampleEn\n- Next\n")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void invalidAmpersandLinesInAMethodBodyDoNotInterruptTheBatch() throws Exception
+    {
+        String previous = "Procedure Previous()\n\t&\n\t& 1\n\t&(\nEndProcedure"; //$NON-NLS-1$
+        String path = writeModule("InvalidInBody", previous + "\n" + ENGLISH_METHOD); //$NON-NLS-1$ //$NON-NLS-2$
+        String answer = new MethodSourceReader().execute(Map.of("projectName", PROJECT, "modulePath", path, //$NON-NLS-1$ //$NON-NLS-2$
+            "methodBatch", "[\"Previous\",\"ExampleEn\"]")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals(previous, batchBlock(answer, "Previous")); //$NON-NLS-1$
+        assertEquals(ENGLISH_METHOD, batchBlock(answer, "ExampleEn")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void inlinePragmaArgumentDoesNotHideTheMethodParametersInParsedDocumentation() throws Exception
+    {
+        String name = "ExampleEn"; //$NON-NLS-1$
+        String text = "// Runs the annotated method.\n// Parameters:\n" //$NON-NLS-1$
+            + "// Input - String - The input text.\n// Count - Number - The requested count.\n" //$NON-NLS-1$
+            + "&Before(\"Target\") Procedure ExampleEn(Input, Count)\nEndProcedure"; //$NON-NLS-1$
+        String parsed = parsedDescription(batchAnswer(writeModule("InlineDoc", text), name, true)); //$NON-NLS-1$
+        assertNotNull("the batch returns parsed documentation", parsed); //$NON-NLS-1$
+        assertTrue(parsed, parsed.startsWith("Runs the annotated method.\n")); //$NON-NLS-1$
+        assertTrue(parsed, parsed.contains("| Input | String | The input text. |")); //$NON-NLS-1$
+        assertTrue(parsed, parsed.contains("| Count | Number | The requested count. |")); //$NON-NLS-1$
+    }
+
+    @Test
     public void parsedDocumentationUsesTheLeadingCommentOtherwiseKeepsTheOldBatchComment() throws Exception
     {
         String above = "// Above the pragma.\n"; //$NON-NLS-1$
