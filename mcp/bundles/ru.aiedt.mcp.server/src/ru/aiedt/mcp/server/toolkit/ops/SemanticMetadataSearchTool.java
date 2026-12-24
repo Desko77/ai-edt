@@ -9,13 +9,16 @@ package ru.aiedt.mcp.server.toolkit.ops;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
-import java.util.function.Supplier;
 
 import org.eclipse.core.resources.IProject;
+import org.eclipse.core.runtime.IProgressMonitor;
 import org.eclipse.core.runtime.OperationCanceledException;
 import org.eclipse.emf.ecore.EReference;
 
-import com._1c.g5.v8.dt.core.platform.IConfigurationProvider;
+import com._1c.g5.v8.bm.core.IBmTransaction;
+import com._1c.g5.v8.bm.integration.AbstractBmTask;
+import com._1c.g5.v8.bm.integration.IBmModel;
+import com._1c.g5.v8.dt.core.platform.IBmModelManager;
 import com._1c.g5.v8.dt.metadata.mdclass.Configuration;
 import com._1c.g5.v8.dt.metadata.mdclass.MdObject;
 
@@ -44,6 +47,12 @@ public class SemanticMetadataSearchTool implements IMcpTool
     {
         String run(IProject project, List<String> patterns, MetadataSearchResults results, EdtMetadataSearch.Monitor monitor)
             throws EdtMetadataSearch.Unavailable;
+    }
+
+    @FunctionalInterface
+    interface TopLevelSearch
+    {
+        void run(MetadataSearchResults results, EdtMetadataSearch.Monitor monitor);
     }
 
     private final NativeSearch nativeSearch;
@@ -105,14 +114,11 @@ public class SemanticMetadataSearchTool implements IMcpTool
         }
         try
         {
-            Map<String, Object> answer = search(project, () -> configuration(project), query, metadataType,
-                limit != null && limit > 0 ? limit : DEFAULT_LIMIT);
-            if ("edtSearchBusy".equals(answer.get("stopReason"))) //$NON-NLS-1$ //$NON-NLS-2$
-            {
-                return ToolResult.error("An EDT metadata search is still running. Try again after it stops.") //$NON-NLS-1$
-                    .put("errorCode", "edtSearchBusy").toJson(); //$NON-NLS-1$ //$NON-NLS-2$
-            }
-            return fitResponse(answer);
+            return render(search(project, (results, monitor) -> {
+                Activator activator = Activator.getDefault();
+                IBmModelManager manager = activator == null ? null : activator.getBmModelManager();
+                readTopLevel(manager == null ? null : manager.getModel(project), results, monitor);
+            }, query, metadataType, limit != null && limit > 0 ? limit : DEFAULT_LIMIT));
         }
         catch (IllegalArgumentException ex)
         {
@@ -120,15 +126,24 @@ public class SemanticMetadataSearchTool implements IMcpTool
         }
     }
 
-    private static Configuration configuration(IProject project)
+    static String render(Map<String, Object> answer)
     {
-        Activator activator = Activator.getDefault();
-        IConfigurationProvider provider = activator == null ? null : activator.getConfigurationProvider();
-        return provider == null ? null : provider.getConfiguration(project);
+        Object stop = answer.get("stopReason"); //$NON-NLS-1$
+        if ("edtSearchBusy".equals(stop)) //$NON-NLS-1$
+        {
+            return ToolResult.error("An EDT metadata search is still running. Try again after it stops.") //$NON-NLS-1$
+                .put("errorCode", stop).toJson(); //$NON-NLS-1$
+        }
+        if ("edtProjectLoading".equals(stop)) //$NON-NLS-1$
+        {
+            return ToolResult.error("EDT's metadata search service is not ready for this project. If EDT is still " //$NON-NLS-1$
+                + "loading it, retry in a minute. If the refusal persists, check the project's state.") //$NON-NLS-1$
+                .put("errorCode", stop).toJson(); //$NON-NLS-1$
+        }
+        return fitResponse(answer);
     }
 
-    Map<String, Object> search(IProject project, Supplier<Configuration> fallback, String original, String metadataType,
-        int limit)
+    Map<String, Object> search(IProject project, TopLevelSearch fallback, String original, String metadataType, int limit)
     {
         String ownerType = null;
         if (metadataType != null && !metadataType.isBlank())
@@ -149,7 +164,7 @@ public class SemanticMetadataSearchTool implements IMcpTool
         try
         {
             String stop = nativeSearch.run(project, query.nativePatterns(), results, monitor);
-            return results.finish(original, null, stop == null ? monitor.reason() : stop);
+            return results.finish(original, null, stop);
         }
         catch (EdtMetadataSearch.Unavailable ex)
         {
@@ -159,7 +174,7 @@ public class SemanticMetadataSearchTool implements IMcpTool
                 return results.finish(original, null, monitor.reason());
             }
             var topLevel = new MetadataSearchResults(query, ownerType, limit);
-            var outcome = EdtMetadataSearch.run(monitor, () -> scanTopLevel(fallback, topLevel, monitor));
+            var outcome = EdtMetadataSearch.run(monitor, () -> fallback.run(topLevel, monitor));
             String stop = outcome.stopReason();
             if (outcome.failure() != null && stop == null)
             {
@@ -177,16 +192,16 @@ public class SemanticMetadataSearchTool implements IMcpTool
 
     static Map<String, Object> searchBody(Configuration cfg, String query, String englishType, int max)
     {
-        return fallback(() -> cfg, new MetadataSearchResults(MetadataSearchQuery.parse(query), englishType, max), query,
+        return fallback(cfg, new MetadataSearchResults(MetadataSearchQuery.parse(query), englishType, max), query,
             "searchApiUnavailable", monitor()); //$NON-NLS-1$
     }
 
-    private static Map<String, Object> fallback(Supplier<Configuration> config, MetadataSearchResults results,
+    private static Map<String, Object> fallback(Configuration cfg, MetadataSearchResults results,
         String query, String reason, EdtMetadataSearch.Monitor monitor)
     {
         try
         {
-            scanTopLevel(config, results, monitor);
+            scanTopLevel(cfg, results, monitor, null);
         }
         catch (OperationCanceledException ex)
         {
@@ -200,14 +215,46 @@ public class SemanticMetadataSearchTool implements IMcpTool
         return results.finish(query, reason, monitor.reason());
     }
 
-    private static void scanTopLevel(Supplier<Configuration> config, MetadataSearchResults results,
-        EdtMetadataSearch.Monitor monitor)
+    static void readTopLevel(IBmModel model, MetadataSearchResults results, EdtMetadataSearch.Monitor monitor)
     {
         if (monitor.isCanceled())
         {
             return;
         }
-        Configuration cfg = config.get();
+        if (model == null || model.isDisposed())
+        {
+            monitor.stop("configurationUnavailable"); //$NON-NLS-1$
+            return;
+        }
+        model.executeReadonlyTask(new AbstractBmTask<Void>("insights.semantic_metadata_search") //$NON-NLS-1$
+        {
+            @Override
+            public Void execute(IBmTransaction tx, IProgressMonitor progress)
+            {
+                // The selected project owns this root; a configuration provider can follow the
+                // parent of an external-object project. No BM object leaves this task.
+                if (!stopped(monitor, progress))
+                {
+                    var root = tx.getTopObjectByFqn("Configuration"); //$NON-NLS-1$
+                    scanTopLevel(root instanceof Configuration cfg ? cfg : null, results, monitor, progress);
+                }
+                return null;
+            }
+        });
+    }
+
+    private static boolean stopped(EdtMetadataSearch.Monitor monitor, IProgressMonitor progress)
+    {
+        if (progress != null && progress.isCanceled())
+        {
+            monitor.setCanceled(true);
+        }
+        return monitor.isCanceled();
+    }
+
+    private static void scanTopLevel(Configuration cfg, MetadataSearchResults results, EdtMetadataSearch.Monitor monitor,
+        IProgressMonitor progress)
+    {
         if (cfg == null)
         {
             monitor.stop("configurationUnavailable"); //$NON-NLS-1$
@@ -215,7 +262,7 @@ public class SemanticMetadataSearchTool implements IMcpTool
         }
         for (EReference ref : cfg.eClass().getEAllReferences())
         {
-            if (monitor.isCanceled())
+            if (stopped(monitor, progress))
             {
                 return;
             }
@@ -225,7 +272,7 @@ public class SemanticMetadataSearchTool implements IMcpTool
             }
             for (Object item : list)
             {
-                if (monitor.isCanceled())
+                if (stopped(monitor, progress))
                 {
                     return;
                 }

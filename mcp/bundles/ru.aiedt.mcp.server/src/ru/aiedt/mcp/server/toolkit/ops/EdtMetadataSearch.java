@@ -11,14 +11,18 @@ import java.lang.reflect.Constructor;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ForkJoinPool;
 import java.util.concurrent.ForkJoinWorkerThread;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.LongSupplier;
 
 import org.eclipse.core.resources.IProject;
+import org.eclipse.core.runtime.CoreException;
 import org.eclipse.core.runtime.IProgressMonitor;
 import org.eclipse.core.runtime.NullProgressMonitor;
 import org.eclipse.core.runtime.OperationCanceledException;
@@ -52,7 +56,17 @@ final class EdtMetadataSearch
     static String search(IProject project, List<String> patterns, MetadataSearchResults results, Monitor monitor)
         throws Unavailable
     {
-        Outcome outcome = run(monitor, () -> new Api(project).search(patterns, results, monitor));
+        return search(EDT, monitor, () -> {
+            // Bundle activation, service creation and model lookup may start their own workers.
+            // Do the preparation outside the group reserved for TextSearcher.
+            Api api = new Api(project);
+            return () -> api.search(patterns, results, monitor);
+        });
+    }
+
+    static String search(Slot slot, Monitor monitor, Preparation prepare) throws Unavailable
+    {
+        Outcome outcome = slot.runPrepared(monitor, prepare);
         if (outcome.stopReason() != null)
         {
             return outcome.stopReason();
@@ -60,6 +74,10 @@ final class EdtMetadataSearch
         if (outcome.failure() != null)
         {
             Throwable failure = root(outcome.failure());
+            if (isProjectLoading(failure))
+            {
+                return "edtProjectLoading"; //$NON-NLS-1$
+            }
             if (failure instanceof Unavailable unavailable)
             {
                 throw unavailable;
@@ -77,11 +95,41 @@ final class EdtMetadataSearch
 
     private static Throwable root(Throwable error)
     {
-        while (error instanceof InvocationTargetException wrapper && wrapper.getCause() != null)
+        // Only unwrap transports used by EDT's search; arbitrary failures are not readiness signals.
+        for (int depth = 0; depth < 16; depth++)
         {
-            error = wrapper.getCause();
+            Throwable cause = error instanceof CoreException core ? core.getStatus().getException()
+                : error instanceof InvocationTargetException || error instanceof ExecutionException ? error.getCause() : null;
+            if (cause == null || cause == error)
+            {
+                break;
+            }
+            error = cause;
         }
         return error;
+    }
+
+    private static boolean isProjectLoading(Throwable failure)
+    {
+        if (!(failure instanceof IllegalStateException))
+        {
+            return false;
+        }
+        String message = failure.getMessage();
+        if (message == null || !message.startsWith("External property manager associated with model '") //$NON-NLS-1$
+            || !message.endsWith("' is not active")) //$NON-NLS-1$
+        {
+            return false;
+        }
+        for (StackTraceElement frame : failure.getStackTrace())
+        {
+            if (frame.getClassName().startsWith("com._1c.g5.v8.dt.")) //$NON-NLS-1$
+            {
+                return "com._1c.g5.v8.dt.internal.md.ExternalPropertyManagerRegistry".equals(frame.getClassName()) //$NON-NLS-1$
+                    && "getExternalPropertyManager".equals(frame.getMethodName()); //$NON-NLS-1$
+            }
+        }
+        return false;
     }
 
     static final class Unavailable extends Exception
@@ -137,7 +185,6 @@ final class EdtMetadataSearch
 
         String reason()
         {
-            isCanceled();
             return reason.get();
         }
     }
@@ -150,31 +197,90 @@ final class EdtMetadataSearch
 
     record Outcome(String stopReason, Throwable failure) { }
 
-    /** Keeps one slot while either the coordinator or EDT's private workers are alive. */
+    @FunctionalInterface
+    interface Preparation
+    {
+        Body prepare() throws ReflectiveOperationException, Unavailable;
+    }
+
+    /** Keeps one slot while the current call or one of its native search workers is alive. */
     static final class Slot
     {
-        private ThreadGroup prior;
+        private Run prior;
         private boolean claimed;
 
         Outcome run(Monitor monitor, Body body)
+        {
+            return execute(monitor, null, body);
+        }
+
+        Outcome runPrepared(Monitor monitor, Preparation prepare)
+        {
+            return execute(monitor, prepare, null);
+        }
+
+        private Outcome execute(Monitor monitor, Preparation prepare, Body body)
         {
             if (monitor.isCanceled())
             {
                 return new Outcome(monitor.reason(), null);
             }
-            ThreadGroup group;
+            Run run;
             synchronized (this)
             {
-                if (claimed || (prior != null && threads(prior).length > 0))
+                if (claimed || (prior != null && !prior.live().isEmpty()))
                 {
                     return new Outcome("edtSearchBusy", null); //$NON-NLS-1$
                 }
-                group = new ThreadGroup("ai-edt-metadata-search"); //$NON-NLS-1$
-                prior = group;
+                prior = run = new Run();
                 claimed = true;
             }
-            AtomicReference<Throwable> failure = new AtomicReference<>();
-            Thread worker = new Thread(group, () -> {
+            try
+            {
+                if (prepare != null)
+                {
+                    AtomicReference<Body> prepared = new AtomicReference<>();
+                    run.start(null, () -> prepared.set(prepare.prepare()), monitor);
+                    run.await(monitor);
+                    if (run.failure.get() != null || monitor.reason() != null || monitor.isCanceled())
+                    {
+                        return new Outcome(monitor.reason(), run.failure.get());
+                    }
+                    body = prepared.get();
+                }
+                run.group = prepare == null ? null : new ThreadGroup("ai-edt-metadata-search"); //$NON-NLS-1$
+                run.start(run.group, body, monitor);
+                run.await(monitor);
+                return new Outcome(monitor.reason(), run.failure.get());
+            }
+            finally
+            {
+                synchronized (this)
+                {
+                    claimed = false;
+                    if (run.live().isEmpty())
+                    {
+                        prior = null;
+                    }
+                }
+                if (run.interrupted)
+                {
+                    Thread.currentThread().interrupt();
+                }
+            }
+        }
+    }
+
+    private static final class Run
+    {
+        private final AtomicReference<Throwable> failure = new AtomicReference<>();
+        private ThreadGroup group;
+        private Thread coordinator;
+        private boolean interrupted;
+
+        void start(ThreadGroup threadGroup, Body body, Monitor monitor)
+        {
+            coordinator = new Thread(threadGroup, () -> {
                 try
                 {
                     body.run();
@@ -195,97 +301,98 @@ final class EdtMetadataSearch
                     }
                 }
             }, "ai-edt-metadata-search-coordinator", 0, false); //$NON-NLS-1$
-            worker.setDaemon(true);
-            worker.setUncaughtExceptionHandler((thread, error) -> failure.set(error));
-            boolean interrupted = false;
-            boolean interruptSent = false;
+            coordinator.setDaemon(true);
+            coordinator.setUncaughtExceptionHandler((thread, error) -> failure.set(error));
+            coordinator.start();
+        }
+
+        void await(Monitor monitor)
+        {
             long cancellingSince = 0;
-            try
+            boolean interruptSent = false;
+            for (;;)
             {
-                worker.start();
-                for (;;)
+                List<Thread> live = live();
+                if (live.isEmpty())
                 {
-                    Thread[] live = threads(group);
-                    if (live.length == 0)
+                    return;
+                }
+                if (!coordinator.isAlive() || monitor.isCanceled())
+                {
+                    long now = System.nanoTime();
+                    if (cancellingSince == 0)
                     {
-                        break;
+                        cancellingSince = now;
                     }
-                    if (monitor.isCanceled() || !worker.isAlive())
+                    else if (!interruptSent && now - cancellingSince >= GRACE)
                     {
-                        long now = System.nanoTime();
-                        if (cancellingSince == 0)
+                        if (coordinator.isAlive())
                         {
-                            cancellingSince = now;
+                            coordinator.interrupt();
                         }
-                        else if (!interruptSent && now - cancellingSince >= GRACE)
+                        for (Thread thread : live)
                         {
-                            if (worker.isAlive())
+                            if (thread instanceof ForkJoinWorkerThread fork && !fork.getPool().isShutdown())
                             {
-                                worker.interrupt();
+                                // EDT may bypass shutdown when search unwinds on cancellation.
+                                fork.getPool().shutdownNow();
                             }
-                            for (Thread thread : live)
-                            {
-                                if (thread instanceof ForkJoinWorkerThread fork && !fork.getPool().isShutdown())
-                                {
-                                    // Some EDT versions skip pool.shutdown() when cancel unwinds search.
-                                    fork.getPool().shutdownNow();
-                                }
-                            }
-                            interruptSent = true;
                         }
-                        else if (interruptSent && now - cancellingSince >= 2 * GRACE)
-                        {
-                            monitor.stop("edtWorkersStillRunning"); //$NON-NLS-1$
-                            break;
-                        }
+                        interruptSent = true;
                     }
-                    try
+                    else if (interruptSent && now - cancellingSince >= 2 * GRACE)
                     {
-                        if (worker.isAlive())
-                        {
-                            worker.join(POLL_MS);
-                        }
-                        else
-                        {
-                            Thread.sleep(POLL_MS);
-                        }
-                    }
-                    catch (InterruptedException ex)
-                    {
-                        interrupted = true;
-                        monitor.stop("operatorCancelled"); //$NON-NLS-1$
+                        monitor.stop("edtWorkersStillRunning"); //$NON-NLS-1$
+                        return;
                     }
                 }
-                return new Outcome(monitor.reason(), failure.get());
-            }
-            finally
-            {
-                synchronized (this)
+                try
                 {
-                    claimed = false;
-                    if (threads(group).length == 0)
+                    if (coordinator.isAlive())
                     {
-                        prior = null;
+                        coordinator.join(POLL_MS);
+                    }
+                    else
+                    {
+                        Thread.sleep(POLL_MS);
                     }
                 }
-                if (interrupted)
+                catch (InterruptedException ex)
                 {
-                    Thread.currentThread().interrupt();
+                    interrupted = true;
+                    monitor.stop("operatorCancelled"); //$NON-NLS-1$
                 }
             }
         }
 
-        private static Thread[] threads(ThreadGroup group)
+        List<Thread> live()
         {
-            Thread[] threads = new Thread[Math.max(8, group.activeCount() + 4)];
-            int count;
-            while ((count = group.enumerate(threads, true)) == threads.length)
+            List<Thread> live = new ArrayList<>();
+            if (coordinator != null && coordinator.isAlive())
             {
-                threads = new Thread[threads.length * 2];
+                live.add(coordinator);
             }
-            return java.util.Arrays.copyOf(threads, count);
+            if (group != null)
+            {
+                Thread[] threads = new Thread[Math.max(8, group.activeCount() + 4)];
+                int count;
+                while ((count = group.enumerate(threads, true)) == threads.length)
+                {
+                    threads = new Thread[threads.length * 2];
+                }
+                for (int i = 0; i < count; i++)
+                {
+                    if (threads[i] instanceof ForkJoinWorkerThread fork && fork.isAlive()
+                        && fork.getPool() != ForkJoinPool.commonPool())
+                    {
+                        live.add(fork);
+                    }
+                }
+            }
+            return live;
         }
     }
+
 
     private static final class Api
     {
@@ -305,7 +412,7 @@ final class EdtMetadataSearch
         private final Object host;
         private final Object derived;
 
-        Api(IProject project) throws Unavailable
+        Api(IProject project) throws ReflectiveOperationException, Unavailable
         {
             this.project = project;
             Bundle bundle = Platform.getBundle(CORE);
@@ -356,11 +463,18 @@ final class EdtMetadataSearch
             }
             catch (ReflectiveOperationException | RuntimeException | LinkageError ex)
             {
-                if (root(ex) instanceof OperationCanceledException cancelled)
+                Throwable cause = root(ex);
+                if (cause instanceof IllegalStateException failure)
+                {
+                    // A service that threw is different from an unavailable search API.
+                    // Let the caller distinguish the precise readiness failure from other errors.
+                    throw failure;
+                }
+                if (cause instanceof OperationCanceledException cancelled)
                 {
                     throw cancelled;
                 }
-                Activator.logDebug("EDT metadata search setup unavailable: " + root(ex).getClass().getName()); //$NON-NLS-1$
+                Activator.logDebug("EDT metadata search setup unavailable: " + cause.getClass().getName()); //$NON-NLS-1$
                 throw new Unavailable("searchApiUnavailable"); //$NON-NLS-1$
             }
         }
@@ -421,7 +535,16 @@ final class EdtMetadataSearch
                 }
                 catch (ReflectiveOperationException | LinkageError ex)
                 {
-                    Activator.logDebug("EDT metadata search constructor failed: " + root(ex).getClass().getName()); //$NON-NLS-1$
+                    Throwable cause = root(ex);
+                    if (cause instanceof IllegalStateException failure)
+                    {
+                        throw failure;
+                    }
+                    if (cause instanceof OperationCanceledException cancelled)
+                    {
+                        throw cancelled;
+                    }
+                    Activator.logDebug("EDT metadata search constructor failed: " + cause.getClass().getName()); //$NON-NLS-1$
                     throw new Unavailable("searchConstructorUnavailable"); //$NON-NLS-1$
                 }
                 search.invoke(searcher, monitor);

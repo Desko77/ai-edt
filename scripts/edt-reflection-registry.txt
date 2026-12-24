@@ -122,6 +122,8 @@ com._1c.g5.v8.dt.internal.debug.core.model.breakpoints.BslExceptionBreakpoint
 com._1c.g5.v8.dt.internal.debug.core.model.breakpoints.BslLineBreakpoint
 com._1c.g5.v8.dt.internal.debug.core.model.breakpoints.BslRunToLineBreakpoint
 com._1c.g5.v8.dt.internal.form.FormPlugin getDefault,getInjector
+# Stack-frame discriminator for a project whose EDT search is not ready.
+com._1c.g5.v8.dt.internal.md.ExternalPropertyManagerRegistry getExternalPropertyManager
 com._1c.g5.v8.dt.internal.md.extension.MdExtensionPlugin getDefault,getInjector
 com._1c.g5.v8.dt.internal.platform.services.core.PlatformServicesCore getDefault,getInjector
 com._1c.g5.v8.dt.internal.platform.services.core.runtimes.execution.DesignerSessionPool get,acquire
