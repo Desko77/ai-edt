@@ -280,7 +280,13 @@ also previews when `confirm` is omitted; a preview writes nothing. Their existin
 unchanged and refuses the preview under those presets too. `rename_metadata_object` accepts
 `Type.Name` and a full child address `Type.Name.ChildType.ChildName` for Attribute, TabularSection,
 Dimension, Resource, Form, Template and Command - for example `Document.Order.Form.OrderForm`. A
-child address never renames the owner. `delete_metadata_object` takes the same full child address,
+child address never renames the owner. Its dry run gives one number to each change the rename may
+switch off and repeats that number on every place of the change, so `disableIndices` removes all
+places of a number at once and an empty group takes no number; the write numbers the changes the same
+way, so a number read off the preview turns off exactly the change whose places carry it. Text
+mentions of the former name that no change rewrites are listed without a number - the rename leaves
+them as they are - and a text search that could not run is said so in the answer (`exactSearch`
+other than `searched`) instead of reading as a complete list. `delete_metadata_object` takes the same full child address,
 including a nested Form, Template or Command; an address without a child type or name is refused
 before anything is changed and never removes the owner. The refusal names the facade and the preset.
 
