@@ -189,6 +189,21 @@ final class MarkdownWriter
     }
 
     /**
+     * Writes the heading of a nested element: the whole address, and no colon.
+     * <p>
+     * A nested element is told apart from its owner by its address alone, so the address is the
+     * heading - {@code Catalog.X.Attribute.Y}, not {@code CatalogAttribute: Y}. Like the main
+     * header, it is written whether or not a section was asked for, and it opens the answer.
+     * </p>
+     *
+     * @param address the full address, written unescaped like a name
+     */
+    void addressHeader(String address)
+    {
+        out.append("## ").append(MarkdownContainment.data(String.valueOf(address))).append("\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    /**
      * Opens a section.
      *
      * @param title the heading text, written unescaped

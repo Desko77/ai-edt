@@ -38,6 +38,7 @@ import com._1c.g5.v8.dt.core.platform.IConfigurationProvider;
 import com._1c.g5.v8.dt.core.platform.IExternalObjectProject;
 import com._1c.g5.v8.dt.core.platform.IV8Project;
 import com._1c.g5.v8.dt.core.platform.IV8ProjectManager;
+import com._1c.g5.v8.dt.md.resource.StandardAttributeUtil;
 import com._1c.g5.v8.dt.metadata.mdclass.BasicDbObject;
 import com._1c.g5.v8.dt.metadata.mdclass.Catalog;
 import com._1c.g5.v8.dt.metadata.mdclass.Configuration;
@@ -45,7 +46,11 @@ import com._1c.g5.v8.dt.metadata.mdclass.Document;
 import com._1c.g5.v8.dt.metadata.mdclass.MdClassFactory;
 import com._1c.g5.v8.dt.metadata.mdclass.MdClassPackage;
 import com._1c.g5.v8.dt.metadata.mdclass.MdObject;
+import com._1c.g5.v8.dt.metadata.mdclass.StandardAttribute;
 import com._1c.g5.v8.dt.mcore.Field;
+import com._1c.g5.v8.dt.mcore.FieldSource;
+import com._1c.g5.v8.dt.mcore.SourceType;
+import com._1c.g5.v8.dt.platform.version.Version;
 import com._1c.g5.wiring.ServiceAccess;
 import com._1c.g5.wiring.ServiceProperties;
 
@@ -2704,11 +2709,90 @@ public final class BmObjectHelper
     }
 
     /**
+     * Where a walk over a child address stopped, when it stopped short of its last pair.
+     * <p>
+     * The writing variant answers a child or nothing, and nothing is all a writer needs: it
+     * either has the child to write to or reports the whole address missing. A reader owes the
+     * caller more. A kind the owner does not have, a kind that is not a kind, a misspelled name,
+     * a standard attribute the platform provides but the model never stored - each is a different
+     * sentence, and each carries the names the caller may have meant. This is that sentence, and
+     * {@link #resolveChildReadOnly(EObject, String[], int, Version)} is what answers it.
+     * </p>
+     */
+    public static final class ChildResolution
+    {
+        /** How the walk ended. */
+        public enum Status
+        {
+            /** Every pair resolved; {@link #object} is the child the address names. */
+            RESOLVED,
+            /** A standard attribute the owner does not store; {@link #object} is the platform default. */
+            DEFAULTS,
+            /** The owner has the collection, and it holds no child of that name. */
+            NOT_FOUND,
+            /** A standard attribute is not stored, and the owner's standard fields could not be
+             * read to tell whether the platform provides one. */
+            UNVERIFIED,
+            /** The kind segment names no collection this owner has - an unknown kind, or a kind
+             * this kind of object does not carry. */
+            NO_COLLECTION,
+            /** The tail is not a whole number of (kind, name) pairs. */
+            MALFORMED
+        }
+
+        /** How the walk ended; never <code>null</code>. */
+        public final Status status;
+
+        /** The child, for {@link Status#RESOLVED} and {@link Status#DEFAULTS}; else <code>null</code>. */
+        public final EObject object;
+
+        /** Every child the walk stepped through, the addressed one last; empty at the first pair. */
+        public final List<EObject> path;
+
+        /** The object the unresolved pair was looked up in; <code>null</code> when all resolved. */
+        public final EObject owner;
+
+        /** The unresolved kind segment as the caller wrote it; <code>null</code> when all resolved. */
+        public final String kind;
+
+        /** The unresolved name segment as the caller wrote it; <code>null</code> when all resolved. */
+        public final String name;
+
+        /** The names the collection holds, or the owner's standard fields; empty when nothing cheap is known. */
+        public final List<String> available;
+
+        ChildResolution(Status status, EObject object, List<EObject> path, EObject owner, String kind,
+            String name, List<String> available)
+        {
+            this.status = status;
+            this.object = object;
+            this.path = Collections.unmodifiableList(new ArrayList<>(path));
+            this.owner = owner;
+            this.kind = kind;
+            this.name = name;
+            this.available = Collections.unmodifiableList(new ArrayList<>(available));
+        }
+
+        /** {@code true} when the walk reached a child, stored or not. */
+        public boolean resolved()
+        {
+            return object != null;
+        }
+    }
+
+    /**
      * Resolves a nested child metadata object from a child-FQN tail: walks
      * pairs of {@code (kind, name)} in {@code segments} starting at
      * {@code startIdx}, navigating containment lists from {@code top}. Supports
      * nested paths such as {@code TabularSection.T.Attribute.Y}. Returns
      * {@code null} when any segment fails to resolve.
+     * <p>
+     * This is the writing variant: a standard attribute the owner does not store yet is
+     * materialized into the model so that a property can be set on it (see
+     * {@link #materializeStandardAttribute(EObject, String)}). A caller that only reads wants
+     * {@link #resolveChildReadOnly(EObject, String[], int, Version)}, which writes nothing and
+     * says where the walk stopped.
+     * </p>
      *
      * @param top the resolved top metadata object
      * @param segments the full FQN split on '.'
@@ -2717,35 +2801,249 @@ public final class BmObjectHelper
      */
     public static EObject resolveChildByPath(EObject top, String[] segments, int startIdx)
     {
+        return walkChildPath(top, segments, startIdx, true, null).object;
+    }
+
+    /**
+     * Resolves a nested child address for a reader: the same kind list and the same walk as
+     * {@link #resolveChildByPath(EObject, String[], int)}, and nothing is written to the model.
+     * <p>
+     * A standard attribute the owner does not store is not materialized. It is answered with the
+     * platform default the environment itself shows for it - a separate object that hangs off no
+     * owner - or, when the owner's standard fields cannot be read, with a refusal that says so and
+     * is not the same as a name the platform does not provide.
+     * </p>
+     *
+     * @param top the resolved top metadata object
+     * @param segments the full FQN split on '.'
+     * @param startIdx index of the first kind segment (usually 2)
+     * @param version the project's platform version the defaults are read for; <code>null</code>
+     *            reads them for the latest version the environment knows
+     * @return how the walk ended and the child it reached; never <code>null</code>
+     */
+    public static ChildResolution resolveChildReadOnly(EObject top, String[] segments, int startIdx,
+        Version version)
+    {
+        return walkChildPath(top, segments, startIdx, false, version);
+    }
+
+    /**
+     * The one walk behind both variants.
+     * <p>
+     * The kind list is {@link #childKindGetter(String)} and nothing else, so an address a writer
+     * resolves is an address a reader resolves, and the other way round. Only the missing standard
+     * attribute differs: the writer materializes it, the reader answers its default or a refusal.
+     * </p>
+     *
+     * @param top the resolved top metadata object
+     * @param segments the full FQN split on '.'
+     * @param startIdx index of the first kind segment
+     * @param materialize whether a missing standard attribute is created in the model
+     * @param version the platform version the defaults of an unstored standard attribute are read for
+     * @return how the walk ended; never <code>null</code>
+     */
+    private static ChildResolution walkChildPath(EObject top, String[] segments, int startIdx,
+        boolean materialize, Version version)
+    {
         // Reject a malformed child tail: child segments must come in (kind, name)
         // pairs. An odd count (e.g. "Document.X.Attribute" - a trailing kind with
-        // no name) or no child segments at all returns null instead of silently
-        // falling back to `top` (which would write the property to the parent).
+        // no name) or no child segments at all stops here instead of silently
+        // falling back to `top` (which would answer the parent).
         if (top == null || segments == null
             || segments.length <= startIdx
             || (segments.length - startIdx) % 2 != 0)
         {
-            return null;
+            return new ChildResolution(ChildResolution.Status.MALFORMED, null, List.of(), null, null,
+                null, List.of());
         }
         EObject current = top;
+        List<EObject> path = new ArrayList<>();
         for (int i = startIdx; i + 1 < segments.length; i += 2)
         {
-            EList<? extends EObject> list = getChildListByKind(current, segments[i]);
-            EObject found = findChildByNameReflective(list, segments[i + 1]);
-            if (found == null && isStandardAttributeKind(segments[i]))
+            String kind = segments[i];
+            String name = segments[i + 1];
+            EList<? extends EObject> list = getChildListByKind(current, kind);
+            if (list == null)
             {
-                // Standard attributes (Date / Number / Posted / ...) are lazy on
-                // a freshly-created object - not in getStandardAttributes() until
-                // customized. Materialize the entry so its property can be set.
-                found = materializeStandardAttribute(current, segments[i + 1]);
+                return new ChildResolution(ChildResolution.Status.NO_COLLECTION, null, path, current, kind,
+                    name, collectionsOf(current));
+            }
+            EObject found = findChildByNameReflective(list, name);
+            if (found == null && isStandardAttributeKind(kind))
+            {
+                if (materialize)
+                {
+                    // Standard attributes (Date / Number / Posted / ...) are lazy on
+                    // a freshly-created object - not in getStandardAttributes() until
+                    // customized. Materialize the entry so its property can be set.
+                    found = materializeStandardAttribute(current, name);
+                }
+                else
+                {
+                    return unstoredStandardAttribute(current, path, kind, name, version);
+                }
             }
             if (found == null)
             {
-                return null;
+                return new ChildResolution(ChildResolution.Status.NOT_FOUND, null, path, current, kind,
+                    name, namesOf(list));
             }
+            path.add(found);
             current = found;
         }
-        return current;
+        return new ChildResolution(ChildResolution.Status.RESOLVED, current, path, null, null, null,
+            List.of());
+    }
+
+    /**
+     * Answers a standard attribute the owner does not store, for a reader.
+     * <p>
+     * The names come from the model - the owner's fields marked as standard, which EDT's derived
+     * data infers for a live object - and not from a list of this plugin's own. A field of that
+     * name goes to {@link StandardAttributeUtil#getDefault(Field, Version)}, which is what the
+     * environment's own standard-attributes view shows for an unstored one: a fresh object that
+     * hangs off no owner, so nothing is added to the model. No standard fields at all - a bare
+     * object, or one whose derived data has not run - cannot tell either way, and that is a
+     * different answer from a name the platform does not provide.
+     * </p>
+     *
+     * @param owner the object the standard attribute was looked up in
+     * @param path the children the walk stepped through so far
+     * @param kind the kind segment as the caller wrote it
+     * @param name the standard attribute's name as the caller wrote it
+     * @param version the platform version the defaults are read for; may be <code>null</code>
+     * @return the default, a missing name with the provided ones, or a refusal that says the
+     *         model could not tell
+     */
+    private static ChildResolution unstoredStandardAttribute(EObject owner, List<EObject> path,
+        String kind, String name, Version version)
+    {
+        List<Field> fields = standardFields(owner);
+        List<String> names = new ArrayList<>();
+        for (Field field : fields)
+        {
+            names.add(field.getName());
+        }
+        if (fields.isEmpty())
+        {
+            return new ChildResolution(ChildResolution.Status.UNVERIFIED, null, path, owner, kind, name,
+                names);
+        }
+        Field field = null;
+        for (Field candidate : fields)
+        {
+            if (name.equalsIgnoreCase(candidate.getName()))
+            {
+                field = candidate;
+                break;
+            }
+        }
+        if (field == null)
+        {
+            return new ChildResolution(ChildResolution.Status.NOT_FOUND, null, path, owner, kind, name,
+                names);
+        }
+        StandardAttribute defaults;
+        try
+        {
+            defaults = StandardAttributeUtil.getDefault(field, version == null ? Version.LATEST : version);
+        }
+        catch (RuntimeException e)
+        {
+            // The default could not be built for this object on this version. The name IS one the
+            // platform provides, so this is not "no such attribute": the caller is told the
+            // properties could not be read.
+            Activator.logWarning("StandardAttributeUtil.getDefault(" + name + ") on " //$NON-NLS-1$ //$NON-NLS-2$
+                + owner.eClass().getName() + " failed: " + e.getMessage()); //$NON-NLS-1$ //$NON-NLS-2$
+            return new ChildResolution(ChildResolution.Status.UNVERIFIED, null, path, owner, kind, name,
+                names);
+        }
+        if (defaults == null)
+        {
+            return new ChildResolution(ChildResolution.Status.UNVERIFIED, null, path, owner, kind, name,
+                names);
+        }
+        path.add(defaults);
+        return new ChildResolution(ChildResolution.Status.DEFAULTS, defaults, path, owner, kind, name,
+            names);
+    }
+
+    /**
+     * The fields of a field source that the platform marks as standard.
+     * <p>
+     * Empty for an owner that is no field source, and for one whose derived data has not run: the
+     * reference is transient, and a bare object holds nothing in it. A failure to read is logged
+     * and reads the same - the caller cannot tell, and says so.
+     * </p>
+     *
+     * @param owner the object to read
+     * @return the standard fields, in the model's order; never <code>null</code>
+     */
+    private static List<Field> standardFields(EObject owner)
+    {
+        List<Field> fields = new ArrayList<>();
+        if (!(owner instanceof FieldSource))
+        {
+            return fields;
+        }
+        try
+        {
+            for (Field field : ((FieldSource)owner).getFields())
+            {
+                if (field != null && field.getName() != null
+                    && field.getSourceTypes().contains(SourceType.STANDARD_FIELDS))
+                {
+                    fields.add(field);
+                }
+            }
+        }
+        catch (RuntimeException e)
+        {
+            Activator.logWarning("Reading the standard fields of " + owner.eClass().getName() //$NON-NLS-1$
+                + " failed: " + e.getMessage()); //$NON-NLS-1$
+            fields.clear();
+        }
+        return fields;
+    }
+
+    /**
+     * The canonical English kinds of the child collections of an object that hold something.
+     *
+     * @param owner the object to read
+     * @return the kinds, in walk order; empty when every collection is empty or absent
+     */
+    private static List<String> collectionsOf(EObject owner)
+    {
+        List<String> kinds = new ArrayList<>();
+        for (String kind : CHILD_COLLECTION_KINDS)
+        {
+            EList<? extends EObject> list = getChildListByKind(owner, kind);
+            if (list != null && !list.isEmpty())
+            {
+                kinds.add(kind);
+            }
+        }
+        return kinds;
+    }
+
+    /**
+     * The names of the children in a containment list, in list order.
+     *
+     * @param list the containment list
+     * @return the names of the children that have one; never <code>null</code>
+     */
+    private static List<String> namesOf(EList<? extends EObject> list)
+    {
+        List<String> names = new ArrayList<>();
+        for (EObject child : list)
+        {
+            String name = eObjectName(child);
+            if (name != null)
+            {
+                names.add(name);
+            }
+        }
+        return names;
     }
 
     /**
@@ -2851,6 +3149,11 @@ public final class BmObjectHelper
      * standard attributes are NOT present in the list - they are lazy and EDT
      * only materializes one when it is customized. We create the entry with the
      * given name (EDT binds it to the predefined attribute by name on load).
+     * <p>
+     * Only the writing walk calls this, so that a property can be set on the entry. A reader
+     * answers the platform default instead and leaves the model alone: see
+     * {@link #resolveChildReadOnly(EObject, String[], int, Version)}.
+     * </p>
      *
      * @param owner the metadata object (Document / Catalog / ...)
      * @param name the standard attribute name (e.g. {@code Date})
