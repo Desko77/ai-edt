@@ -56,9 +56,9 @@ public class TheExactMatchOutranksTheTruncationTest
             body.get("matchCount")); //$NON-NLS-1$
         assertEquals("the answer was truncated to the limit", Boolean.TRUE, body.get("truncated")); //$NON-NLS-1$ //$NON-NLS-2$
         assertEquals("only the limit is returned", 3, results(body).size()); //$NON-NLS-1$
-        assertEquals("the exact match ranks first despite being visited last", "Super", //$NON-NLS-1$ //$NON-NLS-2$
-            results(body).get(0).get("name")); //$NON-NLS-1$
-        assertEquals(Integer.valueOf(200), results(body).get(0).get("score")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("the exact match ranks first despite being visited last", "Catalog.Super", //$NON-NLS-1$ //$NON-NLS-2$
+            results(body).get(0).get("fqn")); //$NON-NLS-1$
+        assertEquals("exact_name", results(body).get(0).get("match")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-2$
     }
 
     /** With fewer matches than the limit nothing is cut and nothing claims truncation. */

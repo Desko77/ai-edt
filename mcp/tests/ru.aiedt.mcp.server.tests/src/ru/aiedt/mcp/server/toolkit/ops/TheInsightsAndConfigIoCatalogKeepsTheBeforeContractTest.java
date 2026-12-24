@@ -70,7 +70,7 @@ public class TheInsightsAndConfigIoCatalogKeepsTheBeforeContractTest
     private static final int INSIGHTS_BEFORE_BYTES = 8998;
 
     // F92 adds event and the operation name; redundant routing labels were removed to pay for them.
-    private static final int INSIGHTS_AFTER_BYTES = 8673;
+    private static final int INSIGHTS_AFTER_BYTES = 8593;
 
     private static final int CONFIG_IO_BEFORE_BYTES = 6777;
 
@@ -275,6 +275,14 @@ public class TheInsightsAndConfigIoCatalogKeepsTheBeforeContractTest
                     + "hand-made object correspondences are applied to this comparison."); //$NON-NLS-1$
             expected.getAsJsonObject("sectionsOffset").addProperty("description", //$NON-NLS-1$ //$NON-NLS-2$
                 "Skip: module pieces to skip in sections."); //$NON-NLS-1$
+            // Metadata search changed behavior, not its arguments or their types.
+            expected.getAsJsonObject("limit").addProperty("description", //$NON-NLS-1$ //$NON-NLS-2$
+                "impact_analysis: maximum references per category (default 100). " //$NON-NLS-1$
+                    + "semantic_metadata_search: max rows (default 50, cap 100)."); //$NON-NLS-1$
+            expected.getAsJsonObject("query").addProperty("description", //$NON-NLS-1$ //$NON-NLS-2$
+                "semantic_metadata_search: all words in any order; | separates alternatives."); //$NON-NLS-1$
+            expected.getAsJsonObject("metadataType").addProperty("description", //$NON-NLS-1$ //$NON-NLS-2$
+                "semantic_metadata_search: owner type (English or Russian)."); //$NON-NLS-1$
         }
         if (expectedDescriptions == null)
         {

@@ -286,8 +286,10 @@ changed.
 
 Eight scans stop when the call is withdrawn, at a boundary that leaves what they have gathered
 whole: `find_dead_code`, `detect_query_anti_patterns`, `sensitive_data_scan`,
-`find_rls_violations`, `project_metrics`, `dependency_graph`, `semantic_metadata_search`,
-`find_references`. Such an answer carries a `cancelled` field naming how far it got - "cancelled by
+`find_rls_violations`, `project_metrics`, `dependency_graph`, `find_references` and
+`semantic_metadata_search`. The metadata search reports `incomplete` and `stopReason` when stopped;
+its native collector cannot count how many objects EDT scanned. Other searches carry a `cancelled`
+field naming how far they got - "cancelled by
 the operator after 2304 files" - and everything beside it is a part of the work, not all of it.
 
 Read that field before drawing anything from the result. An empty list under it means the scan

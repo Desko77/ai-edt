@@ -529,7 +529,7 @@ curl.exe http://localhost:12250/health
 
 Клиент отзывает отправленный вызов уведомлением `notifications/cancelled` с его `requestId`. Отзыв действует в пределах своего клиента: сервер сопоставляет идентификатор среди вызовов с тем же `MCP-Session-Id`, который выдает при рукопожатии. Отзыв, обогнавший свой вызов, срабатывает, когда тот появляется.
 
-Восемь обходов останавливаются на границе, за которой собранное остается целым: `find_dead_code`, `detect_query_anti_patterns`, `sensitive_data_scan`, `find_rls_violations`, `project_metrics`, `dependency_graph`, `semantic_metadata_search`, `find_references`. Ответ приходит с тем, что было найдено, и несет `cancelled` с числом пройденных единиц. Пустой результат остановленного обхода говорит, что обход остановлен, а не что находок нет.
+Восемь обходов при отмене возвращают то, что успели найти: `find_dead_code`, `detect_query_anti_patterns`, `sensitive_data_scan`, `find_rls_violations`, `project_metrics`, `dependency_graph`, `semantic_metadata_search`, `find_references`. Поле `cancelled` сообщает об отмене. Поиск метаданных дополнительно возвращает `incomplete` и `stopReason`, но штатный поиск EDT не сообщает число просмотренных объектов. Пустой результат остановленного обхода не означает, что находок нет.
 
 `project_metrics` при остановке отвечает `partial=true` и списком `unscannedModules`; разделы, шаг которых не выполнялся, в ответе отсутствуют, а не равны нулю.
 

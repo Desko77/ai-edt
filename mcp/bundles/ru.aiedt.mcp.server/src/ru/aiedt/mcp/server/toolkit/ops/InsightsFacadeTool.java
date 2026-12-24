@@ -47,7 +47,7 @@ import ru.aiedt.mcp.server.toolkit.IMcpTool;
  *       (delegates to {@link ObjectSummaryTool})</li>
  *   <li>{@code describe_db_tables} - the database tables one object turns into and the fields
  *       of each (delegates to {@link DbTablesReader})</li>
- *   <li>{@code semantic_metadata_search} - free-text search over object names, synonyms
+ *   <li>{@code semantic_metadata_search} - find metadata and nested elements by names, synonyms
  *       and comments (delegates to {@link SemanticMetadataSearchTool})</li>
  *   <li>{@code subscription_handlers} - declared event handlers (internal delegate)</li>
  *   <li>{@code help} - the catalog, the operation picker, and the parameters of one
@@ -178,7 +178,7 @@ public class InsightsFacadeTool implements IMcpTool
                     + "the recommendation text only.") //$NON-NLS-1$
             .integerProperty("limit", //$NON-NLS-1$
                 "impact_analysis: maximum references per category (default 100). " //$NON-NLS-1$
-                    + "semantic_metadata_search: maximum results (default 50).") //$NON-NLS-1$
+                    + "semantic_metadata_search: max rows (default 50, cap 100).") //$NON-NLS-1$
             .booleanProperty("skipBsl", //$NON-NLS-1$
                 "impact_analysis: skip BSL code references, metadata back-references only " //$NON-NLS-1$
                     + "(default false).") //$NON-NLS-1$
@@ -189,11 +189,9 @@ public class InsightsFacadeTool implements IMcpTool
                 "describe_db_tables: include the fields and virtual-table parameters " //$NON-NLS-1$
                     + "(default true).") //$NON-NLS-1$
             .stringProperty("query", //$NON-NLS-1$
-                "semantic_metadata_search: free-text query, matched case-insensitively " //$NON-NLS-1$
-                    + "against name, synonym and comment.") //$NON-NLS-1$
+                "semantic_metadata_search: all words in any order; | separates alternatives.") //$NON-NLS-1$
             .stringProperty("metadataType", //$NON-NLS-1$
-                "semantic_metadata_search: optional filter by type - English singular " //$NON-NLS-1$
-                    + "(Catalog, Document) or Russian equivalent.") //$NON-NLS-1$
+                "semantic_metadata_search: owner type (English or Russian).") //$NON-NLS-1$
             .stringProperty("format", //$NON-NLS-1$
                 "project_metrics, compare_configurations and detect_query_anti_patterns: " //$NON-NLS-1$
                     + "json (default) or markdown. dependency_graph: json (default) / " //$NON-NLS-1$
@@ -445,7 +443,7 @@ public class InsightsFacadeTool implements IMcpTool
                 + "object.\n"); //$NON-NLS-1$
             sb.append("- **describe_db_tables** - the database tables one object turns into " //$NON-NLS-1$
                 + "and the fields of each, in both languages.\n"); //$NON-NLS-1$
-            sb.append("- **semantic_metadata_search** - free-text search over object " //$NON-NLS-1$
+            sb.append("- **semantic_metadata_search** - find metadata and nested elements by " //$NON-NLS-1$
                 + "names, synonyms and comments.\n"); //$NON-NLS-1$
             sb.append("- **subscription_handlers** - declared event handlers for one metadata object.\n"); //$NON-NLS-1$
             sb.append("- **help** - this catalog. Pass topic=workflow for the " //$NON-NLS-1$
