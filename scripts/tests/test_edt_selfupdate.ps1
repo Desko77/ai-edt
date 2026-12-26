@@ -232,6 +232,72 @@ $oldUnknown = Get-LegacyOformVerdict $null '' '0.2.59'
 Assert-True ((-not $oldUnknown.Refuse) -and $oldUnknown.Units.Count -eq 0) `
     "an older public delivery does not require an installed ordinary-profile report"
 
+# --- a profile that was read and disagrees with its bundles.info is not an unreadable one --
+# The report answers a membership drift as unknown too, but under membership it names every
+# differing bundle with the versions bundles.info records and the p2 profile resolved. The
+# verdict carries them as Drift, and the refusal prints them instead of calling the profile
+# unreadable: a lost p2 registration and a file that will not read lead to different repairs.
+function New-MembershipDrift([string]$id, [string[]]$recorded, [string[]]$resolved) {
+    return [PSCustomObject]@{ id = $id; bundlesInfo = @($recorded); p2Profile = @($resolved) }
+}
+$profileDrift = [PSCustomObject]@{
+    status = 'unknown'
+    reason = 'p2 profile membership differs from bundles.info: ru.aiedt.mcp.server (bundles.info: 1.4.0; p2 profile: none)'
+    membership = @(
+        (New-MembershipDrift 'ru.aiedt.mcp.server' @('1.4.0') @()),
+        (New-MembershipDrift 'ru.aiedt.mcp.oform' @('1.4.0') @()),
+        (New-MembershipDrift 'ru.aiedt.mcp.oform.editor' @('1.4.0') @())) }
+$p2Report.p2Profiles | Add-Member -MemberType NoteProperty -Name (Get-NormalPath "$fakeEdt\D") -Value $profileDrift
+$verdictDrift = Get-LegacyOformVerdict $p2Report "$fakeEdt\D\configuration"
+Assert-True ($verdictDrift.Refuse -and $verdictDrift.Drift.Count -eq 3) `
+    "a profile that was read and disagrees with bundles.info refuses, naming every differing bundle"
+$driftIds = (@($verdictDrift.Drift | ForEach-Object { $_.id }) -join ',')
+Assert-True ((-not ($verdictDrift.Reason -match 'cannot be read')) -and `
+    ($driftIds -ceq 'ru.aiedt.mcp.server,ru.aiedt.mcp.oform,ru.aiedt.mcp.oform.editor')) `
+    "membership drift is carried as itself, never worded as a profile that cannot be read"
+Assert-True ($verdictUnknown.Drift.Count -eq 0) "an unreadable profile carries no membership drift"
+Assert-True ($verdictClean.Drift.Count -eq 0) "a clean verdict carries no membership drift"
+Assert-True ($verdictAbsent.Drift.Count -eq 0) "an absent p2 state carries no membership drift"
+
+# The refusal over a drift names both sides of every differing bundle and nothing about
+# reading; the refusal over an unreadable profile keeps saying it cannot be read.
+$nothingLine = 'Nothing was closed, removed or installed here.'
+$driftText = (@(Write-ProfileRefusal $verdictDrift 'this installation' "$fakeEdt\D\configuration" $nothingLine 6>&1 |
+    ForEach-Object { [string]$_ }) -join "`n")
+Assert-True (-not ($driftText -match 'cannot be read')) "a membership drift refusal never calls the profile unreadable"
+foreach ($id in 'ru.aiedt.mcp.server', 'ru.aiedt.mcp.oform', 'ru.aiedt.mcp.oform.editor') {
+    Assert-True ($driftText.Contains($id + '  bundles.info: 1.4.0  p2 profile: none')) `
+        "the drift refusal names $id with the versions both sides hold or lack"
+}
+Assert-True (($driftText -match 'was read') -and ($driftText -match 'does not record the plugin') -and `
+    ($driftText -match 'cannot be ruled out') -and ($driftText.Contains($nothingLine))) `
+    "the drift refusal says the profile was read and what it found, keeps the legacy block and that nothing was changed"
+# A unit recorded without a version reaches the verdict as <no version>, and the writer prints
+# it as it is: the bundle is present without a version, not absent.
+$verdictNoVersion = [PSCustomObject]@{ Refuse = $true; Units = @(); Reason = 'membership'; Drift = @(
+    (New-MembershipDrift 'ru.aiedt.mcp.oform.editor' @('1.0.0') @('<no version>'))) }
+$noVersionText = (@(Write-ProfileRefusal $verdictNoVersion 'this installation' "$fakeEdt\D\configuration" $nothingLine 6>&1 |
+    ForEach-Object { [string]$_ }) -join "`n")
+Assert-True ($noVersionText.Contains('ru.aiedt.mcp.oform.editor  bundles.info: 1.0.0  p2 profile: <no version>')) `
+    "a unit without a version is refused as present without a version, not as absent"
+$unreadableText = (@(Write-ProfileRefusal $verdictUnknown 'this installation' "$fakeEdt\C\configuration" $nothingLine 6>&1 |
+    ForEach-Object { [string]$_ }) -join "`n")
+Assert-True (($unreadableText -match 'The installed profile of this installation cannot be read') -and `
+    ($unreadableText -match 'cannot be parsed') -and (-not ($unreadableText -match 'does not record the plugin'))) `
+    "an unreadable profile keeps its wording and its reason"
+
+# Both installer modes refuse through that one writer, so neither can print a drift as an
+# unreadable profile again: every if-statement conditioned on a verdict's Refuse names the
+# writer and exits.
+$verdictRefusals = @($ast.FindAll({ param($node)
+    $node -is [System.Management.Automation.Language.IfStatementAst] -and
+    $node.Clauses[0].Item1.Extent.Text.Trim().EndsWith('.Refuse') }, $true))
+Assert-True ($verdictRefusals.Count -eq 2) "the two installer modes each refuse on a verdict"
+$unrouted = @($verdictRefusals | Where-Object {
+    -not ($_.Extent.Text.Contains('Write-ProfileRefusal') -and $_.Extent.Text.Contains('exit 3')) })
+Assert-True ($unrouted.Count -eq 0) `
+    "every verdict refusal is written by the one writer that tells drift from an unreadable profile, and exits"
+
 # --- the legacy IU is named to a human and handed to no director --------------
 # The refusal names the legacy feature and prints the director step that removes it; the
 # script must never run that step itself. Every line naming the legacy IU constant is

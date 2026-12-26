@@ -470,23 +470,35 @@ function Get-AreaP2Status($report, [string]$ConfigArea) {
 # profiles none selected, a latest snapshot that will not parse, a profile bound to another
 # area - leaves legacy presence undecided, and undecided is refused, never read as absent:
 # a cached jar or feature directory is not installed membership either way.
+# A profile that was read and records the plugin's bundles differently from the area's
+# bundles.info leaves it undecided too, and refuses as Drift rather than as unreadable: the
+# report names each differing bundle with both sides, and the two findings lead to different
+# repairs.
 function Get-LegacyOformVerdict($report, [string]$ConfigArea,
     [string]$TargetVersion = $script:SharedDeliveryFloor) {
     if ($TargetVersion -and -not (Test-VersionAtLeast $TargetVersion $script:SharedDeliveryFloor)) {
-        return [PSCustomObject]@{ Refuse = $false; Units = @(); Reason = $null }
+        return [PSCustomObject]@{ Refuse = $false; Units = @(); Drift = @(); Reason = $null }
     }
     $status = Get-AreaP2Status $report $ConfigArea
     if (-not $status) {
         return [PSCustomObject]@{
-            Refuse = $true; Units = @()
+            Refuse = $true; Units = @(); Drift = @()
             Reason = 'the report names no p2 profile for the area this installation loads' }
     }
     if ([string]$status.status -ne 'known') {
+        # The report carries membership only for a drift, so a status without it is a profile
+        # that could not be read; the property is read by name because a status that lacks
+        # it is the ordinary case.
+        $membership = $status.PSObject.Properties['membership']
+        $drift = @(); if ($membership) { $drift = @($membership.Value | Where-Object { $_ }) }
+        $reason = "the area's p2 profile cannot be read: " + [string]$status.reason
+        if ($drift.Count -gt 0) {
+            $reason = 'the p2 profile does not record the plugin the way its bundles.info does'
+        }
         return [PSCustomObject]@{
-            Refuse = $true; Units = @()
-            Reason = ("the area's p2 profile cannot be read: " + [string]$status.reason) }
+            Refuse = $true; Units = @(); Drift = @($drift); Reason = $reason }
     }
-    return [PSCustomObject]@{ Refuse = $false; Units = @($status.legacyUnits); Reason = $null }
+    return [PSCustomObject]@{ Refuse = $false; Units = @($status.legacyUnits); Drift = @(); Reason = $null }
 }
 
 # The refusal both modes print over legacy units the profile installs. It names the units
@@ -499,6 +511,30 @@ function Write-LegacyOformRefusal([string]$Area, $LegacyUnits) {
     Write-Note "  1cedtc.exe -nosplash -application org.eclipse.equinox.p2.director -uninstallIU $($script:LegacyOformFeatureGroupIU)"
     Write-Note "  (or the agreed migration plan for this stand), then re-run this script."
     Write-Err2 "Nothing was removed or installed here."
+}
+
+# The refusal both modes print over a verdict that refuses. Two findings refuse the same way
+# and read nothing alike: a profile the report could not read, and a profile that was read
+# and records the plugin differently from the bundles.info the launcher loads. The second
+# carries the differing bundles as Drift, with the versions each side holds or lacks, and is
+# printed as what it is - a lost or foreign p2 registration - rather than as a file that
+# would not read. Both stop the run before anything changes.
+function Write-ProfileRefusal($Verdict, [string]$Who, [string]$Area, [string]$NothingLine) {
+    $drift = @($Verdict.Drift | Where-Object { $_ })
+    if ($drift.Count -eq 0) {
+        Write-Err2 "The installed profile of $Who cannot be read ($($Verdict.Reason)),"
+        Write-Err2 "so the private ordinary-forms feature cannot be ruled out. $NothingLine"
+        return
+    }
+    Write-Err2 "The p2 profile of the area this installation loads ($Area) was read, but does not record the plugin the way its bundles.info does:"
+    foreach ($item in $drift) {
+        $recorded = (@($item.bundlesInfo | Where-Object { $_ }) -join ', ')
+        $resolved = (@($item.p2Profile | Where-Object { $_ }) -join ', ')
+        if (-not $recorded) { $recorded = 'none' }
+        if (-not $resolved) { $resolved = 'none' }
+        Write-Note ("  {0}  bundles.info: {1}  p2 profile: {2}" -f $item.id, $recorded, $resolved)
+    }
+    Write-Err2 "A profile that disagrees with the bundles.info the launcher loads is no state to install into, and the private ordinary-forms feature cannot be ruled out from it. $NothingLine"
 }
 
 # Every call this script makes to its own server goes through here. Deliberately
@@ -933,8 +969,7 @@ if ($AllInstallations) {
         if (-not $p.Active) { continue }   # refused below: no record the launcher loads
         $legacy = Get-LegacyOformVerdict $report $p.Active $repoVersion
         if ($legacy.Refuse) {
-            Write-Err2 "The installed profile of $($p.Install) cannot be read ($($legacy.Reason)),"
-            Write-Err2 "so the private ordinary-forms feature cannot be ruled out. Nothing was installed here."
+            Write-ProfileRefusal $legacy "the installation $($p.Install)" $p.Active 'Nothing was installed here.'
             exit 3
         }
         if ($legacy.Units.Count -gt 0) {
@@ -1289,8 +1324,7 @@ if (-not $repoVersion -or (Test-VersionAtLeast $repoVersion $script:SharedDelive
     }
     $legacyVerdict = Get-LegacyOformVerdict $legacyReport $loadedArea
     if ($legacyVerdict.Refuse) {
-        Write-Err2 "The installed profile of this installation cannot be read ($($legacyVerdict.Reason)),"
-        Write-Err2 "so the private ordinary-forms feature cannot be ruled out. Nothing was closed, removed or installed here."
+        Write-ProfileRefusal $legacyVerdict 'this installation' $loadedArea 'Nothing was closed, removed or installed here.'
         exit 3
     }
     if ($legacyVerdict.Units.Count -gt 0) {
