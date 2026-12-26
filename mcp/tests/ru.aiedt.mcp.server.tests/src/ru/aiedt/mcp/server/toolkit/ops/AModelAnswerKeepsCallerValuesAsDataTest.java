@@ -12,6 +12,8 @@ import static org.junit.Assert.assertTrue;
 
 import java.io.IOException;
 import java.lang.reflect.Field;
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.FileVisitResult;
@@ -52,11 +54,16 @@ import ru.aiedt.mcp.server.Activator;
  * <li>{@code get_metadata_objects} without a project names the name filter.</li>
  * </ul>
  * <p>
- * Each is reached through {@code execute}, the way a client reaches it, against a scratch
- * project of this run that carries one common module. {@code go_to_definition} asks for the
- * configuration provider before it reads a symbol; the headless runtime has none, so the
- * provider is handed in the way three other tests do it: the tracker the activator reads is
- * replaced for the length of the test and put back after it.
+ * Each answer is built by the renderer its {@code execute} runs, against a scratch project of
+ * this run that carries one common module. {@code impact_analysis} answers on the calling thread
+ * and is reached through {@code execute}. The other three hand their work to {@code UiSync.call},
+ * and the first use of it in a fresh runtime is not answered for the whole of its timeout; rather
+ * than warm it up or touch the timeout, the test calls the same methods {@code execute} hands to
+ * it - {@code executeInternal}, {@code resolveDefinition} and {@code collectAcrossWorkspace} - the
+ * way other tests call private methods. {@code go_to_definition} asks for the configuration
+ * provider before it reads a symbol; the headless runtime has none, so the provider is handed in
+ * the way three other tests do it: the tracker the activator reads is replaced for the length of
+ * the test and put back after it.
  * </p>
  * <p>
  * The project carries a name of this run alone and stands in a temporary directory of this run
@@ -197,18 +204,13 @@ public class AModelAnswerKeepsCallerValuesAsDataTest
                 activator.getConfigurationProvider());
             for (String lineEnding : LINE_ENDINGS)
             {
-                String answer = new DefinitionNavigator().execute(Map.of(
-                    "projectName", PROJECT, //$NON-NLS-1$
-                    "symbol", "NoSuchModule" + lineEnding + INJECTED_HEADING + ".NoSuchMethod", //$NON-NLS-1$ //$NON-NLS-2$
-                    "includeSource", "false")); //$NON-NLS-1$ //$NON-NLS-2$
+                String answer = definitionAnswer( //$NON-NLS-1$
+                    "NoSuchModule" + lineEnding + INJECTED_HEADING + ".NoSuchMethod"); //$NON-NLS-1$
                 assertStaysData(answer, List.of("## No such symbol: NoSuchModule"), //$NON-NLS-1$
                     INJECTED_HEADING + ".NoSuchMethod"); //$NON-NLS-1$
             }
             // A value without a line break is quoted exactly as it was before.
-            String ordinary = new DefinitionNavigator().execute(Map.of(
-                "projectName", PROJECT, //$NON-NLS-1$
-                "symbol", "NoSuchModule.NoSuchMethod", //$NON-NLS-1$
-                "includeSource", "false")); //$NON-NLS-1$ //$NON-NLS-2$
+            String ordinary = definitionAnswer("NoSuchModule.NoSuchMethod"); //$NON-NLS-1$
             assertTrue(ordinary, ordinary.contains("## No such symbol: NoSuchModule.NoSuchMethod")); //$NON-NLS-1$ //$NON-NLS-2$
         }
         finally
@@ -235,16 +237,14 @@ public class AModelAnswerKeepsCallerValuesAsDataTest
 
     /** The target ai_context was asked about is quoted in its heading; its next line must stay data. */
     @Test
-    public void aTargetStaysDataInAiContext()
+    public void aTargetStaysDataInAiContext() throws Exception
     {
         // An unknown type with a dot: the heading is written before anything is looked up, and no
         // module path is built from a name the type does not name.
         for (String lineEnding : LINE_ENDINGS)
         {
-            String answer = new AiContextTool().execute(Map.of(
-                "projectName", PROJECT, //$NON-NLS-1$
-                "target", "Zzz.NoSuch" + lineEnding + INJECTED_HEADING, //$NON-NLS-1$ //$NON-NLS-2$
-                "depth", "minimal")); //$NON-NLS-1$ //$NON-NLS-2$
+            String answer = aiContextAnswer("Zzz.NoSuch" + lineEnding + INJECTED_HEADING, null, //$NON-NLS-1$
+                false);
 
             assertStaysData(answer, List.of("# Context: Zzz.NoSuch"), INJECTED_HEADING); //$NON-NLS-1$
         }
@@ -252,18 +252,15 @@ public class AModelAnswerKeepsCallerValuesAsDataTest
 
     /** The method ai_context could not find in a module it did read is quoted; its next line must stay data. */
     @Test
-    public void aFocusMethodStaysDataInAiContext()
+    public void aFocusMethodStaysDataInAiContext() throws Exception
     {
         // The source section is asked for by itself: with depth=minimal the structure section is
         // skipped, and only the structure section loads the module through the model, which the
-        // headless runtime has none of. The focus method is read from the file's lines either way.
+        // headless runtime has none of.
         for (String lineEnding : LINE_ENDINGS)
         {
-            String answer = new AiContextTool().execute(Map.of(
-                "projectName", PROJECT, //$NON-NLS-1$
-                "target", "CommonModule.Real", //$NON-NLS-1$ //$NON-NLS-2$
-                "focusMethod", "NoSuchMethod" + lineEnding + INJECTED_HEADING, //$NON-NLS-1$ //$NON-NLS-2$
-                "depth", "minimal", "includeSource", "true")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            String answer = aiContextAnswer("CommonModule.Real", //$NON-NLS-1$
+                "NoSuchMethod" + lineEnding + INJECTED_HEADING, true);
 
             assertStaysData(answer, List.of("## Source: Module (method 'NoSuchMethod"), //$NON-NLS-1$
                 INJECTED_HEADING);
@@ -272,12 +269,11 @@ public class AModelAnswerKeepsCallerValuesAsDataTest
 
     /** The name filter get_metadata_objects was given is quoted; its next line must stay data. */
     @Test
-    public void aNameFilterStaysDataInMetadataObjectsAcrossTheWorkspace()
+    public void aNameFilterStaysDataInMetadataObjectsAcrossTheWorkspace() throws Exception
     {
         for (String lineEnding : LINE_ENDINGS)
         {
-            String answer = new MetadataObjectsReader().execute(Map.of(
-                "nameFilter", "x" + lineEnding + INJECTED_HEADING)); //$NON-NLS-1$
+            String answer = metadataObjectsAcrossWorkspace("x" + lineEnding + INJECTED_HEADING); //$NON-NLS-1$
 
             assertStaysData(answer, List.of("# Metadata objects across ", "Name filter: `x"), //$NON-NLS-1$ //$NON-NLS-2$
                 INJECTED_HEADING);
@@ -286,24 +282,108 @@ public class AModelAnswerKeepsCallerValuesAsDataTest
 
     /** A value without a line break is quoted exactly as it was before, in the three other answers. */
     @Test
-    public void ordinaryValuesReadAsBefore()
+    public void ordinaryValuesReadAsBefore() throws Exception
     {
         String impact = new ImpactAnalysisTool().execute(Map.of(
             "projectName", PROJECT, "objectFqn", "Catalog.Products", "action", "line")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
         assertTrue(impact, impact.contains("# Impact Analysis: `Catalog.Products`")); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue(impact, impact.contains("**Planned action:** line\n")); //$NON-NLS-1$ //$NON-NLS-2$
 
-        String context = new AiContextTool().execute(Map.of(
-            "projectName", PROJECT, "target", "Zzz.NoSuch", "depth", "minimal")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        String context = aiContextAnswer("Zzz.NoSuch", null, false);
         assertTrue(context, context.contains("# Context: Zzz.NoSuch\n")); //$NON-NLS-1$ //$NON-NLS-2$
 
-        String focused = new AiContextTool().execute(Map.of(
-            "projectName", PROJECT, "target", "CommonModule.Real", "focusMethod", "NoSuchMethod", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
-            "depth", "minimal", "includeSource", "true")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        String focused = aiContextAnswer("CommonModule.Real", "NoSuchMethod", true);
         assertTrue(focused, focused.contains("## Source: Module (method 'NoSuchMethod' not found)\n")); //$NON-NLS-1$ //$NON-NLS-2$
 
-        String listed = new MetadataObjectsReader().execute(Map.of("nameFilter", "Products")); //$NON-NLS-1$ //$NON-NLS-2$
+        String listed = metadataObjectsAcrossWorkspace("Products");
         assertTrue(listed, listed.contains("Name filter: `Products`\n")); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    /**
+     * The answer {@code go_to_definition} builds, by the method its {@code execute} hands to the
+     * UI thread: the symbol is read against the project of this run, without a module path and
+     * without source.
+     *
+     * @param symbol the symbol asked for
+     * @return the answer
+     * @throws Exception when the renderer itself fails
+     */
+    private static String definitionAnswer(String symbol) throws Exception
+    {
+        DefinitionNavigator tool = new DefinitionNavigator();
+        Method render = DefinitionNavigator.class.getDeclaredMethod("resolveDefinition", //$NON-NLS-1$
+            IProject.class, String.class, String.class, String.class, boolean.class);
+        render.setAccessible(true);
+        return (String)invoke(render, tool, project, PROJECT, symbol, null, false);
+    }
+
+    /**
+     * The answer {@code ai_context} builds, by the method its {@code execute} hands to the UI
+     * thread, at the minimal depth.
+     *
+     * @param target the target asked for
+     * @param focusMethod the method to focus the source on, or {@code null} for every method
+     * @param includeSource whether the source section is written
+     * @return the answer
+     * @throws Exception when the renderer itself fails
+     */
+    private static String aiContextAnswer(String target, String focusMethod, boolean includeSource)
+        throws Exception
+    {
+        AiContextTool tool = new AiContextTool();
+        Method render = AiContextTool.class.getDeclaredMethod("executeInternal", //$NON-NLS-1$
+            String.class, String.class, AiContextTool.TargetType.class, String.class, String.class,
+            boolean.class, int.class);
+        render.setAccessible(true);
+        return (String)invoke(render, tool, PROJECT, target, tool.classifyTarget(target), "minimal", //$NON-NLS-1$
+            focusMethod, includeSource, Integer.valueOf(50));
+    }
+
+    /**
+     * The answer {@code get_metadata_objects} builds over every open project, by the method its
+     * {@code execute} hands to the UI thread.
+     *
+     * @param nameFilter the name filter asked for
+     * @return the answer
+     * @throws Exception when the renderer itself fails
+     */
+    private static String metadataObjectsAcrossWorkspace(String nameFilter) throws Exception
+    {
+        Method render = MetadataObjectsReader.class.getDeclaredMethod("collectAcrossWorkspace", //$NON-NLS-1$
+            String.class, String.class, int.class, String.class);
+        render.setAccessible(true);
+        return (String)invoke(render, null, "all", nameFilter, Integer.valueOf(100), null); //$NON-NLS-1$
+    }
+
+    /**
+     * Calls a renderer and answers what it returned, with its own failure raised as is rather than
+     * wrapped in the reflection's.
+     *
+     * @param method the renderer
+     * @param target the instance, or {@code null} for a static method
+     * @param args the arguments
+     * @return what the renderer returned
+     * @throws Exception the renderer's own failure, or the reflection's
+     */
+    private static Object invoke(Method method, Object target, Object... args) throws Exception
+    {
+        try
+        {
+            return method.invoke(target, args);
+        }
+        catch (InvocationTargetException wrapped)
+        {
+            Throwable cause = wrapped.getCause();
+            if (cause instanceof Exception failure)
+            {
+                throw failure;
+            }
+            if (cause instanceof Error failure)
+            {
+                throw failure;
+            }
+            throw wrapped;
+        }
     }
 
     private static void assertStaysData(String answer, List<String> ownLines, String... injected)
