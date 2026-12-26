@@ -254,13 +254,16 @@ public class AModelAnswerKeepsCallerValuesAsDataTest
     @Test
     public void aFocusMethodStaysDataInAiContext()
     {
+        // The source section is asked for by itself: with depth=minimal the structure section is
+        // skipped, and only the structure section loads the module through the model, which the
+        // headless runtime has none of. The focus method is read from the file's lines either way.
         for (String lineEnding : LINE_ENDINGS)
         {
             String answer = new AiContextTool().execute(Map.of(
                 "projectName", PROJECT, //$NON-NLS-1$
                 "target", "CommonModule.Real", //$NON-NLS-1$ //$NON-NLS-2$
                 "focusMethod", "NoSuchMethod" + lineEnding + INJECTED_HEADING, //$NON-NLS-1$ //$NON-NLS-2$
-                "depth", "full")); //$NON-NLS-1$ //$NON-NLS-2$
+                "depth", "minimal", "includeSource", "true")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
 
             assertStaysData(answer, List.of("## Source: Module (method 'NoSuchMethod"), //$NON-NLS-1$
                 INJECTED_HEADING);
@@ -296,7 +299,7 @@ public class AModelAnswerKeepsCallerValuesAsDataTest
 
         String focused = new AiContextTool().execute(Map.of(
             "projectName", PROJECT, "target", "CommonModule.Real", "focusMethod", "NoSuchMethod", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
-            "depth", "full")); //$NON-NLS-1$ //$NON-NLS-2$
+            "depth", "minimal", "includeSource", "true")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         assertTrue(focused, focused.contains("## Source: Module (method 'NoSuchMethod' not found)\n")); //$NON-NLS-1$ //$NON-NLS-2$
 
         String listed = new MetadataObjectsReader().execute(Map.of("nameFilter", "Products")); //$NON-NLS-1$ //$NON-NLS-2$
