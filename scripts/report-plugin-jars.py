@@ -42,7 +42,9 @@ surrogate, its cache.shared - is checked against that identity. That state is wh
 resolved as installed, which no directory of cached jars proves either way, so it is what answers
 whether the closed ordinary-forms delivery's feature is still installed in an area. A registry,
 snapshot or binding the format cannot say answers ``unknown`` with the reason rather than an
-empty reading.
+empty reading. So does a profile that was read and records the delivery's bundles - the server,
+the oform and the editor - differently from the area's bundles.info: ``membership`` then names
+every differing bundle with the versions each side holds or lacks.
 """
 import argparse
 import gzip
@@ -62,6 +64,16 @@ DEFAULT_BUNDLE = "ru.aiedt.mcp.server"
 OFORM_BUNDLE = "ru.aiedt.mcp.oform"
 # The bundles a shared delivery installs, in report order.
 DELIVERY_BUNDLES = (DEFAULT_BUNDLE, OFORM_BUNDLE)
+
+# The ordinary-form editor bundle the feature installs beside the two above.
+EDITOR_BUNDLE = "ru.aiedt.mcp.oform.editor"
+# The id this report read in the editor's place before it read the editor by its own. A
+# bundles.info or a profile spelled that way is still compared, so nothing recorded under it
+# escapes the membership reading.
+FORMER_EDITOR_BUNDLE = "ru.aiedt.mcp.editor"
+# The bundles whose membership the p2 profile and the area's bundles.info have to agree on,
+# in report order: each is compared by its own id, so a drift of one alone is not read as whole.
+MEMBERSHIP_BUNDLES = (DEFAULT_BUNDLE, OFORM_BUNDLE, EDITOR_BUNDLE, FORMER_EDITOR_BUNDLE)
 
 # The first server version whose delivery installs the second bundle, as three numbers. A
 # bundles.info recording a server at or above it and no oform is half a delivery; below it
@@ -610,7 +622,7 @@ def parse_profile_snapshot(data):
                 properties[element.get("name")] = element.get("value")
             elif element.tag == "unit":
                 unit_id = element.get("id")
-                if unit_id in LEGACY_OFORM_IUS + (DEFAULT_BUNDLE, OFORM_BUNDLE, "ru.aiedt.mcp.editor"):
+                if unit_id in LEGACY_OFORM_IUS + MEMBERSHIP_BUNDLES:
                     units.append({"id": unit_id, "version": element.get("version")})
         element.clear()
     if not root_attributes:
@@ -641,6 +653,38 @@ def latest_snapshot(profile_dir):
     return best[2], best[1], None
 
 
+def membership_drift(info_text, units):
+    """The unknown status a membership drift answers with, or None where both sides agree.
+
+    ``info_text`` is the area's bundles.info and ``units`` the units the p2 profile resolved.
+    For every bundle of ``MEMBERSHIP_BUNDLES`` the two have to record the same set of
+    versions; each bundle they differ on is one finding, with the versions each side holds
+    in version order and none where a side holds nothing. Every finding is returned rather
+    than the first: a profile recording none of the delivery against a bundles.info recording
+    all of it is three findings, and the first alone reads as one bundle's drift. The status
+    stays ``unknown`` either way - a profile that disagrees with the file the launcher loads
+    proves no installed state - so no caller installs on it or rules a feature out from it.
+    """
+    differences = []
+    for bundle in MEMBERSHIP_BUNDLES:
+        recorded = {version for version, _ in parse_bundles_info(info_text, bundle)}
+        installed = {unit["version"] for unit in units if unit["id"] == bundle}
+        if recorded != installed:
+            differences.append({"id": bundle, "bundlesInfo": sorted(recorded, key=full_version),
+                                "p2Profile": sorted(installed, key=full_version)})
+    if not differences:
+        return None
+    return {
+        "status": "unknown",
+        "reason": "p2 profile membership differs from bundles.info: " + "; ".join(
+            "%s (bundles.info: %s; p2 profile: %s)" % (
+                difference["id"], ", ".join(difference["bundlesInfo"]) or "none",
+                ", ".join(difference["p2Profile"]) or "none")
+            for difference in differences),
+        "membership": differences,
+    }
+
+
 def p2_profile_status(config_area, install=None):
     """The installed legacy state of one configuration area's p2 profile, as data.
 
@@ -656,8 +700,9 @@ def p2_profile_status(config_area, install=None):
     ``{"status": "known", ...}`` answers from the latest snapshot of the selected profile:
     the id the area's config.ini names, or the one profile the registry holds when the ini
     names none. ``{"status": "unknown", "reason": ...}`` is every state the format cannot
-    say, and the known payload carries the unit ids of the closed delivery's feature with
-    their versions, the snapshot's timestamp and the folders the profile names.
+    say, and every profile whose membership differs from the area's bundles.info
+    (``membership_drift``); the known payload carries the unit ids of the closed delivery's
+    feature with their versions, the snapshot's timestamp and the folders the profile names.
     """
     try:
         ini = config_properties(config_area)
@@ -741,11 +786,9 @@ def p2_profile_status(config_area, install=None):
             return {"status": "unknown", "reason": "bundles.info cannot prove profile membership: %s" % error}
         if shared_binding and not parse_bundles_info(text, DEFAULT_BUNDLE):
             return {"status": "unknown", "reason": "bundles.info holds no server membership to prove the shared binding"}
-        for bundle in (DEFAULT_BUNDLE, OFORM_BUNDLE, "ru.aiedt.mcp.editor"):
-            recorded = {version for version, _ in parse_bundles_info(text, bundle)}
-            installed = {unit["version"] for unit in units if unit["id"] == bundle}
-            if recorded != installed:
-                return {"status": "unknown", "reason": "p2 profile membership differs from bundles.info for " + bundle}
+        drift = membership_drift(text, units)
+        if drift:
+            return drift
     return {
         "status": "known",
         "profileId": selected,

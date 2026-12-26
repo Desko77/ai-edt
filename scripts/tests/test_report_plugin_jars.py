@@ -18,10 +18,12 @@ The installed state of an area - what p2 itself resolved, as unit ids - is read 
 registry beside the configuration area, and is checked on made-up registries: gzip and plain
 snapshots, numeric timestamp order, a corrupt latest snapshot an older clean one must not answer
 for, the profile an area's config.ini names against several, a profile bound to another area, and
-the exact legacy unit ids of the closed ordinary-forms delivery. A configuration area in the user's
-home is checked on the layout p2 writes for a shared installation: the profile is a surrogate, names
-the installation that sits elsewhere, and is verified against the installation the report attributed
-the area to, never against the area's parent.
+the exact legacy unit ids of the closed ordinary-forms delivery. A profile that records the
+plugin's bundles differently from the area's bundles.info is checked too: the reading is unknown,
+and names every differing bundle - the editor by its own id - with the versions each side holds.
+A configuration area in the user's home is checked on the layout p2 writes for a shared
+installation: the profile is a surrogate, names the installation that sits elsewhere, and is
+verified against the installation the report attributed the area to, never against the area's parent.
 
 Run: python3 scripts/tests/test_report_plugin_jars.py
 """
@@ -795,6 +797,51 @@ class AUserConfigurationIsASurrogateOfItsInstallation(unittest.TestCase):
         self.assertEqual("unknown", status["status"])
         self.assertIn("membership", status["reason"])
 
+    def test_three_records_only_in_bundles_info_are_all_named_with_both_sides(self):
+        """A profile recording none of the delivery is three findings, not the first one alone.
+
+        The layout this was written for: the latest p2 snapshot holds no unit of the plugin
+        while bundles.info records the server, the oform and the editor at one version. The
+        reading is unknown, and the reason carries every differing bundle with the versions
+        each side holds or lacks - so the operator sees a lost p2 registration, not one bare
+        id that reads as a file that would not read.
+        """
+        recorded = [(BUNDLE, "1.4.0"), ("ru.aiedt.mcp.oform", "1.4.0"),
+                    ("ru.aiedt.mcp.oform.editor", "1.4.0")]
+        with tempfile.TemporaryDirectory() as directory:
+            install, _, area, _ = write_user_configuration(
+                pathlib.Path(directory), units=[], recorded=recorded)
+            status = REPORT.p2_profile_status(area, install)
+        self.assertEqual("unknown", status["status"])
+        self.assertEqual([{"id": uid, "bundlesInfo": ["1.4.0"], "p2Profile": []}
+                          for uid, _ in recorded], status["membership"])
+        self.assertIn("membership", status["reason"])
+        for uid, _ in recorded:
+            self.assertIn("%s (bundles.info: 1.4.0; p2 profile: none)" % uid, status["reason"])
+
+    def test_a_drift_of_the_editor_bundle_alone_is_unknown(self):
+        """The editor is compared by its own id, so a drift of it alone is not read as whole.
+
+        The server and the oform agree on both sides and only ru.aiedt.mcp.oform.editor
+        differs: absent from the profile, absent from bundles.info, or at another version.
+        Each reading is unknown, names the editor, and names no bundle that agrees.
+        """
+        editor = "ru.aiedt.mcp.oform.editor"
+        agreeing = [(BUNDLE, "1.0.0"), ("ru.aiedt.mcp.oform", "1.0.0")]
+        for units, recorded in (
+                (agreeing, agreeing + [(editor, "1.0.0")]),
+                (agreeing + [(editor, "1.0.0")], agreeing),
+                (agreeing + [(editor, "1.0.1")], agreeing + [(editor, "1.0.0")])):
+            with self.subTest(units=units, recorded=recorded), tempfile.TemporaryDirectory() as directory:
+                install, _, area, _ = write_user_configuration(
+                    pathlib.Path(directory), units=units, recorded=recorded)
+                status = REPORT.p2_profile_status(area, install)
+                self.assertEqual("unknown", status["status"])
+                self.assertEqual([editor], [item["id"] for item in status["membership"]])
+                self.assertIn(editor + " (", status["reason"])
+                for uid, _ in agreeing:
+                    self.assertNotIn(uid + " (", status["reason"])
+
     def test_the_old_local_layout_is_still_known(self):
         with tempfile.TemporaryDirectory() as directory:
             root = pathlib.Path(directory)
@@ -886,7 +933,8 @@ class ExplicitSharedAgentProfiles(unittest.TestCase):
             self.assertEqual("unknown", REPORT.p2_profile_status(area)["status"])
 
     def test_each_targeted_bundle_requires_exact_version_sets_even_without_legacy(self):
-        for bundle in (BUNDLE, "ru.aiedt.mcp.oform", "ru.aiedt.mcp.editor"):
+        targeted = (BUNDLE, "ru.aiedt.mcp.oform", "ru.aiedt.mcp.oform.editor", "ru.aiedt.mcp.editor")
+        for bundle in targeted:
             for versions in (("0.2.60",), (), ("1.0.0", "0.2.60")):
                 with self.subTest(bundle=bundle, versions=versions), tempfile.TemporaryDirectory() as directory:
                     area, snapshot = self.fixture(pathlib.Path(directory))
@@ -895,8 +943,7 @@ class ExplicitSharedAgentProfiles(unittest.TestCase):
                     text = text.replace("</units>", "".join(
                         "<unit id='%s' version='%s'/>" % (bundle, version) for version in versions) + "</units>")
                     snapshot.write_text(text, encoding="utf-8")
-                    lines = [uid + ",1.0.0,plugins/x.jar,4,false"
-                             for uid in (BUNDLE, "ru.aiedt.mcp.oform", "ru.aiedt.mcp.editor")]
+                    lines = [uid + ",1.0.0,plugins/x.jar,4,false" for uid in targeted]
                     write_bundles_info(area, lines)
                     self.assertEqual("unknown", REPORT.p2_profile_status(area)["status"])
 
