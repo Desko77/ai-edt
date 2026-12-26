@@ -14,6 +14,7 @@ import static org.junit.Assert.assertTrue;
 import static org.junit.Assume.assumeTrue;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -52,7 +53,10 @@ import ru.aiedt.mcp.server.wire.McpRequestRouter;
  * that envelope answered every repeat with the same stale handle; evicted, the repeat reached a
  * facade that saw no key on its scope, treated a finished run as a stale cache, dropped it and
  * wrote again. The run behind the key is the write: a repeat waits while it runs and replays it
- * once it is done, the one write is the only one, and a different key is a different call.
+ * once it is done, the one write is the only one, and a different key is a different call. A
+ * client polls with the {@code runKey} alone; that poll is the keyed call's, so the collected
+ * result stays under the key for the key's repeat, whether the poll and the repeat arrive in
+ * turn or together.
  * </p>
  */
 public class AnEditMetadataRepeatUnderTheSameOperationIdTest
@@ -126,7 +130,7 @@ public class AnEditMetadataRepeatUnderTheSameOperationIdTest
         String runKey = runKeyOf(keyedCall(operationId));
         CountDownLatch writing = new CountDownLatch(1);
         AtomicInteger writes = new AtomicInteger();
-        startRun(runKey, () -> {
+        startRun(runKey, operationId, () -> {
             writes.incrementAndGet();
             await(writing);
             return REAL;
@@ -157,13 +161,236 @@ public class AnEditMetadataRepeatUnderTheSameOperationIdTest
         Map<String, String> repeat = keyedCall(operationId);
         String runKey = runKeyOf(repeat);
         AtomicInteger writes = new AtomicInteger();
-        seedAFinishedRun(runKey, REAL, writes);
+        seedAFinishedRun(runKey, operationId, REAL, writes);
 
         Map<String, String> poll = keyedCall(operationId);
         poll.put("runKey", runKey); //$NON-NLS-1$
         assertEquals("a poll by runKey collects the run's result", REAL, http(poll)); //$NON-NLS-1$
         assertNull("a collected run is consumed", PendingWorkRegistry.UPDATE.get(runKey)); //$NON-NLS-1$
         assertEquals("the repeat under the key answers from the store", REAL, http(repeat)); //$NON-NLS-1$
+        assertEquals(1, writes.get());
+    }
+
+    /**
+     * A real client polls with the {@code runKey} alone. That poll is the keyed call's: the store
+     * keeps the collected result under the original key, so the repeat of that key is answered
+     * from it - the same result, the one write - and the registry holds nothing afterwards.
+     *
+     * @throws Exception when the seeded run cannot be driven
+     */
+    @Test
+    public void aPollByRunKeyAloneCollectsTheRunAndTheOriginalKeyRepeatsItFromTheStore() throws Exception
+    {
+        String operationId = "keyless-poll-" + System.nanoTime(); //$NON-NLS-1$
+        Map<String, String> repeat = keyedCall(operationId);
+        String runKey = runKeyOf(repeat);
+        int trackedBefore = PendingWorkRegistry.UPDATE.size();
+        AtomicInteger writes = new AtomicInteger();
+        seedAFinishedRun(runKey, operationId, REAL, writes);
+
+        Map<String, String> poll = new LinkedHashMap<>();
+        poll.put("operation", "create_form"); //$NON-NLS-1$
+        poll.put("projectName", "NoSuchProjectForKeyedRepeat"); //$NON-NLS-1$
+        poll.put("ownerFqn", "Catalog.NoSuch"); //$NON-NLS-1$
+        poll.put("runKey", runKey); //$NON-NLS-1$
+        assertEquals("a poll by runKey alone collects the run's result", REAL, http(poll)); //$NON-NLS-1$
+        assertNull("the poll consumed the run", PendingWorkRegistry.UPDATE.get(runKey)); //$NON-NLS-1$
+
+        assertEquals("the repeat of the original key replays the collected result, not a new write", REAL, //$NON-NLS-1$
+            http(repeat));
+        assertEquals("the run behind the key is the only write", 1, writes.get()); //$NON-NLS-1$
+        assertEquals("nothing stays tracked", trackedBefore, PendingWorkRegistry.UPDATE.size()); //$NON-NLS-1$
+    }
+
+    /**
+     * The defect, as a client meets it: the original key answers {@code Pending}, the client polls
+     * with the {@code runKey} alone, and a repeat of the original key is answered with the same
+     * result - the one write - rather than by a second run.
+     *
+     * @throws Exception when the seeded run cannot be driven
+     */
+    @Test
+    public void theOriginalKeyAnswersPendingThenAKeylessPollAndARepeatGiveTheSameResult() throws Exception
+    {
+        String operationId = "keyless-pending-" + System.nanoTime(); //$NON-NLS-1$
+        Map<String, String> repeat = keyedCall(operationId);
+        String runKey = runKeyOf(repeat);
+        CountDownLatch writing = new CountDownLatch(1);
+        AtomicInteger writes = new AtomicInteger();
+        startRun(runKey, operationId, () -> {
+            writes.incrementAndGet();
+            await(writing);
+            return REAL;
+        });
+        Map<String, String> first = keyedCall(operationId);
+        first.put("timeoutSeconds", "5"); //$NON-NLS-1$ //$NON-NLS-2$
+
+        JsonObject pending = JsonParser.parseString(http(first)).getAsJsonObject();
+        assertEquals("Pending", pending.get("status").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
+        writing.countDown();
+        awaitDone(runKey);
+        Map<String, String> poll = new LinkedHashMap<>();
+        poll.put("operation", "create_form"); //$NON-NLS-1$
+        poll.put("runKey", runKey); //$NON-NLS-1$
+        assertEquals(REAL, http(poll));
+
+        assertEquals("the repeat of the original key answers the collected result", REAL, http(repeat)); //$NON-NLS-1$
+        assertEquals(1, writes.get());
+        assertNull(PendingWorkRegistry.UPDATE.get(runKey));
+    }
+
+    /**
+     * A poll by {@code runKey} alone and a repeat of the key, arriving together while the run is
+     * finished but uncollected: both are answered from the one run, and no second run starts.
+     * <p>
+     * The poll consumes the run and the repeat replays it; arriving together, one of them could
+     * find the run already taken by the other and start a second write. Both go through the store
+     * under the key, so one collects and the other waits on it.
+     * </p>
+     *
+     * @throws Exception when the seeded run cannot be driven
+     */
+    @Test
+    public void aKeylessPollRacingARepeatOfTheKeyIsAnsweredFromTheOneRun() throws Exception
+    {
+        Map<String, String> repeat = keyedCall("racing-" + System.nanoTime()); //$NON-NLS-1$ //$NON-NLS-2$
+        String operationId = repeat.get("operationId"); //$NON-NLS-1$
+        String runKey = runKeyOf(repeat);
+        AtomicInteger writes = new AtomicInteger();
+        seedAFinishedRun(runKey, operationId, REAL, writes);
+        Map<String, String> poll = new LinkedHashMap<>();
+        poll.put("operation", "create_form"); //$NON-NLS-1$
+        poll.put("projectName", "NoSuchProjectForKeyedRepeat"); //$NON-NLS-1$
+        poll.put("ownerFqn", "Catalog.NoSuch"); //$NON-NLS-1$
+        poll.put("runKey", runKey); //$NON-NLS-1$
+        AtomicReference<String> polled = new AtomicReference<>();
+        AtomicReference<String> repeated = new AtomicReference<>();
+        List<Thread> callers = List.of(
+            offTheDisplay("keyless-poll", () -> { //$NON-NLS-1$
+                polled.set(http(poll));
+                return null;
+            }),
+            offTheDisplay("keyed-repeat", () -> { //$NON-NLS-1$
+                repeated.set(http(repeat));
+                return null;
+            }));
+        for (Thread caller : callers)
+        {
+            caller.start();
+        }
+        for (Thread caller : callers)
+        {
+            caller.join(30_000L);
+            assertFalse("the caller has to come back within the join", caller.isAlive()); //$NON-NLS-1$
+        }
+        assertTrue("the callers answer, they do not throw: " + backgroundFailures, backgroundFailures.isEmpty()); //$NON-NLS-1$
+
+        assertEquals(REAL, polled.get());
+        assertEquals(REAL, repeated.get());
+        assertEquals("one write", 1, writes.get()); //$NON-NLS-1$
+        assertNull("the run is consumed once", PendingWorkRegistry.UPDATE.get(runKey)); //$NON-NLS-1$
+    }
+
+    /**
+     * A run started by an unkeyed call is polled by its {@code runKey} as before: collected, and
+     * nothing is keyed by it.
+     *
+     * @throws Exception when the seeded run cannot be driven
+     */
+    @Test
+    public void aPollByRunKeyOfAnUnkeyedRunCollectsItAsBefore() throws Exception
+    {
+        Map<String, String> plain = keyedCall("");
+        plain.remove("operationId"); //$NON-NLS-1$
+        String runKey = runKeyOf(plain);
+        seedAFinishedRun(runKey, null, REAL, new AtomicInteger());
+
+        Map<String, String> poll = new LinkedHashMap<>(plain);
+        poll.put("runKey", runKey); //$NON-NLS-1$
+        assertEquals(REAL, http(poll));
+        assertNull(PendingWorkRegistry.UPDATE.get(runKey));
+    }
+
+    /**
+     * The same two callers arriving while the run is still writing: both wait on the one run and
+     * are answered from it.
+     *
+     * @throws Exception when the seeded run cannot be driven
+     */
+    @Test
+    public void aKeylessPollAndARepeatOfTheKeyWaitingOnARunningRunAreBothAnswered() throws Exception
+    {
+        Map<String, String> repeat = keyedCall("waiting-" + System.nanoTime()); //$NON-NLS-1$ //$NON-NLS-2$
+        String operationId = repeat.get("operationId"); //$NON-NLS-1$
+        String runKey = runKeyOf(repeat);
+        CountDownLatch writing = new CountDownLatch(1);
+        AtomicInteger writes = new AtomicInteger();
+        startRun(runKey, operationId, () -> {
+            writes.incrementAndGet();
+            await(writing);
+            return REAL;
+        });
+        Map<String, String> poll = new LinkedHashMap<>();
+        poll.put("operation", "create_form"); //$NON-NLS-1$
+        poll.put("runKey", runKey); //$NON-NLS-1$
+        AtomicReference<String> polled = new AtomicReference<>();
+        AtomicReference<String> repeated = new AtomicReference<>();
+        List<Thread> callers = List.of(
+            offTheDisplay("keyless-poll-waiting", () -> { //$NON-NLS-1$
+                polled.set(http(poll));
+                return null;
+            }),
+            offTheDisplay("keyed-repeat-waiting", () -> { //$NON-NLS-1$
+                repeated.set(http(repeat));
+                return null;
+            }));
+        for (Thread caller : callers)
+        {
+            caller.start();
+        }
+        // Both are inside the store, one waiting on the run and the other on it, while the run is
+        // still held.
+        Thread.sleep(400L);
+        writing.countDown();
+        for (Thread caller : callers)
+        {
+            caller.join(30_000L);
+            assertFalse("the caller has to come back within the join", caller.isAlive()); //$NON-NLS-1$
+        }
+        assertTrue("the callers answer, they do not throw: " + backgroundFailures, backgroundFailures.isEmpty()); //$NON-NLS-1$
+
+        assertEquals(REAL, polled.get());
+        assertEquals(REAL, repeated.get());
+        assertEquals("one write", 1, writes.get()); //$NON-NLS-1$
+        assertNull("the run is consumed once", PendingWorkRegistry.UPDATE.get(runKey)); //$NON-NLS-1$
+    }
+
+    /**
+     * A poll under another {@code operationId} does not bind the run to that key: it is refused by
+     * name, the other key stays another call, and the original key still replays its run.
+     *
+     * @throws Exception when the seeded run cannot be driven
+     */
+    @Test
+    public void aPollUnderAnotherOperationIdDoesNotBindTheRunToIt() throws Exception
+    {
+        Map<String, String> repeat = keyedCall("owned-" + System.nanoTime()); //$NON-NLS-1$ //$NON-NLS-2$
+        String operationId = repeat.get("operationId"); //$NON-NLS-1$
+        String runKey = runKeyOf(repeat);
+        AtomicInteger writes = new AtomicInteger();
+        seedAFinishedRun(runKey, operationId, REAL, writes);
+
+        Map<String, String> foreign = keyedCall("other-" + System.nanoTime()); //$NON-NLS-1$ //$NON-NLS-2$
+        String otherKey = foreign.get("operationId"); //$NON-NLS-1$
+        foreign.put("runKey", runKey); //$NON-NLS-1$
+        JsonObject refused = JsonParser.parseString(http(foreign)).getAsJsonObject();
+        assertFalse(refused.get("success").getAsBoolean()); //$NON-NLS-1$
+        assertTrue(refused.get("error").getAsString().contains(operationId)); //$NON-NLS-1$
+        assertNotNull("the refused poll left the run where it was", PendingWorkRegistry.UPDATE.get(runKey)); //$NON-NLS-1$
+
+        // The other key on its own is another call, and is not answered with this run's result.
+        assertFalse(REAL.equals(http(keyedCall(otherKey))));
+        assertEquals("the original key replays its run", REAL, http(repeat)); //$NON-NLS-1$
         assertEquals(1, writes.get());
     }
 
@@ -180,7 +407,7 @@ public class AnEditMetadataRepeatUnderTheSameOperationIdTest
         Map<String, String> repeat = keyedCall("replay-" + System.nanoTime()); //$NON-NLS-1$ //$NON-NLS-2$
         String runKey = runKeyOf(repeat);
         AtomicInteger writes = new AtomicInteger();
-        seedAFinishedRun(runKey, REAL, writes);
+        seedAFinishedRun(runKey, repeat.get("operationId"), REAL, writes); //$NON-NLS-1$
 
         assertEquals(REAL, http(repeat));
         assertNull("a replayed run is consumed, as a collected one is", PendingWorkRegistry.UPDATE.get(runKey)); //$NON-NLS-1$
@@ -201,7 +428,7 @@ public class AnEditMetadataRepeatUnderTheSameOperationIdTest
         String runKey = runKeyOf(repeat);
         CountDownLatch writing = new CountDownLatch(1);
         AtomicInteger writes = new AtomicInteger();
-        startRun(runKey, () -> {
+        startRun(runKey, repeat.get("operationId"), () -> { //$NON-NLS-1$
             writes.incrementAndGet();
             await(writing);
             return REAL;
@@ -246,7 +473,7 @@ public class AnEditMetadataRepeatUnderTheSameOperationIdTest
         Map<String, String> underTheFirstKey = keyedCall("first-" + System.nanoTime()); //$NON-NLS-1$ //$NON-NLS-2$
         String runKey = runKeyOf(underTheFirstKey);
         AtomicInteger writes = new AtomicInteger();
-        seedAFinishedRun(runKey, REAL, writes);
+        seedAFinishedRun(runKey, underTheFirstKey.get("operationId"), REAL, writes); //$NON-NLS-1$
 
         // The second key's call reaches the operation. With no workspace behind the project name
         // and no UI taking the write, it is refused before any write, and its answer is not the
@@ -269,6 +496,7 @@ public class AnEditMetadataRepeatUnderTheSameOperationIdTest
     {
         Map<String, String> repeat = keyedCall("failed-" + System.nanoTime()); //$NON-NLS-1$ //$NON-NLS-2$
         seedAFinishedRun(runKeyOf(repeat),
+            repeat.get("operationId"), //$NON-NLS-1$
             "{\"success\":false,\"error\":\"the form could not be created\"}", new AtomicInteger()); //$NON-NLS-1$
 
         assertFalse("a failed run is replayed rather than run again", //$NON-NLS-1$
@@ -444,9 +672,10 @@ public class AnEditMetadataRepeatUnderTheSameOperationIdTest
      * @param writes counts the body the seeded run ran
      * @throws Exception when the seeded run cannot be driven
      */
-    private void seedAFinishedRun(String runKey, String result, AtomicInteger writes) throws Exception
+    private void seedAFinishedRun(String runKey, String operationId, String result, AtomicInteger writes)
+        throws Exception
     {
-        PendingWorkRegistry.PendingEntry entry = startRun(runKey, () -> {
+        PendingWorkRegistry.PendingEntry entry = startRun(runKey, operationId, () -> {
             writes.incrementAndGet();
             return result;
         });
@@ -457,10 +686,11 @@ public class AnEditMetadataRepeatUnderTheSameOperationIdTest
      * Starts a run under the key, stamped as the facade stamps its own.
      *
      * @param runKey the key
+     * @param operationId the key the run's call was started under, or {@code null} for an unkeyed call
      * @param body what the run answers
      * @return the entry
      */
-    private PendingWorkRegistry.PendingEntry startRun(String runKey, Callable<String> body)
+    private PendingWorkRegistry.PendingEntry startRun(String runKey, String operationId, Callable<String> body)
     {
         runs.add(runKey);
         PendingWorkRegistry.PendingEntry entry = PendingWorkRegistry.UPDATE.getOrStart(runKey, () -> {
@@ -479,6 +709,7 @@ public class AnEditMetadataRepeatUnderTheSameOperationIdTest
         });
         entry.workKind = EditMetadataTool.NAME;
         entry.startedBy = EditMetadataTool.NAME;
+        entry.operationId = operationId;
         return entry;
     }
 
@@ -506,6 +737,32 @@ public class AnEditMetadataRepeatUnderTheSameOperationIdTest
             Thread.currentThread().interrupt();
             throw new IllegalStateException(interrupted);
         }
+    }
+
+    /** What a background caller ended in, to fail its test rather than silently lose it. */
+    private final List<Throwable> backgroundFailures = Collections.synchronizedList(new ArrayList<>());
+
+    /**
+     * A daemon thread, not yet started, that makes one call and records what it ends in.
+     *
+     * @param name the thread's name
+     * @param body the call
+     * @return the thread
+     */
+    private Thread offTheDisplay(String name, Callable<?> body)
+    {
+        Thread thread = new Thread(() -> {
+            try
+            {
+                body.call();
+            }
+            catch (Throwable problem)
+            {
+                backgroundFailures.add(problem);
+            }
+        }, name);
+        thread.setDaemon(true);
+        return thread;
     }
 
     private void ensure(IMcpTool tool)

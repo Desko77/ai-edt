@@ -1606,6 +1606,19 @@ public final class PendingWorkRegistry
          */
         public volatile String workKind;
 
+        /**
+         * The client {@code operationId} the call that started the run was keyed by, when it
+         * carried one.
+         * <p>
+         * Written by the starter. A poll by {@code runKey} alone - no key of its own - is answered
+         * under this one, so that the result a repeat of the key looks for is where the store keeps
+         * it once the poll has consumed the run. A call under another key derives another runKey
+         * wherever the key is part of the call identity, so an entry coalesced onto always shares
+         * it; {@code null} for a run started by an unkeyed call.
+         * </p>
+         */
+        public volatile String operationId;
+
         PendingEntry(String runKey)
         {
             this.runKey = runKey;

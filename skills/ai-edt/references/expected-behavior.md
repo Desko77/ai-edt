@@ -48,12 +48,19 @@ the rest) no longer replaces it, and `tasks/cancel` on a run whose write has sta
 task `working` until the write's actual outcome, which becomes the task's result. Before the start,
 a signal or a cancel wins as before, and the write it beat does not run.
 
-An `operationId` makes a repeat the same write. The result stays under the key in memory for five
-minutes after the run finishes and is lost when EDT restarts; a repeat after that writes again. Within
-that window: a repeat with the same `operationId` waits while the run is writing and answers the
-run's real result once it is done - the same result a poll by `runKey` collects - instead of writing
-a second time; a run that failed is run again; a different `operationId` is a different call. A
-`Pending` envelope is not cached under the key, and neither is an unknown outcome evicted.
+An `operationId` makes a repeat the same write. A repeat with the same `operationId` waits while the
+run is writing and answers the run's real result once it is done, instead of writing a second time;
+a run that failed is run again; a different `operationId` is a different call. A poll by `runKey`
+collects that result with or without the key: a poll that carries no key is still the keyed call's,
+so the result stays under the original key for the key's repeat, and a poll and a repeat arriving
+together are both answered from the one run. A poll under another `operationId` is refused by name -
+another key is another write. A `Pending` envelope is not cached under the key, and neither is an
+unknown outcome evicted.
+
+All of it is in memory, and an EDT restart resets it. The run registry keeps a finished,
+uncollected result for five minutes (two when it exceeds 4 MB of characters) and a run nobody
+returned to for up to thirty minutes while its body executes; the key store keeps a successful
+result for five minutes after the call. A repeat past those windows writes again.
 
 ## The preset in force for this run
 

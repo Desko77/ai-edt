@@ -58,6 +58,8 @@ import ru.aiedt.mcp.server.support.BmEventSubscriptionHelper;
 import ru.aiedt.mcp.server.support.BmExtensionHelper;
 import ru.aiedt.mcp.server.support.PendingWorkRegistry;
 import ru.aiedt.mcp.server.support.FailureShape;
+import ru.aiedt.mcp.server.support.MutatorIdempotency;
+import ru.aiedt.mcp.server.support.MutatorIdempotencyStore;
 import ru.aiedt.mcp.server.support.ToolCallScope;
 import ru.aiedt.mcp.server.support.UiSync;
 import ru.aiedt.mcp.server.support.BmFormGeneratorHelper;
@@ -834,6 +836,14 @@ public class EditMetadataTool implements IMcpTool
      * Nothing the server writes into a response can reach a caller who has stopped reading, so the
      * answer has to arrive earlier - a runKey, with the work still running behind it.
      * </p>
+     * <p>
+     * The run remembers the {@code operationId} its call was started under. A poll by
+     * {@code runKey} alone is that keyed call's: it collects the run through the idempotency
+     * store, which keeps the result under the key, so a repeat of the key after the poll has
+     * consumed the run replays the result instead of writing again - and a repeat racing the poll
+     * waits on it rather than starting a second run. A poll under another {@code operationId} is
+     * refused: another key is another write, and this run's result is not its to replay.
+     * </p>
      *
      * @param op the normalized operation name, never {@code null}
      * @param params the call parameters, never {@code null}
@@ -867,6 +877,32 @@ public class EditMetadataTool implements IMcpTool
                     + ", not to edit_metadata. Poll it with that tool - resuming it here would " //$NON-NLS-1$
                     + "answer for work this call never started.").toJson(); //$NON-NLS-1$
             }
+            // The run remembers the key its call was started under, and a poll answers under it.
+            String startedUnder = entry.operationId;
+            if (startedUnder != null)
+            {
+                String mine = operationId();
+                if (mine != null && !mine.equals(startedUnder))
+                {
+                    // Another key is another write. Answering this run under it would make that
+                    // write's repeats replay this run's result, so the poll is refused by name.
+                    return ToolResult.error("runKey was started under operationId '" + startedUnder //$NON-NLS-1$
+                        + "'; polling it under another operationId would answer a different write " //$NON-NLS-1$
+                        + "with this one's result. Poll it with that operationId or with none.") //$NON-NLS-1$
+                        .toJson();
+                }
+                if (mine == null)
+                {
+                    // The poll carries no key, but the run it collects was started under one: the
+                    // poll is that keyed call's, through the store. The store keeps the collected
+                    // result under the key, so a repeat of it after this poll has consumed the run
+                    // replays the result instead of writing again - and a repeat racing this poll
+                    // waits on it instead of starting a second run.
+                    return MutatorIdempotencyStore.INSTANCE.call(MutatorIdempotency.key(NAME, startedUnder),
+                        () -> collect(reg, runKey, entry, op, softTimeoutMs),
+                        MutatorIdempotencyStore.DEFAULT_WAITER_TIMEOUT_MS);
+                }
+            }
         }
         else
         {
@@ -896,8 +932,27 @@ public class EditMetadataTool implements IMcpTool
             // The poll arrives as edit_metadata. Stamping the heavy operation instead would let a
             // direct rename_metadata_object, which never reads the key, pass the heavy gates.
             entry.startedBy = NAME;
+            // The key the call was started under, for the poll that collects this run: a call
+            // under another key derives another runKey, so a coalesced entry always shares it.
+            entry.operationId = operationId();
         }
 
+        return collect(reg, runKey, entry, op, softTimeoutMs);
+    }
+
+    /**
+     * Waits for the run and collects it, or answers {@code Pending} with its key.
+     *
+     * @param reg the registry the run lives in
+     * @param runKey the run's key
+     * @param entry the run
+     * @param op the normalized operation name
+     * @param softTimeoutMs how long to wait before answering {@code Pending}
+     * @return the run's result, or a {@code Pending} JSON with the key
+     */
+    private static String collect(PendingWorkRegistry reg, String runKey, PendingWorkRegistry.PendingEntry entry,
+        String op, long softTimeoutMs)
+    {
         String result;
         try
         {
@@ -910,7 +965,9 @@ public class EditMetadataTool implements IMcpTool
         }
         if (result != null)
         {
-            reg.remove(runKey);
+            // The entry that was awaited, not whatever the key holds now: a repeat that started a
+            // new run under the same key in between keeps its tracking.
+            reg.remove(runKey, entry);
             return result;
         }
         return ToolResult.success()
@@ -944,15 +1001,25 @@ public class EditMetadataTool implements IMcpTool
     }
 
     /**
-     * Whether this call is keyed by a client {@code operationId}, which makes a repeat of it the
-     * same write rather than a second one.
+     * The client {@code operationId} this call is keyed by, which makes a repeat of it the same
+     * write rather than a second one.
+     *
+     * @return the key, or <code>null</code> when the call carries none
+     */
+    private static String operationId()
+    {
+        ToolCallScope scope = ToolCallScope.current();
+        return scope == null ? null : scope.operationId();
+    }
+
+    /**
+     * Whether this call is keyed by a client {@code operationId}.
      *
      * @return whether the call carries a key
      */
     private static boolean keyed()
     {
-        ToolCallScope scope = ToolCallScope.current();
-        String operationId = scope == null ? null : scope.operationId();
+        String operationId = operationId();
         return operationId != null && !operationId.isBlank();
     }
 
