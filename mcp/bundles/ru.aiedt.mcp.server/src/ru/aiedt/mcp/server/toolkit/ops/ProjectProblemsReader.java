@@ -872,7 +872,8 @@ public class ProjectProblemsReader
         if (notCompared > 0)
         {
             builder.append("**Not compared:** the baseline covers only ") //$NON-NLS-1$
-                .append(String.join(", ", baseline.objects)).append("; ").append(notCompared) //$NON-NLS-1$
+                .append(MarkdownContainment.data(String.join(", ", baseline.objects))) //$NON-NLS-1$
+                .append("; ").append(notCompared) //$NON-NLS-1$
                 .append(" finding(s) of other objects stand outside the comparison.\n"); //$NON-NLS-1$
         }
         builder.append("\n"); //$NON-NLS-1$
