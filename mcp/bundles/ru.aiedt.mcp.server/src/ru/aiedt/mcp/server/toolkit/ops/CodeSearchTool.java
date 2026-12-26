@@ -17,6 +17,7 @@ import ru.aiedt.mcp.server.support.PendingWorkRegistry;
 import ru.aiedt.mcp.server.support.ToolGate;
 import ru.aiedt.mcp.server.wire.SchemaComposer;
 import ru.aiedt.mcp.server.wire.JsonUtils;
+import ru.aiedt.mcp.server.wire.MarkdownContainment;
 import ru.aiedt.mcp.server.wire.ToolResult;
 import ru.aiedt.mcp.server.toolkit.IMcpTool;
 
@@ -653,7 +654,7 @@ public class CodeSearchTool implements IMcpTool
                     + "Returns the metadata the object points at (its outbound references).\n"); //$NON-NLS-1$
                 return sb.toString() + parametersOf(topic);
             default:
-                return "# Unknown topic '" + topic + "'." //$NON-NLS-1$
+                return "# Unknown topic '" + MarkdownContainment.data(topic) + "'." //$NON-NLS-1$
                     + FacadeHelpSearch.closestMatches(topic, HELP_TOPICS,
                         FacadeHelpSearch.describe(buildHelp(null, null)))
                     + "\n\nAvailable: workflow, " //$NON-NLS-1$
