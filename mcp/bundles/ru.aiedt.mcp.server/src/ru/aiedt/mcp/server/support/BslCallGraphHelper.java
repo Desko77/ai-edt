@@ -15,6 +15,7 @@ import java.util.List;
 import java.util.Set;
 
 import org.eclipse.core.resources.IProject;
+import org.eclipse.core.runtime.IProgressMonitor;
 import org.eclipse.core.runtime.NullProgressMonitor;
 import org.eclipse.emf.common.util.URI;
 import org.eclipse.emf.ecore.EObject;
@@ -25,6 +26,8 @@ import org.eclipse.xtext.resource.IResourceServiceProvider;
 import org.eclipse.xtext.ui.editor.findrefs.IReferenceFinder;
 
 import com._1c.g5.v8.bm.core.IBmObject;
+import com._1c.g5.v8.bm.core.IBmTransaction;
+import com._1c.g5.v8.bm.integration.AbstractBmTask;
 import com._1c.g5.v8.bm.integration.IBmModel;
 import com._1c.g5.v8.dt.bsl.model.DynamicFeatureAccess;
 import com._1c.g5.v8.dt.bsl.model.Invocation;
@@ -34,6 +37,7 @@ import com._1c.g5.v8.dt.bsl.model.OperatorStyleCreator;
 import com._1c.g5.v8.dt.bsl.model.StaticFeatureAccess;
 import com._1c.g5.v8.dt.bsl.model.StringLiteral;
 import com._1c.g5.v8.dt.bsl.model.Variable;
+import com._1c.g5.v8.dt.core.platform.IBmModelManager;
 import com._1c.g5.v8.dt.mcore.Type;
 
 import ru.aiedt.mcp.server.Activator;
@@ -235,10 +239,19 @@ public final class BslCallGraphHelper
      * declaration is not a reference, so a non-recursive method that nothing calls yields zero (the
      * dead-code signal); a self-recursive method counts its own call as a reference (treated as alive).
      * <p>
+     * The search runs inside a read-only task of the BM model of the project the method's module
+     * was loaded from, the way {@code CallHierarchyReader.readIndex} runs its walk. A finder that
+     * throws before it exhausts its iterator leaves the transaction it opened implicitly to that
+     * task to release; with no task around the search, that transaction can stay bound to the
+     * thread.
+     * </p>
+     * <p>
      * Returns {@code -1} (NOT zero) when the lookup is indeterminate - the Xtext resource provider or
-     * {@link IReferenceFinder} is unavailable, or {@code findAllReferences} throws. A caller that treats
-     * zero as "dead" must treat a negative result as "unknown, skip"; otherwise a broken/unbuilt index
-     * flags every non-allowlisted export as dead (systematic false positives).
+     * {@link IReferenceFinder} is unavailable, no BM model of the method's project is available
+     * to own the search, or {@code findAllReferences} throws. Without a model the search does
+     * not run at all. A caller that treats zero as "dead" must treat a negative result as
+     * "unknown, skip"; otherwise a broken/unbuilt index flags every non-allowlisted export as
+     * dead (systematic false positives).
      *
      * @param method the method whose callers to count
      * @return the reference count (>=0), or {@code -1} when the lookup could not run
@@ -264,9 +277,26 @@ public final class BslCallGraphHelper
         int[] count = {0};
         try
         {
-            finder.findAllReferences(Collections.singletonList(target), null, ref -> {
-                count[0]++;
-            }, new NullProgressMonitor());
+            IBmModel model = modelOf(method, target);
+            if (model == null)
+            {
+                // No model, no task to own the search and release its transaction on a failure:
+                // the count answers unknown rather than run a search nothing would release.
+                Activator.logWarning("BslCallGraphHelper.countCallers: no BM model for " //$NON-NLS-1$
+                    + target + ", so the search did not run"); //$NON-NLS-1$ //$NON-NLS-2$
+                return -1;
+            }
+            model.executeReadonlyTask(new AbstractBmTask<Void>("count_callers") //$NON-NLS-1$
+            {
+                @Override
+                public Void execute(IBmTransaction transaction, IProgressMonitor monitor)
+                {
+                    finder.findAllReferences(Collections.singletonList(target), null, ref -> {
+                        count[0]++;
+                    }, new NullProgressMonitor());
+                    return null;
+                }
+            }, true);
         }
         catch (Exception e)
         {
@@ -274,6 +304,34 @@ public final class BslCallGraphHelper
             return -1;
         }
         return count[0];
+    }
+
+    /**
+     * The BM model of the project the method's module was loaded from, or {@code null} when there
+     * is none to ask.
+     * <p>
+     * The model is asked by the address of the method's module, not by the object: a module loaded
+     * by path, the way every module tool loads one, holds objects the object model may not attach
+     * to any namespace, and {@code IBmModelManager.getModel(EObject)} answers nothing for such an
+     * object. By the address - {@code platform:/resource/<project>/src/...} - the manager resolves
+     * the project the way the workspace does, attached or not.
+     * </p>
+     *
+     * @param method the method whose callers are counted
+     * @param address the method's own address, for a method that holds no resource
+     * @return the model, or {@code null} when there is no manager, no address or no model
+     */
+    private static IBmModel modelOf(Method method, URI address)
+    {
+        Activator activator = Activator.getDefault();
+        IBmModelManager manager = activator == null ? null : activator.getBmModelManager();
+        if (manager == null)
+        {
+            return null;
+        }
+        org.eclipse.emf.ecore.resource.Resource resource = method.eResource();
+        URI module = resource == null ? address : resource.getURI();
+        return module == null ? null : manager.getModel(module);
     }
 
     /**
