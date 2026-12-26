@@ -75,6 +75,12 @@ FORMER_EDITOR_BUNDLE = "ru.aiedt.mcp.editor"
 # in report order: each is compared by its own id, so a drift of one alone is not read as whole.
 MEMBERSHIP_BUNDLES = (DEFAULT_BUNDLE, OFORM_BUNDLE, EDITOR_BUNDLE, FORMER_EDITOR_BUNDLE)
 
+# What a record that names a bundle and carries no version is answered with: the version
+# attribute of a profile unit absent or empty, or a bundles.info line with an empty version
+# field. It proves neither a version installed nor the bundle's absence, so it is spelled
+# as itself - never as none - and never reads as agreement with another record.
+MISSING_VERSION = "<no version>"
+
 # The first server version whose delivery installs the second bundle, as three numbers. A
 # bundles.info recording a server at or above it and no oform is half a delivery; below it
 # the oform bundle did not exist in the public installation at all.
@@ -659,19 +665,27 @@ def membership_drift(info_text, units):
     ``info_text`` is the area's bundles.info and ``units`` the units the p2 profile resolved.
     For every bundle of ``MEMBERSHIP_BUNDLES`` the two have to record the same set of
     versions; each bundle they differ on is one finding, with the versions each side holds
-    in version order and none where a side holds nothing. Every finding is returned rather
-    than the first: a profile recording none of the delivery against a bundles.info recording
-    all of it is three findings, and the first alone reads as one bundle's drift. The status
-    stays ``unknown`` either way - a profile that disagrees with the file the launcher loads
+    in version order and none where a side holds nothing. A record that names a bundle and
+    no version - the attribute absent or empty, a line with an empty field - is a finding
+    by itself: it proves neither a version nor the bundle's absence, so it is spelled
+    ``MISSING_VERSION`` rather than none and never equals another record, not even one
+    without a version on the other side. Every finding is returned rather than the first:
+    a profile recording none of the delivery against a bundles.info recording all of it is
+    three findings, and the first alone reads as one bundle's drift. The status stays
+    ``unknown`` either way - a profile that disagrees with the file the launcher loads
     proves no installed state - so no caller installs on it or rules a feature out from it.
     """
     differences = []
     for bundle in MEMBERSHIP_BUNDLES:
         recorded = {version for version, _ in parse_bundles_info(info_text, bundle)}
         installed = {unit["version"] for unit in units if unit["id"] == bundle}
-        if recorded != installed:
-            differences.append({"id": bundle, "bundlesInfo": sorted(recorded, key=full_version),
-                                "p2Profile": sorted(installed, key=full_version)})
+        unversioned = any(not version for version in recorded | installed)
+        if recorded == installed and not unversioned:
+            continue
+        differences.append({
+            "id": bundle,
+            "bundlesInfo": sorted((version or MISSING_VERSION for version in recorded), key=full_version),
+            "p2Profile": sorted((version or MISSING_VERSION for version in installed), key=full_version)})
     if not differences:
         return None
     return {

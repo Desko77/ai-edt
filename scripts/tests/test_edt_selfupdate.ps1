@@ -272,6 +272,14 @@ foreach ($id in 'ru.aiedt.mcp.server', 'ru.aiedt.mcp.oform', 'ru.aiedt.mcp.oform
 Assert-True (($driftText -match 'was read') -and ($driftText -match 'does not record the plugin') -and `
     ($driftText -match 'cannot be ruled out') -and ($driftText.Contains($nothingLine))) `
     "the drift refusal says the profile was read and what it found, keeps the legacy block and that nothing was changed"
+# A unit recorded without a version reaches the verdict as <no version>, and the writer prints
+# it as it is: the bundle is present without a version, not absent.
+$verdictNoVersion = [PSCustomObject]@{ Refuse = $true; Units = @(); Reason = 'membership'; Drift = @(
+    (New-MembershipDrift 'ru.aiedt.mcp.oform.editor' @('1.0.0') @('<no version>'))) }
+$noVersionText = (@(Write-ProfileRefusal $verdictNoVersion 'this installation' "$fakeEdt\D\configuration" $nothingLine 6>&1 |
+    ForEach-Object { [string]$_ }) -join "`n")
+Assert-True ($noVersionText.Contains('ru.aiedt.mcp.oform.editor  bundles.info: 1.0.0  p2 profile: <no version>')) `
+    "a unit without a version is refused as present without a version, not as absent"
 $unreadableText = (@(Write-ProfileRefusal $verdictUnknown 'this installation' "$fakeEdt\C\configuration" $nothingLine 6>&1 |
     ForEach-Object { [string]$_ }) -join "`n")
 Assert-True (($unreadableText -match 'The installed profile of this installation cannot be read') -and `

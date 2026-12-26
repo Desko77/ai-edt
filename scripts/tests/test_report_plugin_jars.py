@@ -842,6 +842,34 @@ class AUserConfigurationIsASurrogateOfItsInstallation(unittest.TestCase):
                 for uid, _ in agreeing:
                     self.assertNotIn(uid + " (", status["reason"])
 
+    def test_a_unit_without_a_version_is_unknown_and_never_read_as_absent_or_agreed(self):
+        """A unit of the profile that names a bundle and no version is a finding, not a crash.
+
+        The version attribute of a real snapshot may be absent or empty. Such a unit proves
+        neither the version installed nor the bundle's absence, and a line of bundles.info
+        with an empty version proves as little: the reading is unknown, the reason names the
+        bundle and the missing version in place of none, and no two such records agree.
+        """
+        editor = "ru.aiedt.mcp.oform.editor"
+        agreeing = [(BUNDLE, "1.0.0"), ("ru.aiedt.mcp.oform", "1.0.0")]
+        for attribute, recorded, recorded_shown in (
+                ("", agreeing + [(editor, "1.0.0")], "1.0.0"),
+                (" version=''", agreeing + [(editor, "1.0.0")], "1.0.0"),
+                ("", agreeing, "none"),
+                (" version=''", agreeing + [(editor, "")], "<no version>")):
+            with self.subTest(attribute=attribute, recorded=recorded), tempfile.TemporaryDirectory() as directory:
+                install, _, area, snapshot = write_user_configuration(
+                    pathlib.Path(directory), units=agreeing, recorded=recorded)
+                text = snapshot.read_text(encoding="utf-8")
+                text = text.replace("</units>", "<unit id='%s'%s/>" % (editor, attribute) + "</units>")
+                snapshot.write_text(text, encoding="utf-8")
+                status = REPORT.p2_profile_status(area, install)
+                self.assertEqual("unknown", status["status"])
+                self.assertEqual([editor], [item["id"] for item in status["membership"]])
+                self.assertEqual(["<no version>"], status["membership"][0]["p2Profile"])
+                self.assertIn(editor + " (bundles.info: %s; p2 profile: <no version>)" % recorded_shown,
+                              status["reason"])
+
     def test_the_old_local_layout_is_still_known(self):
         with tempfile.TemporaryDirectory() as directory:
             root = pathlib.Path(directory)
@@ -1288,6 +1316,24 @@ class TheJsonReportCarriesTheProfileStates(unittest.TestCase):
             payload = self.payload_for(root)
         status = payload["p2Profiles"][REPORT.normalised(profile_root)]
         self.assertEqual("unknown", status["status"], status)
+
+    def test_the_json_report_survives_a_unit_without_a_version(self):
+        """A profile unit without a version is reported as a finding, not as a lost report."""
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            _, profile_root, _, snapshot = write_user_configuration(
+                root, recorded=[(BUNDLE, "1.0.0"), ("ru.aiedt.mcp.oform", "1.0.0"),
+                                ("ru.aiedt.mcp.oform.editor", "1.0.0")])
+            text = snapshot.read_text(encoding="utf-8")
+            text = text.replace("</units>", "<unit id='ru.aiedt.mcp.oform.editor'/>" + "</units>")
+            snapshot.write_text(text, encoding="utf-8")
+            payload = self.payload_for(root)
+        status = payload["p2Profiles"][REPORT.normalised(profile_root)]
+        self.assertEqual("unknown", status["status"], status)
+        self.assertIn("ru.aiedt.mcp.oform.editor (bundles.info: 1.0.0; p2 profile: <no version>)",
+                      status["reason"])
+        self.assertEqual([{"id": "ru.aiedt.mcp.oform.editor", "bundlesInfo": ["1.0.0"],
+                           "p2Profile": ["<no version>"]}], status["membership"])
 
     def test_the_full_shape_carries_it_per_bundle(self):
         with tempfile.TemporaryDirectory() as directory:
