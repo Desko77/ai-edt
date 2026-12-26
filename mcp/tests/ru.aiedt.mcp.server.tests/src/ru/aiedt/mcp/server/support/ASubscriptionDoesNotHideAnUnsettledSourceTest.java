@@ -60,6 +60,35 @@ public class ASubscriptionDoesNotHideAnUnsettledSourceTest
     }
 
     @Test
+    public void aRecalculationRecordSetIsNotAnUnsettledSourceForObjects()
+    {
+        var config = fixture();
+        add(config, "RecalculationOnly", "BeforeWrite", set("RecalculationRecordSet"));
+        add(config, "ObjectAndRecalculation", "BeforeWrite", type("CatalogObject.Goods"),
+            type("DocumentObject.Goods"), type("RecalculationRecordSet"));
+        add(config, "Future", "BeforeWrite", set("FutureRecordSet"));
+
+        for (String kind : List.of("Catalog", "Document"))
+        {
+            var result = SubscriptionSourceMatch.match(config, kind, "Goods", "BeforeWrite", 20, () -> null);
+            assertTrue(kind, result.countsComplete());
+            assertEquals(kind, 1, result.matchCount());
+            assertEquals(kind, 1, result.unresolvedCount());
+            assertEquals(kind, 0, result.partialMatchCount());
+
+            var matched = result.matches().get(0);
+            assertEquals("EventSubscription.ObjectAndRecalculation", matched.subscription());
+            assertTrue(matched.issues().isEmpty());
+            assertTrue(matched.unsupportedSourceTypes().isEmpty());
+
+            var unresolved = result.unresolved().get(0);
+            assertEquals("EventSubscription.Future", unresolved.subscription());
+            assertEquals(List.of("unsupportedSourceType"), unresolved.issues());
+            assertEquals(List.of("FutureRecordSet"), unresolved.unsupportedSourceTypes());
+        }
+    }
+
+    @Test
     public void aProvenMatchWithAnUnreadBranchIsNotDuplicatedInUnresolved()
     {
         var config = fixture();
