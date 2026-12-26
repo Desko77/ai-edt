@@ -24,19 +24,20 @@ import ru.aiedt.mcp.server.wire.jsonrpc.ToolCallResult;
  * the next line of it into a heading or a code fence of the plugin's answer: the plugin's own
  * heading stays where it was, and the value stays readable.
  * <p>
- * Two answers write such a value raw. {@code get_project_errors} echoes an {@code objects}
- * argument that is not a JSON array in a {@code # Request Failed} refusal, and {@code help} with
- * {@code find} puts the query into the first line of the answer. Neither opens the way the router
- * reads as a failure, so the containment the wire applies to a refused Markdown answer does not
- * reach them: the value has to be contained where it is written. The same refusal quotes an
- * unknown {@code severity} the same way, but {@code get_project_errors} asks for the marker
- * service before it reads that argument, so a headless run cannot reach it; that path is verified
+ * Three answers write such a value raw. {@code get_project_errors} echoes an {@code objects}
+ * argument that is not a JSON array in a {@code # Request Failed} refusal; {@code help} with
+ * {@code find} puts the query into the first line of the answer, and with an unknown
+ * {@code topic} quotes it in a refusal of its own. None opens the way the router reads as a
+ * failure, so the containment the wire applies to a refused Markdown answer does not reach them:
+ * the value has to be contained where it is written. The first refusal quotes an unknown
+ * {@code severity} the same way, but {@code get_project_errors} asks for the marker service
+ * before it reads that argument, so a headless run cannot reach it; that path is verified
  * against a running EDT instead.
  * </p>
  * <p>
- * CommonMark ends a line at LF, at CRLF and at a lone CR alike, so all three are asked for. Both
- * answers are written before any project or service is touched, which is what makes the test
- * deterministic without a runtime behind it.
+ * CommonMark ends a line at LF, at CRLF and at a lone CR alike, so all three are asked for. All
+ * three answers are written before any project or service is touched, which is what makes the
+ * test deterministic without a runtime behind it.
  * </p>
  */
 public class ACallerValueStaysDataInDiagnosticsAnswersTest
@@ -95,6 +96,30 @@ public class ACallerValueStaysDataInDiagnosticsAnswersTest
                 String answer = new DiagnosticsFacadeTool().execute(params);
 
                 assertValueStaysData(answer, OWN_FIND_HEADING, "Probe63", structure); //$NON-NLS-1$
+            }
+        }
+    }
+
+    /** The unknown topic is quoted in the refusal; its next line must stay data. */
+    @Test
+    public void anUnknownTopicValueKeepsItsNextLineOutOfTheRefusalsStructure()
+    {
+        // Lower case on purpose: the topic is normalized before it is quoted, and a capital
+        // letter would gain an underscore in front of it.
+        String[] lowerCase = {"# sample heading", "```sample heading"}; //$NON-NLS-1$ //$NON-NLS-2$
+        for (String lineEnding : LINE_ENDINGS)
+        {
+            for (String structure : lowerCase)
+            {
+                Map<String, String> params = new HashMap<>();
+                params.put("operation", "help"); //$NON-NLS-1$ //$NON-NLS-2$
+                params.put("topic", "probe" + lineEnding + structure); //$NON-NLS-1$
+
+                String answer = new DiagnosticsFacadeTool().execute(params);
+
+                assertTrue("the answer is the unknown-topic refusal: " + answer, //$NON-NLS-1$
+                    answer.startsWith("# Unknown topic 'probe")); //$NON-NLS-1$
+                assertValueStaysData(answer, "# Unknown topic 'probe", "probe", structure); //$NON-NLS-1$ //$NON-NLS-2$
             }
         }
     }
@@ -164,8 +189,10 @@ public class ACallerValueStaysDataInDiagnosticsAnswersTest
         String[] lines = answer.split("\\r\\n|\\r|\\n", -1); //$NON-NLS-1$
         assertTrue("the plugin's own heading is still the first line: " + answer, //$NON-NLS-1$
             lines[0].startsWith(ownHeading));
+        // The words of the value without the markup that made them structure.
+        String readable = structure.replace("#", "").replace("`", "").trim(); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue("the value stays readable: " + answer, //$NON-NLS-1$
-            answer.contains(valueStart) && answer.contains("Sample heading")); //$NON-NLS-1$
+            answer.contains(valueStart) && answer.contains(readable));
         for (int i = 1; i < lines.length; i++)
         {
             assertFalse("line " + i + " of the answer opened plugin structure: " + answer, //$NON-NLS-1$ //$NON-NLS-2$

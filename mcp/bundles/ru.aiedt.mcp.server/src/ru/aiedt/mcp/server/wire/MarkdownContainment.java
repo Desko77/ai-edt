@@ -36,8 +36,10 @@ public final class MarkdownContainment
      * A line whose first non-indentation character is {@code #}, a backtick or {@code >} gets a
      * backslash before that character, so CommonMark renders it literally instead of opening a
      * heading, a code span or fence, or a blockquote. A run of three or more tildes, the other
-     * fence character, is escaped for the same reason. Nothing else about the value changes: the
-     * words, spaces and line breaks survive, and ordinary data has no line starting that way.
+     * fence character, is escaped for the same reason. A line ends where CommonMark ends it - at
+     * LF, at CRLF and at a lone CR alike - and the ending is copied as it came. Nothing else about
+     * the value changes: the words, spaces and line breaks survive, and ordinary data has no line
+     * starting that way.
      * </p>
      *
      * @param text the data value; may be {@code null}
@@ -51,18 +53,27 @@ public final class MarkdownContainment
         }
         StringBuilder out = new StringBuilder(text.length() + 8);
         int lineStart = 0;
-        while (lineStart <= text.length())
+        int at = 0;
+        // One pass over the value: every character is looked at once, whatever line endings it
+        // has and however many of them it lacks.
+        while (at < text.length())
         {
-            int newline = text.indexOf('\n', lineStart);
-            int lineEnd = newline < 0 ? text.length() : newline;
-            appendContainedLine(out, text.substring(lineStart, lineEnd));
-            if (newline < 0)
+            char symbol = text.charAt(at);
+            if (symbol != '\r' && symbol != '\n')
             {
-                break;
+                at++;
+                continue;
             }
-            out.append('\n');
-            lineStart = newline + 1;
+            appendContainedLine(out, text.substring(lineStart, at));
+            // CRLF is one ending. The ending is copied as it came, so the data keeps its own
+            // spelling and only the start of the next line is touched.
+            int ending = symbol == '\r' && at + 1 < text.length() && text.charAt(at + 1) == '\n'
+                ? 2 : 1;
+            out.append(text, at, at + ending);
+            at += ending;
+            lineStart = at;
         }
+        appendContainedLine(out, text.substring(lineStart));
         return out.toString();
     }
 

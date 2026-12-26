@@ -15,6 +15,7 @@ import java.util.Map;
 import java.util.function.Function;
 
 import ru.aiedt.mcp.server.wire.JsonUtils;
+import ru.aiedt.mcp.server.wire.MarkdownContainment;
 
 /**
  * Search across a facade's own help, and the nearest names for a refusal.
@@ -119,7 +120,7 @@ public final class FacadeHelpSearch
         }
 
         StringBuilder answer = new StringBuilder("# ").append(facade).append(" - find ") //$NON-NLS-1$ //$NON-NLS-2$
-            .append('"').append(query.trim()).append('"');
+            .append('"').append(MarkdownContainment.data(query.trim())).append('"');
         if (scoped != null)
         {
             answer.append(" in topic=").append(scoped); //$NON-NLS-1$

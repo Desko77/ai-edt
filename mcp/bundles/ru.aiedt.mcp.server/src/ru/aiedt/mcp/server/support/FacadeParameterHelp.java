@@ -13,6 +13,7 @@ import java.util.Set;
 import java.util.function.Supplier;
 
 import ru.aiedt.mcp.server.toolkit.IMcpTool;
+import ru.aiedt.mcp.server.wire.MarkdownContainment;
 
 /**
  * What one operation of a facade takes, answered by the facade's own help.
@@ -138,7 +139,9 @@ public final class FacadeParameterHelp
             // operation they just found in the catalog learns the wrong thing.
             return fromTheMap(topic, facadeClass, facadeSchema, detail, toolName, catalog, purpose);
         }
-        StringBuilder refusal = new StringBuilder("# Unknown topic '").append(topic) //$NON-NLS-1$
+        // String.valueOf keeps an absent topic reading "null", as the builder wrote it before.
+        StringBuilder refusal = new StringBuilder("# Unknown topic '") //$NON-NLS-1$
+            .append(MarkdownContainment.data(String.valueOf(topic)))
             .append("'."); //$NON-NLS-1$
         if (catalog != null)
         {
