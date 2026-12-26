@@ -6,11 +6,9 @@
 
 package ru.aiedt.mcp.server.toolkit.ops;
 
-import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
-import java.lang.reflect.Method;
 import java.util.Map;
 
 import org.junit.Test;
@@ -19,33 +17,27 @@ import org.junit.Test;
 public class ObjectSummaryToolNestedAddressTest
 {
     @Test
-    public void nestedAddressParsingPreservesOwnerAndTailWithoutAFalseMissingObject() throws Exception
+    public void nestedAddressProducesAnExplicitUnsupportedAddressRefusal()
     {
         String address = "Catalog.SyntheticCatalog.TabularSection.SyntheticRows"; //$NON-NLS-1$
-        Method parse = ObjectSummaryTool.class.getDeclaredMethod("parseTarget", String.class); //$NON-NLS-1$
-        parse.setAccessible(true);
-        Object parsed = parse.invoke(null, address);
+        ObjectSummaryTool.Target parsed = ObjectSummaryTool.parseTarget(address);
+        assertTrue(parsed.ownerFqn, parsed.ownerFqn.equals("Catalog.SyntheticCatalog")); //$NON-NLS-1$
+        assertTrue(parsed.nestedTail, parsed.nestedTail.equals("TabularSection.SyntheticRows")); //$NON-NLS-1$
+        assertFalse("nested target remains unsupported by object_summary", parsed.isSupported()); //$NON-NLS-1$
 
-        Method owner = parsed.getClass().getDeclaredMethod("ownerFqn"); //$NON-NLS-1$
-        Method tail = parsed.getClass().getDeclaredMethod("nestedTail"); //$NON-NLS-1$
-        Method supported = parsed.getClass().getDeclaredMethod("isSupported"); //$NON-NLS-1$
-        owner.setAccessible(true);
-        tail.setAccessible(true);
-        supported.setAccessible(true);
+        String result = ObjectSummaryTool.unsupportedNestedTarget(address, parsed);
+        assertTrue(result, result.contains("Catalog.SyntheticCatalog")); //$NON-NLS-1$
+        assertTrue(result, result.contains(address));
+        assertTrue(result, result.contains("get_metadata_details")); //$NON-NLS-1$
+        assertFalse(result, result.contains("No such object")); //$NON-NLS-1$
+        assertFalse(result, result.contains("objectSummary")); //$NON-NLS-1$
 
-        assertEquals("Catalog.SyntheticCatalog", owner.invoke(parsed)); //$NON-NLS-1$
-        assertEquals("TabularSection.SyntheticRows", tail.invoke(parsed)); //$NON-NLS-1$
-        assertEquals(Boolean.FALSE, supported.invoke(parsed));
-
-        Map<String, String> params = Map.of(
-            "projectName", "SyntheticProject", //$NON-NLS-1$ //$NON-NLS-2$
-            "objectFqn", address, //$NON-NLS-1$
-            "includeReferences", "false", //$NON-NLS-1$ //$NON-NLS-2$
-            "includeErrors", "false"); //$NON-NLS-1$ //$NON-NLS-2$
-        String result = new ObjectSummaryTool().execute(params);
-        assertTrue("a missing synthetic project must remain distinct from the nested-address refusal", //$NON-NLS-1$
-            result.contains("SyntheticProject")); //$NON-NLS-1$
-        assertFalse("unsupported nested address is not evidence that the owner does not exist", //$NON-NLS-1$
-            result.contains("No such object: " + address)); //$NON-NLS-1$
+        ObjectSummaryTool.Target topLevel = ObjectSummaryTool.parseTarget("Catalog.SyntheticCatalog"); //$NON-NLS-1$
+        assertTrue(topLevel.isSupported());
+        ObjectSummaryTool.Target module = ObjectSummaryTool.parseTarget("CommonModule.SyntheticModule"); //$NON-NLS-1$
+        assertTrue(module.isSupported());
+        ObjectSummaryTool.Target unknown = ObjectSummaryTool.parseTarget("UnknownKind.Synthetic.Name"); //$NON-NLS-1$
+        assertTrue("an unknown type is not silently reclassified as a nested catalog address", //$NON-NLS-1$
+            unknown.isSupported());
     }
 }

@@ -58,14 +58,16 @@ public class AiContextTool implements IMcpTool
     /**
      * Classification of the target parameter.
      */
-    private enum TargetType
+    enum TargetType
     {
         /** FQN like "Catalog.Products" or "Document.SalesOrder" */
         METADATA_OBJECT,
         /** FQN like "CommonModule.MyModule" */
         COMMON_MODULE,
         /** Path like "CommonModules/MyModule/Module.bsl" */
-        MODULE_PATH
+        MODULE_PATH,
+        /** Nested metadata address which this tool cannot resolve. */
+        NESTED_METADATA_ADDRESS
     }
 
     /**
@@ -184,6 +186,10 @@ public class AiContextTool implements IMcpTool
 
         // Classify target
         TargetType targetType = classifyTarget(target);
+        if (targetType == TargetType.NESTED_METADATA_ADDRESS)
+        {
+            return unsupportedNestedTarget(target);
+        }
 
         final String depthFinal = depth;
         final boolean includeSourceFinal = includeSource;
@@ -207,7 +213,7 @@ public class AiContextTool implements IMcpTool
     /**
      * Classifies the target string into one of the three target types.
      */
-    private TargetType classifyTarget(String target)
+    TargetType classifyTarget(String target)
     {
         // Path-based target
         if (target.contains("/") || target.endsWith(".bsl")) //$NON-NLS-1$ //$NON-NLS-2$
@@ -225,10 +231,31 @@ public class AiContextTool implements IMcpTool
             {
                 return TargetType.COMMON_MODULE;
             }
+            if (normalized != null && target.indexOf('.', dotIdx + 1) >= 0)
+            {
+                return TargetType.NESTED_METADATA_ADDRESS;
+            }
         }
 
         // Default: metadata object (Type.Name)
         return TargetType.METADATA_OBJECT;
+    }
+
+    /**
+     * Explains the unsupported nested-address route without implying that the named child is absent
+     * or describing the owner as though it were the child.
+     *
+     * @param target the complete address supplied by the caller
+     * @return a refusal that preserves the owner and full address and names the supported reader
+     */
+    static String unsupportedNestedTarget(String target)
+    {
+        int firstDot = target.indexOf('.');
+        int ownerEnd = target.indexOf('.', firstDot + 1);
+        String owner = ownerEnd < 0 ? target : target.substring(0, ownerEnd);
+        return "Error: ai_context does not support nested metadata address '" + target //$NON-NLS-1$
+            + "' under owner '" + owner + "'. Use get_metadata_details with the full address: " //$NON-NLS-1$ //$NON-NLS-2$
+            + target;
     }
 
     // -- Main execution --

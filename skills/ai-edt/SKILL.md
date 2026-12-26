@@ -317,6 +317,10 @@ In DeepSeek Harness (DSH) the tools of an AI-EDT server do not enter the context
   Measured on five common modules: default `depth=standard` replies were 5,173-5,945 characters;
   `read_module_source` replies were 64,706-225,721 characters, with up to 5,000 source lines per call.
   `standard` lists at most 30 methods per module by default (`maxMethods`).
+  It accepts top-level object FQNs and module paths, not nested metadata addresses. For a nested
+  address it names the owner and preserves the full FQN, but does not claim that the child is absent
+  or describe the owner as that child; use `get_metadata_details` with the full address. The same
+  limitation and routing guidance apply to `insights operation=object_summary`.
 - `get_module_structure`, then `read_method_source` for the one method you need. This works on
   modules of tens of thousands of lines and gives exact method boundaries cheaply. Do not fall
   back to reading whole files because a module is large. `read_module_source` takes inclusive,

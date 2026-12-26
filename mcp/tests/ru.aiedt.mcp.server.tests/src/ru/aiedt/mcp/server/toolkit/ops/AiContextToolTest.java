@@ -8,7 +8,6 @@ package ru.aiedt.mcp.server.toolkit.ops;
 
 import static org.junit.Assert.*;
 
-import java.lang.reflect.Method;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -117,19 +116,25 @@ public class AiContextToolTest
 
     /** A nested metadata address is distinct from a two-segment owner FQN. */
     @Test
-    public void testNestedMetadataAddressIsNotClassifiedAsTopLevelObject() throws Exception
+    public void testNestedMetadataAddressIsRefusedWithoutLosingItsOwnerOrTail()
     {
-        Method classify = AiContextTool.class.getDeclaredMethod("classifyTarget", String.class); //$NON-NLS-1$
-        classify.setAccessible(true);
-        Object nested = classify.invoke(new AiContextTool(),
-            "Catalog.SyntheticCatalog.TabularSection.SyntheticRows"); //$NON-NLS-1$
-        Object topLevel = classify.invoke(new AiContextTool(), "Catalog.SyntheticCatalog"); //$NON-NLS-1$
-        Object modulePath = classify.invoke(new AiContextTool(),
-            "Catalogs/SyntheticCatalog/ObjectModule.bsl"); //$NON-NLS-1$
+        String address = "Catalog.SyntheticCatalog.TabularSection.SyntheticRows"; //$NON-NLS-1$
+        String result = AiContextTool.unsupportedNestedTarget(address);
 
-        assertEquals("NESTED_METADATA_ADDRESS", nested.toString()); //$NON-NLS-1$
-        assertEquals("METADATA_OBJECT", topLevel.toString()); //$NON-NLS-1$
-        assertEquals("MODULE_PATH", modulePath.toString()); //$NON-NLS-1$
+        assertTrue(result, result.contains("Catalog.SyntheticCatalog")); //$NON-NLS-1$
+        assertTrue(result, result.contains(address));
+        assertTrue(result, result.contains("get_metadata_details")); //$NON-NLS-1$
+        assertFalse(result, result.contains("Object not found")); //$NON-NLS-1$
+        assertFalse(result, result.contains("# Context: Catalog.SyntheticCatalog")); //$NON-NLS-1$
+
+        assertEquals(AiContextTool.TargetType.NESTED_METADATA_ADDRESS,
+            new AiContextTool().classifyTarget(address));
+        assertEquals(AiContextTool.TargetType.METADATA_OBJECT,
+            new AiContextTool().classifyTarget("Catalog.SyntheticCatalog")); //$NON-NLS-1$
+        assertEquals(AiContextTool.TargetType.COMMON_MODULE,
+            new AiContextTool().classifyTarget("CommonModule.SyntheticModule")); //$NON-NLS-1$
+        assertEquals(AiContextTool.TargetType.MODULE_PATH, new AiContextTool().classifyTarget( //$NON-NLS-1$
+            "Catalogs/SyntheticCatalog/ObjectModule.bsl")); //$NON-NLS-1$
     }
 
     // -- Result file name --
