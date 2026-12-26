@@ -407,6 +407,13 @@ function Get-ReportedVersion($report, [string]$installDir) {
     return $null
 }
 
+# The exact installable-unit membership from the p2 profile of the area the installation loads.
+# A matching bundles.info version alone cannot confirm a feature-group installation.
+function Get-ReportedFeatureGroupInstalled($report, [string]$ConfigArea, [string]$FeatureIU) {
+    $status = Get-AreaP2Status $report $ConfigArea
+    return (Test-FeatureGroupInstalled $status $FeatureIU)
+}
+
 # The configuration area an installation loads, whether or not it records anything of its own.
 # The report's consumers list names it for every installation it found: an installation whose
 # ini points at another installation's area records nothing there of its own and still loads
@@ -448,8 +455,10 @@ function Get-AreaVersion($report, [string]$ConfigArea) {
 # configurator loads one bundle and not a list - is the version just installed, for BOTH
 # bundles. A matching version beside a newer one is not a confirmation: the newer one is
 # what runs, and reading the matching one alone would call a mixed profile whole.
-function Test-SharedDeliveryConfirmed([string]$ServerVersion, [string]$OformVersion, [string]$InstalledVersion) {
-    return ($ServerVersion -eq $InstalledVersion) -and ($OformVersion -eq $InstalledVersion)
+function Test-SharedDeliveryConfirmed([string]$ServerVersion, [string]$OformVersion,
+    [string]$InstalledVersion, [bool]$FeatureGroupInstalled = $true) {
+    return $FeatureGroupInstalled -and ($ServerVersion -eq $InstalledVersion) -and
+           ($OformVersion -eq $InstalledVersion)
 }
 
 # The installed p2 state of one loaded configuration area, as the report read it. The report
@@ -464,18 +473,29 @@ function Get-AreaP2Status($report, [string]$ConfigArea) {
     return $profiles.PSObject.Properties[$root].Value
 }
 
+# The target feature group is installed only when the report read that exact IU from a
+# readable, bound p2 profile. Unknown profile state stays undecided; bundle records are not
+# a substitute for feature-group membership.
+function Test-FeatureGroupInstalled($ProfileStatus, [string]$FeatureIU) {
+    if (-not $ProfileStatus -or [string]$ProfileStatus.status -ne 'known') { return $null }
+    foreach ($unit in @($ProfileStatus.installableUnits)) {
+        if ([string]$unit.id -ceq $FeatureIU) { return $true }
+    }
+    return $false
+}
+
 # The legacy verdict for the area an installation loads. What p2 itself resolved as
 # installed decides: the exact unit ids of the private ordinary-forms feature in the latest
 # snapshot of the area's profile. A profile the report could not read - no registry, several
 # profiles none selected, a latest snapshot that will not parse, a profile bound to another
 # area - leaves legacy presence undecided, and undecided is refused, never read as absent:
 # a cached jar or feature directory is not installed membership either way.
-# A profile that was read and records the plugin's bundles differently from the area's
-# bundles.info leaves it undecided too, and refuses as Drift rather than as unreadable: the
-# report names each differing bundle with both sides, and the two findings lead to different
-# repairs.
+# Public-bundle membership drift is diagnostic only when the p2 profile itself was read and
+# bound. It does not decide whether the target feature group is installed; that exact IU is
+# read from the profile. Unknown p2 state still refuses.
 function Get-LegacyOformVerdict($report, [string]$ConfigArea,
-    [string]$TargetVersion = $script:SharedDeliveryFloor) {
+    [string]$TargetVersion = $script:SharedDeliveryFloor,
+    [string]$FeatureIU = 'ru.aiedt.mcp.server.feature.feature.group') {
     if ($TargetVersion -and -not (Test-VersionAtLeast $TargetVersion $script:SharedDeliveryFloor)) {
         return [PSCustomObject]@{ Refuse = $false; Units = @(); Drift = @(); Reason = $null }
     }
@@ -486,19 +506,38 @@ function Get-LegacyOformVerdict($report, [string]$ConfigArea,
             Reason = 'the report names no p2 profile for the area this installation loads' }
     }
     if ([string]$status.status -ne 'known') {
-        # The report carries membership only for a drift, so a status without it is a profile
-        # that could not be read; the property is read by name because a status that lacks
-        # it is the ordinary case.
-        $membership = $status.PSObject.Properties['membership']
-        $drift = @(); if ($membership) { $drift = @($membership.Value | Where-Object { $_ }) }
-        $reason = "the area's p2 profile cannot be read: " + [string]$status.reason
-        if ($drift.Count -gt 0) {
-            $reason = 'the p2 profile does not record the plugin the way its bundles.info does'
+        $membership = @(); if ($status.PSObject.Properties['membership']) {
+            $membership = @($status.membership | Where-Object { $_ })
         }
+        $reason = "the area's p2 profile cannot be read: " + [string]$status.reason
         return [PSCustomObject]@{
-            Refuse = $true; Units = @(); Drift = @($drift); Reason = $reason }
+            Refuse = $true; Units = @(); Drift = $membership; Reason = $reason }
     }
-    return [PSCustomObject]@{ Refuse = $false; Units = @($status.legacyUnits); Drift = @(); Reason = $null }
+    $targetInstalled = $false
+    if ($null -ne $status.installableUnits) {
+        $targetInstalled = Test-FeatureGroupInstalled $status $FeatureIU
+    } elseif ($FeatureIU -ceq 'ru.aiedt.mcp.server.feature.feature.group') {
+        # Older report payloads carried no IU list. Refuse rather than infer target absence.
+        $targetInstalled = $null
+    } else {
+        $targetInstalled = $null
+    }
+    if ($null -eq $targetInstalled) {
+        return [PSCustomObject]@{
+            Refuse = $true; Units = @(); Drift = @()
+            Reason = "the readable profile does not report membership for $FeatureIU" }
+    }
+    $membership = @(); if ($status.PSObject.Properties['membership']) {
+        $membership = @($status.membership | Where-Object { $_ })
+    }
+    if ($status.reason) {
+        $membershipReason = [string]$status.reason
+    } else {
+        $membershipReason = $null
+    }
+    return [PSCustomObject]@{
+        Refuse = $false; Units = @($status.legacyUnits); Drift = $membership; Reason = $membershipReason
+        TargetInstalled = $targetInstalled }
 }
 
 # The refusal both modes print over legacy units the profile installs. It names the units
@@ -911,6 +950,7 @@ if ($AllInstallations) {
             Selected = $false
             Active   = Get-ActiveArea $entry.records
             SharedWith = @()
+            TargetInstalled = [bool]$before
         }
     }
 
@@ -967,14 +1007,27 @@ if ($AllInstallations) {
     # read is refused rather than read as legacy-free. Nothing is uninstalled automatically.
     foreach ($p in $selected) {
         if (-not $p.Active) { continue }   # refused below: no record the launcher loads
-        $legacy = Get-LegacyOformVerdict $report $p.Active $repoVersion
+        $legacy = Get-LegacyOformVerdict $report $p.Active $repoVersion $FeatureIU
         if ($legacy.Refuse) {
-            Write-ProfileRefusal $legacy "the installation $($p.Install)" $p.Active 'Nothing was installed here.'
+            if ($legacy.Drift.Count -gt 0) {
+                Write-ProfileRefusal $legacy "the installation $($p.Install)" $p.Active 'Nothing was installed here.'
+            } else {
+                Write-Err2 "The installed profile of the installation $($p.Install) cannot establish feature membership ($($legacy.Reason)). Nothing was installed here."
+            }
             exit 3
         }
         if ($legacy.Units.Count -gt 0) {
             Write-LegacyOformRefusal $p.Active $legacy.Units
             exit 3
+        }
+        $p.TargetInstalled = $legacy.TargetInstalled
+        if ($legacy.Drift.Count -gt 0) {
+            Write-Warn2 "Public bundle membership differs from bundles.info for $($p.Install); p2 feature IU membership is read from the bound profile."
+            foreach ($item in $legacy.Drift) {
+                Write-Note ("  {0}  bundles.info: {1}  p2 profile: {2}" -f $item.id,
+                    (@($item.bundlesInfo | Where-Object { $_ }) -join ', '),
+                    (@($item.p2Profile | Where-Object { $_ }) -join ', '))
+            }
         }
     }
 
@@ -997,7 +1050,7 @@ if ($AllInstallations) {
         }
         $arguments += @('-nosplash', '-application', 'org.eclipse.equinox.p2.director',
                         '-repository', $repoUrl)
-        if (-not $SkipUninstall) { $arguments += @('-uninstallIU', $FeatureIU) }
+        if (-not $SkipUninstall -and $p.TargetInstalled) { $arguments += @('-uninstallIU', $FeatureIU) }
         $arguments += @('-installIU', $FeatureIU, '-profileProperties', 'org.eclipse.update.reconcile=true')
         $actions += [PSCustomObject]@{ Install = $p.Install; Launcher = $launcher; Arguments = $arguments }
     }
@@ -1095,10 +1148,11 @@ if ($AllInstallations) {
         # for included: one already at the server version and missing the second bundle is
         # half a delivery, and the versions effectively recorded - the highest in the area it
         # loads - are what confirm, not membership in the list of versions found.
+        $afterTarget = Get-ReportedFeatureGroupInstalled $after $p.Active $FeatureIU
         $confirmed = if ($sharedDelivery) {
-            Test-SharedDeliveryConfirmed $p.After $p.AfterOform $repoVersion
+            Test-SharedDeliveryConfirmed $p.After $p.AfterOform $repoVersion ([bool]$afterTarget)
         } else {
-            $p.After -eq $repoVersion
+            ($p.After -eq $repoVersion) -and ($afterTarget -eq $true)
         }
         if ($p.Status -eq 'install' -or $p.Status -eq 'downgrade-allowed') {
             if ($confirmed) { $p.Status = 'updated' } else { $p.Status = 'NOT CONFIRMED' }
@@ -1322,15 +1376,29 @@ if (-not $repoVersion -or (Test-VersionAtLeast $repoVersion $script:SharedDelive
         Write-Err2 "so the private ordinary-forms feature cannot be ruled out. Nothing was closed, removed or installed here."
         exit 3
     }
-    $legacyVerdict = Get-LegacyOformVerdict $legacyReport $loadedArea
+    $legacyVerdict = Get-LegacyOformVerdict $legacyReport $loadedArea $repoVersion $FeatureIU
     if ($legacyVerdict.Refuse) {
-        Write-ProfileRefusal $legacyVerdict 'this installation' $loadedArea 'Nothing was closed, removed or installed here.'
+        Write-Err2 "The installed profile of this installation cannot establish feature membership ($($legacyVerdict.Reason)). Nothing was closed, removed or installed here."
         exit 3
     }
     if ($legacyVerdict.Units.Count -gt 0) {
         Write-LegacyOformRefusal $loadedArea $legacyVerdict.Units
         exit 3
     }
+    $targetFeatureInstalled = $legacyVerdict.TargetInstalled
+    if ($legacyVerdict.Drift.Count -gt 0) {
+        Write-Warn2 "Public bundle membership differs from bundles.info; p2 feature IU membership is read from the bound profile."
+        foreach ($item in $legacyVerdict.Drift) {
+            Write-Note ("  {0}  bundles.info: {1}  p2 profile: {2}" -f $item.id,
+                (@($item.bundlesInfo | Where-Object { $_ }) -join ', '),
+                (@($item.p2Profile | Where-Object { $_ }) -join ', '))
+        }
+    }
+} else {
+    # Older public deliveries do not run legacy migration discovery. The bundle record still
+    # distinguishes an existing install from a first install; post-install confirmation checks
+    # exact feature-group IU membership for every version.
+    $targetFeatureInstalled = [bool]$currentVersion
 }
 
 # ---------------------------------------------------------------------------
@@ -1392,7 +1460,7 @@ $dirArgs = @(
     '-application', 'org.eclipse.equinox.p2.director',
     '-repository', $repoUrl
 )
-if (-not $SkipUninstall) { $dirArgs += @('-uninstallIU', $FeatureIU) }
+if (-not $SkipUninstall -and $targetFeatureInstalled) { $dirArgs += @('-uninstallIU', $FeatureIU) }
 $dirArgs += @(
     '-installIU', $FeatureIU,
     '-profileProperties', 'org.eclipse.update.reconcile=true'
@@ -1450,7 +1518,8 @@ if ($updateOk -and (Test-VersionAtLeast $repoVersion $script:SharedDeliveryFloor
     } elseif (-not $serverEffective) {
         Write-Warn2 "The area this installation loads records no $BundleSymbolicName - the delivery is not confirmed here."
         $deliveryConfirmed = $false
-    } elseif (-not (Test-SharedDeliveryConfirmed $serverEffective $oformEffective $repoVersion)) {
+    } elseif (-not (Test-SharedDeliveryConfirmed $serverEffective $oformEffective $repoVersion `
+            (Get-ReportedFeatureGroupInstalled $afterReport $loadedArea $FeatureIU))) {
         Write-Err2 ("The area this installation loads holds {0} {1} and {2} {3} effectively - a delivery from {4} on installs both at {5}." -f `
             $BundleSymbolicName, $serverEffective, $script:OformBundle,
             $(if ($oformEffective) { $oformEffective } else { 'nothing' }),

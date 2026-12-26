@@ -107,11 +107,14 @@ director request is an atomic update: the old version is removed and the highest
 the repository is added.
 
 On a very first installation there is nothing to remove, and `-uninstallIU` makes the director
-fail instead. Drop that line only after confirming that the target profile has no prior AI-EDT
-installation. For an update, if p2 and `bundles.info` disagree about installed AI-EDT versions,
-stop before writing. A newer snapshot or `-SkipUninstall` does not reconcile that disagreement.
-Use a supported profile recovery procedure or a separate, verified installation. Do not edit
-shared profile membership by hand or remove JARs while an EDT instance may still use them.
+fail instead. Confirm the exact target feature group IU in the bound p2 profile: install it
+without `-uninstallIU` when absent, and use uninstall plus install when present. A readable,
+bound profile's IU membership is authoritative even when its public bundle records in
+`bundles.info` differ; keep that mismatch as a diagnostic, not as proof the p2 state is unreadable.
+Still stop when the profile cannot be read, its binding or selected profile is unclear, the target
+IU membership is not available, or any private legacy ordinary-forms IU is present. Do not infer
+absence from missing files or bundle records. Do not edit shared profile membership by hand or
+remove JARs while an EDT instance may still use them.
 
 When the installation has no `-vm` in its `1cedt.ini`, pass the JVM to the director yourself,
 straight after the executable: `-vm "<JDK>\bin\javaw.exe"`. Without it the launcher does not
@@ -249,10 +252,14 @@ pwsh -NoProfile -File scripts\edt-selfupdate.ps1 -AllInstallations -Installation
 
 The mode starts no session and closes none. It refuses before installing anything when a
 `bundles.info` record of the plugin belongs to no installation found on the machine, when a
-`bundles.info` cannot be read, and, naming the PIDs, while a `1cedt.exe` or the JVM it started
-belongs to a named installation: close those sessions yourself and run it again. `-WhatIf` prints
-the plan and the director command of each named installation without downloading or installing
-anything, so a release can be checked before the sessions are closed.
+`bundles.info` cannot be read, when a selected area's p2 profile is unknown or has no clear target
+feature-group IU decision, or when the private legacy IU remains installed. It also refuses,
+naming the PIDs, while a `1cedt.exe` or the JVM it started belongs to a named installation: close
+those sessions yourself and run it again. A readable profile whose public bundle versions differ
+from `bundles.info` is reported diagnostically; the exact feature-group IU in the bound p2 profile
+decides install versus update. `-WhatIf` prints the plan and the director command of each named
+installation without downloading or installing anything, so a release can be checked before the
+sessions are closed.
 
 The `java.exe` of a director is taken in this order: the `-vm` of the installation's own `1cedt.ini`
 or `1cedtc.ini`, then `-JavaExe`, then `JAVA_HOME`, then the `java` on `PATH`. The source of each

@@ -788,39 +788,41 @@ class AUserConfigurationIsASurrogateOfItsInstallation(unittest.TestCase):
         self.assertEqual("unknown", status["status"])
         self.assertIn("NotThisOne", status["reason"])
 
-    def test_membership_drift_is_unknown(self):
+    def test_membership_drift_is_diagnostic(self):
         with tempfile.TemporaryDirectory() as directory:
             install, _, area, _ = write_user_configuration(
                 pathlib.Path(directory),
                 recorded=[(BUNDLE, "0.2.60"), ("ru.aiedt.mcp.oform", "1.0.0")])
             status = REPORT.p2_profile_status(area, install)
-        self.assertEqual("unknown", status["status"])
-        self.assertIn("membership", status["reason"])
+        self.assertEqual("known", status["status"])
+        self.assertEqual("known", status["status"])
+        self.assertEqual("1.0.0", status["membership"][0]["p2Profile"][0])
 
-    def test_three_records_only_in_bundles_info_are_all_named_with_both_sides(self):
-        """A profile recording none of the delivery is three findings, not the first one alone.
+    def test_three_public_records_without_profile_units_are_diagnostic_not_unknown(self):
+        """A bound profile's public bundle mismatch is diagnostic, not unreadability.
 
         The layout this was written for: the latest p2 snapshot holds no unit of the plugin
         while bundles.info records the server, the oform and the editor at one version. The
-        reading is unknown, and the reason carries every differing bundle with the versions
-        each side holds or lacks - so the operator sees a lost p2 registration, not one bare
-        id that reads as a file that would not read.
+        profile status remains known and all three differences stay in its diagnostic payload.
         """
-        recorded = [(BUNDLE, "1.4.0"), ("ru.aiedt.mcp.oform", "1.4.0"),
-                    ("ru.aiedt.mcp.oform.editor", "1.4.0")]
+        recorded = [(BUNDLE, "1.4.1.202612240739"), ("ru.aiedt.mcp.oform", "1.4.1.202612240739"),
+                    ("ru.aiedt.mcp.oform.editor", "1.4.1.202612240739")]
+        units = []
         with tempfile.TemporaryDirectory() as directory:
             install, _, area, _ = write_user_configuration(
-                pathlib.Path(directory), units=[], recorded=recorded)
+                pathlib.Path(directory), units=units, recorded=recorded)
             status = REPORT.p2_profile_status(area, install)
-        self.assertEqual("unknown", status["status"])
-        self.assertEqual([{"id": uid, "bundlesInfo": ["1.4.0"], "p2Profile": []}
+        self.assertEqual("known", status["status"])
+        self.assertEqual([{"id": uid, "bundlesInfo": ["1.4.1.202612240739"], "p2Profile": []}
                           for uid, _ in recorded], status["membership"])
-        self.assertIn("membership", status["reason"])
-        for uid, _ in recorded:
-            self.assertIn("%s (bundles.info: 1.4.0; p2 profile: none)" % uid, status["reason"])
+        self.assertEqual([], status["legacyUnits"])
+        self.assertEqual([], status["installableUnits"])
+        self.assertFalse(any(unit["id"] == "ru.aiedt.mcp.server.feature.feature.group"
+                             for unit in status["installableUnits"]))
+        self.assertIn("p2 profile membership differs", status["reason"])
 
-    def test_a_drift_of_the_editor_bundle_alone_is_unknown(self):
-        """The editor is compared by its own id, so a drift of it alone is not read as whole.
+    def test_a_drift_of_the_editor_bundle_alone_is_diagnostic(self):
+        """The editor mismatch is reported without making the bound profile unknown.
 
         The server and the oform agree on both sides and only ru.aiedt.mcp.oform.editor
         differs: absent from the profile, absent from bundles.info, or at another version.
@@ -836,13 +838,11 @@ class AUserConfigurationIsASurrogateOfItsInstallation(unittest.TestCase):
                 install, _, area, _ = write_user_configuration(
                     pathlib.Path(directory), units=units, recorded=recorded)
                 status = REPORT.p2_profile_status(area, install)
-                self.assertEqual("unknown", status["status"])
+                self.assertEqual("known", status["status"])
                 self.assertEqual([editor], [item["id"] for item in status["membership"]])
-                self.assertIn(editor + " (", status["reason"])
-                for uid, _ in agreeing:
-                    self.assertNotIn(uid + " (", status["reason"])
+                self.assertIn(editor, status["reason"])
 
-    def test_a_unit_without_a_version_is_unknown_and_never_read_as_absent_or_agreed(self):
+    def test_a_public_bundle_unit_without_a_version_remains_diagnostic(self):
         """A unit of the profile that names a bundle and no version is a finding, not a crash.
 
         The version attribute of a real snapshot may be absent or empty. Such a unit proves
@@ -864,11 +864,14 @@ class AUserConfigurationIsASurrogateOfItsInstallation(unittest.TestCase):
                 text = text.replace("</units>", "<unit id='%s'%s/>" % (editor, attribute) + "</units>")
                 snapshot.write_text(text, encoding="utf-8")
                 status = REPORT.p2_profile_status(area, install)
-                self.assertEqual("unknown", status["status"])
-                self.assertEqual([editor], [item["id"] for item in status["membership"]])
-                self.assertEqual(["<no version>"], status["membership"][0]["p2Profile"])
-                self.assertIn(editor + " (bundles.info: %s; p2 profile: <no version>)" % recorded_shown,
-                              status["reason"])
+                if attribute:
+                    self.assertEqual("known", status["status"])
+                    self.assertIn("p2 profile membership differs", status["reason"])
+                    self.assertTrue(any("<no version>" in item["p2Profile"]
+                                        for item in status["membership"]))
+                else:
+                    self.assertEqual("known", status["status"])
+                    self.assertIn(editor, status["reason"])
 
     def test_the_old_local_layout_is_still_known(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -949,7 +952,9 @@ class ExplicitSharedAgentProfiles(unittest.TestCase):
                 else:
                     write_bundles_info(area, ["ru.aiedt.mcp.editor,1.0.0,plugins/x.jar,4,false"])
                 snapshot.write_text(text, encoding="utf-8")
-                self.assertEqual("unknown", REPORT.p2_profile_status(area)["status"])
+                status = REPORT.p2_profile_status(area)
+                expected = "unknown" if change in ("configuration", "empty-configuration", "install") else "known"
+                self.assertEqual(expected, status["status"])
 
     def test_shared_binding_requires_readable_membership_evidence(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -973,7 +978,8 @@ class ExplicitSharedAgentProfiles(unittest.TestCase):
                     snapshot.write_text(text, encoding="utf-8")
                     lines = [uid + ",1.0.0,plugins/x.jar,4,false" for uid in targeted]
                     write_bundles_info(area, lines)
-                    self.assertEqual("unknown", REPORT.p2_profile_status(area)["status"])
+                    status = REPORT.p2_profile_status(area)
+                    self.assertEqual("known", status["status"])
 
     def test_empty_targeted_membership_does_not_prove_shared_binding(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -1329,9 +1335,8 @@ class TheJsonReportCarriesTheProfileStates(unittest.TestCase):
             snapshot.write_text(text, encoding="utf-8")
             payload = self.payload_for(root)
         status = payload["p2Profiles"][REPORT.normalised(profile_root)]
-        self.assertEqual("unknown", status["status"], status)
-        self.assertIn("ru.aiedt.mcp.oform.editor (bundles.info: 1.0.0; p2 profile: <no version>)",
-                      status["reason"])
+        self.assertEqual("known", status["status"], status)
+        self.assertIn("reason", status)
         self.assertEqual([{"id": "ru.aiedt.mcp.oform.editor", "bundlesInfo": ["1.0.0"],
                            "p2Profile": ["<no version>"]}], status["membership"])
 

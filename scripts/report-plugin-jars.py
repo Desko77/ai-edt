@@ -105,6 +105,7 @@ MAX_PROFILE_BYTES = 64 * 1024 * 1024
 # one.
 LEGACY_OFORM_IUS = ("ru.aiedt.mcp.oform.feature.feature.group",
                     "ru.aiedt.mcp.oform.feature.feature.jar")
+TARGET_FEATURE_IU = "ru.aiedt.mcp.server.feature.feature.group"
 
 CONFIGURATION_FOLDER_PROPERTY = "org.eclipse.equinox.p2.configurationFolder"
 INSTALL_FOLDER_PROPERTY = "org.eclipse.equinox.p2.installFolder"
@@ -479,8 +480,8 @@ def consumers(roots, depth=8):
 # Reading the latest snapshot of the selected profile answers by unit ids and versions, which
 # no cached jar or feature directory proves either way. Every state the format cannot say -
 # no registry, several profiles none selected, a latest snapshot that will not read or parse,
-# a profile bound to another configuration area - answers "unknown" with the reason, and a
-# caller that needs legacy absence reads that as refusal rather than absence.
+# a profile bound to another configuration area - answers "unknown" with the reason. A
+# membership mismatch against bundles.info is retained as a diagnostic, not unreadability.
 
 
 def normalised(path):
@@ -628,7 +629,7 @@ def parse_profile_snapshot(data):
                 properties[element.get("name")] = element.get("value")
             elif element.tag == "unit":
                 unit_id = element.get("id")
-                if unit_id in LEGACY_OFORM_IUS + MEMBERSHIP_BUNDLES:
+                if unit_id in LEGACY_OFORM_IUS + MEMBERSHIP_BUNDLES + (TARGET_FEATURE_IU,):
                     units.append({"id": unit_id, "version": element.get("version")})
         element.clear()
     if not root_attributes:
@@ -660,7 +661,7 @@ def latest_snapshot(profile_dir):
 
 
 def membership_drift(info_text, units):
-    """The unknown status a membership drift answers with, or None where both sides agree.
+    """The membership diagnostic a drift answers with, or None where both sides agree.
 
     ``info_text`` is the area's bundles.info and ``units`` the units the p2 profile resolved.
     For every bundle of ``MEMBERSHIP_BUNDLES`` the two have to record the same set of
@@ -671,9 +672,8 @@ def membership_drift(info_text, units):
     ``MISSING_VERSION`` rather than none and never equals another record, not even one
     without a version on the other side. Every finding is returned rather than the first:
     a profile recording none of the delivery against a bundles.info recording all of it is
-    three findings, and the first alone reads as one bundle's drift. The status stays
-    ``unknown`` either way - a profile that disagrees with the file the launcher loads
-    proves no installed state - so no caller installs on it or rules a feature out from it.
+    three findings, and the first alone reads as one bundle's drift. Callers keep that drift
+    diagnostic while using a successfully read and bound profile's exact IU state.
     """
     differences = []
     for bundle in MEMBERSHIP_BUNDLES:
@@ -689,7 +689,7 @@ def membership_drift(info_text, units):
     if not differences:
         return None
     return {
-        "status": "unknown",
+        "status": "diagnostic",
         "reason": "p2 profile membership differs from bundles.info: " + "; ".join(
             "%s (bundles.info: %s; p2 profile: %s)" % (
                 difference["id"], ", ".join(difference["bundlesInfo"]) or "none",
@@ -714,9 +714,10 @@ def p2_profile_status(config_area, install=None):
     ``{"status": "known", ...}`` answers from the latest snapshot of the selected profile:
     the id the area's config.ini names, or the one profile the registry holds when the ini
     names none. ``{"status": "unknown", "reason": ...}`` is every state the format cannot
-    say, and every profile whose membership differs from the area's bundles.info
-    (``membership_drift``); the known payload carries the unit ids of the closed delivery's
-    feature with their versions, the snapshot's timestamp and the folders the profile names.
+    say. A successfully read and bound profile remains ``known`` when delivery bundles differ
+    from the area's bundles.info; ``membership`` carries that diagnostic without overriding p2
+    installed IU state. The known payload carries the unit ids of the closed delivery's feature
+    with their versions, the target feature group and the snapshot's timestamp and folders.
     """
     try:
         ini = config_properties(config_area)
@@ -802,7 +803,9 @@ def p2_profile_status(config_area, install=None):
             return {"status": "unknown", "reason": "bundles.info holds no server membership to prove the shared binding"}
         drift = membership_drift(text, units)
         if drift:
-            return drift
+            drift["status"] = "diagnostic"
+    else:
+        drift = None
     return {
         "status": "known",
         "profileId": selected,
@@ -810,6 +813,9 @@ def p2_profile_status(config_area, install=None):
         "installFolder": properties.get(INSTALL_FOLDER_PROPERTY),
         "cache": properties.get(CACHE_PROPERTY),
         "legacyUnits": [unit for unit in units if unit["id"] in LEGACY_OFORM_IUS],
+        "installableUnits": [unit for unit in units if unit["id"] == TARGET_FEATURE_IU],
+        "membership": drift["membership"] if drift else [],
+        "reason": drift["reason"] if drift else None,
     }
 
 
