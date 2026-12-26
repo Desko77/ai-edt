@@ -18,6 +18,7 @@ import org.eclipse.emf.ecore.EObject;
 import org.junit.Test;
 
 import com._1c.g5.v8.dt.metadata.mdclass.Catalog;
+import com._1c.g5.v8.dt.metadata.mdclass.Document;
 import com._1c.g5.v8.dt.metadata.mdclass.MdClassFactory;
 import com._1c.g5.v8.dt.metadata.mdclass.StandardAttribute;
 import com._1c.g5.v8.dt.mcore.McoreFactory;
@@ -180,6 +181,89 @@ public class AChildAddressIsReadWithoutWritingTheModelTest
         assertEquals(List.of(section, attribute), resolution.path);
     }
 
+    /**
+     * The Russian spelling of a standard attribute reaches the entry the model stores under the
+     * English one: the name is translated through the owner's standard fields, where both
+     * spellings live.
+     */
+    @Test
+    public void aRussianNameReachesTheStoredStandardAttributeThroughTheFields()
+    {
+        Document document = document();
+        document.getFields().add(standardField("Date", "\u0414\u0430\u0442\u0430")); //$NON-NLS-1$ //$NON-NLS-2$
+        StandardAttribute stored = FACTORY.createStandardAttribute();
+        stored.setName("Date"); //$NON-NLS-1$
+        document.getStandardAttributes().add(stored);
+
+        ChildResolution resolution = BmObjectHelper.resolveChildReadOnly(document,
+            new String[] { "Document", "X", "StandardAttribute", "\u0414\u0430\u0442\u0430" }, 2, null); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+
+        assertEquals(Status.RESOLVED, resolution.status);
+        assertSame(stored, resolution.object);
+        assertEquals(1, document.getStandardAttributes().size());
+    }
+
+    /**
+     * The Russian spelling of a standard attribute the model does not store answers the platform
+     * default under the English name, in any case, and writes nothing.
+     */
+    @Test
+    public void aRussianNameOfAnUnstoredStandardAttributeAnswersTheDefaultUnderTheEnglishName()
+    {
+        Document document = document();
+        document.getFields().add(standardField("Date", "\u0414\u0430\u0442\u0430")); //$NON-NLS-1$ //$NON-NLS-2$
+
+        ChildResolution resolution = BmObjectHelper.resolveChildReadOnly(document,
+            new String[] { "Document", "X", "StandardAttribute", "\u0434\u0410\u0422\u0410" }, 2, Version.LATEST); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+
+        assertEquals(Status.DEFAULTS, resolution.status);
+        assertEquals("Date", ((StandardAttribute)resolution.object).getName()); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals(0, document.getStandardAttributes().size());
+    }
+
+    /** A missing standard attribute is refused with both spellings of the ones the platform provides. */
+    @Test
+    public void aMissingStandardAttributeIsRefusedWithBothSpellings()
+    {
+        Catalog catalog = catalog();
+        catalog.getFields().add(standardField("Code", "\u041a\u043e\u0434")); //$NON-NLS-1$ //$NON-NLS-2$
+        catalog.getFields().add(standardField("Description", null)); //$NON-NLS-1$ //$NON-NLS-2$
+
+        ChildResolution resolution = BmObjectHelper.resolveChildReadOnly(catalog,
+            new String[] { "Catalog", "X", "StandardAttribute", "Date" }, 2, Version.LATEST); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        assertEquals(Status.NOT_FOUND, resolution.status);
+        assertEquals(List.of("Code (\u041a\u043e\u0434)", "Description"), resolution.available); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+    }
+
+    /**
+     * The writing walk is not changed by the Russian spelling. It never reaches a stored entry
+     * through it, and it creates nothing under it - least of all an entry with a Russian name.
+     */
+    @Test
+    public void theWritingWalkCreatesNothingForARussianName()
+    {
+        Document document = document();
+        document.getFields().add(standardField("Date", "\u0414\u0430\u0442\u0430")); //$NON-NLS-1$ //$NON-NLS-2$
+        String[] address = { "Document", "X", "StandardAttribute", "\u0414\u0430\u0442\u0430" }; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+
+        assertNull(BmObjectHelper.resolveChildByPath(document, address, 2));
+        assertEquals(0, document.getStandardAttributes().size());
+
+        StandardAttribute stored = FACTORY.createStandardAttribute();
+        stored.setName("Date"); //$NON-NLS-1$
+        document.getStandardAttributes().add(stored);
+        assertNull(BmObjectHelper.resolveChildByPath(document, address, 2));
+        assertEquals(1, document.getStandardAttributes().size());
+        assertEquals("Date", document.getStandardAttributes().get(0).getName()); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    private static Document document()
+    {
+        Document document = FACTORY.createDocument();
+        document.setName("X"); //$NON-NLS-1$
+        return document;
+    }
+
     private static Catalog catalog()
     {
         Catalog catalog = FACTORY.createCatalog();
@@ -189,8 +273,14 @@ public class AChildAddressIsReadWithoutWritingTheModelTest
 
     private static com._1c.g5.v8.dt.mcore.Field standardField(String name)
     {
+        return standardField(name, null);
+    }
+
+    private static com._1c.g5.v8.dt.mcore.Field standardField(String name, String nameRu)
+    {
         var field = McoreFactory.eINSTANCE.createField();
         field.setName(name);
+        field.setNameRu(nameRu);
         field.getSourceTypes().add(SourceType.STANDARD_FIELDS);
         return field;
     }

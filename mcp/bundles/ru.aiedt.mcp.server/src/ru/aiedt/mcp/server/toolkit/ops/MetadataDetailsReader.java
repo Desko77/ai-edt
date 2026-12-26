@@ -6,6 +6,7 @@
 
 package ru.aiedt.mcp.server.toolkit.ops;
 
+import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
@@ -492,7 +493,8 @@ public class MetadataDetailsReader
      * Each failure is its own sentence. An unknown kind, a collection the owner does not have, a
      * misspelled name and a standard attribute the model cannot vouch for are different mistakes,
      * and a refusal that named none of them would send the agent back to guess. The names are
-     * listed where they are cheap - the walk already holds them - and a close one is pointed out.
+     * listed where they are cheap - the walk already holds them, a standard attribute by both of
+     * its spellings - and a close one is pointed out.
      * </p>
      *
      * @param resolution how the walk stopped
@@ -541,17 +543,45 @@ public class MetadataDetailsReader
         StringBuilder refusal = new StringBuilder("**Error:** no such element: ").append(asked) //$NON-NLS-1$
             .append(". ").append(where).append(" has no ").append(what).append(" named '") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             .append(name).append("'."); //$NON-NLS-1$
-        String close = TextSuggest.closest(resolution.name, resolution.available);
+        String close = TextSuggest.closest(resolution.name, spellings(resolution.available));
         if (close != null)
         {
             refusal.append(" Did you mean '").append(MarkdownContainment.data(close)).append("'?"); //$NON-NLS-1$ //$NON-NLS-2$
         }
         if (!resolution.available.isEmpty())
         {
-            refusal.append(' ').append(what).append(" names in ").append(where).append(": ") //$NON-NLS-1$ //$NON-NLS-2$
+            // A sentence of its own, so it opens with a capital like the one before it.
+            refusal.append(' ').append(Character.toUpperCase(what.charAt(0))).append(what.substring(1)) //$NON-NLS-1$
+                .append(" names in ").append(where).append(": ") //$NON-NLS-1$ //$NON-NLS-2$
                 .append(MarkdownContainment.data(names(resolution.available)));
         }
         return refusal.append('\n').toString();
+    }
+
+    /**
+     * Every spelling the names of a refusal carry: {@code Date (Дата)} names two, and a caller who
+     * misspelled either should be offered the one they meant.
+     *
+     * @param listed the names as the walk listed them
+     * @return each English name and each Russian one beside it, in order
+     */
+    private static List<String> spellings(List<String> listed)
+    {
+        List<String> spellings = new ArrayList<>();
+        for (String name : listed)
+        {
+            int open = name.lastIndexOf(" ("); //$NON-NLS-1$
+            if (open > 0 && name.endsWith(")")) //$NON-NLS-1$
+            {
+                spellings.add(name.substring(0, open));
+                spellings.add(name.substring(open + 2, name.length() - 1));
+            }
+            else
+            {
+                spellings.add(name);
+            }
+        }
+        return spellings;
     }
 
     /**

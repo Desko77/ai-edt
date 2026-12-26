@@ -8,6 +8,7 @@ package ru.aiedt.mcp.server.toolkit.ops;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 
 import java.util.Set;
@@ -178,6 +179,73 @@ public class NestedMetadataDetailsTest
     }
 
     /**
+     * A standard attribute the model stores is found by its Russian name too. The entry is stored
+     * under the English one, so the Russian spelling is translated through the owner's standard
+     * fields first, and what is shown is what the model holds - not the platform defaults.
+     */
+    @Test
+    public void aStoredStandardAttributeIsFoundByItsRussianName()
+    {
+        Configuration configuration = FACTORY.createConfiguration();
+        Document document = FACTORY.createDocument();
+        document.setName("Order"); //$NON-NLS-1$
+        configuration.getDocuments().add(document);
+        document.getFields().add(standardField("Date", "\u0414\u0430\u0442\u0430")); //$NON-NLS-1$ //$NON-NLS-2$
+        StandardAttribute stored = FACTORY.createStandardAttribute();
+        stored.setName("Date"); //$NON-NLS-1$
+        stored.setFillChecking(FillChecking.SHOW_ERROR);
+        document.getStandardAttributes().add(stored);
+
+        String answer = details(configuration,
+            "Document.Order.StandardAttribute.\u0414\u0430\u0442\u0430", false); //$NON-NLS-1$
+
+        assertTrue(answer, answer.startsWith("## Document.Order.StandardAttribute.Date\n")); //$NON-NLS-1$
+        assertTrue(answer, answer.contains("| Fill Checking | ShowError |")); //$NON-NLS-1$
+        assertFalse(answer, answer.contains("not saved in the model")); //$NON-NLS-1$
+        assertEquals(1, document.getStandardAttributes().size());
+        assertSame(stored, document.getStandardAttributes().get(0));
+    }
+
+    /**
+     * A standard attribute the model does not store is found by its Russian name too, in any
+     * case, and answered with the platform defaults under the English address.
+     */
+    @Test
+    public void anUnstoredStandardAttributeIsFoundByItsRussianNameInAnyCase()
+    {
+        Configuration configuration = FACTORY.createConfiguration();
+        Catalog catalog = catalog(configuration, "X"); //$NON-NLS-1$
+        catalog.getFields().add(standardField("Code", "\u041a\u043e\u0434")); //$NON-NLS-1$ //$NON-NLS-2$
+
+        String answer = details(configuration,
+            "Catalog.X.StandardAttribute.\u043a\u041e\u0414", false); //$NON-NLS-1$
+
+        assertTrue(answer, answer.startsWith("## Catalog.X.StandardAttribute.Code\n")); //$NON-NLS-1$
+        assertTrue(answer, answer.contains("| Name | Code |")); //$NON-NLS-1$
+        assertTrue(answer, answer.contains("not saved in the model")); //$NON-NLS-1$
+        assertEquals(0, catalog.getStandardAttributes().size());
+    }
+
+    /**
+     * A refusal names each provided standard attribute by both of its spellings, when the model
+     * knows a Russian one, and the sentence starts with a capital letter.
+     */
+    @Test
+    public void aRefusalNamesTheProvidedStandardAttributesByBothSpellings()
+    {
+        Configuration configuration = FACTORY.createConfiguration();
+        Catalog catalog = catalog(configuration, "X"); //$NON-NLS-1$
+        catalog.getFields().add(standardField("Code", "\u041a\u043e\u0434")); //$NON-NLS-1$ //$NON-NLS-2$
+        catalog.getFields().add(standardField("Description", "\u041d\u0430\u0438\u043c\u0435\u043d\u043e\u0432\u0430\u043d\u0438\u0435")); //$NON-NLS-1$ //$NON-NLS-2$
+
+        String answer = details(configuration, "Catalog.X.StandardAttribute.Date", false); //$NON-NLS-1$
+
+        assertTrue(answer, answer.contains(
+            "Standard attribute names in Catalog.X: Code (\u041a\u043e\u0434), Description (\u041d\u0430\u0438\u043c\u0435\u043d\u043e\u0432\u0430\u043d\u0438\u0435)")); //$NON-NLS-1$
+        assertFalse(answer, answer.contains(" standard attribute names in ")); //$NON-NLS-1$
+    }
+
+    /**
      * A standard attribute that is not stored and whose standard fields cannot be read is refused
      * differently from a name the platform does not provide: the model simply cannot tell.
      */
@@ -336,8 +404,18 @@ public class NestedMetadataDetailsTest
 
     private static com._1c.g5.v8.dt.mcore.Field standardField(String name)
     {
+        return standardField(name, null);
+    }
+
+    /**
+     * A standard field the way EDT's derived data infers it: an English name and, when the
+     * platform has a Russian one, that too.
+     */
+    private static com._1c.g5.v8.dt.mcore.Field standardField(String name, String nameRu)
+    {
         var field = McoreFactory.eINSTANCE.createField();
         field.setName(name);
+        field.setNameRu(nameRu);
         field.getSourceTypes().add(SourceType.STANDARD_FIELDS);
         return field;
     }

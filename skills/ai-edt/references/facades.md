@@ -869,7 +869,10 @@ synonym, the comment, the type and the notable properties; `full: true` widens i
 property, and `outline` / `sections` act on it (`Properties`, `All Properties` with `full`, and
 `Attributes` for a tabular section). A standard attribute the model does not store
 (`Document.X.StandardAttribute.Date`) is shown with the platform defaults and marked as not
-saved; reading writes nothing. A part that does not resolve is refused by name with the close
+saved; reading writes nothing. A standard attribute is also named in Russian, in any case
+(`Document.X.StandardAttribute.Дата`): the name is translated through the owner's standard
+fields, the card opens with the canonical English address, and a refusal lists both spellings
+of the attributes the platform provides. A part that does not resolve is refused by name with the close
 ones, never answered with the owner's card. The owner's own card is still the two-segment
 address with `sections`, e.g. `Catalog.X` and `Attributes` or `Tabular Sections`. A predefined
 item has an owner `fqn` and `elementName`.

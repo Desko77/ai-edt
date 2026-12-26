@@ -2869,6 +2869,16 @@ public final class BmObjectHelper
                     name, collectionsOf(current));
             }
             EObject found = findChildByNameReflective(list, name);
+            if (found == null && isStandardAttributeKind(kind) && !materialize)
+            {
+                // The model stores a standard attribute under its English name, and the caller may
+                // have written the Russian one (Дата for Date). Both spellings live on the owner's
+                // standard fields, so the name is translated through them and the stored entry
+                // looked up again. The writing walk keeps to the name as written, as it always has.
+                String english = standardFieldName(current, name);
+                found = english == null || english.equals(name) ? null
+                    : findChildByNameReflective(list, english);
+            }
             if (found == null && isStandardAttributeKind(kind))
             {
                 if (materialize)
@@ -2904,13 +2914,15 @@ public final class BmObjectHelper
      * environment's own standard-attributes view shows for an unstored one: a fresh object that
      * hangs off no owner, so nothing is added to the model. No standard fields at all - a bare
      * object, or one whose derived data has not run - cannot tell either way, and that is a
-     * different answer from a name the platform does not provide.
+     * different answer from a name the platform does not provide. The name is matched against
+     * both spellings a field carries, English and Russian, ignoring case; the default is built
+     * under the English one, which is the address the card opens with.
      * </p>
      *
      * @param owner the object the standard attribute was looked up in
      * @param path the children the walk stepped through so far
      * @param kind the kind segment as the caller wrote it
-     * @param name the standard attribute's name as the caller wrote it
+     * @param name the standard attribute's name as the caller wrote it, in either spelling
      * @param version the platform version the defaults are read for; may be <code>null</code>
      * @return the default, a missing name with the provided ones, or a refusal that says the
      *         model could not tell
@@ -2922,7 +2934,7 @@ public final class BmObjectHelper
         List<String> names = new ArrayList<>();
         for (Field field : fields)
         {
-            names.add(field.getName());
+            names.add(bothSpellings(field));
         }
         if (fields.isEmpty())
         {
@@ -2932,7 +2944,7 @@ public final class BmObjectHelper
         Field field = null;
         for (Field candidate : fields)
         {
-            if (name.equalsIgnoreCase(candidate.getName()))
+            if (isNameOf(name, candidate))
             {
                 field = candidate;
                 break;
@@ -2966,6 +2978,62 @@ public final class BmObjectHelper
         path.add(defaults);
         return new ChildResolution(ChildResolution.Status.DEFAULTS, defaults, path, owner, kind, name,
             names);
+    }
+
+    /**
+     * The English name of the standard field a written name spells, in either language.
+     * <p>
+     * A standard attribute is stored under its English name, and the platform's Russian name for
+     * it - {@code Дата} for {@code Date} - is what a Russian-speaking caller writes. Both live on
+     * the field the owner's derived data infers, so the field is the only table this consults.
+     * </p>
+     *
+     * @param owner the object whose standard fields are read
+     * @param written the name as the caller wrote it
+     * @return the field's English name, or <code>null</code> when no standard field is so named
+     */
+    private static String standardFieldName(EObject owner, String written)
+    {
+        for (Field field : standardFields(owner))
+        {
+            if (isNameOf(written, field))
+            {
+                return field.getName();
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Whether a written name is a field's name in either of its spellings, ignoring case.
+     *
+     * @param written the name as the caller wrote it; may be <code>null</code>
+     * @param field the field, not <code>null</code>
+     * @return <code>true</code> when it spells the field's English or Russian name
+     */
+    private static boolean isNameOf(String written, Field field)
+    {
+        if (written == null)
+        {
+            return false;
+        }
+        String nameRu = field.getNameRu();
+        return written.equalsIgnoreCase(field.getName())
+            || (nameRu != null && !nameRu.isEmpty() && written.equalsIgnoreCase(nameRu));
+    }
+
+    /**
+     * How a field is named in a refusal: by its English name, with the Russian one beside it
+     * when the model knows one, so a caller who wrote either recognizes it.
+     *
+     * @param field the field, not <code>null</code>
+     * @return the English name, or {@code English (Russian)}
+     */
+    private static String bothSpellings(Field field)
+    {
+        String nameRu = field.getNameRu();
+        return nameRu == null || nameRu.isEmpty() ? field.getName()
+            : field.getName() + " (" + nameRu + ")"; //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     /**
