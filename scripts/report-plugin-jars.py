@@ -42,9 +42,12 @@ surrogate, its cache.shared - is checked against that identity. That state is wh
 resolved as installed, which no directory of cached jars proves either way, so it is what answers
 whether the closed ordinary-forms delivery's feature is still installed in an area. A registry,
 snapshot or binding the format cannot say answers ``unknown`` with the reason rather than an
-empty reading. So does a profile that was read and records the delivery's bundles - the server,
-the oform and the editor - differently from the area's bundles.info: ``membership`` then names
-every differing bundle with the versions each side holds or lacks.
+empty reading, and so does any record without a version - a unit, a bundles.info line or the
+feature group itself - because it proves neither a version installed nor absence. A profile that
+was read and bound but records the delivery's bundles - the server, the oform and the editor -
+differently from the area's bundles.info stays ``known``: ``membership`` names every differing
+bundle with the versions each side holds or lacks, and the exact feature group the profile
+holds (``--feature-iu``) is what an installer decides by.
 """
 import argparse
 import gzip
@@ -105,6 +108,7 @@ MAX_PROFILE_BYTES = 64 * 1024 * 1024
 # one.
 LEGACY_OFORM_IUS = ("ru.aiedt.mcp.oform.feature.feature.group",
                     "ru.aiedt.mcp.oform.feature.feature.jar")
+TARGET_FEATURE_IU = "ru.aiedt.mcp.server.feature.feature.group"
 
 CONFIGURATION_FOLDER_PROPERTY = "org.eclipse.equinox.p2.configurationFolder"
 INSTALL_FOLDER_PROPERTY = "org.eclipse.equinox.p2.installFolder"
@@ -479,8 +483,8 @@ def consumers(roots, depth=8):
 # Reading the latest snapshot of the selected profile answers by unit ids and versions, which
 # no cached jar or feature directory proves either way. Every state the format cannot say -
 # no registry, several profiles none selected, a latest snapshot that will not read or parse,
-# a profile bound to another configuration area - answers "unknown" with the reason, and a
-# caller that needs legacy absence reads that as refusal rather than absence.
+# a profile bound to another configuration area - answers "unknown" with the reason. A
+# membership mismatch against bundles.info is retained as a diagnostic, not unreadability.
 
 
 def normalised(path):
@@ -598,7 +602,7 @@ def read_snapshot_bytes(path, cap):
     return data
 
 
-def parse_profile_snapshot(data):
+def parse_profile_snapshot(data, feature_iu=TARGET_FEATURE_IU):
     """(root attributes, root properties, targeted units) of one snapshot's XML.
 
     Streamed and cleared element by element: a profile of a real EDT installation carries a
@@ -628,7 +632,7 @@ def parse_profile_snapshot(data):
                 properties[element.get("name")] = element.get("value")
             elif element.tag == "unit":
                 unit_id = element.get("id")
-                if unit_id in LEGACY_OFORM_IUS + MEMBERSHIP_BUNDLES:
+                if unit_id in LEGACY_OFORM_IUS + MEMBERSHIP_BUNDLES + (feature_iu,):
                     units.append({"id": unit_id, "version": element.get("version")})
         element.clear()
     if not root_attributes:
@@ -660,7 +664,7 @@ def latest_snapshot(profile_dir):
 
 
 def membership_drift(info_text, units):
-    """The unknown status a membership drift answers with, or None where both sides agree.
+    """The membership diagnostic a drift answers with, or None where both sides agree.
 
     ``info_text`` is the area's bundles.info and ``units`` the units the p2 profile resolved.
     For every bundle of ``MEMBERSHIP_BUNDLES`` the two have to record the same set of
@@ -671,9 +675,8 @@ def membership_drift(info_text, units):
     ``MISSING_VERSION`` rather than none and never equals another record, not even one
     without a version on the other side. Every finding is returned rather than the first:
     a profile recording none of the delivery against a bundles.info recording all of it is
-    three findings, and the first alone reads as one bundle's drift. The status stays
-    ``unknown`` either way - a profile that disagrees with the file the launcher loads
-    proves no installed state - so no caller installs on it or rules a feature out from it.
+    three findings, and the first alone reads as one bundle's drift. Callers keep that drift
+    as a diagnostic while using a successfully read and bound profile's exact IU state.
     """
     differences = []
     for bundle in MEMBERSHIP_BUNDLES:
@@ -689,7 +692,6 @@ def membership_drift(info_text, units):
     if not differences:
         return None
     return {
-        "status": "unknown",
         "reason": "p2 profile membership differs from bundles.info: " + "; ".join(
             "%s (bundles.info: %s; p2 profile: %s)" % (
                 difference["id"], ", ".join(difference["bundlesInfo"]) or "none",
@@ -699,8 +701,8 @@ def membership_drift(info_text, units):
     }
 
 
-def p2_profile_status(config_area, install=None):
-    """The installed legacy state of one configuration area's p2 profile, as data.
+def p2_profile_status(config_area, install=None, feature_iu=TARGET_FEATURE_IU):
+    """The installed state of one configuration area's p2 profile, as data.
 
     ``install`` is the installation folder a caller knows the area belongs to. A
     configuration area in the user's home provisions an installation that sits elsewhere:
@@ -714,9 +716,12 @@ def p2_profile_status(config_area, install=None):
     ``{"status": "known", ...}`` answers from the latest snapshot of the selected profile:
     the id the area's config.ini names, or the one profile the registry holds when the ini
     names none. ``{"status": "unknown", "reason": ...}`` is every state the format cannot
-    say, and every profile whose membership differs from the area's bundles.info
-    (``membership_drift``); the known payload carries the unit ids of the closed delivery's
-    feature with their versions, the snapshot's timestamp and the folders the profile names.
+    say, and every record without a version: a unit of the profile, a line of bundles.info or
+    the ``feature_iu`` itself, which ``installableUnits`` then spell ``MISSING_VERSION``. A
+    successfully read and bound profile remains ``known`` when delivery bundles differ from the
+    area's bundles.info; ``membership`` carries that diagnostic without overriding p2 installed
+    IU state. The known payload carries the legacy unit ids with their versions, the units of
+    ``feature_iu`` with theirs, and the snapshot's timestamp and folders.
     """
     try:
         ini = config_properties(config_area)
@@ -758,7 +763,7 @@ def p2_profile_status(config_area, install=None):
         return {"status": "unknown",
                 "reason": "the latest profile snapshot (%s) cannot be read: %s" % (snapshot.name, error)}
     try:
-        root_attributes, properties, units = parse_profile_snapshot(data)
+        root_attributes, properties, units = parse_profile_snapshot(data, feature_iu)
     except (ET.ParseError, ValueError) as error:
         return {"status": "unknown",
                 "reason": "the latest profile snapshot (%s) cannot be parsed: %s" % (snapshot.name, error)}
@@ -793,6 +798,7 @@ def p2_profile_status(config_area, install=None):
             return {"status": "unknown",
                     "reason": "the surrogate profile cache.shared does not match this installation"}
     info = Path(config_area) / "org.eclipse.equinox.simpleconfigurator" / "bundles.info"
+    drift = None
     if info.exists() or shared_binding:
         try:
             text = info.read_text(encoding="utf-8", errors="strict")
@@ -801,8 +807,26 @@ def p2_profile_status(config_area, install=None):
         if shared_binding and not parse_bundles_info(text, DEFAULT_BUNDLE):
             return {"status": "unknown", "reason": "bundles.info holds no server membership to prove the shared binding"}
         drift = membership_drift(text, units)
-        if drift:
-            return drift
+    target_units = [unit for unit in units if unit["id"] == feature_iu]
+    # A record that names a unit and carries no version - the attribute absent or empty, a
+    # bundles.info line with an empty field - proves neither a version installed nor the
+    # unit's absence, so it leaves the installed state undecided whatever else the profile
+    # says: the reading is unknown and names those records.
+    unversioned = sorted({unit["id"] for unit in units if not unit.get("version")} |
+                         {difference["id"] for difference in (drift or {"membership": []})["membership"]
+                          if MISSING_VERSION in difference["bundlesInfo"]})
+    if unversioned:
+        return {
+            "status": "unknown",
+            "reason": "a record without a version (%s) leaves the installed state undecided: %s%s" % (
+                MISSING_VERSION, ", ".join(unversioned), "; " + drift["reason"] if drift else ""),
+            "profileId": selected,
+            "snapshot": stamp,
+            "legacyUnits": [unit for unit in units if unit["id"] in LEGACY_OFORM_IUS],
+            "installableUnits": [{"id": unit["id"], "version": unit.get("version") or MISSING_VERSION}
+                                 for unit in target_units],
+            "membership": drift["membership"] if drift else [],
+        }
     return {
         "status": "known",
         "profileId": selected,
@@ -810,6 +834,9 @@ def p2_profile_status(config_area, install=None):
         "installFolder": properties.get(INSTALL_FOLDER_PROPERTY),
         "cache": properties.get(CACHE_PROPERTY),
         "legacyUnits": [unit for unit in units if unit["id"] in LEGACY_OFORM_IUS],
+        "installableUnits": target_units,
+        "membership": drift["membership"] if drift else [],
+        "reason": drift["reason"] if drift else None,
     }
 
 
@@ -836,7 +863,7 @@ def area_installations(found, consumer_list):
             if len(found_installs) == 1}
 
 
-def p2_profile_statuses(config_areas, area_installations=None):
+def p2_profile_statuses(config_areas, area_installations=None, feature_iu=TARGET_FEATURE_IU):
     """The p2 status of every configuration area, keyed by its area root as normalised.
 
     The key is the root the registry sits in - the parent of the configuration directory -
@@ -850,11 +877,11 @@ def p2_profile_statuses(config_areas, area_installations=None):
     known = area_installations or {}
     for area in {normalised(area) for area in config_areas}:
         statuses[normalised(Path(area).parent)] = p2_profile_status(
-            area, known.get(normalised(area)))
+            area, known.get(normalised(area)), feature_iu)
     return statuses
 
 
-def installation_report(roots, bundle):
+def installation_report(roots, bundle, feature_iu=TARGET_FEATURE_IU):
     """The installations recording the bundle as data, for a caller that installs into them.
 
     ``consumers`` names every installation found with the area it loads, including those that
@@ -880,7 +907,7 @@ def installation_report(roots, bundle):
         "unclaimed": unclaimed,
         "unreadable": unreadable,
         "consumers": consumer_list,
-        "p2Profiles": p2_profile_statuses(areas, area_installations(found, consumer_list)),
+        "p2Profiles": p2_profile_statuses(areas, area_installations(found, consumer_list), feature_iu),
     }
 
 
@@ -986,6 +1013,8 @@ def main(argv):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--bundle", default=None,
                         help="one bundle to report; without it, every bundle of the delivery")
+    parser.add_argument("--feature-iu", default=TARGET_FEATURE_IU,
+                        help="exact feature group IU whose p2 membership is reported")
     parser.add_argument("--root", action="append", default=[])
     # For a caller that installs, so it reads the same directory rules this report does. The default
     # escaping keeps the document ASCII whatever a directory is called: PowerShell 5.1 reads the
@@ -1000,10 +1029,10 @@ def main(argv):
         if args.bundle:
             # The single-bundle shape a caller installs by: unchanged, so a reader of one
             # payload does not have to read into a wrapper.
-            print(json.dumps(installation_report(roots, args.bundle), indent=2))
+            print(json.dumps(installation_report(roots, args.bundle, args.feature_iu), indent=2))
         else:
             print(json.dumps({
-                "bundles": [installation_report(roots, bundle) for bundle in DELIVERY_BUNDLES],
+                "bundles": [installation_report(roots, bundle, args.feature_iu) for bundle in DELIVERY_BUNDLES],
                 "sharedDelivery": shared_delivery_states(roots),
             }, indent=2))
         return 0

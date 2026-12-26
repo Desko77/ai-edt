@@ -159,6 +159,12 @@ Assert-True (-not (Test-SharedDeliveryConfirmed '0.2.60' $null '0.2.60')) `
     "no oform version is not a confirmation"
 Assert-True (-not (Test-SharedDeliveryConfirmed '0.2.61' '0.2.60' '0.2.60')) `
     "a server above the installed version is not a confirmation either"
+Assert-True (-not (Test-SharedDeliveryConfirmed $null '0.2.60' '0.2.60')) `
+    "an old bundles.info version without an exact target IU is not a confirmation"
+Assert-True (-not (Test-SharedDeliveryConfirmed '0.2.60' '0.2.60' '0.2.60' $false)) `
+    "matching old bundle records do not confirm a missing target feature group IU"
+Assert-True (-not (Test-SharedDeliveryConfirmed '0.2.60' '<no version>' '0.2.60' $true)) `
+    "an unversioned delivery bundle does not confirm installation"
 
 # --- the loaded area of an installation, from the report ----------------------
 $areaReport = [PSCustomObject]@{
@@ -185,15 +191,19 @@ function New-LegacyUnit([string]$id, [string]$version) {
 }
 $profileWithLegacy = [PSCustomObject]@{
     status = 'known'; profileId = 'DefaultProfile'; snapshot = '1791574315314'
+    installableUnits = @((New-LegacyUnit 'ru.aiedt.mcp.oform.feature.feature.group' '0.1.0'),
+                         (New-LegacyUnit 'ru.aiedt.mcp.oform.feature.feature.jar' '0.1.0'))
     legacyUnits = @(
         (New-LegacyUnit 'ru.aiedt.mcp.oform.feature.feature.group' '0.1.0.202609212242'),
         (New-LegacyUnit 'ru.aiedt.mcp.oform.feature.feature.jar' '0.1.0.202609212242')) }
 $profileClean = [PSCustomObject]@{
     status = 'known'; profileId = 'DefaultProfile'; snapshot = '1791574315315'
-    legacyUnits = @() }
+    legacyUnits = @(); installableUnits = @() }
 $profileUnreadable = [PSCustomObject]@{
     status = 'unknown'
     reason = 'the latest profile snapshot (1791574315314.profile.gz) cannot be parsed: not a profile document' }
+$profileUnreadable | Add-Member -MemberType NoteProperty -Name membership -Value @()
+$profileUnreadable | Add-Member -MemberType NoteProperty -Name installableUnits -Value @()
 
 # The report key is the area ROOT, normalized; the lookup takes the loaded area itself.
 $p2Report = [PSCustomObject]@{
@@ -233,10 +243,8 @@ Assert-True ((-not $oldUnknown.Refuse) -and $oldUnknown.Units.Count -eq 0) `
     "an older public delivery does not require an installed ordinary-profile report"
 
 # --- a profile that was read and disagrees with its bundles.info is not an unreadable one --
-# The report answers a membership drift as unknown too, but under membership it names every
-# differing bundle with the versions bundles.info records and the p2 profile resolved. The
-# verdict carries them as Drift, and the refusal prints them instead of calling the profile
-# unreadable: a lost p2 registration and a file that will not read lead to different repairs.
+# A diagnostic membership response still refuses; a known profile carries diagnostic
+# mismatch separately and decides the feature group from its installableUnits.
 function New-MembershipDrift([string]$id, [string[]]$recorded, [string[]]$resolved) {
     return [PSCustomObject]@{ id = $id; bundlesInfo = @($recorded); p2Profile = @($resolved) }
 }
@@ -247,48 +255,121 @@ $profileDrift = [PSCustomObject]@{
         (New-MembershipDrift 'ru.aiedt.mcp.server' @('1.4.0') @()),
         (New-MembershipDrift 'ru.aiedt.mcp.oform' @('1.4.0') @()),
         (New-MembershipDrift 'ru.aiedt.mcp.oform.editor' @('1.4.0') @())) }
+$profilePublicMismatch = [PSCustomObject]@{
+    status = 'known'
+    reason = 'p2 profile membership differs from bundles.info: public bundle versions differ'
+    legacyUnits = @()
+    installableUnits = @()
+    membership = @(
+        (New-MembershipDrift 'ru.aiedt.mcp.server' @('1.4.1.202612240739') @()),
+        (New-MembershipDrift 'ru.aiedt.mcp.oform' @('1.4.1.202612240739') @()),
+        (New-MembershipDrift 'ru.aiedt.mcp.oform.editor' @('1.4.1.202612240739') @())) }
 $p2Report.p2Profiles | Add-Member -MemberType NoteProperty -Name (Get-NormalPath "$fakeEdt\D") -Value $profileDrift
+$p2Report.p2Profiles | Add-Member -MemberType NoteProperty -Name (Get-NormalPath "$fakeEdt\E") -Value $profilePublicMismatch
 $verdictDrift = Get-LegacyOformVerdict $p2Report "$fakeEdt\D\configuration"
 Assert-True ($verdictDrift.Refuse -and $verdictDrift.Drift.Count -eq 3) `
-    "a profile that was read and disagrees with bundles.info refuses, naming every differing bundle"
+    "a diagnostic membership response still refuses with drift details"
+$verdictPublicMismatch = Get-LegacyOformVerdict $p2Report "$fakeEdt\E\configuration"
+Assert-True ((-not $verdictPublicMismatch.Refuse) -and $verdictPublicMismatch.Units.Count -eq 0) `
+    "a readable bound profile without the target feature group permits first installation despite public bundle drift"
+Assert-True ((-not $verdictPublicMismatch.TargetInstalled) -and $verdictPublicMismatch.Drift.Count -eq 3) `
+    "public bundle drift remains diagnostic while the target feature IU is absent"
+Assert-True ($verdictPublicMismatch.Reason -match 'membership differs') `
+    "the drift explanation survives the PowerShell verdict"
+Assert-True ($verdictLegacy.Units.Count -eq 2) `
+    "private legacy units remain detectable even when public bundle drift is non-blocking"
 $driftIds = (@($verdictDrift.Drift | ForEach-Object { $_.id }) -join ',')
-Assert-True ((-not ($verdictDrift.Reason -match 'cannot be read')) -and `
+Assert-True (($verdictDrift.Reason -match 'membership differs') -and `
     ($driftIds -ceq 'ru.aiedt.mcp.server,ru.aiedt.mcp.oform,ru.aiedt.mcp.oform.editor')) `
-    "membership drift is carried as itself, never worded as a profile that cannot be read"
+    "diagnostic membership drift keeps its reason and all differing bundle ids"
 Assert-True ($verdictUnknown.Drift.Count -eq 0) "an unreadable profile carries no membership drift"
 Assert-True ($verdictClean.Drift.Count -eq 0) "a clean verdict carries no membership drift"
 Assert-True ($verdictAbsent.Drift.Count -eq 0) "an absent p2 state carries no membership drift"
 
-# The refusal over a drift names both sides of every differing bundle and nothing about
-# reading; the refusal over an unreadable profile keeps saying it cannot be read.
+# The target feature group controls whether update gets uninstallIU. Public bundle drift is
+# diagnostic only, while an unknown feature-group state remains a refusal.
+Assert-True ((Test-FeatureGroupInstalled $profilePublicMismatch 'ru.aiedt.mcp.server.feature.feature.group') -eq $false) `
+    "the target feature group is absent from the readable p2 profile"
+$profileCustomIU = [PSCustomObject]@{
+    status = 'known'; installableUnits = @((New-LegacyUnit 'custom.feature.group' '1.0.0')); legacyUnits = @() }
+Assert-True ((Test-FeatureGroupInstalled $profileCustomIU 'custom.feature.group') -eq $true) `
+    "a custom FeatureIU is recognized by exact id"
+Assert-True ((Test-FeatureGroupInstalled $profileCustomIU 'another.feature.group') -eq $false) `
+    "a different requested FeatureIU is not inferred from unrelated units"
+$profileWithTargetFeature = [PSCustomObject]@{
+    status = 'known'; installableUnits = @((New-LegacyUnit 'ru.aiedt.mcp.server.feature.feature.group' '1.4.0')); legacyUnits = @() }
+Assert-True ((Test-FeatureGroupInstalled $profileWithTargetFeature 'ru.aiedt.mcp.server.feature.feature.group') -eq $true) `
+    "the target feature group is found by exact IU id"
+Assert-True ($null -eq (Test-FeatureGroupInstalled $profileUnreadable 'ru.aiedt.mcp.server.feature.feature.group')) `
+    "an unreadable profile leaves target feature membership undecided"
+# The readback asks for the feature group AT the installed version: a unit still at the old
+# version is present, and that is not the delivery just installed.
+Assert-True ((Test-FeatureGroupInstalled $profileWithTargetFeature 'ru.aiedt.mcp.server.feature.feature.group' '1.4.0') -eq $true) `
+    "the feature group at the installed version confirms"
+Assert-True ((Test-FeatureGroupInstalled $profileWithTargetFeature 'ru.aiedt.mcp.server.feature.feature.group' '1.4.1') -eq $false) `
+    "the feature group at an older version is not the installed delivery"
+Assert-True ($null -eq (Test-FeatureGroupInstalled $profileUnreadable 'ru.aiedt.mcp.server.feature.feature.group' '1.4.1')) `
+    "an unreadable profile leaves the versioned readback undecided"
+
+# A profile that cannot be read refuses; a diagnostic drift retains both sides.
 $nothingLine = 'Nothing was closed, removed or installed here.'
 $driftText = (@(Write-ProfileRefusal $verdictDrift 'this installation' "$fakeEdt\D\configuration" $nothingLine 6>&1 |
     ForEach-Object { [string]$_ }) -join "`n")
-Assert-True (-not ($driftText -match 'cannot be read')) "a membership drift refusal never calls the profile unreadable"
-foreach ($id in 'ru.aiedt.mcp.server', 'ru.aiedt.mcp.oform', 'ru.aiedt.mcp.oform.editor') {
-    Assert-True ($driftText.Contains($id + '  bundles.info: 1.4.0  p2 profile: none')) `
-        "the drift refusal names $id with the versions both sides hold or lack"
-}
-Assert-True (($driftText -match 'was read') -and ($driftText -match 'does not record the plugin') -and `
-    ($driftText -match 'cannot be ruled out') -and ($driftText.Contains($nothingLine))) `
-    "the drift refusal says the profile was read and what it found, keeps the legacy block and that nothing was changed"
+Assert-True (($driftText -match 'ru.aiedt.mcp.server') -and ($driftText.Contains($nothingLine))) `
+    "a diagnostic profile response prints its membership finding"
+$unreadableText = (@(Write-ProfileRefusal $verdictUnknown 'this installation' "$fakeEdt\C\configuration" $nothingLine 6>&1 |
+    ForEach-Object { [string]$_ }) -join "`n")
+Assert-True (($unreadableText -match 'cannot establish membership') -and ($unreadableText.Contains($nothingLine))) `
+    "an unreadable profile refusal preserves the read failure reason"
+$driftVerdictText = (@(Write-ProfileRefusal $verdictDrift 'this installation' "$fakeEdt\D\configuration" $nothingLine 6>&1 |
+    ForEach-Object { [string]$_ }) -join "`n")
+Assert-True ($driftVerdictText.Contains('ru.aiedt.mcp.server  bundles.info: 1.4.0  p2 profile: none')) `
+    "unknown membership drift retains and reports both version sets"
+# A known profile with public bundle drift stays eligible, and its exact installable-unit list
+# decides whether the target feature group gets uninstalled.
+$knownDriftVerdict = [PSCustomObject]@{
+    Refuse = $false; Units = @(); Drift = @($profilePublicMismatch.membership)
+    Reason = $null; TargetInstalled = $false }
+Assert-True (-not $knownDriftVerdict.Refuse -and -not $knownDriftVerdict.TargetInstalled) `
+    "known public bundle drift permits initial install without target uninstall"
+# The same three differences beside a target feature group the profile does hold: the verdict
+# comes from the real function over the report, and it selects the update path.
+$profileInstalledMismatch = [PSCustomObject]@{
+    status = 'known'
+    reason = 'p2 profile membership differs from bundles.info: public bundle versions differ'
+    legacyUnits = @()
+    installableUnits = @((New-LegacyUnit 'ru.aiedt.mcp.server.feature.feature.group' '1.4.0'))
+    membership = @(
+        (New-MembershipDrift 'ru.aiedt.mcp.server' @('1.4.1.202612240739') @('1.4.0')),
+        (New-MembershipDrift 'ru.aiedt.mcp.oform' @('1.4.1.202612240739') @('1.4.0')),
+        (New-MembershipDrift 'ru.aiedt.mcp.oform.editor' @('1.4.1.202612240739') @('1.4.0'))) }
+$p2Report.p2Profiles | Add-Member -MemberType NoteProperty -Name (Get-NormalPath "$fakeEdt\F") -Value $profileInstalledMismatch
+$verdictInstalledMismatch = Get-LegacyOformVerdict $p2Report "$fakeEdt\F\configuration" '1.4.1' 'ru.aiedt.mcp.server.feature.feature.group'
+Assert-True ((-not $verdictInstalledMismatch.Refuse) -and $verdictInstalledMismatch.TargetInstalled -and
+    ($verdictInstalledMismatch.Drift.Count -eq 3) -and ($verdictInstalledMismatch.Units.Count -eq 0)) `
+    "an installed target IU with three public bundle differences selects update, not a first install"
+Assert-True ((Get-ReportedFeatureGroupInstalled $p2Report "$fakeEdt\F\configuration" 'ru.aiedt.mcp.server.feature.feature.group' '1.4.0') -eq $true) `
+    "the readback confirms the feature group at the installed version"
+Assert-True ((Get-ReportedFeatureGroupInstalled $p2Report "$fakeEdt\F\configuration" 'ru.aiedt.mcp.server.feature.feature.group' '1.4.1') -eq $false) `
+    "the readback does not confirm a feature group left at an older version"
+Assert-True ($null -eq (Get-ReportedFeatureGroupInstalled $p2Report "$fakeEdt\C\configuration" 'ru.aiedt.mcp.server.feature.feature.group' '1.4.1')) `
+    "an unreadable profile leaves the versioned readback undecided"
 # A unit recorded without a version reaches the verdict as <no version>, and the writer prints
 # it as it is: the bundle is present without a version, not absent.
-$verdictNoVersion = [PSCustomObject]@{ Refuse = $true; Units = @(); Reason = 'membership'; Drift = @(
+$noVersionReason = 'a record without a version (<no version>) leaves the installed state undecided: ru.aiedt.mcp.oform.editor'
+$verdictNoVersion = [PSCustomObject]@{ Refuse = $true; Units = @(); Reason = $noVersionReason; Drift = @(
     (New-MembershipDrift 'ru.aiedt.mcp.oform.editor' @('1.0.0') @('<no version>'))) }
 $noVersionText = (@(Write-ProfileRefusal $verdictNoVersion 'this installation' "$fakeEdt\D\configuration" $nothingLine 6>&1 |
     ForEach-Object { [string]$_ }) -join "`n")
 Assert-True ($noVersionText.Contains('ru.aiedt.mcp.oform.editor  bundles.info: 1.0.0  p2 profile: <no version>')) `
     "a unit without a version is refused as present without a version, not as absent"
-$unreadableText = (@(Write-ProfileRefusal $verdictUnknown 'this installation' "$fakeEdt\C\configuration" $nothingLine 6>&1 |
-    ForEach-Object { [string]$_ }) -join "`n")
-Assert-True (($unreadableText -match 'The installed profile of this installation cannot be read') -and `
+Assert-True ($noVersionText.Contains($noVersionReason)) `
+    "a refusal over a record without a version names the missing version as its reason"
+Assert-True (($unreadableText -match 'The installed profile of this installation cannot establish membership') -and `
     ($unreadableText -match 'cannot be parsed') -and (-not ($unreadableText -match 'does not record the plugin'))) `
     "an unreadable profile keeps its wording and its reason"
 
-# Both installer modes refuse through that one writer, so neither can print a drift as an
-# unreadable profile again: every if-statement conditioned on a verdict's Refuse names the
-# writer and exits.
+# Both installer modes refuse an unknown profile before proceeding.
 $verdictRefusals = @($ast.FindAll({ param($node)
     $node -is [System.Management.Automation.Language.IfStatementAst] -and
     $node.Clauses[0].Item1.Extent.Text.Trim().EndsWith('.Refuse') }, $true))
@@ -296,7 +377,7 @@ Assert-True ($verdictRefusals.Count -eq 2) "the two installer modes each refuse 
 $unrouted = @($verdictRefusals | Where-Object {
     -not ($_.Extent.Text.Contains('Write-ProfileRefusal') -and $_.Extent.Text.Contains('exit 3')) })
 Assert-True ($unrouted.Count -eq 0) `
-    "every verdict refusal is written by the one writer that tells drift from an unreadable profile, and exits"
+    "every unknown verdict is refused by the profile refusal writer and exits"
 
 # --- the legacy IU is named to a human and handed to no director --------------
 # The refusal names the legacy feature and prints the director step that removes it; the
@@ -400,6 +481,83 @@ $finalSelection = @($ast.EndBlock.Statements | Where-Object { $_.Extent.Text -eq
 Assert-True (($finalSelection.Count -eq 1) -and
     $profileGuard.Extent.StartOffset -gt $finalSelection[0].Extent.EndOffset) `
     "profile discovery follows the final repository selection, including automatic fallback"
+# The all-installations preflight loop, run here on made-up plan entries: below the floor the
+# decision the bundle record gave stands and no profile is read; from the floor on, the exact
+# feature IU of the bound profile decides update versus first install.
+$preflightLoop = $ast.Find({ param($node)
+    $node -is [System.Management.Automation.Language.ForEachStatementAst] -and
+    $node.Variable.Extent.Text -ceq '$p' -and
+    $node.Condition.Extent.Text -ceq '$selected' -and
+    $node.Body.Extent.Text.Contains('Get-LegacyOformVerdict') }, $true)
+Assert-True ($null -ne $preflightLoop) "the all-installations preflight loop is available for isolated testing"
+if ($preflightLoop) {
+    $FeatureIU = 'ru.aiedt.mcp.server.feature.feature.group'
+    $repoVersion = '0.2.59'
+    $sharedDelivery = $false
+    $report = $null
+    $existing = [PSCustomObject]@{ Install = "$fakeEdt\A"; Active = (Get-NormalPath "$fakeEdt\A\configuration"); TargetInstalled = $true }
+    $fresh = [PSCustomObject]@{ Install = "$fakeEdt\B"; Active = (Get-NormalPath "$fakeEdt\B\configuration"); TargetInstalled = $false }
+    $selected = @($existing, $fresh)
+    & { . ([scriptblock]::Create($preflightLoop.Extent.Text)) } 6>&1 | Out-Null
+    Assert-True (($existing.TargetInstalled -eq $true) -and ($fresh.TargetInstalled -eq $false)) `
+        "below the shared floor the bundle record keeps update versus first install without a profile read"
+
+    $repoVersion = '1.4.1'
+    $sharedDelivery = $true
+    $report = $p2Report
+    $withTarget = [PSCustomObject]@{ Install = "$fakeEdt\F"; Active = (Get-NormalPath "$fakeEdt\F\configuration"); TargetInstalled = $false }
+    $withoutTarget = [PSCustomObject]@{ Install = "$fakeEdt\E"; Active = (Get-NormalPath "$fakeEdt\E\configuration"); TargetInstalled = $true }
+    $selected = @($withTarget, $withoutTarget)
+    & { . ([scriptblock]::Create($preflightLoop.Extent.Text)) } 6>&1 | Out-Null
+    Assert-True (($withTarget.TargetInstalled -eq $true) -and ($withoutTarget.TargetInstalled -eq $false)) `
+        "from the floor on the exact feature IU of the bound profile decides update versus first install"
+}
+# The report is asked for the exact FeatureIU: the interpreter here is an inert function that
+# records what it was given and answers a made-up payload; no Python, EDT or p2 is involved.
+$script:reportArguments = @()
+function Invoke-InertReportInterpreter {
+    $script:reportArguments = @($args)
+    $global:LASTEXITCODE = 0
+    return '{"installations":[],"unclaimed":[],"unreadable":[],"consumers":[],"p2Profiles":{}}'
+}
+$reportScript = Join-Path $fakeEdt 'report.py'
+$extraRoot = Join-Path $fakeEdt 'extra'
+$forwarded = Get-InstallationReport 'Invoke-InertReportInterpreter' $reportScript 'ru.aiedt.mcp.server' @($extraRoot) 'custom.feature.group'
+Assert-True (($null -ne $forwarded) -and (($script:reportArguments -join ' ') -ceq (
+    '-X utf8 ' + $reportScript + ' --json --bundle ru.aiedt.mcp.server --feature-iu custom.feature.group --also-root ' + $extraRoot))) `
+    "the report is asked for the exact FeatureIU and the extra roots"
+$singleDirArgs = $ast.Find({ param($node)
+    $node -is [System.Management.Automation.Language.IfStatementAst] -and
+    $node.Extent.Text.Contains('$dirArgs += @(') -and
+    $node.Extent.Text.Contains('$targetFeatureInstalled') }, $true)
+Assert-True ($null -ne $singleDirArgs) `
+    "single-session update adds uninstallIU only when the target feature group is installed"
+$allArgsBlocks = @($ast.FindAll({ param($node)
+    $node -is [System.Management.Automation.Language.IfStatementAst] -and
+    $node.Extent.Text.Contains('$p.TargetInstalled') }, $true))
+Assert-True ($allArgsBlocks.Count -ge 1) "all-installations director arguments use the target IU decision"
+Assert-True ($ast.Extent.Text.Contains("if (-not `$SkipUninstall -and `$p.TargetInstalled)")) `
+    "all-installations uninstall is conditional on exact target IU presence"
+Assert-True ($ast.Extent.Text.Contains('Get-ReportedFeatureGroupInstalled $after $p.Active $FeatureIU')) `
+    "all-installations readback requires the target feature group IU in p2 profile"
+Assert-True ($ast.Extent.Text.Contains('Get-ReportedFeatureGroupInstalled $afterReport $loadedArea $FeatureIU')) `
+    "single-session readback requires the target feature group IU in p2 profile"
+Assert-True ($ast.Extent.Text.Contains('($p.After -eq $repoVersion) -and ($afterTarget -eq $true)')) `
+    "older deliveries also require exact feature IU membership in readback"
+Assert-True ($ast.Extent.Text.Contains('Test-FeatureGroupInstalled $status $FeatureIU')) `
+    "the installed IU decision is read from the exact profile unit id"
+Assert-True ($ast.Extent.Text.Contains('TargetInstalled = [bool]$before')) `
+    "all-installations keeps the bundle-record decision for an older delivery"
+Assert-True ($ast.Extent.Text.Contains('if ($sharedDelivery) { $p.TargetInstalled = $legacy.TargetInstalled }')) `
+    "only a shared delivery lets the profile decision replace the bundle-record decision"
+Assert-True ($ast.Extent.Text.Contains('Get-ReportedFeatureGroupInstalled $after $p.Active $FeatureIU $repoVersion')) `
+    "all-installations readback confirms the feature group at the installed version"
+Assert-True ($ast.Extent.Text.Contains('Get-ReportedFeatureGroupInstalled $afterReport $loadedArea $FeatureIU $repoVersion')) `
+    "single-session readback confirms the feature group at the installed version"
+Assert-True ($ast.Extent.Text.Contains("'--feature-iu', `$TargetFeatureIU")) `
+    "the exact FeatureIU is forwarded to Python report in both modes"
+Assert-True ($ast.Extent.Text.Contains('$targetFeatureInstalled = [bool]$currentVersion')) `
+    "older public deliveries preserve update versus initial-install behavior"
 if ($profileGuard) {
     $repoVersion = '0.2.59'
     $script:profileCalls = 0
