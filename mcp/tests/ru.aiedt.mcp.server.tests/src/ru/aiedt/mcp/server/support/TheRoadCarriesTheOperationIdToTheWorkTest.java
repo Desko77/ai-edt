@@ -32,9 +32,9 @@ import ru.aiedt.mcp.server.toolkit.ToolWhiteboard;
  * <p>
  * The store keys a mutator by it before the body runs; the body itself learns whether it is a
  * keyed repeat only through {@link ToolCallScope#operationId()}. A facade whose single operation
- * can outlive its call needs that to replay a finished run instead of writing again, and an MCP
- * request reaches the road nested under the request's scope without a permit - the one path that
- * used to drop the key.
+ * can outlive its call needs that to replay a finished run instead of writing again. The key is
+ * bound where every path meets, {@link ToolRoad#runBody}: a call through the road arrives nested
+ * under its caller's scope, with or without a permit, and the caller's scope keeps its own key.
  * </p>
  */
 public class TheRoadCarriesTheOperationIdToTheWorkTest

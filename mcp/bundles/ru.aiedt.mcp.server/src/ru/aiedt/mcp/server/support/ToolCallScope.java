@@ -104,6 +104,35 @@ public final class ToolCallScope
         }
 
         /**
+         * Raises this flag and tells whether a write was ahead of it: one step with a write's
+         * claim of its start, under this flag's monitor, so a cancel and a start are decided one
+         * before the other and never both.
+         * <p>
+         * A claim that landed first is seen here. The flag is raised all the same - it reaches the
+         * checkpoints inside the running write and the writes a batch has not reached - and the
+         * answer says the write cannot be kept from landing. A cancel that lands first is seen by
+         * the next claim, which refuses; the answer says so too. Taken alone, the reading of
+         * {@link RunningToolCall#hasStartedUiWrite()} and the raising of the flag left a window
+         * between them for a claim, and a task cancelled in that window reported a write stopped
+         * while it was landing.
+         * </p>
+         * <p>
+         * The call's monitor is taken inside this one, the order {@link #claimUnlessCancelled}
+         * takes as well; nothing takes them the other way round.
+         * </p>
+         *
+         * @param call the call a write under this flag claims by; may be {@code null} outside a call
+         * @param why a short reason, shown to the agent; may be <code>null</code>
+         * @return whether a write under the call had already claimed its start
+         */
+        public synchronized boolean cancelReportingStartedWrite(RunningToolCall call, String why)
+        {
+            boolean started = call != null && call.hasStartedUiWrite();
+            cancel(why);
+            return started;
+        }
+
+        /**
          * Registers a listener for the flag rising; a flag that already rose tells it at once.
          *
          * @param listener what takes the queued work out

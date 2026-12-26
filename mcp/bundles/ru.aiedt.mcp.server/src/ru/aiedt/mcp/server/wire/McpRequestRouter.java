@@ -1028,8 +1028,9 @@ public class McpRequestRouter
     /** Whether 152-FZ PII masking is enabled in the preferences (default off). */
     private static boolean piiRedactEnabled()
     {
-        return Activator.getDefault().getPreferenceStore()
-            .getBoolean(ru.aiedt.mcp.server.settings.PrefKeys.PREF_PII_REDACT_ENABLED);
+        return preferences() != null
+            ? preferences().getBoolean(ru.aiedt.mcp.server.settings.PrefKeys.PREF_PII_REDACT_ENABLED)
+            : PrefKeys.DEFAULT_PII_REDACT_ENABLED;
     }
 
     /**
@@ -1046,10 +1047,23 @@ public class McpRequestRouter
         }
         else
         {
-            raw = Activator.getDefault().getPreferenceStore()
-                .getInt(PrefKeys.PREF_MAX_RESPONSE_BYTES);
+            raw = preferences() != null ? preferences().getInt(PrefKeys.PREF_MAX_RESPONSE_BYTES)
+                : PrefKeys.DEFAULT_MAX_RESPONSE_BYTES;
         }
         return ResponseCap.applyCeiling(raw);
+    }
+
+    /**
+     * The preference store of the running plugin, or <code>null</code> outside a running
+     * workbench - the case the defaults above are for, the way {@link #isPlainTextMode()} reads
+     * its own.
+     *
+     * @return the store, or <code>null</code>
+     */
+    private static IPreferenceStore preferences()
+    {
+        Activator activator = Activator.getDefault();
+        return activator == null ? null : activator.getPreferenceStore();
     }
 
     /**

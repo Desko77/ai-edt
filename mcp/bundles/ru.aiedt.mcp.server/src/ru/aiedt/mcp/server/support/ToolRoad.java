@@ -343,19 +343,42 @@ public final class ToolRoad
     static String runBody(IMcpTool tool, Map<String, String> arguments, Ticket ticket,
         long softTimeoutMs)
     {
+        // The body runs under a scope carrying the call's own operationId - the key the store
+        // keys this call by, which a facade reads to tell a keyed repeat from a fresh call. Bound
+        // here, on the path the router and call both take: an HTTP request's scope carries no key
+        // of its own, and a caller's scope keeps its own once the body is done.
+        ToolCallScope caller = ToolCallScope.current();
+        ToolCallScope body = caller == null || arguments == null ? null
+            : caller.withOperationId(arguments.get(ARG_OPERATION_ID));
+        if (body != null)
+        {
+            ToolCallScope.enter(body);
+        }
         try
         {
             return runBodyAndSpend(tool, arguments, ticket, softTimeoutMs);
         }
         finally
         {
-            // A throw never reaches spend. The hand-off lives here, on the path the router and
-            // call both take, so the HTTP worker's later release finds the ticket already given
-            // to work that is still inside. No live work leaves the ticket for that caller: an
-            // internal call releases from its own finally, and the worker releases directly.
-            if (ticket != null && !ticket.alreadySpent())
+            try
             {
-                handOffToLiveWork(ticket, ToolCallScope.current());
+                // A throw never reaches spend. The hand-off lives here, on the path the router
+                // and call both take, so the HTTP worker's later release finds the ticket already
+                // given to work that is still inside. No live work leaves the ticket for that
+                // caller: an internal call releases from its own finally, and the worker releases
+                // directly. Read while the body's scope is still the current one: the runs the
+                // body dispatched are noted there.
+                if (ticket != null && !ticket.alreadySpent())
+                {
+                    handOffToLiveWork(ticket, ToolCallScope.current());
+                }
+            }
+            finally
+            {
+                if (body != null)
+                {
+                    ToolCallScope.enter(caller);
+                }
             }
         }
     }
@@ -536,35 +559,37 @@ public final class ToolRoad
         ToolCallScope parent = ToolCallScope.current();
         if (parent != null)
         {
-            Ticket ticket = admission.ticket();
             // Nested: the caller's flag is the one a cancel should reach, and its permit is the
-            // one this call inherits when it holds one. The body gets a scope of its own for
-            // the call's operationId - the key the store keyed this call by, which a facade
-            // reads to tell a keyed repeat from a fresh call - so the caller's scope keeps its
-            // own key, and a call that carries none is not keyed by its caller's.
-            ToolCallScope childScope = parent.withOperationId(flat.get(ARG_OPERATION_ID));
+            // one this call inherits when it holds one.
+            Ticket ticket = admission.ticket();
             if (ticket != null && ticket.holdsPermit())
             {
                 // The child took a permit its caller did not have. Bound to the scope for the
                 // body's duration, so a grandchild under the child inherits that permit - and so
                 // work the body dispatches to a registry re-enters the child's scope rather than
-                // the caller's permit-less one.
-                childScope = childScope.withTicket(ticket);
+                // the caller's permit-less one. The caller's scope comes back after the body.
+                ToolCallScope childScope = parent.withTicket(ticket);
+                ToolCallScope.enter(childScope);
+                try
+                {
+                    return runAndRecord(found, flat, ticket, origin);
+                }
+                finally
+                {
+                    ToolCallScope.enter(parent);
+                    releaseUnlessDispatchedWorkStillRuns(ticket, childScope);
+                }
             }
-            // The caller's scope comes back after the body.
-            ToolCallScope.enter(childScope);
             try
             {
                 return runAndRecord(found, flat, ticket, origin);
             }
             finally
             {
-                ToolCallScope.enter(parent);
-                releaseUnlessDispatchedWorkStillRuns(ticket, childScope);
+                releaseUnlessDispatchedWorkStillRuns(ticket, parent);
             }
         }
         ToolCallScope scope = ToolCallScope.create(null);
-        scope.setOperationId(flat.get(ARG_OPERATION_ID));
         scope.adoptTicket(admission.ticket());
         ToolCallScope.enter(scope);
         try

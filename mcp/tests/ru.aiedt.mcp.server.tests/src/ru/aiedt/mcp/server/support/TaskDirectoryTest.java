@@ -472,6 +472,92 @@ public class TaskDirectoryTest
         assertTrue(wrote.get());
     }
 
+
+    /**
+     * A cancel and a write's claim of its start are decided one before the other, never both.
+     * <p>
+     * The claim and the decision both need the call's cancellation flag's monitor. The test holds
+     * that monitor while a claim and a cancel start, so neither can decide until it is let go and
+     * whichever gets it first is the one that decides. Reading the claim and raising the flag
+     * apart left a window between them: a write that claimed in it ran to the end while the task
+     * went to {@code cancelled}.
+     * </p>
+     *
+     * @throws Exception when the seeded runs cannot be driven
+     */
+    @Test
+    public void aCancelRacingAWriteStartIsNeverCancelledWithAWriteThatRan() throws Exception
+    {
+        for (int round = 0; round < 150; round++)
+        {
+            ru.aiedt.mcp.server.RunningToolCall call =
+                new ru.aiedt.mcp.server.RunningToolCall(null, "edit_metadata", 200 + round); //$NON-NLS-1$
+            java.util.concurrent.atomic.AtomicBoolean wrote = new java.util.concurrent.atomic.AtomicBoolean();
+            java.util.concurrent.atomic.AtomicReference<Runnable> posted = new java.util.concurrent.atomic.AtomicReference<>();
+            String key = PendingWorkRegistry.computeRunKey("ui-write-race", String.valueOf(System.nanoTime())); //$NON-NLS-1$ //$NON-NLS-2$
+            keysToClean.add(key);
+            ToolCallScope scope = ToolCallScope.create(call);
+            PendingWorkRegistry.PendingEntry entry;
+            ToolCallScope.enter(scope);
+            try
+            {
+                entry = PendingWorkRegistry.UPDATE.getOrStart(key, () -> {
+                    try
+                    {
+                        return UiSync.writeOnUi(posted::set, "Catalog.X", 5_000L, () -> { //$NON-NLS-1$
+                            wrote.set(true);
+                            return "{\"success\":true,\"written\":true}"; //$NON-NLS-1$
+                        });
+                    }
+                    catch (UiSync.UiBusyException busy)
+                    {
+                        return ru.aiedt.mcp.server.wire.ToolResult.error(busy.getMessage())
+                            .put("tag", busy.tag()).toJson(); //$NON-NLS-1$
+                    }
+                });
+                entry.workKind = "edit_metadata"; //$NON-NLS-1$
+                entry.startedBy = "edit_metadata"; //$NON-NLS-1$
+            }
+            finally
+            {
+                ToolCallScope.exit();
+            }
+            TaskDirectory.Task task = directory.open(key, "edit_metadata", "edit_metadata", args()); //$NON-NLS-1$ //$NON-NLS-2$
+            for (int attempt = 0; attempt < 500 && posted.get() == null; attempt++)
+            {
+                Thread.sleep(5L);
+            }
+            assertNotNull("the run's write was never queued", posted.get()); //$NON-NLS-1$
+
+            Thread claim = new Thread(posted.get()::run, "race-claim-" + round); //$NON-NLS-1$
+            Thread cancel = new Thread(() -> directory.cancel(task.taskId), "race-cancel-" + round); //$NON-NLS-1$
+            claim.setDaemon(true);
+            cancel.setDaemon(true);
+            synchronized (scope.cancellation())
+            {
+                claim.start();
+                cancel.start();
+                Thread.sleep(2L);
+            }
+            claim.join(10_000L);
+            cancel.join(10_000L);
+            assertFalse("the claim has to finish within the join", claim.isAlive()); //$NON-NLS-1$
+            assertFalse("the cancel has to finish within the join", cancel.isAlive()); //$NON-NLS-1$
+            awaitTerminal(task.taskId);
+
+            String status = directory.poll(task.taskId).status;
+            if (wrote.get())
+            {
+                assertFalse("round " + round + ": a write that ran is not answered as cancelled", //$NON-NLS-1$
+                    TaskDirectory.CANCELLED.equals(status));
+            }
+            else
+            {
+                assertEquals("round " + round + ": a write the cancel beat to the start is a cancel", //$NON-NLS-1$
+                    TaskDirectory.CANCELLED, status);
+            }
+        }
+    }
     /** A long JSON refusal is named by its first line, cut to the limit; the result keeps it whole. */
     @Test
     public void aLongJsonRefusalIsCutInTheMessage()
@@ -735,6 +821,25 @@ public class TaskDirectoryTest
             Thread.sleep(20L);
         }
         assertTrue("the task never recorded what the work produced", false); //$NON-NLS-1$
+    }
+
+    /**
+     * Waits for a task to have stopped moving, whichever way it stopped.
+     *
+     * @param taskId the task to wait for
+     * @throws InterruptedException when the wait is cut short
+     */
+    private void awaitTerminal(String taskId) throws InterruptedException
+    {
+        for (int attempt = 0; attempt < 500; attempt++)
+        {
+            if (directory.poll(taskId).isTerminal())
+            {
+                return;
+            }
+            Thread.sleep(10L);
+        }
+        assertTrue("the task never stopped moving: " + directory.poll(taskId).statusMessage, false); //$NON-NLS-1$
     }
 
     private static Map<String, String> args()

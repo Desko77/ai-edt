@@ -145,7 +145,8 @@ public final class TaskDirectory
      * is the task's answer - a {@code cancelled} here would tell a caller the write was stopped
      * while it was committing, and the re-issue that follows would double it. The flag is raised
      * all the same, so what reads it stops at its next checkpoint and a batch stops before its
-     * next write.
+     * next write. Whether the write was ahead of the cancel is decided together with the raising
+     * of the flag, in one step with the write's claim of its start.
      * </p>
      *
      * @param taskId the id to cancel
@@ -318,9 +319,13 @@ public final class TaskDirectory
             catchUpTheLastStep();
             PendingWorkRegistry registry = PendingWorkRegistry.domainOf(runKey);
             PendingWorkRegistry.PendingEntry running = registry == null ? null : registry.get(runKey);
-            if (running != null && running.uiWriteStarted())
+            // One step decides it: either the write's claim of its start was ahead, and the flag
+            // now reaches only what comes after it, or the flag is up first and no write of this
+            // run will start. Reading the claim and raising the flag apart left a window between
+            // them for a start, and a task cancelled in it reported a write stopped while it was
+            // landing.
+            if (running != null && running.cancelReportingStartedWrite())
             {
-                PendingWorkRegistry.raiseTheFlag(running);
                 statusMessage = withTheLastStep("working", CANCEL_ASKED_AFTER_THE_WRITE_STARTED); //$NON-NLS-1$
                 lastUpdatedAt = System.currentTimeMillis();
                 return;
@@ -336,8 +341,8 @@ public final class TaskDirectory
     /** What a task says while a cancel is asked for and its write is already running. */
     private static final String CANCEL_ASKED_AFTER_THE_WRITE_STARTED =
         "Cancellation was asked for after the write had already started on the EDT UI thread. " //$NON-NLS-1$
-            + "It cannot be stopped; the task stays working until the write's actual outcome, " //$NON-NLS-1$
-            + "which will be the task's result."; //$NON-NLS-1$
+            + "The write may still land or stop at its next checkpoint; the task stays working " //$NON-NLS-1$
+            + "until the write's actual outcome, which will be the task's result."; //$NON-NLS-1$
 
         /**
          * What the caller is told, according to what stopping actually came to.
