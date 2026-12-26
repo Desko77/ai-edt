@@ -323,10 +323,10 @@ public class DiagnosticsFacadeTool implements IMcpTool
         catch (java.io.IOException failed)
         {
             return "# Request Failed\n\nCould not write the baseline: " //$NON-NLS-1$
-                + ProjectProblemsReader.failureText(failed);
+                + MarkdownContainment.data(ProjectProblemsReader.failureText(failed));
         }
         StringBuilder builder = new StringBuilder("# Baseline Saved\n\n"); //$NON-NLS-1$
-        builder.append("**Project:** ").append(projectName).append("\n"); //$NON-NLS-1$ //$NON-NLS-2$
+        builder.append("**Project:** ").append(MarkdownContainment.data(projectName)).append("\n"); //$NON-NLS-1$ //$NON-NLS-2$
         builder.append("**Area:** "); //$NON-NLS-1$
         if (saved.objects.isEmpty())
         {
@@ -334,13 +334,15 @@ public class DiagnosticsFacadeTool implements IMcpTool
         }
         else
         {
-            builder.append("objects ").append(String.join(", ", saved.objects)).append("\n"); //$NON-NLS-1$ //$NON-NLS-2$
+            builder.append("objects ").append(MarkdownContainment.data(String.join(", ", saved.objects))) //$NON-NLS-1$ //$NON-NLS-2$
+                .append("\n"); //$NON-NLS-1$
         }
         builder.append("**Saved at:** ").append(saved.savedAt).append("\n"); //$NON-NLS-1$ //$NON-NLS-2$
         builder.append("**Recorded:** ").append(describeBaselineCounts(saved.diagnostics)) //$NON-NLS-1$
             .append("\n"); //$NON-NLS-1$
         builder.append("\nget_project_errors with sinceBaseline=true and projectName=") //$NON-NLS-1$
-            .append(projectName).append(" answers only what appears after this moment.\n"); //$NON-NLS-1$
+            .append(MarkdownContainment.data(projectName)) //$NON-NLS-1$
+            .append(" answers only what appears after this moment.\n"); //$NON-NLS-1$
         return unresolved + builder.toString();
     }
 
@@ -373,14 +375,14 @@ public class DiagnosticsFacadeTool implements IMcpTool
         catch (java.io.IOException failed)
         {
             return "# Request Failed\n\nCould not remove the baseline: " //$NON-NLS-1$
-                + ProjectProblemsReader.failureText(failed);
+                + MarkdownContainment.data(ProjectProblemsReader.failureText(failed));
         }
         if (!removed)
         {
-            return "# No Baseline\n\nProject '" + projectName + "' has no baseline recorded. " //$NON-NLS-1$ //$NON-NLS-2$
+            return "# No Baseline\n\nProject '" + MarkdownContainment.data(projectName) + "' has no baseline recorded. " //$NON-NLS-1$ //$NON-NLS-2$
                 + "Nothing was removed."; //$NON-NLS-1$
         }
-        return "# Baseline Cleared\n\n**Project:** " + projectName //$NON-NLS-1$
+        return "# Baseline Cleared\n\n**Project:** " + MarkdownContainment.data(projectName) //$NON-NLS-1$
             + " - the baseline has been removed.\n"; //$NON-NLS-1$
     }
 

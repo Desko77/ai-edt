@@ -219,6 +219,10 @@ ALLOWED = {
         "a fixed module-kind label",
     ("toolkit/ops/ModulesLister.java", "kind.getKey()"):
         "a fixed module-kind key",
+    ("toolkit/ops/ModuleSourceWriter.java", "validationReport.body()"):
+        "ready Markdown from ModuleProblemDiff.report: the severity is one of three constants, "
+        "the numbers are ints, and ModuleProblemDiff.safe flattens every reason, check id and "
+        "message to one line before it is written, so no line of the data can start a line",
 }
 
 

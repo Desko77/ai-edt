@@ -51,6 +51,20 @@ public class MarkdownContainmentTest
     }
 
     @Test
+    public void aLoneCarriageReturnEndsALineLikeLfDoes()
+    {
+        // CommonMark ends a line at LF, at CRLF and at a lone CR alike, so the start of the line
+        // after a lone CR is contained too. The ending itself is copied as it came.
+        assertEquals("first\r\n\\# heading\r\nsecond", //$NON-NLS-1$
+            MarkdownContainment.data("first\r\n# heading\r\nsecond")); //$NON-NLS-1$
+        assertEquals("first\r\\> quote", MarkdownContainment.data("first\r> quote")); //$NON-NLS-1$
+        assertEquals("first\r\\~~~", MarkdownContainment.data("first\r~~~")); //$NON-NLS-1$
+        assertEquals("a\r\n\\# b\r\\```c\n\\> d", MarkdownContainment.data("a\r\n# b\r```c\n> d")); //$NON-NLS-1$
+        assertEquals("line one\rline two", MarkdownContainment.data("line one\rline two")); //$NON-NLS-1$
+        assertEquals("tail\r\n", MarkdownContainment.data("tail\r\n")); //$NON-NLS-1$
+    }
+
+    @Test
     public void ordinaryDataReadsAsBefore()
     {
         assertEquals("Catalog.Products", MarkdownContainment.data("Catalog.Products")); //$NON-NLS-1$
