@@ -331,6 +331,17 @@ public final class TaskDirectory
             return !WORKING.equals(status);
         }
 
+        /**
+         * Asks for this task's own run to stop, and for nothing else.
+         * <p>
+         * The run is the entry the task subscribed to, not whatever the key holds now. The key is
+         * reused - a refusal collected by {@code await()} drops its entry, and the repeat call
+         * starts another run under the same key - and a cancel that looked the key up found that
+         * other run: raised its flag and took it away. The entry is compared against the key
+         * before anything is done to it, so a run that takes the key in between is left alone as
+         * well. A task that never found a run asks the key, as it always did.
+         * </p>
+         */
         synchronized void cancel()
         {
             if (isTerminal())
@@ -338,8 +349,10 @@ public final class TaskDirectory
                 return;
             }
             catchUpTheLastStep();
-            PendingWorkRegistry registry = PendingWorkRegistry.domainOf(runKey);
-            PendingWorkRegistry.PendingEntry running = registry == null ? null : registry.get(runKey);
+            PendingWorkRegistry registry = watched != null ? watched.owner
+                : PendingWorkRegistry.domainOf(runKey);
+            PendingWorkRegistry.PendingEntry running = watched != null ? watched
+                : (registry != null ? registry.get(runKey) : null);
             // One step decides it: either the write's claim of its start was ahead, and the flag
             // now reaches only what comes after it, or the flag is up first and no write of this
             // run will start. Reading the claim and raising the flag apart left a window between
@@ -353,7 +366,7 @@ public final class TaskDirectory
             }
             PendingWorkRegistry.StopOutcome stopping = registry == null
                 ? PendingWorkRegistry.StopOutcome.NOTHING_TO_STOP
-                : registry.cancelAndStop(runKey);
+                : registry.cancelAndStop(runKey, running);
             statusMessage = withTheLastStep("cancelled", cancellationMessage(stopping, registry)); //$NON-NLS-1$
             status = CANCELLED;
             lastUpdatedAt = System.currentTimeMillis();
