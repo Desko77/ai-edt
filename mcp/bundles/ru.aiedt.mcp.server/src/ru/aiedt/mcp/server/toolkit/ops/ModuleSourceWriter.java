@@ -879,35 +879,49 @@ public class ModuleSourceWriter implements IMcpTool
                 // published asynchronously and may simply not have arrived yet.
                 if (validateAfterWrite && !unchanged)
                 {
+                    List<String> validatedLines = null;
                     try
                     {
-                        List<String> writtenLines = BslModuleAccess.readFileLines(file);
-                        if (!revisionDigestOf(writtenLines).equals(revisionDigestOf(newLines)))
+                        validatedLines = BslModuleAccess.readFileLines(file);
+                        if (!revisionDigestOf(validatedLines).equals(revisionDigestOf(newLines)))
                         {
-                            validationDiff = ModuleProblemDiff.render(originalLines, writtenLines,
-                                ModuleProblemDiff.Validation.unavailable("module text changed after the write"), //$NON-NLS-1$
-                                ModuleProblemDiff.Validation.unavailable("module text changed after the write")); //$NON-NLS-1$
+                            validationDiff = ModuleProblemDiff.notChecked(validatedLines,
+                                "module text changed after the write"); //$NON-NLS-1$
                         }
                         else
                         {
                             validationDiff = ModuleProblemDiff.validateAndRender(project, originalLines,
-                                writtenLines);
+                                validatedLines);
                         }
                     }
                     catch (Exception e)
                     {
-                        validationDiff = ModuleProblemDiff.render(originalLines, newLines,
-                            ModuleProblemDiff.Validation.unavailable("module text could not be verified after write: " //$NON-NLS-1$
-                                + TextSuggest.safeMessage(e)),
-                            ModuleProblemDiff.Validation.unavailable("module text could not be verified after write: " //$NON-NLS-1$
-                                + TextSuggest.safeMessage(e)));
+                        validationDiff = ModuleProblemDiff.notChecked(originalLines,
+                            "module text could not be verified after write: " + TextSuggest.safeMessage(e)); //$NON-NLS-1$
+                    }
+                    if (validatedLines != null && validationDiff != null
+                        && validationDiff.startsWith("validationDiffStatus: checked")) //$NON-NLS-1$
+                    {
+                        try
+                        {
+                            List<String> afterValidation = BslModuleAccess.readFileLines(file);
+                            if (!revisionDigestOf(afterValidation).equals(revisionDigestOf(validatedLines)))
+                            {
+                                validationDiff = ModuleProblemDiff.notChecked(afterValidation,
+                                    "module text changed during validation"); //$NON-NLS-1$
+                            }
+                        }
+                        catch (Exception e)
+                        {
+                            validationDiff = ModuleProblemDiff.notChecked(validatedLines,
+                                "module text could not be verified after validation: " //$NON-NLS-1$
+                                    + TextSuggest.safeMessage(e));
+                        }
                     }
                 }
                 else if (validateAfterWrite)
                 {
-                    validationDiff = ModuleProblemDiff.render(originalLines, newLines,
-                        ModuleProblemDiff.Validation.unavailable("module text was unchanged"), //$NON-NLS-1$
-                        ModuleProblemDiff.Validation.unavailable("module text was unchanged")); //$NON-NLS-1$
+                    validationDiff = ModuleProblemDiff.notChecked(originalLines, "module text was unchanged"); //$NON-NLS-1$
                 }
             }
 

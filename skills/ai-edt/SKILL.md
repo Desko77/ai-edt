@@ -264,10 +264,16 @@ effective preset can differ from the saved one.
    as `expectedRevisionDigest` on the next edit instead of reading the module again; a module that no
    longer hashes to it refuses the edit before anything is written, naming both hashes. A dry run
    writes nothing, so it answers `wouldBeRevisionDigest` instead. To move methods from another module, use `mode=copyMethods` with `sourceModulePath`, `sourceProjectName` when the source is in another open project, and `methodNames` - a JSON array of up to 20 names. The text never passes through you: the copy reads the source inside EDT and appends the methods, description comments and `&` directives included. The answer lists `copiedMethods` and `missingMethods`; a name the target already declares refuses the whole call, and a copy that finds nothing is a refusal, not an empty success. To delete a whole method, call
-   `remove_method` in preview first, then apply with the
-   returned `token`: the preview shows the exact span (the method with its attached description
-   and `&` directives), and any edit between preview and apply is a refusal, so nothing is
-   deleted on a stale view.
+    `remove_method` in preview first, then apply with the
+    returned `token`: the preview shows the exact span (the method with its attached description
+    and `&` directives), and any edit between preview and apply is a refusal, so nothing is
+    deleted on a stale view.
+    After a successful file-backed write, `write_module_source` also validates the before/after BSL
+    text in isolated resources and reports module-level old and new findings separately. It runs two
+    sequential passes within one short budget; `validationDiffStatus: notChecked` names a timeout,
+    busy validator, failure or changed text. This is not a project-wide diagnostics result; use
+    `diagnostics operation=get_project_errors` for project findings. A validation problem never
+    reverses or re-labels a write that already succeeded.
 2. **Edit managed forms through `edit_metadata` form operations**, not by hand-writing `.form` XML.
 3. **Validate every query you write or change** with `validate_query`, immediately, not in a batch
    at the end. For data composition queries pass `dcsMode=true`. Add `describeResult=true` before

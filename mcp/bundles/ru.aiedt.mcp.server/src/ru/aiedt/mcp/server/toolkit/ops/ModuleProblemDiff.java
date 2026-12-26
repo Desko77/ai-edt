@@ -17,12 +17,11 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
-import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.ExecutorService;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Future;
-import java.util.concurrent.TimeUnit;
 import java.util.concurrent.SynchronousQueue;
 import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 
 import org.eclipse.core.resources.IProject;
@@ -31,7 +30,6 @@ import org.eclipse.emf.ecore.resource.Resource;
 import org.eclipse.emf.ecore.resource.ResourceSet;
 import org.eclipse.xtext.resource.IResourceServiceProvider;
 import org.eclipse.xtext.resource.XtextResource;
-import org.eclipse.xtext.util.CancelIndicator;
 import org.eclipse.xtext.diagnostics.Severity;
 import org.eclipse.xtext.validation.CheckMode;
 import org.eclipse.xtext.validation.IResourceValidator;
@@ -47,14 +45,12 @@ final class ModuleProblemDiff
 
     private static final long BUDGET_NANOS = TimeUnit.SECONDS.toNanos(3);
 
-    private static final ExecutorService VALIDATOR = new ThreadPoolExecutor(1, 1, 0, TimeUnit.MILLISECONDS,
-        new SynchronousQueue<>(), task -> {
-        Thread thread = new Thread(task, "aiedt-module-problem-diff"); //$NON-NLS-1$
-        thread.setDaemon(true);
-        return thread;
-    }, new ThreadPoolExecutor.AbortPolicy());
-
-    private static final AtomicBoolean VALIDATION_RUNNING = new AtomicBoolean();
+    private static final ThreadPoolExecutor VALIDATOR = new ThreadPoolExecutor(1, 1, 0,
+        TimeUnit.MILLISECONDS, new SynchronousQueue<>(), task -> {
+            Thread thread = new Thread(task, "aiedt-module-problem-diff"); //$NON-NLS-1$
+            thread.setDaemon(true);
+            return thread;
+        }, new ThreadPoolExecutor.AbortPolicy());
 
     record Finding(int line, String severity, String message, String checkId)
     {
@@ -95,6 +91,22 @@ final class ModuleProblemDiff
         .thenComparing(Finding::checkId).thenComparing(Finding::message);
 
     private ModuleProblemDiff() { }
+
+    static String notChecked(List<String> before, String reason)
+    {
+        Validation unavailable = Validation.unavailable(reason);
+        return render(before, before, unavailable, unavailable);
+    }
+
+    static int maximumConcurrentPasses()
+    {
+        return VALIDATOR.getMaximumPoolSize();
+    }
+
+    private static boolean isCancelled(long deadline, boolean interrupted)
+    {
+        return interrupted || System.nanoTime() >= deadline;
+    }
 
     static String render(List<String> before, List<String> after, Validation oldValidation,
         Validation newValidation)
@@ -151,12 +163,46 @@ final class ModuleProblemDiff
             for (Finding finding : oldValidation.findings.subList(0,
                 Math.min(LIMIT, oldValidation.findings.size())))
             {
-                text.append("- ").append(finding.severity).append(" line ").append(finding.line)
-                    .append(" [").append(safe(finding.checkId)).append("]: ")
+                Integer currentLine = mappedOldLine(before, after, finding.line);
+                text.append("- ").append(finding.severity).append(" line ")
+                    .append(currentLine != null ? currentLine : finding.line);
+                if (currentLine != null && currentLine.intValue() != finding.line)
+                {
+                    text.append(" (was line ").append(finding.line).append(')'); //$NON-NLS-1$
+                }
+                else if (currentLine == null && !before.equals(after))
+                {
+                    text.append(" (original line ").append(finding.line).append(')'); //$NON-NLS-1$
+                }
+                text.append(" [").append(safe(finding.checkId)).append("]: ") //$NON-NLS-1$
                     .append(safe(finding.message)).append('\n');
             }
         }
         return text.toString();
+    }
+
+    private static Integer mappedOldLine(List<String> before, List<String> after, int oldLine)
+    {
+        if (oldLine < 1)
+        {
+            return null;
+        }
+        Set<String> repeated = repeatedLines(before);
+        repeated.addAll(repeatedLines(after));
+        Integer mapped = null;
+        for (DiffModuleTool.DiffLine edit : ModuleSourceWriter.lineDiff(before, after))
+        {
+            if (edit.type == DiffModuleTool.DiffLine.Type.EQUAL && edit.oldLineNum == oldLine
+                && !repeated.contains(edit.text))
+            {
+                if (mapped != null)
+                {
+                    return null;
+                }
+                mapped = edit.newLineNum;
+            }
+        }
+        return mapped;
     }
 
     static String validateAndRender(IProject project, List<String> before, List<String> after)
@@ -166,54 +212,65 @@ final class ModuleProblemDiff
             return render(before, after, Validation.unavailable("workspace background validation is busy"), //$NON-NLS-1$
                 Validation.unavailable("workspace background validation is busy")); //$NON-NLS-1$
         }
-        if (!VALIDATION_RUNNING.compareAndSet(false, true))
+        long deadline = System.nanoTime() + BUDGET_NANOS;
+        Future<String> future;
+        try
         {
-            return render(before, after, Validation.unavailable("module validation is busy"), //$NON-NLS-1$
-                Validation.unavailable("module validation is busy")); //$NON-NLS-1$
+            future = VALIDATOR.submit(() -> validateAndRenderSequentially(project, before, after, deadline));
+        }
+        catch (RuntimeException e)
+        {
+            return notChecked(before, "module validation is busy"); //$NON-NLS-1$
         }
         try
         {
-            return validateAndRenderSequentially(project, before, after);
+            long remaining = deadline - System.nanoTime();
+            return future.get(Math.max(1, remaining), TimeUnit.NANOSECONDS);
         }
-        finally
+        catch (TimeoutException e)
         {
-            VALIDATION_RUNNING.set(false);
+            future.cancel(true);
+            return notChecked(before, "three-second validation budget expired"); //$NON-NLS-1$
+        }
+        catch (InterruptedException e)
+        {
+            future.cancel(true);
+            Thread.currentThread().interrupt();
+            return notChecked(before, "validation was interrupted"); //$NON-NLS-1$
+        }
+        catch (ExecutionException e)
+        {
+            return notChecked(before, "BSL validator unavailable: " + safe(e.getCause() == null //$NON-NLS-1$
+                ? e.getMessage() : e.getCause().getMessage()));
         }
     }
 
     private static String validateAndRenderSequentially(IProject project, List<String> before,
-        List<String> after)
+        List<String> after, long deadline)
     {
-        long deadline = System.nanoTime() + BUDGET_NANOS;
         Validation[] results = new Validation[2];
         String[] sources = {String.join("\n", before), String.join("\n", after)}; //$NON-NLS-1$
         for (int i = 0; i < sources.length; i++)
         {
-            final String source = sources[i];
-            long remaining = deadline - System.nanoTime();
-            if (remaining <= 0)
+            if (isCancelled(deadline, Thread.currentThread().isInterrupted()))
             {
-                results[i] = Validation.unavailable("three-second validation budget expired"); //$NON-NLS-1$
+                results[i] = Validation.unavailable("validation was interrupted or the three-second budget expired"); //$NON-NLS-1$
                 break;
             }
-            Future<List<Finding>> future = VALIDATOR.submit(() -> validateOne(project, source));
             try
             {
-                results[i] = Validation.checked(future.get(remaining, TimeUnit.NANOSECONDS));
-            }
-            catch (TimeoutException e)
-            {
-                future.cancel(true);
-                results[i] = Validation.unavailable("three-second validation budget expired"); //$NON-NLS-1$
-                break;
+                List<Finding> findings = validateOne(project, sources[i], deadline);
+                if (isCancelled(deadline, Thread.currentThread().isInterrupted()))
+                {
+                    results[i] = Validation.unavailable("validation was interrupted or the three-second budget expired"); //$NON-NLS-1$
+                    break;
+                }
+                results[i] = Validation.checked(findings);
             }
             catch (Exception e)
             {
-                future.cancel(true);
-                Throwable cause = e instanceof java.util.concurrent.ExecutionException && e.getCause() != null
-                    ? e.getCause() : e;
                 results[i] = Validation.unavailable("BSL validator unavailable: " //$NON-NLS-1$
-                    + safe(cause.getMessage()));
+                    + safe(e.getMessage()));
                 break;
             }
         }
@@ -223,13 +280,13 @@ final class ModuleProblemDiff
         }
         if (results[1] == null)
         {
-            results[1] = Validation.unavailable(results[0].reason != null ? results[0].reason
-                : "new module text was not checked"); //$NON-NLS-1$
+            results[1] = Validation.unavailable("three-second validation budget expired"); //$NON-NLS-1$
         }
         return render(before, after, results[0], results[1]);
     }
 
-    private static List<Finding> validateOne(IProject project, String source) throws Exception
+    private static List<Finding> validateOne(IProject project, String source, long deadline)
+        throws Exception
     {
         URI lookup = BslModuleAccess.BSL_LOOKUP_URI;
         IResourceServiceProvider services = IResourceServiceProvider.Registry.INSTANCE
@@ -275,7 +332,8 @@ final class ModuleProblemDiff
         {
             resource.load(new ByteArrayInputStream(source.getBytes(StandardCharsets.UTF_8)), null);
             List<Finding> findings = new ArrayList<>();
-            for (Issue issue : validator.validate(resource, CheckMode.ALL, CancelIndicator.NullImpl))
+            for (Issue issue : validator.validate(resource, CheckMode.ALL,
+                () -> isCancelled(deadline, Thread.currentThread().isInterrupted())))
             {
                 String severity = issue.getSeverity() == Severity.ERROR ? "ERROR" //$NON-NLS-1$
                     : issue.getSeverity() == Severity.INFO ? "INFO" : "WARNING"; //$NON-NLS-1$ //$NON-NLS-2$

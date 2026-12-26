@@ -93,7 +93,8 @@ public class ModuleProblemDiffTest
     {
         var oldFinding = error(2, "old failure");
         var newFinding = error(3, "new failure");
-        String response = ModuleProblemDiff.render(List.of("old"), List.of("new"),
+        String response = ModuleProblemDiff.render(List.of("header", "old", "end"),
+            List.of("header", "insert", "new", "end"),
             ModuleProblemDiff.Validation.checked(List.of(oldFinding)),
             ModuleProblemDiff.Validation.checked(List.of(newFinding)));
 
@@ -103,8 +104,10 @@ public class ModuleProblemDiffTest
         assertTrue(response, response.contains("validationNewTotal: 1")); //$NON-NLS-1$
         assertTrue(response, response.contains("**New module problems (after write):**")); //$NON-NLS-1$
         assertTrue(response, response.contains("**Previous module problems (before write):**")); //$NON-NLS-1$
-        assertTrue(response, response.contains("new failure")); //$NON-NLS-1$
-        assertTrue(response, response.contains("old failure")); //$NON-NLS-1$
+        assertTrue(response, response.contains("**New module problems (after write):**\n" //$NON-NLS-1$
+            + "- ERROR line 3 [test-check]: new failure")); //$NON-NLS-1$
+        assertTrue(response, response.contains("**Previous module problems (before write):**\n" //$NON-NLS-1$
+            + "- ERROR line 3 (was line 2) [test-check]: old failure")); //$NON-NLS-1$
     }
 
     @Test
@@ -118,7 +121,22 @@ public class ModuleProblemDiffTest
 
         assertTrue(response, response.contains("validationPrevious: 1")); //$NON-NLS-1$
         assertTrue(response, response.contains("validationNewTotal: 1")); //$NON-NLS-1$
-        assertTrue(response, response.contains("ERROR line 3 [test-check]: same")); //$NON-NLS-1$
+        assertTrue(response, response.contains("**New module problems (after write):**\n" //$NON-NLS-1$
+            + "- ERROR line 2 [test-check]: same")); //$NON-NLS-1$
+        assertTrue(response, response.contains("**Previous module problems (before write):**\n" //$NON-NLS-1$
+            + "- ERROR line 3 (was line 2) [test-check]: same")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void previousFindingKeepsItsOriginalLineWhenTheLineMappingIsAmbiguous()
+    {
+        String response = ModuleProblemDiff.render(List.of("call", "call", "end"),
+            List.of("call", "insert", "call", "end"),
+            ModuleProblemDiff.Validation.checked(List.of(error(2, "same"))),
+            ModuleProblemDiff.Validation.checked(List.of(error(1, "same"), error(3, "same"))));
+
+        assertTrue(response, response.contains("**Previous module problems (before write):**\n" //$NON-NLS-1$
+            + "- ERROR line 2 (original line 2) [test-check]: same")); //$NON-NLS-1$
     }
 
     @Test
@@ -132,6 +150,37 @@ public class ModuleProblemDiffTest
         assertTrue(response, response.contains("validator timed out")); //$NON-NLS-1$
         assertFalse(response, response.contains("validationNewTotal:")); //$NON-NLS-1$
         assertFalse(response, response.contains("Nothing to flag")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void aMissingSecondPassDoesNotRenderAZeroNewFindingCount()
+    {
+        String response = ModuleProblemDiff.render(List.of("old"), List.of("new"),
+            ModuleProblemDiff.Validation.checked(List.of(error(1, "old failure"))),
+            ModuleProblemDiff.Validation.unavailable("three-second validation budget expired"));
+
+        assertTrue(response, response.contains("validationDiffStatus: notChecked")); //$NON-NLS-1$
+        assertTrue(response, response.contains("three-second validation budget expired")); //$NON-NLS-1$
+        assertFalse(response, response.contains("validationNewTotal:")); //$NON-NLS-1$
+        assertFalse(response, response.contains("**New module problems (after write):**")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void validationFailureDoesNotTurnAStoredWriteIntoFailure()
+    {
+        String response = "status: success\n" + ModuleProblemDiff.notChecked(List.of("saved"), //$NON-NLS-1$
+            "three-second validation budget expired"); //$NON-NLS-1$
+
+        assertTrue(response, response.contains("status: success")); //$NON-NLS-1$
+        assertTrue(response, response.contains("validationDiffStatus: notChecked")); //$NON-NLS-1$
+        assertFalse(response, response.contains("status: error")); //$NON-NLS-1$
+        assertFalse(response, response.contains("validationNewTotal:")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void validatorExecutorAllowsOnlyOneConcurrentPass()
+    {
+        assertEquals(1, ModuleProblemDiff.maximumConcurrentPasses());
     }
 
     @Test
