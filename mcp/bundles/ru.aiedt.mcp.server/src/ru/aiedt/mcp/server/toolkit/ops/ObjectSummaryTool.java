@@ -44,6 +44,25 @@ public class ObjectSummaryTool implements IMcpTool
 {
     public static final String NAME = "object_summary"; //$NON-NLS-1$
 
+    /** Parsed top-level target and any unsupported nested suffix. */
+    static final class Target
+    {
+        final String ownerFqn;
+
+        final String nestedTail;
+
+        Target(String ownerFqn, String nestedTail)
+        {
+            this.ownerFqn = ownerFqn;
+            this.nestedTail = nestedTail;
+        }
+
+        boolean isSupported()
+        {
+            return nestedTail == null;
+        }
+    }
+
     @Override
     public String getName()
     {
@@ -93,6 +112,11 @@ public class ObjectSummaryTool implements IMcpTool
             return ToolResult.error("projectName and objectFqn are required.").toJson(); //$NON-NLS-1$
         }
         objectFqn = MetadataTypeCatalog.normalizeFqn(objectFqn);
+        Target target = parseTarget(objectFqn);
+        if (!target.isSupported())
+        {
+            return unsupportedNestedTarget(objectFqn, target);
+        }
         boolean includeRefs = JsonUtils.extractBooleanArgument(params, "includeReferences", true); //$NON-NLS-1$
         boolean includeErrors = JsonUtils.extractBooleanArgument(params, "includeErrors", true); //$NON-NLS-1$
 
@@ -172,6 +196,32 @@ public class ObjectSummaryTool implements IMcpTool
             body.put("errorCount", err >= 0 ? (Object) err : "unknown"); //$NON-NLS-1$ //$NON-NLS-2$
         }
         return ToolResult.success().put("objectSummary", body).toJson(); //$NON-NLS-1$
+    }
+
+    /**
+     * Splits a two-segment object FQN from a nested suffix without dropping the suffix.
+     *
+     * @param objectFqn the complete caller address
+     * @return the owner FQN and, when present, the complete nested suffix
+     */
+    static Target parseTarget(String objectFqn)
+    {
+        int firstDot = objectFqn.indexOf('.');
+        int secondDot = firstDot < 0 ? -1 : objectFqn.indexOf('.', firstDot + 1);
+        String normalizedType = firstDot < 0 ? null
+            : MetadataTypeCatalog.toEnglishSingular(objectFqn.substring(0, firstDot));
+        if (secondDot < 0 || normalizedType == null)
+        {
+            return new Target(objectFqn, null);
+        }
+        return new Target(objectFqn.substring(0, secondDot), objectFqn.substring(secondDot + 1));
+    }
+
+    static String unsupportedNestedTarget(String fullAddress, Target target)
+    {
+        return ToolResult.error("object_summary does not support nested metadata address '" //$NON-NLS-1$
+            + fullAddress + "' under owner '" + target.ownerFqn //$NON-NLS-1$
+            + "'. Use get_metadata_details with the full address: " + fullAddress).toJson(); //$NON-NLS-1$
     }
 
     private static void addCount(Map<String, Object> out, MdObject obj, String getter, String key)

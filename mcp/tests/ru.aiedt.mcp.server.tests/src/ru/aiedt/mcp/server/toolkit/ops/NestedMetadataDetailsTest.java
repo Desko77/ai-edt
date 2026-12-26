@@ -113,6 +113,24 @@ public class NestedMetadataDetailsTest
         assertTrue(answer, answer.contains("| Price |  | String(10) |")); //$NON-NLS-1$
     }
 
+    /** The addresses declined by the summary tools are still resolved by the details reader. */
+    @Test
+    public void syntheticNestedAddressRemainsReadableByMetadataDetails()
+    {
+        Configuration configuration = FACTORY.createConfiguration();
+        Catalog catalog = catalog(configuration, "SyntheticCatalog"); //$NON-NLS-1$
+        var section = FACTORY.createCatalogTabularSection();
+        section.setName("SyntheticRows"); //$NON-NLS-1$
+        catalog.getTabularSections().add(section);
+
+        String address = "Catalog.SyntheticCatalog.TabularSection.SyntheticRows"; //$NON-NLS-1$
+        String answer = details(configuration, address, false);
+
+        assertTrue(answer, answer.startsWith("## " + address + "\n")); //$NON-NLS-1$
+        assertTrue(answer, answer.contains("| Kind | TabularSection")); //$NON-NLS-1$
+        assertFalse(answer, answer.contains("**Error:**")); //$NON-NLS-1$
+    }
+
     /** A standard attribute the model stores is read from the model. */
     @Test
     public void aStoredStandardAttributeShowsItsStoredProperties()
