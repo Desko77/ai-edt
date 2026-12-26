@@ -1606,6 +1606,19 @@ public final class PendingWorkRegistry
          */
         public volatile String workKind;
 
+        /**
+         * The client {@code operationId} the call that started the run was keyed by, when it
+         * carried one.
+         * <p>
+         * Written by the starter. A poll by {@code runKey} alone - no key of its own - is answered
+         * under this one, so that the result a repeat of the key looks for is where the store keeps
+         * it once the poll has consumed the run. A call under another key derives another runKey
+         * wherever the key is part of the call identity, so an entry coalesced onto always shares
+         * it; {@code null} for a run started by an unkeyed call.
+         * </p>
+         */
+        public volatile String operationId;
+
         PendingEntry(String runKey)
         {
             this.runKey = runKey;
@@ -1907,6 +1920,31 @@ public final class PendingWorkRegistry
         public boolean resumableBy(String name)
         {
             return name != null && name.equals(startedBy);
+        }
+
+        /**
+         * Raises the flag of the call that started this run and tells whether a write of the run
+         * was ahead of it on the EDT UI thread - one step with that write's claim, so a cancel and
+         * a start are decided one before the other.
+         * <p>
+         * Read off the scope the run re-enters and the call it carries: {@code UiSync.write} claims
+         * the start on that call under the same flag, and the claim is never released, so a write
+         * that claimed is past the point where anything on this side can keep it from landing. A
+         * run started outside a call has no flag to raise and nothing that could have claimed; it
+         * answers that no write started, and the ordinary cancel applies.
+         * </p>
+         *
+         * @return whether a write of this run had already claimed its start
+         */
+        public boolean cancelReportingStartedWrite()
+        {
+            if (this.cancellation == null)
+            {
+                return false;
+            }
+            ToolCallScope scope = this.scope;
+            ru.aiedt.mcp.server.RunningToolCall call = scope == null ? null : scope.runningCall();
+            return this.cancellation.cancelReportingStartedWrite(call, CANCEL_REASON);
         }
 
         private List<Runnable> settleWorkExit()

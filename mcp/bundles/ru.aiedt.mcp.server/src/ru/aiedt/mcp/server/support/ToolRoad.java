@@ -343,19 +343,42 @@ public final class ToolRoad
     static String runBody(IMcpTool tool, Map<String, String> arguments, Ticket ticket,
         long softTimeoutMs)
     {
+        // The body runs under a scope carrying the call's own operationId - the key the store
+        // keys this call by, which a facade reads to tell a keyed repeat from a fresh call. Bound
+        // here, on the path the router and call both take: an HTTP request's scope carries no key
+        // of its own, and a caller's scope keeps its own once the body is done.
+        ToolCallScope caller = ToolCallScope.current();
+        ToolCallScope body = caller == null || arguments == null ? null
+            : caller.withOperationId(arguments.get(ARG_OPERATION_ID));
+        if (body != null)
+        {
+            ToolCallScope.enter(body);
+        }
         try
         {
             return runBodyAndSpend(tool, arguments, ticket, softTimeoutMs);
         }
         finally
         {
-            // A throw never reaches spend. The hand-off lives here, on the path the router and
-            // call both take, so the HTTP worker's later release finds the ticket already given
-            // to work that is still inside. No live work leaves the ticket for that caller: an
-            // internal call releases from its own finally, and the worker releases directly.
-            if (ticket != null && !ticket.alreadySpent())
+            try
             {
-                handOffToLiveWork(ticket, ToolCallScope.current());
+                // A throw never reaches spend. The hand-off lives here, on the path the router
+                // and call both take, so the HTTP worker's later release finds the ticket already
+                // given to work that is still inside. No live work leaves the ticket for that
+                // caller: an internal call releases from its own finally, and the worker releases
+                // directly. Read while the body's scope is still the current one: the runs the
+                // body dispatched are noted there.
+                if (ticket != null && !ticket.alreadySpent())
+                {
+                    handOffToLiveWork(ticket, ToolCallScope.current());
+                }
+            }
+            finally
+            {
+                if (body != null)
+                {
+                    ToolCallScope.enter(caller);
+                }
             }
         }
     }

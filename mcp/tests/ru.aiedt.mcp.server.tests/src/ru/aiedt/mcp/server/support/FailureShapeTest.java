@@ -172,4 +172,39 @@ public class FailureShapeTest
         assertFalse(partial, FailureShape.looksFailed(partial));
         assertFalse(FailureShape.looksFailed("A refusal opens with **Error:** and a reason")); //$NON-NLS-1$
     }
+
+    /**
+     * An answer whose write may have landed says so in one of three shapes, and each one has to be
+     * read: the idempotency store keeps the key on it, so that a repeat with the same
+     * {@code operationId} replays the answer instead of writing again.
+     */
+    @Test
+    public void anUnknownOutcomeIsRecognisedInEachShapeThatReportsIt()
+    {
+        // edit_form: a yaml front-matter tag on a line of its own.
+        assertTrue(FailureShape.isOutcomeUnknown("---\ntool: edit_form\nstatus: error\n" //$NON-NLS-1$
+            + "tag: outcomeUnknown\n---\nThe write outcome is unknown.")); //$NON-NLS-1$
+        // edit_metadata and the other JSON tools: a top-level tag beside the error.
+        assertTrue(FailureShape.isOutcomeUnknown( //$NON-NLS-1$
+            "{\"success\":false,\"error\":\"may still apply\",\"tag\":\"outcomeUnknown\"}")); //$NON-NLS-1$
+        // extension_workshop cleanup: the status itself.
+        assertTrue(FailureShape.isOutcomeUnknown( //$NON-NLS-1$
+            "{\"success\":false,\"status\":\"outcomeUnknown\",\"error\":\"may still be deleting\"}")); //$NON-NLS-1$
+    }
+
+    /**
+     * The word inside a refusal's prose, or inside a nested per-item result, does not make the
+     * whole answer unknown: a known failure is still evicted, so a retry may run.
+     */
+    @Test
+    public void anAnswerThatOnlyMentionsAnUnknownOutcomeIsNotOne()
+    {
+        assertFalse(FailureShape.isOutcomeUnknown( //$NON-NLS-1$
+            "{\"success\":false,\"error\":\"the tag outcomeUnknown is not accepted here\"}")); //$NON-NLS-1$
+        assertFalse(FailureShape.isOutcomeUnknown( //$NON-NLS-1$
+            "{\"success\":false,\"batchResults\":[{\"tag\":\"outcomeUnknown\"}]}")); //$NON-NLS-1$
+        assertFalse(FailureShape.isOutcomeUnknown("---\nstatus: error\n---\nsee tag: outcomeUnknown")); //$NON-NLS-1$
+        assertFalse(FailureShape.isOutcomeUnknown("{\"success\":true,\"tag\":\"uiBusy\"}")); //$NON-NLS-1$
+        assertFalse(FailureShape.isOutcomeUnknown(null)); //$NON-NLS-1$
+    }
 }

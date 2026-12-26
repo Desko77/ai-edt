@@ -139,6 +139,15 @@ public final class TaskDirectory
      * caching its answer; it does not interrupt a 1C Designer process already running. So the task
      * goes to {@code cancelled} and the work may still finish somewhere behind it.
      * </p>
+     * <p>
+     * One thing is not detached: a run whose write has already started on the EDT UI thread. That
+     * write lands or fails on its own, and the task stays {@code working} until its actual outcome
+     * is the task's answer - a {@code cancelled} here would tell a caller the write was stopped
+     * while it was committing, and the re-issue that follows would double it. The flag is raised
+     * all the same, so what reads it stops at its next checkpoint and a batch stops before its
+     * next write. Whether the write was ahead of the cancel is decided together with the raising
+     * of the flag, in one step with the write's claim of its start.
+     * </p>
      *
      * @param taskId the id to cancel
      * @return {@code true} when the task was known, whatever state it was in
@@ -309,6 +318,18 @@ public final class TaskDirectory
             }
             catchUpTheLastStep();
             PendingWorkRegistry registry = PendingWorkRegistry.domainOf(runKey);
+            PendingWorkRegistry.PendingEntry running = registry == null ? null : registry.get(runKey);
+            // One step decides it: either the write's claim of its start was ahead, and the flag
+            // now reaches only what comes after it, or the flag is up first and no write of this
+            // run will start. Reading the claim and raising the flag apart left a window between
+            // them for a start, and a task cancelled in it reported a write stopped while it was
+            // landing.
+            if (running != null && running.cancelReportingStartedWrite())
+            {
+                statusMessage = withTheLastStep("working", CANCEL_ASKED_AFTER_THE_WRITE_STARTED); //$NON-NLS-1$
+                lastUpdatedAt = System.currentTimeMillis();
+                return;
+            }
             PendingWorkRegistry.StopOutcome stopping = registry == null
                 ? PendingWorkRegistry.StopOutcome.NOTHING_TO_STOP
                 : registry.cancelAndStop(runKey);
@@ -316,6 +337,12 @@ public final class TaskDirectory
             status = CANCELLED;
             lastUpdatedAt = System.currentTimeMillis();
         }
+
+    /** What a task says while a cancel is asked for and its write is already running. */
+    private static final String CANCEL_ASKED_AFTER_THE_WRITE_STARTED =
+        "Cancellation was asked for after the write had already started on the EDT UI thread. " //$NON-NLS-1$
+            + "The write may still land or stop at its next checkpoint; the task stays working " //$NON-NLS-1$
+            + "until the write's actual outcome, which will be the task's result."; //$NON-NLS-1$
 
         /**
          * What the caller is told, according to what stopping actually came to.

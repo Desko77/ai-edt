@@ -31,10 +31,36 @@ For MXL and `diagnostics operation=revalidate_objects`, `not_started` with `muta
 | Missing ownership, resolution or persistence checks on an extension path | Required proof is unavailable; the write is refused as `EXTENSION_BINDING_UNVERIFIED`, not accepted with skipped checks. | Resolve the unavailable service or use a positively verified own typed path. Do not expect the historical permissive `dataPathChecksNotPerformed` contract. |
 | A data composition write refused, naming what it could not set | The property or the target was not written. A write that does not land is refused rather than reported as done. | Fix the name or the path the refusal names. Do not treat the schema as changed. |
 | `settingsVariantRequired` with `variants` | A settings write of `dcs_workshop` (or of the `edit_metadata` operations that run it) on a schema with two or more settings variants, and the call named no `variantName`. Nothing was written: the first variant is no longer taken by default. | Repeat the call with `variantName` set to one of `variants`. For a variant that does not exist yet, create it first with `add_settings_variant` (`name`, optional `presentation`), then repeat. |
+| `uiBusy` on an `edit_form` or `edit_metadata` write | The EDT UI thread did not start the write within 60 seconds (busy, or a modal dialog is open). Nothing was changed, and the mutation lock is released, so the next writer is not held behind it. | Run `diagnostics operation=model_availability` and clear the holder; then repeat. A blind retry can wait behind the same holder again. |
+| A batch with `stoppedBecause` and entries `skipped:true` | The UI thread did not take one entry's write within the start budget. The entries before it are committed, as a batch always commits them; the stopped entry and the rest did not run. | Re-send only the skipped entries once the UI is free; do not re-send the whole batch, or the committed entries run twice. |
+| `outcomeUnknown` | The write may have landed; the answer names the target to re-read. The same `operationId` replays this answer rather than writing again. | Re-read the named target and decide what is still missing. Never repeat the write blindly. |
 
 Tools correct callers on their own: a wrong enumeration value comes back with the valid ones, a
 missing required parameter comes back with an example. Read the message instead of guessing the
 next attempt.
+
+## A started write, and a repeat under the same operationId
+
+An `edit_form` or `edit_metadata` write is refused before it starts - `uiBusy`, nothing changed -
+or waited for to its real outcome once the UI thread has started it. From that start to the moment
+the answer is sent, the call's own result is the only answer: an operator signal (RETRY, CANCEL and
+the rest) no longer replaces it, and `tasks/cancel` on a run whose write has started leaves the
+task `working` until the write's actual outcome, which becomes the task's result. Before the start,
+a signal or a cancel wins as before, and the write it beat does not run.
+
+An `operationId` makes a repeat the same write. A repeat with the same `operationId` waits while the
+run is writing and answers the run's real result once it is done, instead of writing a second time;
+a run that failed is run again; a different `operationId` is a different call. A poll by `runKey`
+collects that result with or without the key: a poll that carries no key is still the keyed call's,
+so the result stays under the original key for the key's repeat, and a poll and a repeat arriving
+together are both answered from the one run. A poll under another `operationId` is refused by name -
+another key is another write. A `Pending` envelope is not cached under the key, and neither is an
+unknown outcome evicted.
+
+All of it is in memory, and an EDT restart resets it. The run registry keeps a finished,
+uncollected result for five minutes (two when it exceeds 4 MB of characters) and a run nobody
+returned to for up to thirty minutes while its body executes; the key store keeps a successful
+result for five minutes after the call. A repeat past those windows writes again.
 
 ## The preset in force for this run
 
