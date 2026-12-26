@@ -957,8 +957,9 @@ public final class PendingWorkRegistry
             return false;
         }
         // What this path always answered: the key was known. Whether the removal won is the
-        // entry-naming path's question (see below).
-        dropHeldEntry(runKey, entry);
+        // entry-naming path's question (see below). And by key the hold under the key is the
+        // body's until the body leaves, whether or not the removal won.
+        dropHeldEntry(runKey, entry, false);
         return true;
     }
 
@@ -984,7 +985,7 @@ public final class PendingWorkRegistry
         {
             return false;
         }
-        return dropHeldEntry(runKey, entry);
+        return dropHeldEntry(runKey, entry, true);
     }
 
     /**
@@ -998,15 +999,22 @@ public final class PendingWorkRegistry
      * </p>
      * <p>
      * The removal is by value, and when it loses - the entry was collected or dropped by another
-     * hand between the identity check and here - the key is no longer this entry's, and the hold
-     * this call laid on its behalf is taken back. Nothing else is: another run's hold stays.
+     * hand between the identity check and here - what becomes of the hold depends on how the
+     * caller named the entry. By key ({@code cancel}, {@code detach},
+     * {@link #cancelAndStop(String)}), the hold stays until the body leaves, as it always did: the
+     * body still executes, and a repeat must not come away with a second copy of it. By entry (a
+     * task cancelling the run it was opened for, see {@link #cancelAndStop(String, PendingEntry)}),
+     * the hold this call laid is taken back: the key is no longer this entry's, and the task's own
+     * cancel holds the key from new runs for its duration instead (see {@link #cancelling}).
+     * Nothing else is touched: another run's hold stays.
      * </p>
      *
      * @param runKey the key, read to hold {@code entry}
      * @param entry the run to drop
+     * @param theCallNamedTheEntry whether the caller named the entry rather than the key
      * @return whether this entry was the one removed
      */
-    private boolean dropHeldEntry(String runKey, PendingEntry entry)
+    private boolean dropHeldEntry(String runKey, PendingEntry entry, boolean theCallNamedTheEntry)
     {
         if (entry.future != null && !entry.future.isDone())
         {
@@ -1022,8 +1030,11 @@ public final class PendingWorkRegistry
             detached.attachWorkExit(() -> stopping.remove(runKey, detached));
         }
         boolean known = entries.remove(runKey, entry);
-        if (!known && held)
+        if (!known && held && theCallNamedTheEntry)
         {
+            // Lost the removal, and the caller named the entry: the key is no longer this
+            // entry's, and the hold this call laid on its behalf is taken back. By key the hold
+            // stays - the body still executes, and a repeat must not start a second copy of it.
             stopping.remove(runKey, entry);
         }
         // A test parks a repeat call here, after the entry has left the map and while the key

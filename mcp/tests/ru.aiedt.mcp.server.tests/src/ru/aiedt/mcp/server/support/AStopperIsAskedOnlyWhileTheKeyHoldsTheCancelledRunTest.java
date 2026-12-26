@@ -52,7 +52,8 @@ import ru.aiedt.mcp.server.wire.ArgumentValueRefusedException;
  * platform log at that point, and a log listener parks it there. The cancel is held inside the
  * drop by a dependent on the entry's own future, which the drop completes first, and after the
  * drop by the registry's own {@code afterEntryDetached} gate. The stopper is a double that records
- * the key it was asked for and what the key held at that moment.
+ * the key it was asked for, what the key held at that moment, and whether a call made from inside
+ * it was refused - that is, whether the key was still closed to new runs while it was asked.
  * </p>
  */
 public class AStopperIsAskedOnlyWhileTheKeyHoldsTheCancelledRunTest
@@ -191,8 +192,9 @@ public class AStopperIsAskedOnlyWhileTheKeyHoldsTheCancelledRunTest
     /**
      * A run that would take the key after the cancel's removal but before the stopper is asked is
      * refused while the cancel lasts, so the stopper finds the cancelled run and nothing else. The
-     * hold from repeats while the old body still executes is asserted on the way: that part is the
-     * registry's standing contract and must survive.
+     * stopper is still asked, once, and asked before the key is let go: a call made from inside the
+     * stopper is refused. The hold from repeats while the old body still executes is asserted on
+     * the way: that part is the registry's standing contract and must survive.
      *
      * @throws Exception when the runs cannot be driven
      */
@@ -234,7 +236,12 @@ public class AStopperIsAskedOnlyWhileTheKeyHoldsTheCancelledRunTest
         assertTrue(cancelled.get());
         assertEquals(TaskDirectory.CANCELLED, held.task.status);
 
-        // The stopper was asked for the cancelled run alone: it found that run or nothing.
+        // The stopper was asked, once, as for any cancel - and asked while the key was still
+        // closed to new runs: a call made from inside the stopper was refused. So what it found
+        // under the key was the cancelled run or nothing, never another run.
+        assertEquals("the stopper is asked once for the cancelled key, as usual", 1, stopper.asked.size()); //$NON-NLS-1$
+        assertTrue("the key must still be closed to new runs while the stopper is asked: " //$NON-NLS-1$
+            + stopper.closedWhenAsked, stopper.closedWhenAsked.contains(Boolean.TRUE)); //$NON-NLS-1$
         for (PendingWorkRegistry.PendingEntry seen : stopper.holder)
         {
             assertTrue("the stopper saw another run under the key: " + stopper.holder, //$NON-NLS-1$
@@ -275,13 +282,20 @@ public class AStopperIsAskedOnlyWhileTheKeyHoldsTheCancelledRunTest
         ILogListener listener;
     }
 
-    /** Records every key the stopper is asked for, and what that key held at that moment. */
+    /**
+     * Records every key the stopper is asked for, what that key held at that moment, and whether
+     * the key was still closed to new runs then: a call made from inside the stopper must be
+     * refused, or the stopper is being asked after the key was let go.
+     */
     private static final class StopperDouble implements Function<String, PendingWorkRegistry.StopOutcome>
     {
         final List<String> asked = Collections.synchronizedList(new ArrayList<>());
 
         final List<PendingWorkRegistry.PendingEntry> holder =
             Collections.synchronizedList(new ArrayList<>());
+
+        /** Per ask: whether a call under the key was refused while the stopper was being asked. */
+        final List<Boolean> closedWhenAsked = Collections.synchronizedList(new ArrayList<>());
 
         Function<String, PendingWorkRegistry.StopOutcome> declared;
 
@@ -290,6 +304,7 @@ public class AStopperIsAskedOnlyWhileTheKeyHoldsTheCancelledRunTest
         {
             asked.add(key);
             holder.add(PendingWorkRegistry.GENERIC.get(key));
+            closedWhenAsked.add(Boolean.valueOf(aCallUnder(key).contains("stillStopping"))); //$NON-NLS-1$
             return PendingWorkRegistry.StopOutcome.STOPPED;
         }
     }
