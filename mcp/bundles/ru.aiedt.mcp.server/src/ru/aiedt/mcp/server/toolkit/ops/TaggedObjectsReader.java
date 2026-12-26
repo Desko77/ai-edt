@@ -249,7 +249,7 @@ public final class TaggedObjectsReader implements IMcpTool
             sb.append("## ⚠️ Unmatched marker names\n\n"); //$NON-NLS-1$
             for (String markerName : notFoundMarkers)
             {
-                sb.append("- " + markerName + "\n"); //$NON-NLS-1$ //$NON-NLS-2$
+                sb.append("- ").append(MarkdownContainment.data(markerName)).append("\n"); //$NON-NLS-1$ //$NON-NLS-2$
             }
             sb.append("\n"); //$NON-NLS-1$
         }
