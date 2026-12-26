@@ -237,6 +237,26 @@ public class ACopyMethodsWriteCarriesMethodsAcrossTest
             targetText().contains("\u0424\u0443\u043d\u043a\u0446\u0438\u044f Apply(")); // Функция Apply(
     }
 
+    @Test
+    public void aSavedWriteWithoutAReadyModelDoesNotClaimCleanValidation() throws Exception
+    {
+        String answer = copy("[\"Build\"]"); //$NON-NLS-1$
+
+        assertTrue(answer, answer.contains("status: success")); //$NON-NLS-1$
+        assertTrue(answer, answer.contains("validationDiffStatus: notChecked")); //$NON-NLS-1$
+        assertTrue(answer, answer.contains("validationDiffReason:")); //$NON-NLS-1$
+        assertTrue(answer, answer.contains("validationDiffReason: three-second validation budget expired") //$NON-NLS-1$
+            || answer.contains("validationDiffReason: BSL validator unavailable") //$NON-NLS-1$
+            || answer.contains("validationDiffReason: workspace background validation is busy") //$NON-NLS-1$
+            || answer.contains("validationDiffReason: module validation is busy") //$NON-NLS-1$
+            || answer.contains("validationDiffReason: module text")); //$NON-NLS-1$
+        assertTrue(answer, answer.contains("**Module validation difference was not checked:**")); //$NON-NLS-1$
+        assertTrue(answer, answer.contains("get_project_errors")); //$NON-NLS-1$
+        assertFalse(answer, answer.contains("validationNewTotal:")); //$NON-NLS-1$
+        assertFalse(answer, answer.contains("Nothing to flag")); //$NON-NLS-1$
+        assertTrue(targetText(), targetText().contains("Build()")); //$NON-NLS-1$
+    }
+
     // ---------- what is reported, not copied ----------
 
     /** A name the source does not hold is listed, and the names it does hold still arrive. */
