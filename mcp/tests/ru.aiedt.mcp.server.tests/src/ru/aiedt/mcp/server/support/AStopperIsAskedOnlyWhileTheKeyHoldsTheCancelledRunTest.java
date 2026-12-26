@@ -33,17 +33,18 @@ import ru.aiedt.mcp.server.RunningToolCall;
 import ru.aiedt.mcp.server.wire.ArgumentValueRefusedException;
 
 /**
- * A cancel is asked of the domain's stopper and holds the key from repeats only while the key
- * still holds the run that was cancelled.
+ * A cancel holds the key from new runs until the domain's stopper has answered, and when it loses
+ * its entry on the way it neither holds the key nor asks the stopper.
  * <p>
  * The key is reused: a refusal collected by {@code await()} drops its entry, and the next call
- * starts another run under the same key. A task's cancel names its own entry now, but two windows
- * remain around the drop. Before the drop, the identity check and the removal are two steps: a
- * repeat that collects the refusal and a new run that takes the key between them leave the removal
- * answering {@code false}, and the drop goes on regardless - it puts its entry under the key in
- * {@code stopping}, refusing every repeat for the new run, and asks the stopper by the key, which
- * finds the new run's work. After the drop, the old body may leave before the stopper is asked,
- * and a new run takes the key in that gap; asked by the key, the stopper finds it.
+ * starts another run under the same key. Two windows around the drop used to let a new run take
+ * the key. Before the drop, the identity check and the removal are two steps, and a repeat that
+ * collected the refusal between them left the removal answering {@code false} while the drop went
+ * on: it put the old entry under the key in {@code stopping} and asked the stopper, which found
+ * the new run. After the drop, the old body could leave before the stopper was asked, and a new
+ * run took the key in that gap. Now a cancel of the key holds it from new runs from its first
+ * look until the stopper has answered; a call made under the key meanwhile is refused, and the
+ * new run starts once the cancel is over.
  * </p>
  * <p>
  * Both interleavings are forced, not raced, and nothing of the product is replaced. The old body
@@ -111,13 +112,9 @@ public class AStopperIsAskedOnlyWhileTheKeyHoldsTheCancelledRunTest
     }
 
     /**
-     * A run that takes the key between the cancel's identity check and its removal is neither
-     * asked of the stopper nor held from repeats.
-     * <p>
-     * Fails on the current code: the removal answers {@code false}, the drop still puts the old
-     * entry under the key in {@code stopping}, and the stopper is asked by the key while the new
-     * run holds it.
-     * </p>
+     * A run that would take the key between the cancel's identity check and its removal is refused
+     * while the cancel lasts, and the cancel that lost its entry neither holds the key nor asks the
+     * stopper.
      *
      * @throws Exception when the runs cannot be driven
      */
@@ -144,7 +141,7 @@ public class AStopperIsAskedOnlyWhileTheKeyHoldsTheCancelledRunTest
         assertTrue("the cancel never reached its drop", cancelAtTheCancel.await(10, TimeUnit.SECONDS)); //$NON-NLS-1$
 
         // Meanwhile the repeat call collects the refusal, which drops the entry the cancel has
-        // just checked, and a new run takes the key.
+        // just checked.
         try
         {
             PendingExecutor.resume(PendingWorkRegistry.GENERIC, "probe", held.key, 1_000L, null); //$NON-NLS-1$
@@ -155,9 +152,9 @@ public class AStopperIsAskedOnlyWhileTheKeyHoldsTheCancelledRunTest
             assertSame(REFUSAL, collected);
         }
         assertNull("await() drops the entry the cancel checked", PendingWorkRegistry.GENERIC.get(held.key)); //$NON-NLS-1$
-        PendingWorkRegistry.PendingEntry secondEntry = startANewRunUnderTheKey(held.key);
-        TaskDirectory.Task fresh = directory.open(held.key, "probe", "probe", //$NON-NLS-1$ //$NON-NLS-2$
-            new LinkedHashMap<String, String>());
+
+        // The key is being cancelled: the next call is refused, and nothing starts under it.
+        assertRefusedWhileTheKeyIsBeingCancelled(held.key);
 
         letTheCancelGoOn.countDown();
         canceller.join(10_000L);
@@ -165,14 +162,16 @@ public class AStopperIsAskedOnlyWhileTheKeyHoldsTheCancelledRunTest
         assertTrue(cancelled.get());
         assertEquals(TaskDirectory.CANCELLED, held.task.status);
 
-        // The cancel lost its entry before the removal: nothing under the key is its to stop.
-        assertTrue("the stopper was asked for a key that holds another run: asked=" //$NON-NLS-1$
-            + stopper.asked + " holder=" + stopper.holder, stopper.asked.isEmpty());
-        // Nor is the key its to hold: a repeat must find the new run, not a refusal for the old.
-        PendingWorkRegistry.PendingEntry repeat =
-            PendingWorkRegistry.GENERIC.getOrStart(held.key, () -> "must not run"); //$NON-NLS-1$
+        // The cancel lost its entry: no stopper was asked for it, and no hold was left behind.
+        assertTrue("the stopper was asked although the cancel lost its entry: asked=" + stopper.asked //$NON-NLS-1$
+            + " holder=" + stopper.holder, stopper.asked.isEmpty());
+
+        // The key is free again: the new run takes it, and a repeat finds that run.
+        PendingWorkRegistry.PendingEntry secondEntry = startANewRunUnderTheKey(held.key);
+        TaskDirectory.Task fresh = directory.open(held.key, "probe", "probe", //$NON-NLS-1$ //$NON-NLS-2$
+            new LinkedHashMap<String, String>());
         assertSame("a repeat under the key must find the new run, not be refused for the old one", //$NON-NLS-1$
-            secondEntry, repeat);
+            secondEntry, PendingWorkRegistry.GENERIC.getOrStart(held.key, () -> "must not run")); //$NON-NLS-1$
 
         // The new run itself is untouched.
         assertFalse("the cancel raised the new run's flag", secondEntry.cancellation.isCancelled()); //$NON-NLS-1$
@@ -190,13 +189,10 @@ public class AStopperIsAskedOnlyWhileTheKeyHoldsTheCancelledRunTest
     }
 
     /**
-     * A run that takes the key after the cancel's removal but before the stopper is asked is not
-     * asked of the stopper.
-     * <p>
-     * Fails on the current code: the stopper is asked by the key after the old body left and the
-     * new run took it, so it finds the new run's work. The hold from repeats while the old body
-     * still executes is asserted on the way: that part must survive the fix.
-     * </p>
+     * A run that would take the key after the cancel's removal but before the stopper is asked is
+     * refused while the cancel lasts, so the stopper finds the cancelled run and nothing else. The
+     * hold from repeats while the old body still executes is asserted on the way: that part is the
+     * registry's standing contract and must survive.
      *
      * @throws Exception when the runs cannot be driven
      */
@@ -222,18 +218,15 @@ public class AStopperIsAskedOnlyWhileTheKeyHoldsTheCancelledRunTest
         assertTrue("the cancel never dropped the entry", atTheGate.await(10, TimeUnit.SECONDS)); //$NON-NLS-1$
         assertNull("the entry left the key", PendingWorkRegistry.GENERIC.get(held.key)); //$NON-NLS-1$
 
-        // While the old body still executes, the key is held: a repeat is refused, not started.
-        PendingWorkRegistry.PendingEntry refused =
-            PendingWorkRegistry.GENERIC.getOrStart(held.key, () -> "must not run"); //$NON-NLS-1$
-        assertTrue("a repeat must be refused while the old body executes: " + refused.cachedResult, //$NON-NLS-1$
-            refused.cachedResult != null && refused.cachedResult.contains("stillStopping")); //$NON-NLS-1$
+        // While the old body still executes, the key is held - by the body's hold and by the
+        // cancel in progress alike - and a repeat is refused, not started.
+        assertARepeatIsRefused(held.key);
 
-        // The old body leaves, and a new run takes the key, all before the stopper is asked.
+        // The old body leaves. The key is still being cancelled, so the next call is refused
+        // until the stopper has answered - nothing can take the key in that gap any more.
         held.letTheBodyGoOn.countDown();
         awaitTheBodyLeft(held.entry);
-        PendingWorkRegistry.PendingEntry secondEntry = startANewRunUnderTheKey(held.key);
-        TaskDirectory.Task fresh = directory.open(held.key, "probe", "probe", //$NON-NLS-1$ //$NON-NLS-2$
-            new LinkedHashMap<String, String>());
+        assertRefusedWhileTheKeyIsBeingCancelled(held.key);
 
         letTheGateGoOn.countDown();
         canceller.join(10_000L);
@@ -241,8 +234,17 @@ public class AStopperIsAskedOnlyWhileTheKeyHoldsTheCancelledRunTest
         assertTrue(cancelled.get());
         assertEquals(TaskDirectory.CANCELLED, held.task.status);
 
-        assertTrue("the stopper was asked for a key that holds another run: asked=" //$NON-NLS-1$
-            + stopper.asked + " holder=" + stopper.holder, stopper.asked.isEmpty());
+        // The stopper was asked for the cancelled run alone: it found that run or nothing.
+        for (PendingWorkRegistry.PendingEntry seen : stopper.holder)
+        {
+            assertTrue("the stopper saw another run under the key: " + stopper.holder, //$NON-NLS-1$
+                seen == null || seen == held.entry);
+        }
+
+        // The cancel is over: the key is free, and the new run takes it.
+        PendingWorkRegistry.PendingEntry secondEntry = startANewRunUnderTheKey(held.key);
+        TaskDirectory.Task fresh = directory.open(held.key, "probe", "probe", //$NON-NLS-1$ //$NON-NLS-2$
+            new LinkedHashMap<String, String>());
         assertFalse("the stopper reached the new run's flag", secondEntry.cancellation.isCancelled()); //$NON-NLS-1$
         assertSame("the new run must stay tracked under the key", secondEntry, //$NON-NLS-1$
             PendingWorkRegistry.GENERIC.get(held.key));
@@ -383,6 +385,42 @@ public class AStopperIsAskedOnlyWhileTheKeyHoldsTheCancelledRunTest
         assertTrue("the new run never began", atWork.await(10, TimeUnit.SECONDS)); //$NON-NLS-1$
         assertNotNull("the new run carries its call's flag", entry.cancellation); //$NON-NLS-1$
         return entry;
+    }
+
+    /**
+     * A call under a key whose cancel is in progress is refused, and nothing starts under it.
+     *
+     * @param key the key being cancelled
+     */
+    private static void assertRefusedWhileTheKeyIsBeingCancelled(String key)
+    {
+        String answer = aCallUnder(key);
+        assertTrue("a call under a key being cancelled must be refused, not started: " + answer, //$NON-NLS-1$
+            answer.contains("stillStopping")); //$NON-NLS-1$
+        assertNull("nothing may start under a key being cancelled", //$NON-NLS-1$
+            PendingWorkRegistry.GENERIC.get(key));
+    }
+
+    /**
+     * A call under a key held from repeats - by an old body's hold or by a cancel in progress - is
+     * refused, and nothing starts under it.
+     *
+     * @param key the held key
+     */
+    private static void assertARepeatIsRefused(String key)
+    {
+        String answer = aCallUnder(key);
+        assertTrue("a repeat must be refused while the key is held: " + answer, //$NON-NLS-1$
+            answer.contains("stillStopping")); //$NON-NLS-1$
+        assertNull("nothing may start under a held key", //$NON-NLS-1$
+            PendingWorkRegistry.GENERIC.get(key));
+    }
+
+    /** One call under the key, with a body that must never run. */
+    private static String aCallUnder(String key)
+    {
+        return PendingExecutor.start(PendingWorkRegistry.GENERIC, "probe", key, 1L, () -> "must not run", //$NON-NLS-1$
+            null);
     }
 
     /** A latch a thread may park on, released by {@link #releaseAll()} when a test ends early. */
