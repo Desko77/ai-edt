@@ -29,17 +29,17 @@ import ru.aiedt.mcp.server.support.PendingWorkRegistry;
 import ru.aiedt.mcp.server.support.TaskDirectory;
 
 /**
- * A {@code tasks/get} that lands between {@code await()} dropping a refused run and the task's own
- * {@code settle} must not cost the task the refusal the run produced.
+ * A {@code tasks/get} that lands between {@code await()} dropping a refused run and the task's
+ * {@code settle} does not cost the task the refusal the run produced.
  * <p>
  * The window is real. A typed argument refusal thrown on the worker is published on the entry
  * before the worker's answer settles the future, and {@code await()} drops the entry on reading it.
- * Until the future completes and its {@code whenComplete} callbacks run, the entry is in no domain
- * and the task has not settled: a {@code tasks/get} in that stretch reads {@code refresh()}, which
- * takes the key's absence as final and fails the task on the generic "no longer held" sentence.
- * {@code settle} then finds a terminal task and leaves it, so the refusal is never readable through
- * the task again - and the sentence tells a client that moved to tasks to start over a run that
- * did finish, with a refusal the same arguments will produce again.
+ * Until the future completes, the entry is in no domain. A poll there used to take the key's
+ * absence as final and fail the task on the generic "no longer held" sentence, and {@code settle}
+ * then found a terminal task and left the refusal unreadable for good. The task now holds the
+ * entry it subscribed to rather than the key: while the future is not done it answers working,
+ * and once the future is done the refusal is the task's result - the same document the call itself
+ * would have returned.
  * </p>
  * <p>
  * The order is forced, not raced. The worker is held at its own exit - after the refusal is
@@ -81,11 +81,8 @@ public class ATasksGetBetweenTheDropAndSettleTest
     }
 
     /**
-     * The refusal a repeat call collects is the task's result when a poll read the task in between.
-     * <p>
-     * Fails on the current code: the poll in the window fails the task on the generic sentence, and
-     * the refusal the registry went on to hold never reaches the task.
-     * </p>
+     * The refusal a repeat call collects stays the task's result when a poll read the task in
+     * between.
      *
      * @throws Exception when the run cannot be driven through its refusal
      */
@@ -146,23 +143,27 @@ public class ATasksGetBetweenTheDropAndSettleTest
         assertEquals("the body is still at its exit: nothing has settled the task", //$NON-NLS-1$
             TaskDirectory.WORKING, task.status);
 
-        // tasks/get lands in the window.
+        // tasks/get lands in the window. The entry is gone, but the run the task subscribed to has
+        // not finished: the task says so and waits rather than failing for good.
         TaskDirectory.Task inTheWindow = directory.poll(task.taskId);
+        assertEquals("a poll in the window finds the task still working: its run has not finished", //$NON-NLS-1$
+            TaskDirectory.WORKING, inTheWindow.status);
+        assertNull(inTheWindow.result);
 
         // Let the body leave: the future completes and its callbacks run, settle among them.
         letTheBodyLeave.countDown();
-        awaitTheRegistryStampedItsResult(entry);
+        awaitTheTaskSettled(task.taskId, entry);
         assertTrue("the run's answer was the refusal document: " + entry.cachedResult, //$NON-NLS-1$
             entry.cachedResult.contains("dryRun")); //$NON-NLS-1$
 
-        // A refused run fails its task - that part is right.
+        // A refused run fails its task.
         TaskDirectory.Task after = directory.poll(task.taskId);
         assertEquals(TaskDirectory.FAILED, after.status);
 
-        // What the run produced must be readable through the task, now that everything has settled.
+        // What the run produced is readable through the task, now that everything has settled.
         assertNotNull("the refusal the run produced must be the task's result. In the window the " //$NON-NLS-1$
-            + "poll answered status=" + inTheWindow.status + " failure=" + inTheWindow.failure //$NON-NLS-1$
-            + "; after settle the task answers failure=" + after.failure //$NON-NLS-1$
+            + "poll answered status=" + inTheWindow.status + " message=" + inTheWindow.statusMessage //$NON-NLS-1$
+            + "; after settle the task answers message=" + after.statusMessage //$NON-NLS-1$
             + "; the registry held the refusal document: " + entry.cachedResult, //$NON-NLS-1$
             after.result);
         assertTrue(after.result, after.result.contains("dryRun")); //$NON-NLS-1$ //$NON-NLS-2$
@@ -192,23 +193,30 @@ public class ATasksGetBetweenTheDropAndSettleTest
     }
 
     /**
-     * Waits until the registry's own completion callback has stamped the run's answer, which is the
-     * last of the future's callbacks to run, so by then the task's {@code settle} has run too.
+     * Waits until the task has stopped moving and the registry has stamped the run's answer.
      * <p>
-     * A condition wait, not a sleep: the worker is released and this thread only yields until the
-     * stamp is there, up to a bound.
+     * Two callbacks of one future, in an order the JDK does not promise, so both are waited for
+     * rather than one standing for the other. The task is waited for through its own poll: a poll
+     * settles a task whose future is done, so the wait holds whether the task's callback has run
+     * or the poll lands first. A condition wait, not a sleep.
      * </p>
      *
+     * @param taskId the task to wait for
      * @param entry the run whose callbacks are running
-     * @throws AssertionError when the stamp never came
+     * @throws AssertionError when either never came in time
      */
-    private static void awaitTheRegistryStampedItsResult(PendingWorkRegistry.PendingEntry entry)
+    private void awaitTheTaskSettled(String taskId, PendingWorkRegistry.PendingEntry entry)
     {
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
-        while (entry.cachedResult == null && System.nanoTime() < deadline)
+        while (System.nanoTime() < deadline
+            && !(directory.poll(taskId).isTerminal() && entry.cachedResult != null))
         {
             Thread.yield();
         }
+        TaskDirectory.Task task = directory.poll(taskId);
+        assertNotNull(task);
+        assertTrue("the task never settled: status=" + task.status + " message=" + task.statusMessage, //$NON-NLS-1$
+            task.isTerminal());
         assertNotNull("the worker never ran the future's completion callbacks", entry.cachedResult); //$NON-NLS-1$
     }
 }
