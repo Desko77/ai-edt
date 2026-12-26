@@ -244,6 +244,8 @@ public class ACopyMethodsWriteCarriesMethodsAcrossTest
 
         assertTrue(answer, answer.contains("status: success")); //$NON-NLS-1$
         assertTrue(answer, answer.contains("validationDiffStatus: notChecked")); //$NON-NLS-1$
+        assertTrue(answer, answer.contains("revisionDigest: ")); //$NON-NLS-1$
+        assertFalse(answer, answer.contains("status: error")); //$NON-NLS-1$
         assertTrue(answer, answer.contains("validationDiffReason:")); //$NON-NLS-1$
         assertTrue(answer, answer.contains("validationDiffReason: three-second validation budget expired") //$NON-NLS-1$
             || answer.contains("validationDiffReason: BSL validator unavailable") //$NON-NLS-1$

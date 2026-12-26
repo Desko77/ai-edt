@@ -107,7 +107,7 @@ public class ModuleProblemDiffTest
         assertTrue(response, response.contains("**New module problems (after write):**\n" //$NON-NLS-1$
             + "- ERROR line 3 [test-check]: new failure")); //$NON-NLS-1$
         assertTrue(response, response.contains("**Previous module problems (before write):**\n" //$NON-NLS-1$
-            + "- ERROR line 3 (was line 2) [test-check]: old failure")); //$NON-NLS-1$
+            + "- ERROR line 2 (original line 2) [test-check]: old failure")); //$NON-NLS-1$
     }
 
     @Test
@@ -163,18 +163,6 @@ public class ModuleProblemDiffTest
         assertTrue(response, response.contains("three-second validation budget expired")); //$NON-NLS-1$
         assertFalse(response, response.contains("validationNewTotal:")); //$NON-NLS-1$
         assertFalse(response, response.contains("**New module problems (after write):**")); //$NON-NLS-1$
-    }
-
-    @Test
-    public void validationFailureDoesNotTurnAStoredWriteIntoFailure()
-    {
-        String response = "status: success\n" + ModuleProblemDiff.notChecked(List.of("saved"), //$NON-NLS-1$
-            "three-second validation budget expired"); //$NON-NLS-1$
-
-        assertTrue(response, response.contains("status: success")); //$NON-NLS-1$
-        assertTrue(response, response.contains("validationDiffStatus: notChecked")); //$NON-NLS-1$
-        assertFalse(response, response.contains("status: error")); //$NON-NLS-1$
-        assertFalse(response, response.contains("validationNewTotal:")); //$NON-NLS-1$
     }
 
     @Test
