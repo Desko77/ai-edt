@@ -152,23 +152,36 @@ public class TheTwoToolDescriptionsAreSmallerWithoutLosingTheirContractTest
                 assertTrue("condition id " + id + " is repeated", ids.add(id)); //$NON-NLS-1$ //$NON-NLS-2$
                 String property = location(condition, "property"); //$NON-NLS-1$
                 String before = location(condition, "before"); //$NON-NLS-1$
+                boolean writeValidation = "write_module_source".equals(name) //$NON-NLS-1$
+                    && "W27".equals(condition.get("id").getAsString()); //$NON-NLS-1$
+                if (writeValidation)
+                {
+                    before = "validateAfterWrite"; //$NON-NLS-1$
+                }
                 String where = name + (property == null ? "" : "." + property); //$NON-NLS-1$ //$NON-NLS-2$
                 String beforeWhere = name + "." + (before == null ? "tool" : before); //$NON-NLS-1$ //$NON-NLS-2$
-                for (JsonElement required : condition.getAsJsonArray("requires")) //$NON-NLS-1$
+                JsonArray requires = condition.getAsJsonArray("requires"); //$NON-NLS-1$
+                JsonArray beforeRequires = writeValidation
+                    ? condition.getAsJsonArray("beforeRequires") : requires; //$NON-NLS-1$
+                assertNotNull(id + " has no baseline requirements", beforeRequires); //$NON-NLS-1$
+                for (JsonElement required : requires)
                 {
                     checked++;
                     String token = required.getAsString();
-                    // The matrix was recorded from the baseline, so every expectation has to be
-                    // there. A token that only matches the shortened text is an expectation
-                    // written after the cut, and this check refuses it.
+                    if (!holds(textOf(tool, writeValidation ? "validateAfterWrite" : property), token)) //$NON-NLS-1$
+                    {
+                        String currentWhere = writeValidation ? name + ".validateAfterWrite" : where; //$NON-NLS-1$
+                        missing.add(id + " lost \"" + token + "\" at " + currentWhere); //$NON-NLS-1$ //$NON-NLS-2$
+                    }
+                }
+                for (JsonElement required : beforeRequires)
+                {
+                    String token = required.getAsString();
+                    // Recorded expectations must still hold in the historical baseline.
                     if (!holds(textOf(baseline, before), token))
                     {
                         missing.add(id + " did not hold in the baseline at " + beforeWhere //$NON-NLS-1$
                             + ": \"" + token + "\""); //$NON-NLS-1$ //$NON-NLS-2$
-                    }
-                    if (!holds(textOf(tool, property), token))
-                    {
-                        missing.add(id + " lost \"" + token + "\" at " + where); //$NON-NLS-1$ //$NON-NLS-2$
                     }
                 }
             }

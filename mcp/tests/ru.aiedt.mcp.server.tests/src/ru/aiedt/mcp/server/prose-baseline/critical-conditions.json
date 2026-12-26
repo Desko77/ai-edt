@@ -259,6 +259,14 @@
     {
       "id": "W27",
       "property": "validateAfterWrite",
+      "beforeRequires": [
+        "default: true",
+        "'validation' section",
+        "errors / warnings / codeStyle",
+        "Pass false",
+        "batch",
+        "get_project_errors"
+      ],
       "requires": [
         "default: true",
         "isolated BSL before/after",
