@@ -600,7 +600,7 @@
     "reportAffectedSettings": "remove_data_set / remove_data_set_field / remove_schema_parameter / remove_calculated_field / remove_total_field: list settings still referencing the removed element (default true); false omits the list; settings stay unchanged.",
     "parentFqn": "add_metadata_attribute: the object the attribute is added to.",
     "newName": "rename_metadata_object: the name to give the object.",
-    "disableIndices": "rename_metadata_object: change points to leave out (from the dry run).",
+    "disableIndices": "rename_metadata_object: change numbers to skip with all their places.",
     "maxResults": "rename_metadata_object: dry-run list cap (default 20; 0 = no cap).",
     "scanLeftovers": "rename_metadata_object: list plain-text traces left after the rename (default true).",
     "itemName": "Form item name for set_property/add_form_event_handler (field/table/button to act on).",

@@ -29,8 +29,8 @@
 com._1c.g5.v8.bm.core.IBmTransaction getTopObjectByFqn,getTopObjectIterator
 com._1c.g5.v8.bm.integration.IBmSingleNamespaceTask
 id com._1c.g5.v8.dt.bsl.Bsl
-com._1c.g5.v8.dt.bsl.bm.ui.refactoring.BslBmRenameRefactoringProvider
-com._1c.g5.v8.dt.bsl.bm.ui.refactoring.BslTextSearchRefactoringSupplier
+com._1c.g5.v8.dt.bsl.bm.ui.refactoring.BslBmRenameRefactoringProvider getRenameProcessor
+com._1c.g5.v8.dt.bsl.bm.ui.refactoring.BslTextSearchRefactoringSupplier getSearchStrings
 com._1c.g5.v8.dt.bsl.bm.ui.refactoring.ConfigurationObjectRenameElementContext
 com._1c.g5.v8.dt.bsl.model.Method
 com._1c.g5.v8.dt.bsl.ui.internal.BslActivator
@@ -130,6 +130,8 @@ com._1c.g5.v8.dt.internal.platform.services.core.runtimes.execution.DesignerSess
 com._1c.g5.v8.dt.internal.platform.services.core.runtimes.execution.DesignerAgentConnection getSession
 com._1c.g5.v8.dt.platform.services.core.runtimes.execution.impl.DesignerSessionThickClientLauncher designerSessionPool
 com._1c.g5.v8.dt.internal.search.core.SearchCorePlugin getDefault,getInjector
+# The index the rename preview checks before it searches; reached by name on the index instance.
+com._1c.g5.v8.dt.internal.search.core.text.BaseTextSearchIndex isMainIndexExists
 id com._1c.g5.v8.dt.launching.core.ATTR_CLIENT_AUTO_SELECT
 id com._1c.g5.v8.dt.launching.core.ATTR_CLIENT_TYPE
 id com._1c.g5.v8.dt.launching.core.ATTR_LAUNCH_OS_INFOBASE_ACCESS
@@ -196,13 +198,14 @@ com._1c.g5.v8.dt.rights.model.util.RightName getByName,getName
 com._1c.g5.v8.dt.search.core.ISearchResultCollector addMatch,addMatches
 com._1c.g5.v8.dt.search.core.SearchFor
 com._1c.g5.v8.dt.search.core.SearchIn
-com._1c.g5.v8.dt.search.core.SimpleSearchResultCollector
-com._1c.g5.v8.dt.search.core.TextSearchScopeSettings
-com._1c.g5.v8.dt.search.core.TextSearcher
-com._1c.g5.v8.dt.search.core.refactoring.ITextSearchRefactoringSupplier
-com._1c.g5.v8.dt.search.core.refactoring.TextSearchRefactoringParticipantFactory
+com._1c.g5.v8.dt.search.core.SimpleSearchResultCollector getMatches
+com._1c.g5.v8.dt.search.core.TextSearchScopeSettings addSearchIn,addProjects
+com._1c.g5.v8.dt.search.core.TextSearcher search
+com._1c.g5.v8.dt.search.core.refactoring.ITextSearchRefactoringSupplier getSearchStrings
+com._1c.g5.v8.dt.search.core.refactoring.TextSearchRefactoringParticipantFactory create
+com._1c.g5.v8.dt.search.core.refactoring.TextSearchRefactoringParticipant getProjects
 com._1c.g5.v8.dt.search.core.refactoring.TextSearchRefactoringResultCollector
-com._1c.g5.v8.dt.search.core.text.ITextSearchIndexProvider
+com._1c.g5.v8.dt.search.core.text.ITextSearchIndexProvider get
 com._1c.g5.v8.dt.search.core.text.TextSearchFileMatch
 com._1c.g5.v8.dt.search.core.text.TextSearchModelMatch
 probe com._1c.g5.v8.dt.spreadsheet.layout.ISpreadsheetLayoutService

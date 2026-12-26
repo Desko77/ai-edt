@@ -12,7 +12,9 @@ import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -41,7 +43,6 @@ import org.eclipse.emf.ecore.EStructuralFeature;
 import org.eclipse.emf.ecore.util.EcoreUtil;
 import org.eclipse.ltk.core.refactoring.Change;
 import org.eclipse.ltk.core.refactoring.CompositeChange;
-import org.eclipse.ltk.core.refactoring.participants.CheckConditionsContext;
 import org.eclipse.swt.widgets.Display;
 import org.eclipse.text.edits.TextEdit;
 import org.eclipse.ui.PlatformUI;
@@ -49,6 +50,7 @@ import org.osgi.framework.Bundle;
 
 import com._1c.g5.v8.bm.core.IBmObject;
 import com._1c.g5.v8.dt.bsl.model.Module;
+import com._1c.g5.v8.dt.core.platform.IBmModelManager;
 import com._1c.g5.v8.dt.core.platform.IConfigurationProvider;
 import com._1c.g5.v8.dt.md.refactoring.core.IMdRefactoringService;
 import com._1c.g5.v8.dt.metadata.mdclass.Configuration;
@@ -77,19 +79,23 @@ import ru.aiedt.mcp.server.support.MetadataGuards;
 import ru.aiedt.mcp.server.support.MetadataTypeCatalog;
 import ru.aiedt.mcp.server.support.ModelEditabilityGuard;
 import ru.aiedt.mcp.server.support.ProjectResolver;
+import ru.aiedt.mcp.server.support.TextSearcherCompatibility;
 import ru.aiedt.mcp.server.support.TextSuggest;
 
 /**
  * Rename a metadata object (top-level or nested attribute / tabular section / dimension / resource /
  * form / template / command) with full cascade refactoring across BSL modules, forms and metadata.
  * <p>
- * Runs in two phases: a non-mutating preview that lists every change point with file / line / column /
- * method context, and a confirm pass that performs the rename. The change list merges three pipelines:
- * EDT's exact-match text search, EDT's native BSL rename preview, and EDT's refactoring-service items.
- * The merge is load-bearing - each pipeline covers a slightly different surface, and only the union
- * produces a complete preview with line numbers. The EDT-internal pipelines are reached by reflective
- * cross-bundle class loading because the plugin deliberately does not declare compile-time dependencies
- * on the BSL UI or search bundles (doing so would break headless installs).
+ * Runs in two phases: a non-mutating preview that lists every change with file / line / column /
+ * method context, and a confirm pass that performs the rename. Both phases number the changes the
+ * same way - one number per change the write may switch off, a regular item one number it cannot
+ * skip, an empty composite none - so a number read off the preview turns off exactly the change
+ * whose places carry it, however many text edits that change holds. The places of a numbered
+ * change come from the change's own edits and from EDT's exact-match text search, which also
+ * lists the textual mentions no change rewrites. The search is reached by reflective cross-bundle
+ * class loading because the plugin deliberately does not declare compile-time dependencies on the
+ * BSL UI bundle (doing so would break headless installs); when it could not run, the preview says
+ * so instead of reading as a complete list.
  * </p>
  * <p>
  * After a confirmed rename, an optional off-thread scan walks BSL modules for surviving whole-word
@@ -100,6 +106,12 @@ import ru.aiedt.mcp.server.support.TextSuggest;
 public class MetadataObjectRenamer implements IMcpTool
 {
     public static final String NAME = "rename_metadata_object"; //$NON-NLS-1$
+
+    /** The EDT bundle that owns the text search this tool reaches by name. */
+    private static final String SEARCH_CORE = "com._1c.g5.v8.dt.search.core"; //$NON-NLS-1$
+
+    /** The derived-data provider EDT 14 appends to the TextSearcher constructor. */
+    private static final String DERIVED_PROVIDER = "com._1c.g5.v8.dt.core.platform.IDerivedDataManagerProvider"; //$NON-NLS-1$
 
     @Override
     public String getName()
@@ -114,9 +126,9 @@ public class MetadataObjectRenamer implements IMcpTool
             + "Change the name of a metadata object or one of its children (Attribute, TabularSection, " //$NON-NLS-1$
             + "Dimension, Resource, Form, Template, Command), cascading the update. " //$NON-NLS-1$
             + "Every usage across BSL code, forms, and nearby metadata is rewritten to match. " //$NON-NLS-1$
-            + "WORKFLOW: 1) Call without confirm (or with dryRun=true) to receive a dry run listing each change point and its index. " //$NON-NLS-1$
-            + "2) Look over the dry run - each entry carries an index, a file, a description, and an on/off flag. " //$NON-NLS-1$
-            + "3) Call again with confirm=true. Optionally add disableIndices to leave chosen change points alone. " //$NON-NLS-1$
+            + "WORKFLOW: 1) Call without confirm (or with dryRun=true) to receive a dry run listing each change and its index. " //$NON-NLS-1$
+            + "2) Look over the dry run - one index per change, repeated on every place of that change; each row carries a file, a description and an on/off flag. " //$NON-NLS-1$
+            + "3) Call again with confirm=true. Optionally add disableIndices to leave chosen changes and all their places alone. " //$NON-NLS-1$
             + "Accepts FQNs like 'Catalog.Products', 'Document.SalesOrder.Attribute.Amount', " //$NON-NLS-1$
             + "'Catalog.Nomenclature.Template.PrintForm', 'Document.Order.Form.OrderForm' or " //$NON-NLS-1$
             + "'Document.Order.Command.DoSomething'. A child address must carry the owner, the child type " //$NON-NLS-1$
@@ -141,12 +153,13 @@ public class MetadataObjectRenamer implements IMcpTool
             .booleanProperty("confirm", //$NON-NLS-1$
                 "Pass true to carry out the rename. Defaults to false, which only builds the dry run. Ignored when dryRun=true.") //$NON-NLS-1$
             .booleanProperty("dryRun", //$NON-NLS-1$
-                "Preview only: list the change points without writing, even when confirm=true. Default false.") //$NON-NLS-1$
+                "Preview only: list the changes without writing, even when confirm=true. Default false.") //$NON-NLS-1$
             .stringProperty("disableIndices", //$NON-NLS-1$
-                "Indices of change points to leave out, comma-separated (taken from the dry-run list). " //$NON-NLS-1$
-                    + "Only skippable changes may be turned off. Example: '2,3,5'") //$NON-NLS-1$
+                "Numbers of changes to leave out, comma-separated (taken from the dry run). " //$NON-NLS-1$
+                    + "A number removes every place listed under it. Only skippable changes may be turned off. " //$NON-NLS-1$
+                    + "Example: '2,3,5'") //$NON-NLS-1$
             .integerProperty("maxResults", //$NON-NLS-1$
-                "Upper bound on how many change points the dry run lists (default 20). 0 removes the cap.") //$NON-NLS-1$
+                "Upper bound on how many places the dry run lists (default 20). 0 removes the cap.") //$NON-NLS-1$
             .booleanProperty("scanLeftovers", //$NON-NLS-1$
                 "Once the rename is confirmed, comb BSL modules for whole-word plain-text traces " //$NON-NLS-1$
                     + "of the FORMER name (string literals / query text / comments) that the semantic " //$NON-NLS-1$
@@ -378,72 +391,44 @@ public class MetadataObjectRenamer implements IMcpTool
     }
 
     /**
-     * Builds the markdown preview. Three pipelines (exact-match text search, EDT BSL preview, EDT
-     * refactoring service items) feed into a merged change list.
+     * Builds the markdown preview. The changes are numbered the way the write numbers them (see
+     * {@link #numberChanges}), each with its places: line, column and context read from the change's
+     * own edits, refined by EDT's exact text search where it found the same spot. The search's
+     * matches that no change rewrites are listed apart, without a number, and a search that did not
+     * run is said so in the answer rather than reading as "nothing found".
      */
     private String buildPreview(IProject project, String objectFqn, String newName, MdObject targetObject,
         Collection<IRefactoring> refactorings, int maxResults)
     {
         String oldName = targetObject.getName();
 
-        // Pipeline A: EDT exact-match text search (reflective). Degrades to empty on any failure.
-        Map<String, ExactMatchInfo> exactMatches;
-        try
-        {
-            exactMatches = buildExactMatchInfo(project, targetObject, newName);
-        }
-        catch (Exception e)
-        {
-            Activator.logError("Could not collect exact rename matches", e); //$NON-NLS-1$
-            exactMatches = Map.of();
-        }
+        // Pipeline A: EDT exact-match text search (reflective). Never throws; reports what it did.
+        ExactSearch search = runExactSearch(project, targetObject);
 
-        // Pipeline B: EDT native rename preview (reflective, no text-search side).
-        List<ChangePoint> edtBslPreviewChanges;
-        try
-        {
-            edtBslPreviewChanges = buildEdtBslPreviewChanges(project, targetObject, newName, exactMatches);
-        }
-        catch (Exception e)
-        {
-            Activator.logError("Could not assemble EDT BSL preview changes", e); //$NON-NLS-1$
-            edtBslPreviewChanges = List.of();
-        }
-
-        // Pipeline C: EDT refactoring service items + problems.
+        // The changes, numbered as the write will number them.
+        List<NumberedChange> numbered = numberChanges(refactorings);
+        Set<String> consumed = new HashSet<>();
         List<ChangePoint> allChanges = new ArrayList<>();
-        int[] indexCounter = {0};
-        for (IRefactoring refactoring : refactorings)
+        for (NumberedChange entry : numbered)
         {
-            String title = refactoring.getTitle();
-            Collection<IRefactoringItem> items = refactoring.getItems();
-            if (items != null)
+            if (entry.leaf == null)
             {
-                for (IRefactoringItem item : items)
-                {
-                    if (item instanceof INativeChangeRefactoringItem nativeItem)
-                    {
-                        Change nativeChange = nativeItem.getNativeChange();
-                        if (nativeChange != null)
-                        {
-                            collectFlatChanges(nativeChange, null, null, exactMatches, allChanges,
-                                indexCounter, title, item.isOptional(), oldName);
-                        }
-                    }
-                    else
-                    {
-                        // Regular rename item: not skippable, but the index must advance.
-                        allChanges.add(new ChangePoint(indexCounter[0]++, "rename", null, null, //$NON-NLS-1$
-                            item.getName(), item.isOptional(), item.isChecked(), title));
-                    }
-                }
+                // Regular rename item: not skippable, but the number is taken and shown.
+                allChanges.add(new ChangePoint(entry.index, "rename", null, null, entry.item.getName(), //$NON-NLS-1$
+                    entry.item.isOptional(), entry.item.isChecked(), -1, -1, null, null));
+                continue;
+            }
+            allChanges.addAll(placesOf(entry, search.matches, consumed));
+        }
+        List<ExactMatchInfo> uncovered = new ArrayList<>();
+        for (Map.Entry<String, ExactMatchInfo> match : search.matches.entrySet())
+        {
+            if (!consumed.contains(match.getKey()))
+            {
+                uncovered.add(match.getValue());
             }
         }
         List<String> allProblems = collectUnresolvedReferences(refactorings);
-
-        // Merge: overlay pipeline-B line/column/context/method onto pipeline-C bslRef entries when they
-        // line up 1:1 positionally.
-        applyEdtBslPreviewData(allChanges, edtBslPreviewChanges);
 
         // Assemble markdown.
         long enabledCount = allChanges.stream().filter(c -> c.enabled).count();
@@ -455,24 +440,34 @@ public class MetadataObjectRenamer implements IMcpTool
         sb.append("objectFqn: ").append(objectFqn).append('\n');
         sb.append("newName: ").append(newName).append('\n');
         sb.append("totalChanges: ").append(allChanges.size()).append('\n');
+        sb.append("numberedChanges: ").append(numbered.size()).append('\n');
         sb.append("enabledChanges: ").append(enabledCount).append('\n');
         sb.append("unresolvedReferences: ").append(allProblems.size()).append('\n');
-        sb.append("debugExactMatches: ").append(exactMatches.size()).append('\n');
+        sb.append("debugExactMatches: ").append(search.matches.size()).append('\n');
+        sb.append("exactSearch: ").append(search.status).append('\n');
         sb.append("---\n"); //$NON-NLS-1$
 
         sb.append("# Rename Dry Run: `").append(objectFqn).append("` → `").append(newName) //$NON-NLS-1$ //$NON-NLS-2$
             .append("`\n\n"); //$NON-NLS-1$
 
         sb.append("**Change points in total:** ").append(allChanges.size()).append(" | ") //$NON-NLS-1$ //$NON-NLS-2$
-            .append("**On by default:** ").append(enabledCount).append("\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
+            .append("**Numbered changes:** ").append(numbered.size()) //$NON-NLS-1$ //$NON-NLS-2$
+            .append(" | **On by default:** ").append(enabledCount).append("\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
 
         if (allChanges.size() > shown)
         {
             sb.append("_Listing ").append(shown).append(" out of ").append(allChanges.size()) //$NON-NLS-1$ //$NON-NLS-2$
-                .append(" entries. Add `maxResults=").append(allChanges.size()).append("` for the whole list._\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
+                .append(" places. Add `maxResults=").append(allChanges.size()).append("` for the whole list._\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
+        }
+
+        if (!ExactSearch.SEARCHED.equals(search.status))
+        {
+            sb.append("> ⚠️ ").append(MarkdownContainment.data(exactSearchWarning(search, project.getName(), oldName))) //$NON-NLS-1$
+                .append("\n\n"); //$NON-NLS-1$
         }
 
         sb.append("## Detected Changes\n\n"); //$NON-NLS-1$
+        sb.append("_One number per change, repeated on every place of that change; an empty group takes no number._\n\n"); //$NON-NLS-1$
         sb.append("| # | Kind | Details | Line | Col | On? | Optional | Project | FQN |\n"); //$NON-NLS-1$
         sb.append("|---|------|-------------|------|-----|---------|-----------|---------|-----|\n"); //$NON-NLS-1$
         for (int i = 0; i < shown; i++)
@@ -531,6 +526,43 @@ public class MetadataObjectRenamer implements IMcpTool
             }
         }
 
+        if (!uncovered.isEmpty())
+        {
+            sb.append("## Text mentions the rename will not change\n\n"); //$NON-NLS-1$
+            sb.append("_EDT's text search found ").append(uncovered.size()).append(" mention(s) of `") //$NON-NLS-1$ //$NON-NLS-2$
+                .append(oldName).append("` that no numbered change above rewrites. The rename leaves them as ") //$NON-NLS-1$
+                .append("they are, so they carry no number. Check them by hand._\n\n"); //$NON-NLS-1$
+            sb.append("| Where | Line | Col | Project | FQN |\n"); //$NON-NLS-1$
+            sb.append("|-------|------|-----|---------|-----|\n"); //$NON-NLS-1$
+            for (ExactMatchInfo info : uncovered)
+            {
+                sb.append("| ").append(MarkdownContainment.codeSpan(escapeMarkdownCell(info.where))) //$NON-NLS-1$
+                    .append(" | ").append(info.lineNumber > 0 ? String.valueOf(info.lineNumber) : "—") //$NON-NLS-1$ //$NON-NLS-2$
+                    .append(" | ").append(info.columnNumber > 0 ? String.valueOf(info.columnNumber) : "—") //$NON-NLS-1$ //$NON-NLS-2$
+                    .append(" | ").append(info.project != null ? escapeMarkdownCell(info.project) : "—") //$NON-NLS-1$ //$NON-NLS-2$
+                    .append(" | ").append(info.fqn != null ? escapeMarkdownCell(info.fqn) : "—") //$NON-NLS-1$ //$NON-NLS-2$
+                    .append(" |\n"); //$NON-NLS-1$
+            }
+            sb.append('\n');
+            for (ExactMatchInfo info : uncovered)
+            {
+                if (info.codeContext == null)
+                {
+                    continue;
+                }
+                sb.append("### — ").append(MarkdownContainment.codeSpan(escapeMarkdownCell(info.where))); //$NON-NLS-1$
+                if (info.lineNumber > 0)
+                {
+                    sb.append(':').append(info.lineNumber); //$NON-NLS-1$
+                }
+                if (info.methodName != null)
+                {
+                    sb.append(" — ").append(MarkdownContainment.codeSpan(info.methodName)); //$NON-NLS-1$
+                }
+                sb.append('\n').append(MarkdownContainment.fence("bsl", info.codeContext)).append('\n'); //$NON-NLS-1$
+            }
+        }
+
         if (!allProblems.isEmpty())
         {
             sb.append("## Unresolved References\n\n"); //$NON-NLS-1$
@@ -542,13 +574,43 @@ public class MetadataObjectRenamer implements IMcpTool
         }
 
         sb.append("> Re-run with `confirm=true` to apply it.\n"); //$NON-NLS-1$
-        sb.append("> Add `disableIndices='1,2,3'` to leave chosen change points out (skippable ones only).\n"); //$NON-NLS-1$
+        sb.append("> A number names one change. Add `disableIndices='1,2,3'` to leave out every place of those " //$NON-NLS-1$
+            + "numbers (skippable changes only).\n"); //$NON-NLS-1$
         return sb.toString();
     }
 
     /**
-     * Performs the rename: applies disableIndices first (matching the preview's traversal order), then
-     * runs each refactoring.
+     * The one-line warning for an exact search that did not run to the end.
+     *
+     * @param search what the search did
+     * @param projectName the project searched in
+     * @param oldName the former name searched for
+     * @return the sentence, without the leading marker
+     */
+    static String exactSearchWarning(ExactSearch search, String projectName, String oldName)
+    {
+        switch (search.status)
+        {
+            case ExactSearch.NO_MODULE_INDEX:
+                return "Exact-text search was not run: EDT has no main text search index for project '" //$NON-NLS-1$
+                    + projectName + "'. Places of `" + oldName + "` in modules, DCS and dynamic lists may be " //$NON-NLS-1$ //$NON-NLS-2$
+                    + "missing from the list."; //$NON-NLS-1$
+            case ExactSearch.PROJECT_LOADING:
+                return "Exact-text search was not run: EDT is still loading the project (its external property " //$NON-NLS-1$
+                    + "manager is not active yet). Run the preview again in a minute; places of `" + oldName //$NON-NLS-1$
+                    + "` may be missing from the list."; //$NON-NLS-1$
+            case ExactSearch.PARTIAL:
+                return "Exact-text search ran only partly: " + search.detail + ". Places of `" + oldName //$NON-NLS-1$ //$NON-NLS-2$
+                    + "` may be missing from the list."; //$NON-NLS-1$
+            default:
+                return "Exact-text search was not performed (" + search.detail + "). Places of `" + oldName //$NON-NLS-1$ //$NON-NLS-2$
+                    + "` may be missing from the list."; //$NON-NLS-1$
+        }
+    }
+
+    /**
+     * Performs the rename: applies disableIndices first, by the numbering the preview showed (see
+     * {@link #numberChanges}), then runs each refactoring.
      */
     private String performRename(String objectFqn, String newName, Collection<IRefactoring> refactorings,
         Set<Integer> disableIndices)
@@ -557,36 +619,29 @@ public class MetadataObjectRenamer implements IMcpTool
         // the status would not say any more which references stayed behind.
         List<String> unresolved = collectUnresolvedReferences(refactorings);
 
-        // Apply disableIndices BEFORE perform() - shared index counter, same traversal as the preview.
+        // Apply disableIndices BEFORE perform() - the numbering the preview showed, so a number
+        // switches off the change whose places carried it.
         if (!disableIndices.isEmpty())
         {
-            int[] indexCounter = {0};
-            for (IRefactoring refactoring : refactorings)
+            List<NumberedChange> numbered = numberChanges(refactorings);
+            for (NumberedChange entry : numbered)
             {
-                Collection<IRefactoringItem> items = refactoring.getItems();
-                if (items == null)
+                if (entry.leaf != null && disableIndices.contains(entry.index))
                 {
-                    continue;
+                    entry.leaf.setEnabled(false);
                 }
-                for (IRefactoringItem item : items)
+            }
+            Set<INativeChangeRefactoringItem> judged =
+                Collections.newSetFromMap(new IdentityHashMap<>());
+            for (NumberedChange entry : numbered)
+            {
+                if (entry.item instanceof INativeChangeRefactoringItem nativeItem && judged.add(nativeItem))
                 {
-                    if (item instanceof INativeChangeRefactoringItem nativeItem)
+                    // If all leaf changes under this native item are now disabled AND the item is
+                    // optional: uncheck it so EDT skips the whole subtree.
+                    if (nativeItem.isOptional() && isCompletelyDisabled(entry.nativeRoot))
                     {
-                        Change nativeChange = nativeItem.getNativeChange();
-                        if (nativeChange != null)
-                        {
-                            applyDisableToChange(nativeChange, disableIndices, indexCounter);
-                            // If all leaf changes under this native item are now disabled AND the item is
-                            // optional: uncheck it so EDT skips the whole subtree.
-                            if (nativeItem.isOptional() && isCompletelyDisabled(nativeChange))
-                            {
-                                nativeItem.setChecked(false);
-                            }
-                        }
-                    }
-                    else
-                    {
-                        indexCounter[0]++; // regular rename item - not skippable, but index advances
+                        nativeItem.setChecked(false);
                     }
                 }
             }
@@ -657,11 +712,61 @@ public class MetadataObjectRenamer implements IMcpTool
     }
 
     /**
-     * Recursively walks an LTK Change tree, disabling leaf changes whose global index is in
-     * disableIndices. The leaf-visit order MUST match {@link #collectFlatChanges}.
+     * Numbers the changes the write may switch off, in the order the write walks them: each
+     * refactoring's items in order; a native item's change tree depth-first, one number per
+     * non-composite leaf and none for an empty composite; a regular item one number it cannot skip.
+     * The preview and the apply both read this list, so their numbers cannot drift apart.
+     *
+     * @param refactorings the refactorings the service built
+     * @return every numbered change in order
      */
-    private void applyDisableToChange(Change change, Set<Integer> disableIndices, int[] indexCounter)
+    static List<NumberedChange> numberChanges(Collection<IRefactoring> refactorings)
     {
+        List<NumberedChange> out = new ArrayList<>();
+        int[] counter = {0};
+        for (IRefactoring refactoring : refactorings)
+        {
+            Collection<IRefactoringItem> items = refactoring.getItems();
+            if (items == null)
+            {
+                continue;
+            }
+            for (IRefactoringItem item : items)
+            {
+                if (item instanceof INativeChangeRefactoringItem nativeItem)
+                {
+                    Change nativeChange = nativeItem.getNativeChange();
+                    if (nativeChange != null)
+                    {
+                        numberLeaves(nativeChange, nativeChange, nativeItem, null, null, counter, out);
+                    }
+                }
+                else
+                {
+                    out.add(new NumberedChange(counter[0]++, null, null, item, null, null));
+                }
+            }
+        }
+        return out;
+    }
+
+    /**
+     * Walks one native change tree. A composite with a children array recurses and takes no number;
+     * anything else is a leaf and takes the next number. A BmObjectTextContentCompositeChange also
+     * names the project and object its children edit.
+     */
+    private static void numberLeaves(Change change, Change root, IRefactoringItem item, String contextFqn,
+        String contextProject, int[] counter, List<NumberedChange> out)
+    {
+        if (change instanceof BmObjectTextContentCompositeChange<?> bmComposite)
+        {
+            contextProject = bmComposite.getProjectName();
+            Object modifiedElement = bmComposite.getModifiedElement();
+            if (modifiedElement instanceof IBmObject bmObj)
+            {
+                contextFqn = safeTopFqn(bmObj);
+            }
+        }
         if (change instanceof CompositeChange composite)
         {
             Change[] children = composite.getChildren();
@@ -669,16 +774,12 @@ public class MetadataObjectRenamer implements IMcpTool
             {
                 for (Change child : children)
                 {
-                    applyDisableToChange(child, disableIndices, indexCounter);
+                    numberLeaves(child, root, item, contextFqn, contextProject, counter, out);
                 }
                 return;
             }
         }
-        int idx = indexCounter[0]++;
-        if (disableIndices.contains(idx))
-        {
-            change.setEnabled(false);
-        }
+        out.add(new NumberedChange(counter[0]++, change, root, item, contextFqn, contextProject));
     }
 
     /**
@@ -888,236 +989,280 @@ public class MetadataObjectRenamer implements IMcpTool
 
     // -- Cascade refactoring mechanism (reflective cross-bundle access) --
 
-    /**
-     * Pipeline A: drives EDT's exact-match text search via the BslBmRenameRefactoringProvider. Returns a
-     * map keyed by model/file match identity, carrying precise location data for true textual
-     * occurrences. On any exception returns an empty map (caller degrades to pipeline-C-only).
-     */
-    private Map<String, ExactMatchInfo> buildExactMatchInfo(IProject project, MdObject targetObject,
-        String newName) throws Exception
+    /** What pipeline A - EDT's exact-match text search - did and found. */
+    static final class ExactSearch
     {
-        Object bslInjector = getBslInjector();
-        Class<?> providerClass =
-            getClassOrThrow("com._1c.g5.v8.dt.bsl.bm.ui.refactoring.BslBmRenameRefactoringProvider"); //$NON-NLS-1$
-        Object renameProvider = bslInjector.getClass().getMethod("getInstance", Class.class) //$NON-NLS-1$
-            .invoke(bslInjector, providerClass);
+        /** The search ran over every search string. */
+        static final String SEARCHED = "searched"; //$NON-NLS-1$
 
-        Object renameContext = createRenameElementContext(targetObject);
-        Class<?> renameContextIface =
-            getClassOrThrow("org.eclipse.xtext.ui.refactoring.ui.IRenameElementContext"); //$NON-NLS-1$
+        /** Some search strings failed; the matches are the ones the others found. */
+        static final String PARTIAL = "partial"; //$NON-NLS-1$
 
-        Object refactoring = renameProvider.getClass()
-            .getMethod("getRenameRefactoring", renameContextIface, renameContextIface) //$NON-NLS-1$
-            .invoke(renameProvider, renameContextIface, renameContext);
-        Object processor = null;
-        if (refactoring != null)
-        {
-            processor = invokeNoArg(refactoring, "getProcessor"); //$NON-NLS-1$
-        }
-        if (processor == null)
-        {
-            processor = renameProvider.getClass()
-                .getMethod("getRenameProcessor", renameContextIface, renameContextIface) //$NON-NLS-1$
-                .invoke(renameProvider, renameContextIface, renameContext);
-        }
-        if (processor == null)
-        {
-            Activator.logWarning("rename_metadata_object: exact-match pipeline returned no rename processor"); //$NON-NLS-1$
-            return Map.of();
-        }
+        /** EDT has no main text search index for the project, so nothing was searched. */
+        static final String NO_MODULE_INDEX = "noModuleIndex"; //$NON-NLS-1$
 
-        Change normalChange = createRenameChange(refactoring, processor, newName);
-        String oldName = (String)invokeMethod(processor, "getOriginalName", new Class<?>[0]); //$NON-NLS-1$
-        EObject contextElement = (EObject)invokeMethod(processor, "getContextElement", new Class<?>[0]); //$NON-NLS-1$
-        if (normalChange == null || oldName == null || contextElement == null)
-        {
-            Activator.logWarning("rename_metadata_object: exact-match pipeline is missing base state: " //$NON-NLS-1$
-                + "changePresent=" + (normalChange != null) //$NON-NLS-1$
-                + ", originalName=" + oldName //$NON-NLS-1$
-                + ", contextPresent=" + (contextElement != null)); //$NON-NLS-1$
-            return Map.of();
-        }
+        /** EDT is still loading the project; nothing was searched. */
+        static final String PROJECT_LOADING = "projectLoading"; //$NON-NLS-1$
 
-        Class<?> supplierClass =
-            getClassOrThrow("com._1c.g5.v8.dt.bsl.bm.ui.refactoring.BslTextSearchRefactoringSupplier"); //$NON-NLS-1$
-        Object supplier = bslInjector.getClass().getMethod("getInstance", Class.class) //$NON-NLS-1$
-            .invoke(bslInjector, supplierClass);
+        /** The search could not be built or every search string failed. */
+        static final String NOT_PERFORMED = "notPerformed"; //$NON-NLS-1$
 
-        Object searchInjector = getSearchCoreInjector();
-        Class<?> factoryClass =
-            getClassOrThrow("com._1c.g5.v8.dt.search.core.refactoring.TextSearchRefactoringParticipantFactory"); //$NON-NLS-1$
-        Object factory = searchInjector.getClass().getMethod("getInstance", Class.class) //$NON-NLS-1$
-            .invoke(searchInjector, factoryClass);
+        String status = NOT_PERFORMED;
 
-        Class<?> supplierInterface =
-            getClassOrThrow("com._1c.g5.v8.dt.search.core.refactoring.ITextSearchRefactoringSupplier"); //$NON-NLS-1$
-        Method createMethod = findMethod(factory.getClass(), "create", Class.class, Class.class, //$NON-NLS-1$
-            Class.class, String.class, EObject.class, supplierInterface);
-        Object participant = createMethod.invoke(factory, String.class, EObject.class, supplierInterface,
-            oldName, contextElement, supplier);
+        /** Why the search fell short, for the statuses that have a reason. */
+        String detail;
 
-        Class<?> resultCollectorClass =
-            getClassOrThrow("com._1c.g5.v8.dt.search.core.refactoring.TextSearchRefactoringResultCollector"); //$NON-NLS-1$
-        Constructor<?> collectorCtor = resultCollectorClass.getDeclaredConstructor(String.class);
-        collectorCtor.setAccessible(true);
-        Object collector = collectorCtor.newInstance(oldName);
-
-        Class<?> scopeSettingsClass =
-            getClassOrThrow("com._1c.g5.v8.dt.search.core.TextSearchScopeSettings"); //$NON-NLS-1$
-        Object searchScopeSettings = scopeSettingsClass.getDeclaredConstructor().newInstance();
-
-        Class<?> searchInClass = getClassOrThrow("com._1c.g5.v8.dt.search.core.SearchIn"); //$NON-NLS-1$
-        Object modules = getEnumConstant("com._1c.g5.v8.dt.search.core.SearchIn", "MODULES"); //$NON-NLS-1$ //$NON-NLS-2$
-        Object dcs = getEnumConstant("com._1c.g5.v8.dt.search.core.SearchIn", "DCS"); //$NON-NLS-1$ //$NON-NLS-2$
-        Object dynamicListQuery =
-            getEnumConstant("com._1c.g5.v8.dt.search.core.SearchIn", "DYNAMIC_LIST_QUERY"); //$NON-NLS-1$ //$NON-NLS-2$
-        Object searchInArray = arrayOf(searchInClass, modules, dcs, dynamicListQuery);
-        Method addSearchInMethod =
-            findMethod(searchScopeSettings.getClass(), "addSearchIn", searchInClass.arrayType()); //$NON-NLS-1$
-        addSearchInMethod.invoke(searchScopeSettings, searchInArray);
-
-        Method getProjectsMethod =
-            findMethod(participant.getClass(), "getProjects", Class.class, IProject.class); //$NON-NLS-1$
-        Object projects = getProjectsMethod.invoke(participant, IProject.class, project);
-        Method addProjectsMethod =
-            findMethod(searchScopeSettings.getClass(), "addProjects", Class.class, Collection.class); //$NON-NLS-1$
-        addProjectsMethod.invoke(searchScopeSettings, Collection.class, projects);
-
-        // Pull three private fields by name off the participant.
-        Object textSearchIndexProvider = getFieldValue(participant, "textSearchIndexProvider"); //$NON-NLS-1$
-        Object managerRegistry = getFieldValue(participant, "managerRegistry"); //$NON-NLS-1$
-        Object hostResourceManager = getFieldValue(participant, "hostResourceManager"); //$NON-NLS-1$
-
-        Method getSearchStringsMethod = findMethod(supplier.getClass(), "getSearchStrings", Class.class, //$NON-NLS-1$
-            Class.class, EObject.class, String.class);
-        Object searchStrings = getSearchStringsMethod.invoke(supplier, EObject.class, String.class,
-            contextElement, oldName);
-
-        Class<?> searcherClass = getClassOrThrow("com._1c.g5.v8.dt.search.core.TextSearcher"); //$NON-NLS-1$
-        Class<?> collectorInterface = getClassOrThrow("com._1c.g5.v8.dt.search.core.ISearchResultCollector"); //$NON-NLS-1$
-        Class<?> bmModelManagerClass = getClassOrThrow("com._1c.g5.v8.dt.core.platform.IBmModelManager"); //$NON-NLS-1$
-        Class<?> indexProviderClass =
-            getClassOrThrow("com._1c.g5.v8.dt.search.core.text.ITextSearchIndexProvider"); //$NON-NLS-1$
-        Class<?> externalPropMgrRegistryClass =
-            getClassOrThrow("com._1c.g5.v8.dt.md.IExternalPropertyManagerRegistry"); //$NON-NLS-1$
-        Class<?> hostResMgrClass =
-            getClassOrThrow("com._1c.g5.v8.dt.core.platform.management.IDtHostResourceManager"); //$NON-NLS-1$
-        Constructor<?> searcherCtor = searcherClass.getDeclaredConstructor(String.class, boolean.class,
-            scopeSettingsClass, collectorInterface, bmModelManagerClass, indexProviderClass,
-            externalPropMgrRegistryClass, hostResMgrClass);
-        searcherCtor.setAccessible(true);
-
-        // Iterable of search strings; if it isn't iterable for some reason we abort to empty map.
-        Iterable<?> searchStringIterable = (Iterable<?>)searchStrings;
-        for (Object searchStringObj : searchStringIterable)
-        {
-            String searchString = (String)searchStringObj;
-            Object searcher = searcherCtor.newInstance(searchString, Boolean.FALSE, searchScopeSettings,
-                collector, Activator.getDefault().getBmModelManager(), textSearchIndexProvider,
-                managerRegistry, hostResourceManager);
-            Method searchMethod = findMethod(searcher.getClass(), "search", Class.class, IProgressMonitor.class); //$NON-NLS-1$
-            searchMethod.invoke(searcher, IProgressMonitor.class, new NullProgressMonitor());
-        }
-
-        Class<?> simpleCollectorClass =
-            getClassOrThrow("com._1c.g5.v8.dt.search.core.SimpleSearchResultCollector"); //$NON-NLS-1$
-        Method getMatchesMethod = findMethod(supplier.getClass(), "getMatches", Class.class, Class.class, //$NON-NLS-1$
-            Change.class, simpleCollectorClass);
-        Object matches = getMatchesMethod.invoke(supplier, Change.class, simpleCollectorClass, normalChange,
-            collector);
-
-        return toExactMatchMap(matches);
+        /** Every match found, keyed by its match key. */
+        final Map<String, ExactMatchInfo> matches = new LinkedHashMap<>();
     }
 
     /**
-     * Pipeline B: same BslBmRenameRefactoringProvider rename Change, WITHOUT the text-search side.
-     * Flattens the Change tree into ChangePoints via {@link #collectFlatChanges}.
+     * Pipeline A: EDT's exact-match text search for the former name over modules, DCS and dynamic
+     * list queries, driven the way EDT's own rename drives it. Never throws: whatever kept the search
+     * from running is reported in the status, because a search that did not run must not read as
+     * "nothing found".
+     * <p>
+     * The rename processor is asked for the BSL rename, never the wrapping BslRenameRefactoring:
+     * the wrapper's createChange runs this very search a second time and folds every match into a
+     * change of its own, so the places the rename does not rewrite could not be told from the ones
+     * it does. The processor's own Change is not built either - the write is the refactoring
+     * service's tree, and coverage is decided against that tree, so the processor is read only for
+     * the former name and the context element the search needs.
+     * </p>
+     *
+     * @param project the project to search in
+     * @param targetObject the object being renamed
+     * @return what the search did and found
      */
-    private List<ChangePoint> buildEdtBslPreviewChanges(IProject project, MdObject targetObject,
-        String newName, Map<String, ExactMatchInfo> exactMatches)
+    private ExactSearch runExactSearch(IProject project, MdObject targetObject)
     {
+        ExactSearch search = new ExactSearch();
         try
         {
+            Bundle core = Platform.getBundle(SEARCH_CORE);
+            if (core == null || core.getState() == Bundle.UNINSTALLED)
+            {
+                search.detail = "EDT search bundle " + SEARCH_CORE + " is unavailable"; //$NON-NLS-1$
+                return search;
+            }
             Object bslInjector = getBslInjector();
-            Class<?> providerClass =
-                getClassOrThrow("com._1c.g5.v8.dt.bsl.bm.ui.refactoring.BslBmRenameRefactoringProvider"); //$NON-NLS-1$
-            Object renameProvider = bslInjector.getClass().getMethod("getInstance", Class.class) //$NON-NLS-1$
-                .invoke(bslInjector, providerClass);
-
+            Object renameProvider = getInstance(bslInjector,
+                getClassOrThrow("com._1c.g5.v8.dt.bsl.bm.ui.refactoring.BslBmRenameRefactoringProvider")); //$NON-NLS-1$
             Object renameContext = createRenameElementContext(targetObject);
             Class<?> renameContextIface =
                 getClassOrThrow("org.eclipse.xtext.ui.refactoring.ui.IRenameElementContext"); //$NON-NLS-1$
-
-            Object refactoring = renameProvider.getClass()
-                .getMethod("getRenameRefactoring", renameContextIface, renameContextIface) //$NON-NLS-1$
-                .invoke(renameProvider, renameContextIface, renameContext);
-            Object processor = null;
-            if (refactoring != null)
-            {
-                processor = invokeNoArg(refactoring, "getProcessor"); //$NON-NLS-1$
-            }
+            Object processor = renameProvider.getClass()
+                .getMethod("getRenameProcessor", renameContextIface) //$NON-NLS-1$
+                .invoke(renameProvider, renameContext);
             if (processor == null)
             {
-                processor = renameProvider.getClass()
-                    .getMethod("getRenameProcessor", renameContextIface, renameContextIface) //$NON-NLS-1$
-                    .invoke(renameProvider, renameContextIface, renameContext);
+                search.detail = "EDT built no rename processor for the object"; //$NON-NLS-1$
+                Activator.logWarning("rename_metadata_object: exact-match pipeline returned no rename processor"); //$NON-NLS-1$
+                return search;
             }
-            if (refactoring == null || processor == null)
+            String oldName = (String)invokeMethod(processor, "getOriginalName", new Class<?>[0]); //$NON-NLS-1$
+            EObject contextElement = (EObject)invokeMethod(processor, "getContextElement", new Class<?>[0]); //$NON-NLS-1$
+            if (oldName == null || contextElement == null)
             {
-                return List.of();
+                search.detail = "the rename processor carries no original name or context element"; //$NON-NLS-1$
+                Activator.logWarning("rename_metadata_object: exact-match pipeline is missing base state: " //$NON-NLS-1$
+                    + "originalName=" + (oldName != null) //$NON-NLS-1$
+                    + ", contextPresent=" + (contextElement != null)); //$NON-NLS-1$
+                return search;
             }
-            Change edtChange = createRenameChange(refactoring, processor, newName);
-            if (edtChange == null)
+
+            Class<?> supplierClass =
+                getClassOrThrow("com._1c.g5.v8.dt.bsl.bm.ui.refactoring.BslTextSearchRefactoringSupplier"); //$NON-NLS-1$
+            Object supplier = getInstance(bslInjector, supplierClass);
+            Object searchInjector = getSearchCoreInjector();
+            if (searchInjector == null)
             {
-                return List.of();
+                search.detail = "the EDT search injector is unavailable"; //$NON-NLS-1$
+                return search;
             }
-            List<ChangePoint> edtChanges = new ArrayList<>();
-            int[] indexCounter = {0};
-            collectFlatChanges(edtChange, null, null, exactMatches, edtChanges, indexCounter, "edt-preview", //$NON-NLS-1$
-                false, targetObject.getName());
-            return edtChanges;
+            Object factory = getInstance(searchInjector,
+                getClassOrThrow("com._1c.g5.v8.dt.search.core.refactoring.TextSearchRefactoringParticipantFactory")); //$NON-NLS-1$
+            Class<?> supplierInterface =
+                getClassOrThrow("com._1c.g5.v8.dt.search.core.refactoring.ITextSearchRefactoringSupplier"); //$NON-NLS-1$
+            Object participant = factory.getClass()
+                .getMethod("create", String.class, EObject.class, supplierInterface) //$NON-NLS-1$
+                .invoke(factory, oldName, contextElement, supplier);
+
+            Class<?> indexProviderClass =
+                getClassOrThrow("com._1c.g5.v8.dt.search.core.text.ITextSearchIndexProvider"); //$NON-NLS-1$
+            Class<?> externalPropMgrRegistryClass =
+                getClassOrThrow("com._1c.g5.v8.dt.md.IExternalPropertyManagerRegistry"); //$NON-NLS-1$
+            Class<?> hostResMgrClass =
+                getClassOrThrow("com._1c.g5.v8.dt.core.platform.management.IDtHostResourceManager"); //$NON-NLS-1$
+            Object indexProvider = getInstance(searchInjector, indexProviderClass);
+            Object externalPropMgrRegistry = getInstance(searchInjector, externalPropMgrRegistryClass);
+            Object hostResourceManager = getInstance(searchInjector, hostResMgrClass);
+
+            // No main text index, nothing to search in. Said plainly instead of a search that
+            // would answer "nothing found".
+            if (Boolean.FALSE.equals(mainIndexExists(core, indexProviderClass, indexProvider, project)))
+            {
+                search.status = ExactSearch.NO_MODULE_INDEX;
+                return search;
+            }
+
+            Collection<?> searchStrings = (Collection<?>)supplier.getClass()
+                .getMethod("getSearchStrings", EObject.class, String.class) //$NON-NLS-1$
+                .invoke(supplier, contextElement, oldName);
+
+            Class<?> resultCollectorClass =
+                getClassOrThrow("com._1c.g5.v8.dt.search.core.refactoring.TextSearchRefactoringResultCollector"); //$NON-NLS-1$
+            Object collector = resultCollectorClass.getConstructor(String.class).newInstance(oldName);
+
+            Class<?> scopeSettingsClass = getClassOrThrow("com._1c.g5.v8.dt.search.core.TextSearchScopeSettings"); //$NON-NLS-1$
+            Object searchScopeSettings = scopeSettingsClass.getConstructor().newInstance();
+            Class<?> searchInClass = getClassOrThrow("com._1c.g5.v8.dt.search.core.SearchIn"); //$NON-NLS-1$
+            Object modules = getEnumConstant("com._1c.g5.v8.dt.search.core.SearchIn", "MODULES"); //$NON-NLS-1$ //$NON-NLS-2$
+            Object dcs = getEnumConstant("com._1c.g5.v8.dt.search.core.SearchIn", "DCS"); //$NON-NLS-1$ //$NON-NLS-2$
+            Object dynamicListQuery =
+                getEnumConstant("com._1c.g5.v8.dt.search.core.SearchIn", "DYNAMIC_LIST_QUERY"); //$NON-NLS-1$ //$NON-NLS-2$
+            scopeSettingsClass.getMethod("addSearchIn", searchInClass.arrayType()) //$NON-NLS-1$
+                .invoke(searchScopeSettings, arrayOf(searchInClass, modules, dcs, dynamicListQuery));
+            // The projects EDT's own rename would search: the project and its dependent extensions.
+            Object projects = participant.getClass().getMethod("getProjects", IProject.class) //$NON-NLS-1$
+                .invoke(participant, project);
+            scopeSettingsClass.getMethod("addProjects", Collection.class).invoke(searchScopeSettings, projects); //$NON-NLS-1$
+
+            Class<?> searcherClass = core.loadClass(SEARCH_CORE + ".TextSearcher"); //$NON-NLS-1$
+            Class<?> collectorInterface = getClassOrThrow("com._1c.g5.v8.dt.search.core.ISearchResultCollector"); //$NON-NLS-1$
+            // The descriptor differs by release: 12.3 takes a boolean after the search string, 13 does
+            // not, 14 drops the boolean and appends the derived-data provider.
+            Constructor<?> searcherCtor = TextSearcherCompatibility.select(searcherClass,
+                new Class<?>[] {scopeSettingsClass, collectorInterface, IBmModelManager.class, indexProviderClass,
+                    externalPropMgrRegistryClass, hostResMgrClass},
+                () -> core.loadClass(DERIVED_PROVIDER));
+            Method searchMethod = searcherClass.getMethod("search", IProgressMonitor.class); //$NON-NLS-1$
+            IBmModelManager modelManager = Activator.getDefault().getBmModelManager();
+            Object derivedProvider =
+                searcherCtor.getParameterCount() == 8 && searcherCtor.getParameterTypes()[1] != boolean.class
+                    ? getInstance(searchInjector, searcherCtor.getParameterTypes()[7]) : null;
+
+            int attempted = 0;
+            int failed = 0;
+            Throwable firstFailure = null;
+            for (Object searchStringObj : searchStrings)
+            {
+                attempted++;
+                String searchString = (String)searchStringObj;
+                try
+                {
+                    Object[] standard = {searchString, searchScopeSettings, collector, modelManager, indexProvider,
+                        externalPropMgrRegistry, hostResourceManager};
+                    Object searcher =
+                        searcherCtor.newInstance(TextSearcherCompatibility.arguments(searcherCtor, standard,
+                            () -> derivedProvider));
+                    searchMethod.invoke(searcher, new NullProgressMonitor());
+                }
+                catch (ReflectiveOperationException | RuntimeException | LinkageError ex)
+                {
+                    failed++;
+                    Throwable cause = EdtMetadataSearch.root(ex);
+                    if (firstFailure == null)
+                    {
+                        firstFailure = cause;
+                    }
+                    Activator.logWarning("rename_metadata_object: exact search failed for one search string: " //$NON-NLS-1$
+                        + TextSuggest.safeMessage(cause));
+                }
+            }
+            if (firstFailure != null)
+            {
+                if (failed == attempted)
+                {
+                    // Nothing was searched: the failure stands for the whole search.
+                    reportSearchFailure(search, firstFailure);
+                    return search;
+                }
+                search.status = ExactSearch.PARTIAL;
+                search.detail = failed + " of " + attempted + " search strings failed (" //$NON-NLS-1$ //$NON-NLS-2$
+                    + TextSuggest.safeMessage(firstFailure) + ")"; //$NON-NLS-1$
+            }
+            else
+            {
+                search.status = ExactSearch.SEARCHED;
+            }
+
+            Class<?> simpleCollectorClass = getClassOrThrow("com._1c.g5.v8.dt.search.core.SimpleSearchResultCollector"); //$NON-NLS-1$
+            // Every match of the collector, not only the ones overlapping a change: the ones no
+            // change rewrites are what the preview must still show.
+            Object matches = simpleCollectorClass.getMethod("getMatches").invoke(collector); //$NON-NLS-1$
+            search.matches.putAll(toExactMatchMap(matches));
         }
-        catch (Exception e)
+        catch (Exception | LinkageError ex)
         {
-            Activator.logError("Could not assemble EDT BSL preview changes", e); //$NON-NLS-1$
-            return List.of();
+            reportSearchFailure(search, EdtMetadataSearch.root(ex));
+        }
+        return search;
+    }
+
+    /**
+     * Records why the search did not run: EDT still loading the project is its own status, anything
+     * else is "not performed" with the reason.
+     */
+    private static void reportSearchFailure(ExactSearch search, Throwable cause)
+    {
+        if (EdtMetadataSearch.isProjectLoading(cause))
+        {
+            search.status = ExactSearch.PROJECT_LOADING;
+            Activator.logWarning("rename_metadata_object: exact search deferred, EDT is loading the project"); //$NON-NLS-1$
+            return;
+        }
+        search.status = ExactSearch.NOT_PERFORMED;
+        search.detail = cause.getClass().getSimpleName() + ": " + TextSuggest.safeMessage(cause); //$NON-NLS-1$
+        Activator.logError("rename_metadata_object: exact search was not performed", cause); //$NON-NLS-1$
+    }
+
+    /**
+     * Whether EDT's main text search index exists for the project: {@code false} when there is none,
+     * {@code true} when the index says it exists, {@code null} when it cannot be told - then the
+     * search runs anyway and its own outcome is reported.
+     */
+    private static Boolean mainIndexExists(Bundle core, Class<?> indexProviderClass, Object indexProvider,
+        IProject project)
+    {
+        try
+        {
+            Object index = indexProviderClass.getMethod("get", IProject.class).invoke(indexProvider, project); //$NON-NLS-1$
+            if (index == null)
+            {
+                return Boolean.FALSE;
+            }
+            Class<?> base = core.loadClass("com._1c.g5.v8.dt.internal.search.core.text.BaseTextSearchIndex"); //$NON-NLS-1$
+            if (!base.isInstance(index))
+            {
+                return null;
+            }
+            Method check = base.getDeclaredMethod("isMainIndexExists"); //$NON-NLS-1$
+            check.setAccessible(true);
+            return (Boolean)check.invoke(index);
+        }
+        catch (ReflectiveOperationException | RuntimeException ex)
+        {
+            // The index state is a courtesy, not a gate: an index that cannot be asked (a release
+            // without BaseTextSearchIndex, an index being rebuilt) is searched anyway, and the
+            // search then reports its own outcome.
+            return null;
         }
     }
 
     /**
-     * Drives the LTK rename processor / refactoring to produce its Change object.
+     * An injector's {@code getInstance(Class)}, the way EDT's own code asks its services. The runtime
+     * class is Guice's package-private InjectorImpl, whose public method is not accessible from here
+     * until it is opened, so the method is opened rather than looked up on the public Injector type.
      */
-    private Change createRenameChange(Object refactoring, Object processor, String newName) throws Exception
+    private static Object getInstance(Object injector, Class<?> type) throws Exception
     {
-        Class<?> processorClass = processor.getClass();
-        // setNewName is on the processor and takes a type token + value.
-        Method setNewNameMethod = findMethod(processorClass, "setNewName", Class.class, String.class); //$NON-NLS-1$
-        setNewNameMethod.invoke(processor, String.class, newName);
-
-        NullProgressMonitor progressMonitor = new NullProgressMonitor();
-        if (refactoring != null)
+        Method getInstance = injector.getClass().getMethod("getInstance", Class.class); //$NON-NLS-1$
+        if (!getInstance.canAccess(injector))
         {
-            Method checkInitial =
-                findMethod(refactoring.getClass(), "checkInitialConditions", Class.class, IProgressMonitor.class); //$NON-NLS-1$
-            checkInitial.invoke(refactoring, IProgressMonitor.class, progressMonitor);
-            Method checkFinal =
-                findMethod(refactoring.getClass(), "checkFinalConditions", Class.class, IProgressMonitor.class); //$NON-NLS-1$
-            checkFinal.invoke(refactoring, IProgressMonitor.class, progressMonitor);
-            Method createChange =
-                findMethod(refactoring.getClass(), "createChange", Class.class, IProgressMonitor.class); //$NON-NLS-1$
-            return (Change)createChange.invoke(refactoring, IProgressMonitor.class, progressMonitor);
+            getInstance.setAccessible(true);
         }
-        // Processor-only path - checkFinalConditions takes two type tokens + monitor + context.
-        Method checkInitial =
-            findMethod(processorClass, "checkInitialConditions", Class.class, IProgressMonitor.class); //$NON-NLS-1$
-        checkInitial.invoke(processor, IProgressMonitor.class, progressMonitor);
-        Method checkFinal = findMethod(processorClass, "checkFinalConditions", Class.class, Class.class, //$NON-NLS-1$
-            IProgressMonitor.class, CheckConditionsContext.class);
-        checkFinal.invoke(processor, IProgressMonitor.class, CheckConditionsContext.class, progressMonitor,
-            new CheckConditionsContext());
-        Method createChange =
-            findMethod(processorClass, "createChange", Class.class, IProgressMonitor.class); //$NON-NLS-1$
-        return (Change)createChange.invoke(processor, IProgressMonitor.class, progressMonitor);
+        return getInstance.invoke(injector, type);
     }
 
     /**
@@ -1142,7 +1287,9 @@ public class MetadataObjectRenamer implements IMcpTool
                     int textLength = intValue(invokeNoArg(match, "getTextLength")); //$NON-NLS-1$
                     if (file != null)
                     {
-                        result.put(getFileMatchKey(file, fileOffset, textLength), info);
+                        String key = getFileMatchKey(file, fileOffset, textLength);
+                        info.key = key;
+                        result.put(key, info);
                     }
                 }
             }
@@ -1155,7 +1302,9 @@ public class MetadataObjectRenamer implements IMcpTool
                     EStructuralFeature feature = (EStructuralFeature)invokeNoArg(match, "getFeature"); //$NON-NLS-1$
                     int textOffset = intValue(invokeNoArg(match, "getTextOffset")); //$NON-NLS-1$
                     int textLength = intValue(invokeNoArg(match, "getTextLength")); //$NON-NLS-1$
-                    result.put(getModelMatchKey(objectId, feature, textOffset, textLength), info);
+                    String key = getModelMatchKey(objectId, feature, textOffset, textLength);
+                    info.key = key;
+                        result.put(key, info);
                 }
             }
         }
@@ -1174,26 +1323,26 @@ public class MetadataObjectRenamer implements IMcpTool
             {
                 return null;
             }
-            int lineNumber = intValue(invokeNoArg(match, "getLineNumber")); //$NON-NLS-1$
+            long lineNumber = longValue(invokeNoArg(match, "getLineNumber")); //$NON-NLS-1$
             String fqn = getBslFqn(file);
             String project = file.getProject().getName();
             String content = BslModuleAccess.readFileText(file);
             int fileOffset = intValue(invokeNoArg(match, "getFileOffset")); //$NON-NLS-1$
             int columnNumber = computeColumnNumber(content, fileOffset);
-            String codeContext = extractContext(content, lineNumber);
+            String codeContext = extractContext(content, (int)lineNumber);
             String methodName = null;
             Module module = BslModuleAccess.loadModule(file.getProject(),
                 BslModuleAccess.extractModulePath(file.getFullPath().toString()));
             if (module != null)
             {
-                methodName = findContainingMethodAst(module, lineNumber);
+                methodName = findContainingMethodAst(module, (int)lineNumber);
             }
             if (methodName == null)
             {
-                methodName = findContainingMethodText(content, lineNumber);
+                methodName = findContainingMethodText(content, (int)lineNumber);
             }
-            return new ExactMatchInfo(file.getFullPath().toString(), fileOffset, lineNumber, columnNumber,
-                codeContext, methodName, fqn, project);
+            return new ExactMatchInfo(file.getFullPath().toString(), fileOffset, (int)lineNumber, columnNumber,
+                codeContext, methodName, fqn, project, file.getProjectRelativePath().toString());
         }
         catch (Exception e)
         {
@@ -1237,11 +1386,13 @@ public class MetadataObjectRenamer implements IMcpTool
                 IBmObject top = bmObject.bmGetTopObject();
                 if (top != null)
                 {
-                    fqn = top.bmGetFqn();
+                    fqn = safeTopFqn(top);
                 }
             }
-            return new ExactMatchInfo(null, textOffset, lineNumber, columnNumber,
-                extractContext(content, lineNumber), null, fqn, project);
+            String owner = objectFqn((EObject)resolved);
+            String where = feature != null ? owner + "." + feature.getName() : owner; //$NON-NLS-1$
+            return new ExactMatchInfo(null, textOffset, lineNumber, columnNumber, extractContext(content, lineNumber),
+                null, fqn, project, where);
         }
         catch (Exception e)
         {
@@ -1263,134 +1414,50 @@ public class MetadataObjectRenamer implements IMcpTool
         return "(" + objectId + "," + feature.getFeatureID() + ")[" + offset + "," + length + "]"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
     }
 
-    private static String getExactMatchIdentity(ExactMatchInfo info)
-    {
-        return info.project + "|" + info.fqn + "|" + info.matchOffset; //$NON-NLS-1$ //$NON-NLS-2$
-    }
-
     /**
-     * The trickiest method in the tool. Flattens an LTK Change tree into a flat list of ChangePoints with
-     * globally-monotonic indices. For each leaf it tries three sources for line/column/context/method, in
-     * order: exact-match lookup, BmObjectTextContentChange content/edit parsing, source-file content/edit
-     * parsing.
-     * <p>
-     * Branch order is load-bearing - callers depend on the index sequence matching what the preview
-     * showed.
-     * </p>
+     * The places of one numbered leaf, all carrying the leaf's number: the exact matches that fall
+     * inside its edits (taken from the search once, never twice), then the edits the matches did not
+     * cover, read from the content the change rewrites - a BM object's feature or a source file.
+     * A leaf whose places cannot be read at all is one row without a location.
      */
-    @SuppressWarnings("unchecked")
-    private void collectFlatChanges(Change change, String currentFqn, String currentProject,
-        Map<String, ExactMatchInfo> exactMatches, List<ChangePoint> result, int[] indexCounter,
-        String refactoringTitle, boolean optional, String oldName)
+    private List<ChangePoint> placesOf(NumberedChange entry, Map<String, ExactMatchInfo> exactMatches,
+        Set<String> consumed)
     {
-        // Branch 1: BmObjectTextContentCompositeChange updates currentProject/currentFqn and falls through.
-        if (change instanceof BmObjectTextContentCompositeChange<?> bmComposite)
+        Change leaf = entry.leaf;
+        boolean enabled = leaf.isEnabled();
+        List<ExactMatchInfo> exact = findExactMatchInfos(leaf, exactMatches);
+        exact.removeIf(info -> consumed.contains(info.key));
+        for (ExactMatchInfo info : exact)
         {
-            currentProject = bmComposite.getProjectName();
-            Object modifiedElement = bmComposite.getModifiedElement();
-            if (modifiedElement instanceof IBmObject bmObj)
-            {
-                currentFqn = safeTopFqn(bmObj);
-            }
+            consumed.add(info.key);
         }
+        logPreviewMapping(leaf, entry.contextFqn, entry.contextProject, exact.size());
 
-        // Branch 2: CompositeChange recurses on children.
-        if (change instanceof CompositeChange composite)
+        String fqn = entry.contextFqn;
+        String project = entry.contextProject;
+        String content = null;
+        TextEdit edit = null;
+        Module module = null;
+        try
         {
-            Change[] children = composite.getChildren();
-            if (children != null && children.length > 0)
+            if (leaf instanceof BmObjectTextContentChange<?> bmChange)
             {
-                for (Change child : children)
-                {
-                    collectFlatChanges(child, currentFqn, currentProject, exactMatches, result, indexCounter,
-                        refactoringTitle, optional, oldName);
-                }
-                return;
-            }
-        }
-
-        // Branch 3: leaf / non-composite handling.
-        boolean hasExactMatches = exactMatches != null && !exactMatches.isEmpty();
-        boolean isBslReferenceChange = isBslReferenceChange(change, currentFqn);
-        boolean isFullTextSearchChange = isFullTextSearchSourceFileChange(change);
-        boolean addedFallbackChange = false;
-        int lineNumber = -1;
-        int columnNumber = -1;
-        String codeContext = null;
-        String methodName = null;
-        String fqn = currentFqn;
-        String project = currentProject;
-        List<ExactMatchInfo> exactMatchInfos = findExactMatchInfos(change, exactMatches);
-        logPreviewMapping(change, fqn, project, exactMatchInfos.size());
-
-        // Branch A: exact matches present.
-        if (!exactMatchInfos.isEmpty())
-        {
-            for (ExactMatchInfo exactMatch : exactMatchInfos)
-            {
-                String exactFqn = exactMatch.fqn != null ? exactMatch.fqn : fqn;
-                String exactProject = exactMatch.project != null ? exactMatch.project : project;
-                result.add(new ChangePoint(indexCounter[0]++, "bslRef", exactFqn, exactProject, //$NON-NLS-1$
-                    change.getName(), optional, change.isEnabled(), refactoringTitle, exactMatch.lineNumber,
-                    exactMatch.columnNumber, exactMatch.codeContext, exactMatch.methodName));
-            }
-            return;
-        }
-
-        // Branch B: BmObjectTextContentChange fallback.
-        else if (change instanceof BmObjectTextContentChange<?> bmChange)
-        {
-            try
-            {
-                project = bmChange.getProjectName();
+                project = projectNameOf(bmChange);
                 Object modifiedElement = bmChange.getModifiedElement();
-                EObject bmObj = modifiedElement instanceof EObject ? (EObject)modifiedElement : null;
                 if (modifiedElement instanceof IBmObject ibm)
                 {
                     fqn = safeTopFqn(ibm);
                 }
-                String content = bmChange.getCurrentContent(new NullProgressMonitor());
-                TextEdit edit = bmChange.getEdit();
-                if (content != null && !content.isEmpty() && edit != null)
+                if (modifiedElement instanceof Module ownerModule)
                 {
-                    List<TextEdit> leafEdits = getLeafEdits(edit);
-                    if (!leafEdits.isEmpty())
-                    {
-                        for (TextEdit leafEdit : leafEdits)
-                        {
-                            int matchedLineNumber = computeLineNumber(content, leafEdit.getOffset());
-                            int matchedColumnNumber = computeColumnNumber(content, leafEdit.getOffset());
-                            String matchedCodeContext = extractContext(content, matchedLineNumber);
-                            String matchedMethodName = null;
-                            if (bmObj instanceof Module module)
-                            {
-                                matchedMethodName = findContainingMethodAst(module, matchedLineNumber);
-                            }
-                            if (matchedMethodName == null)
-                            {
-                                matchedMethodName = findContainingMethodText(content, matchedLineNumber);
-                            }
-                            result.add(new ChangePoint(indexCounter[0]++, "bslRef", fqn, project, //$NON-NLS-1$
-                                change.getName(), optional, change.isEnabled(), refactoringTitle,
-                                matchedLineNumber, matchedColumnNumber, matchedCodeContext,
-                                matchedMethodName));
-                        }
-                        addedFallbackChange = true;
-                    }
+                    module = ownerModule;
                 }
+                content = bmChange.getCurrentContent(new NullProgressMonitor());
+                edit = bmChange.getEdit();
             }
-            catch (Exception e)
+            else
             {
-                Activator.logError("Could not extract BSL change location", e); //$NON-NLS-1$
-            }
-        }
-
-        // Branch C: source-file fallback (non-Bm, non-exact).
-        else
-        {
-            try
-            {
-                IFile file = getIFile(change);
+                IFile file = getIFile(leaf);
                 if (file != null)
                 {
                     project = file.getProject().getName();
@@ -1399,102 +1466,96 @@ public class MetadataObjectRenamer implements IMcpTool
                     {
                         fqn = resolvedFqn;
                     }
-                    String content = BslModuleAccess.readFileText(file);
-                    TextEdit edit = getChangeEdit(change);
-                    if (content != null && !content.isEmpty() && edit != null)
-                    {
-                        List<TextEdit> leafEdits = getLeafEdits(edit);
-                        if (!leafEdits.isEmpty())
-                        {
-                            Module module = BslModuleAccess.loadModule(file.getProject(),
-                                BslModuleAccess.extractModulePath(file.getFullPath().toString()));
-                            for (TextEdit leafEdit : leafEdits)
-                            {
-                                int matchedLineNumber = computeLineNumber(content, leafEdit.getOffset());
-                                int matchedColumnNumber = computeColumnNumber(content, leafEdit.getOffset());
-                                String matchedCodeContext = extractContext(content, matchedLineNumber);
-                                String matchedMethodName = null;
-                                if (module != null)
-                                {
-                                    matchedMethodName =
-                                        findContainingMethodAst(module, matchedLineNumber);
-                                }
-                                if (matchedMethodName == null)
-                                {
-                                    matchedMethodName =
-                                        findContainingMethodText(content, matchedLineNumber);
-                                }
-                                result.add(new ChangePoint(indexCounter[0]++, "bslRef", fqn, project, //$NON-NLS-1$
-                                    change.getName(), optional, change.isEnabled(), refactoringTitle,
-                                    matchedLineNumber, matchedColumnNumber, matchedCodeContext,
-                                    matchedMethodName));
-                            }
-                            addedFallbackChange = true;
-                        }
-                    }
+                    content = BslModuleAccess.readFileText(file);
+                    module = BslModuleAccess.loadModule(file.getProject(),
+                        BslModuleAccess.extractModulePath(file.getFullPath().toString()));
                 }
+                edit = getChangeEdit(leaf);
             }
-            catch (Exception e)
+        }
+        catch (Exception e)
+        {
+            Activator.logError("Could not read the location of change " + entry.index, e); //$NON-NLS-1$
+            content = null;
+            edit = null;
+        }
+
+        List<ChangePoint> places = new ArrayList<>();
+        for (ExactMatchInfo exactMatch : exact)
+        {
+            String exactFqn = exactMatch.fqn != null ? exactMatch.fqn : fqn;
+            String exactProject = exactMatch.project != null ? exactMatch.project : project;
+            places.add(new ChangePoint(entry.index, "bslRef", exactFqn, exactProject, leaf.getName(), //$NON-NLS-1$
+                entry.optional, enabled, exactMatch.lineNumber, exactMatch.columnNumber,
+                exactMatch.codeContext, exactMatch.methodName));
+        }
+        if (content != null && !content.isEmpty() && edit != null)
+        {
+            for (TextEdit leafEdit : getLeafEdits(edit))
             {
-                Activator.logError("Could not extract source-file change location", e); //$NON-NLS-1$
+                if (covered(leafEdit, exact))
+                {
+                    continue;
+                }
+                int matchedLineNumber = computeLineNumber(content, leafEdit.getOffset());
+                int matchedColumnNumber = computeColumnNumber(content, leafEdit.getOffset());
+                String matchedMethodName = null;
+                if (module != null)
+                {
+                    matchedMethodName = findContainingMethodAst(module, matchedLineNumber);
+                }
+                if (matchedMethodName == null)
+                {
+                    matchedMethodName = findContainingMethodText(content, matchedLineNumber);
+                }
+                places.add(new ChangePoint(entry.index, "bslRef", fqn, project, leaf.getName(), //$NON-NLS-1$
+                    entry.optional, enabled, matchedLineNumber, matchedColumnNumber,
+                    extractContext(content, matchedLineNumber), matchedMethodName));
             }
         }
-
-        // Early-return guards after B/C.
-        if (addedFallbackChange)
+        if (places.isEmpty())
         {
-            return;
+            places.add(new ChangePoint(entry.index, "bslRef", fqn, project, leaf.getName(), entry.optional, //$NON-NLS-1$
+                enabled, -1, -1, null, null));
         }
-        if (hasExactMatches && isBslReferenceChange && isFullTextSearchChange)
-        {
-            // Full-text-search change that didn't match the exact-match map - already counted via the
-            // exact-match pipeline; skip the generic-row fallback to avoid duplicates.
-            return;
-        }
-
-        // Generic fallback row.
-        result.add(new ChangePoint(indexCounter[0]++, "bslRef", fqn, project, change.getName(), optional, //$NON-NLS-1$
-            change.isEnabled(), refactoringTitle, lineNumber, columnNumber, codeContext, methodName));
+        return places;
     }
 
-    /**
-     * Overlays pipeline-B line/column/context/method onto pipeline-C bslRef entries. Both lists must be
-     * non-empty. The overlay is positional on the bslRef subsequence.
-     */
-    private void applyEdtBslPreviewData(List<ChangePoint> allChanges, List<ChangePoint> edtBslPreviewChanges)
+    /** Whether one of the exact matches lies inside the edit, so the edit adds no place of its own. */
+    private static boolean covered(TextEdit edit, List<ExactMatchInfo> exact)
     {
-        if (allChanges.isEmpty() || edtBslPreviewChanges.isEmpty())
+        for (ExactMatchInfo info : exact)
         {
-            return;
-        }
-        List<Integer> bslIndices = new ArrayList<>();
-        for (int i = 0; i < allChanges.size(); i++)
-        {
-            if ("bslRef".equals(allChanges.get(i).type)) //$NON-NLS-1$
+            if (containsOffset(edit, info.matchOffset))
             {
-                bslIndices.add(i);
+                return true;
             }
         }
-        if (bslIndices.size() != edtBslPreviewChanges.size())
-        {
-            return; // counts must match positionally - no overlay
-        }
-        for (int i = 0; i < bslIndices.size(); i++)
-        {
-            ChangePoint original = allChanges.get(bslIndices.get(i));
-            ChangePoint edt = edtBslPreviewChanges.get(i);
-            String mergedFqn = edt.fqn != null ? edt.fqn : original.fqn;
-            String mergedProject = edt.project != null ? edt.project : original.project;
-            allChanges.set(bslIndices.get(i),
-                new ChangePoint(original.index, original.type, mergedFqn, mergedProject, original.description,
-                    original.optional, original.enabled, null, edt.lineNumber, edt.columnNumber,
-                    edt.codeContext, edt.methodName));
-        }
+        return false;
     }
 
     /**
-     * Dedup-merge of all exact-match infos that overlap with this change. Returns the values in insertion
-     * order keyed by exact-match identity.
+     * The project a BM object change names, or {@code null} when its object is no BM object: the
+     * change casts to IBmObject, and a change that is not one still has places worth reading.
+     */
+    private static String projectNameOf(BmObjectTextContentChange<?> bmChange)
+    {
+        try
+        {
+            return bmChange.getProjectName();
+        }
+        catch (RuntimeException notABmObject)
+        {
+            // Not a BM object: the project stays unnamed and the places are still read.
+            return null;
+        }
+    }
+
+
+    /**
+     * The exact-match infos that overlap this change, each once: first by the model key of its BM
+     * edits, then file matches inside the same object's edits, then file matches inside a source
+     * file's edits. Keyed by the match key, so one match never appears twice.
      */
     private List<ExactMatchInfo> findExactMatchInfos(Change change, Map<String, ExactMatchInfo> exactMatches)
     {
@@ -1522,7 +1583,7 @@ public class MetadataObjectRenamer implements IMcpTool
                             ExactMatchInfo info = exactMatches.get(key);
                             if (info != null)
                             {
-                                map.put(getExactMatchIdentity(info), info);
+                                map.put(info.key, info);
                             }
                         }
                     }
@@ -1550,7 +1611,7 @@ public class MetadataObjectRenamer implements IMcpTool
                         {
                             if (containsOffset(leafEdit, info.matchOffset))
                             {
-                                map.put(getExactMatchIdentity(info), info);
+                                map.put(info.key, info);
                                 break;
                             }
                         }
@@ -1579,7 +1640,7 @@ public class MetadataObjectRenamer implements IMcpTool
                 {
                     if (containsOffset(leafEdit, info.matchOffset))
                     {
-                        map.put(getExactMatchIdentity(info), info);
+                        map.put(info.key, info);
                         break;
                     }
                 }
@@ -1645,7 +1706,40 @@ public class MetadataObjectRenamer implements IMcpTool
 
     // -- Data holders --
 
-    /** One row in the preview / one entry in the rename refactoring. */
+    /** One change the write may switch off, with the number the preview and the apply share. */
+    static final class NumberedChange
+    {
+        final int index;
+
+        /** The leaf LTK Change; {@code null} for a regular item. */
+        final Change leaf;
+
+        /** The native item's change tree the leaf is in; {@code null} for a regular item. */
+        final Change nativeRoot;
+
+        final IRefactoringItem item;
+
+        final boolean optional;
+
+        /** The project and object the nearest enclosing BmObjectTextContentCompositeChange names. */
+        final String contextFqn;
+
+        final String contextProject;
+
+        NumberedChange(int index, Change leaf, Change nativeRoot, IRefactoringItem item, String contextFqn,
+            String contextProject)
+        {
+            this.index = index;
+            this.leaf = leaf;
+            this.nativeRoot = nativeRoot;
+            this.item = item;
+            this.optional = item.isOptional();
+            this.contextFqn = contextFqn;
+            this.contextProject = contextProject;
+        }
+    }
+
+    /** One row in the preview: a place of a numbered change, or a regular item. */
     private static final class ChangePoint
     {
         final int index;
@@ -1661,15 +1755,7 @@ public class MetadataObjectRenamer implements IMcpTool
         final String methodName;
 
         ChangePoint(int index, String type, String fqn, String project, String description, boolean optional,
-            boolean enabled, String ignoredTitle)
-        {
-            this(index, type, fqn, project, description, optional, enabled, ignoredTitle, -1, -1, null,
-                null);
-        }
-
-        ChangePoint(int index, String type, String fqn, String project, String description, boolean optional,
-            boolean enabled, String ignoredTitle, int lineNumber, int columnNumber, String codeContext,
-            String methodName)
+            boolean enabled, int lineNumber, int columnNumber, String codeContext, String methodName)
         {
             this.index = index;
             this.type = type;
@@ -1678,8 +1764,6 @@ public class MetadataObjectRenamer implements IMcpTool
             this.description = description;
             this.optional = optional;
             this.enabled = enabled;
-            // ignoredTitle (refactoringTitle) intentionally NOT stored - param is load-bearing for
-            // call-site ergonomics only.
             this.lineNumber = lineNumber;
             this.columnNumber = columnNumber;
             this.codeContext = codeContext;
@@ -1699,8 +1783,14 @@ public class MetadataObjectRenamer implements IMcpTool
         final String fqn;
         final String project;
 
+        /** Where the text lives, for the reader: a module path, or the object and its feature. */
+        final String where;
+
+        /** The match key in the exact-match map; assigned when the info is put into the map. */
+        String key;
+
         ExactMatchInfo(String filePath, int matchOffset, int lineNumber, int columnNumber, String codeContext,
-            String methodName, String fqn, String project)
+            String methodName, String fqn, String project, String where)
         {
             this.filePath = filePath;
             this.matchOffset = matchOffset;
@@ -1710,6 +1800,7 @@ public class MetadataObjectRenamer implements IMcpTool
             this.methodName = methodName;
             this.fqn = fqn;
             this.project = project;
+            this.where = where;
         }
     }
 
@@ -2119,6 +2210,10 @@ public class MetadataObjectRenamer implements IMcpTool
         else if (className.startsWith("com._1c.g5.v8.dt.core.platform.management.")) //$NON-NLS-1$
         {
             bundleId = "com._1c.g5.v8.dt.core"; //$NON-NLS-1$
+        }
+        else if (className.startsWith("org.eclipse.xtext.ui.")) //$NON-NLS-1$
+        {
+            bundleId = "org.eclipse.xtext.ui"; //$NON-NLS-1$
         }
         else
         {

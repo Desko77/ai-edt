@@ -93,7 +93,8 @@ final class EdtMetadataSearch
         return EDT.run(monitor, body);
     }
 
-    private static Throwable root(Throwable error)
+    /** The failure behind EDT's own exception transports; shared with the rename preview. */
+    static Throwable root(Throwable error)
     {
         // Only unwrap transports used by EDT's search; arbitrary failures are not readiness signals.
         for (int depth = 0; depth < 16; depth++)
@@ -109,7 +110,8 @@ final class EdtMetadataSearch
         return error;
     }
 
-    private static boolean isProjectLoading(Throwable failure)
+    /** Whether the failure is EDT still loading the project; shared with the rename preview. */
+    static boolean isProjectLoading(Throwable failure)
     {
         if (!(failure instanceof IllegalStateException))
         {

@@ -622,7 +622,7 @@ public class EditMetadataTool implements IMcpTool
             .stringProperty("parentFqn", "add_metadata_attribute: the object the attribute is added to.") //$NON-NLS-1$
             .stringProperty("newName", //$NON-NLS-1$
                 "rename_metadata_object: the name to give the object.") //$NON-NLS-1$
-            .stringProperty("disableIndices", "rename_metadata_object: change points to leave out (from the dry run).") //$NON-NLS-1$
+            .stringProperty("disableIndices", "rename_metadata_object: change numbers to skip with all their places.") //$NON-NLS-1$
             .integerProperty("maxResults", "rename_metadata_object: dry-run list cap (default 20; 0 = no cap).") //$NON-NLS-1$
             .booleanProperty("scanLeftovers", "rename_metadata_object: list plain-text traces left after the rename (default true).") //$NON-NLS-1$
             // ---- Form-operation parameters (add_field / add_button / add_table /
@@ -3402,9 +3402,12 @@ public class EditMetadataTool implements IMcpTool
         sb.append("### content\n\n"); //$NON-NLS-1$
         sb.append("Plain-text content for a TextDocument (Template.txt) or HTMLDocument (Template.htmldoc) template. Used by add_template (fill on create), set_template_content (replace whole content, empty string clears), and returned by get_template_content. For SpreadsheetDocument use mxl_workshop, for DataCompositionSchema use dcs_workshop.\n\n"); //$NON-NLS-1$
         sb.append("### disableIndices\n\n"); //$NON-NLS-1$
-        sb.append("rename_metadata_object: indices of change points to leave out, " //$NON-NLS-1$
-            + "comma-separated (taken from the dry-run list). Only skippable changes may " //$NON-NLS-1$
-            + "be turned off. Example: '2,3,5'\n\n"); //$NON-NLS-1$
+        sb.append("rename_metadata_object: numbers of changes to leave out, comma-separated (taken " //$NON-NLS-1$
+            + "from the dry run). The preview gives one number to each change the rename may switch " //$NON-NLS-1$
+            + "off and repeats it on every place of that change, so a number removes all its places at " //$NON-NLS-1$
+            + "once; an empty group takes no number. Text mentions the rename does not change are listed " //$NON-NLS-1$
+            + "without a number and cannot be disabled. Only skippable changes may be turned off. " //$NON-NLS-1$
+            + "Example: '2,3,5'\n\n"); //$NON-NLS-1$
         sb.append("### elementType\n\n"); //$NON-NLS-1$
         sb.append("Element subtype: add_field (InputField / CheckBox / RadioButton / Label / Image / SpreadSheetDocument / HTMLDocument / TextDocument / FormattedDocument / Calendar / ProgressBar / TrackBar / Period / Planner / PDFDocument / Chart / GanttChart / Dendrogram / Flowchart / GeographicalMap); add_group (UsualGroup / Pages / Page / Column / CommandBar / ButtonGroup / Popup); add_decoration (Label / Picture).\n\n"); //$NON-NLS-1$
         sb.append("### event\n\n"); //$NON-NLS-1$
