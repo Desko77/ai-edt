@@ -53,9 +53,10 @@ public final class SubscriptionSourceMatch
     public record Reason(String kind, String sourceType, List<String> definedTypes) { }
 
     public record Match(String subscription, String event, String handler, List<Reason> reasons,
-        List<String> issues, boolean handlerUnreadable, boolean missingEvent) { }
+        List<String> issues, List<String> unsupportedSourceTypes, boolean handlerUnreadable, boolean missingEvent) { }
 
-    public record Unresolved(String subscription, String event, List<String> issues, boolean missingEvent) { }
+    public record Unresolved(String subscription, String event, List<String> issues,
+        List<String> unsupportedSourceTypes, boolean missingEvent) { }
 
     public record Result(List<Match> matches, List<Unresolved> unresolved, int matchCount,
         int unresolvedCount, int partialMatchCount, String stopped, List<String> undeclaredEventSuggestions)
@@ -155,7 +156,8 @@ public final class SubscriptionSourceMatch
                     if (matchCount++ < limit)
                     {
                         matches.add(new Match(subscription, savedEvent, handler, List.copyOf(source.reasons),
-                            List.copyOf(source.issues), source.handlerUnreadable, missingEvent));
+                            List.copyOf(source.issues), List.copyOf(source.unsupportedSourceTypes),
+                            source.handlerUnreadable, missingEvent));
                     }
                     if (!source.issues.isEmpty())
                     {
@@ -166,7 +168,8 @@ public final class SubscriptionSourceMatch
                 {
                     if (unresolvedCount++ < limit)
                     {
-                        unresolved.add(new Unresolved(subscription, savedEvent, List.copyOf(source.issues), missingEvent));
+                        unresolved.add(new Unresolved(subscription, savedEvent, List.copyOf(source.issues),
+                            List.copyOf(source.unsupportedSourceTypes), missingEvent));
                     }
                 }
             }
@@ -204,19 +207,28 @@ public final class SubscriptionSourceMatch
     {
         private final Set<Reason> reasons = new LinkedHashSet<>();
         private final Set<String> issues = new LinkedHashSet<>();
+        private final Set<String> unsupportedSourceTypes = new LinkedHashSet<>();
         private boolean handlerUnreadable;
         private int definedDepth;
+
+        private void unsupported(String address)
+        {
+            issues.add("unsupportedSourceType"); //$NON-NLS-1$
+            unsupportedSourceTypes.add(address);
+        }
 
         private void merge(Definition definition)
         {
             reasons.addAll(definition.reasons());
             issues.addAll(definition.issues());
+            unsupportedSourceTypes.addAll(definition.unsupportedSourceTypes());
             definedDepth = Math.max(definedDepth, definition.depth());
         }
     }
 
     /** Outcome local to the definition, excluding the path of any caller. */
-    private record Definition(List<Reason> reasons, List<String> issues, int depth) { }
+    private record Definition(List<Reason> reasons, List<String> issues, List<String> unsupportedSourceTypes,
+        int depth) { }
 
     private static final class Resolver
     {
@@ -302,7 +314,7 @@ public final class SubscriptionSourceMatch
                 {
                     return;
                 }
-                result.issues.add("unsupportedSourceType"); //$NON-NLS-1$
+                result.unsupported(address);
                 return;
             }
             if (dot < 0)
@@ -319,7 +331,7 @@ public final class SubscriptionSourceMatch
             if (!(item instanceof Type) || dot == address.length() - 1
                 || address.indexOf('.', dot + 1) >= 0)
             {
-                result.issues.add("unsupportedSourceType"); //$NON-NLS-1$
+                result.unsupported(address);
                 return;
             }
             String ownerName = address.substring(dot + 1);
@@ -361,7 +373,7 @@ public final class SubscriptionSourceMatch
             DefinedType type = definitions.get(key);
             if (type == null)
             {
-                result.merge(new Definition(List.of(), List.of("missingDefinedType"), 1)); //$NON-NLS-1$
+                result.merge(new Definition(List.of(), List.of("missingDefinedType"), List.of(), 1)); //$NON-NLS-1$
                 return;
             }
             Source local = new Source();
@@ -383,7 +395,8 @@ public final class SubscriptionSourceMatch
                 path.addAll(reason.definedTypes());
                 relative.add(new Reason(reason.kind(), reason.sourceType(), List.copyOf(path)));
             }
-            var resolved = new Definition(List.copyOf(relative), List.copyOf(local.issues), local.definedDepth + 1);
+            var resolved = new Definition(List.copyOf(relative), List.copyOf(local.issues),
+                List.copyOf(local.unsupportedSourceTypes), local.definedDepth + 1);
             // A complete acyclic subgraph cannot lead back to an active ancestor: that ancestor
             // already leads here. Cut branches are caller-dependent; failures to read may hide a
             // link, so neither kind of outcome is reused. Depth includes nonmatching paths too.

@@ -205,6 +205,10 @@ final class SubscriptionHandlersTool implements IMcpTool
             {
                 row.put("unreadSource", match.issues()); //$NON-NLS-1$
             }
+            if (!match.unsupportedSourceTypes().isEmpty())
+            {
+                row.put("unsupportedSourceTypes", match.unsupportedSourceTypes()); //$NON-NLS-1$
+            }
             matches.add(row);
         }
         var declarations = reasons.keySet().stream().map(reason -> reason.definedTypes().isEmpty()
@@ -230,6 +234,10 @@ final class SubscriptionHandlersTool implements IMcpTool
                 if (!item.issues().isEmpty())
                 {
                     row.put("issues", item.issues()); //$NON-NLS-1$
+                }
+                if (!item.unsupportedSourceTypes().isEmpty())
+                {
+                    row.put("unsupportedSourceTypes", item.unsupportedSourceTypes()); //$NON-NLS-1$
                 }
                 return row;
             }).toList());
