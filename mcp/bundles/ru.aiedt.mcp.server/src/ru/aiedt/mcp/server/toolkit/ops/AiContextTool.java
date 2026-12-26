@@ -302,7 +302,7 @@ public class AiContextTool implements IMcpTool
             directoryName = MetadataTypeCatalog.getDirectoryName(mdTypeName);
         }
 
-        md.append("# Context: ").append(target).append("\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
+        md.append("# Context: ").append(MarkdownContainment.data(target)).append("\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
 
         // ---- METADATA section ----
         if (targetType != TargetType.MODULE_PATH)
@@ -371,7 +371,8 @@ public class AiContextTool implements IMcpTool
         if (mdObject == null)
         {
             md.append("## Metadata\n\n"); //$NON-NLS-1$
-            md.append("*Object not found: ").append(mdType).append(".").append(mdName).append("*\n\n"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            md.append("*Object not found: ").append(MarkdownContainment.data(mdType)).append(".") //$NON-NLS-1$ //$NON-NLS-2$
+                .append(MarkdownContainment.data(mdName)).append("*\n\n"); //$NON-NLS-1$
 
             // Suggest similar names
             List<String> similar = MetadataTypeCatalog.findSimilarObjects(config, mdType, mdName, 5);
@@ -1016,7 +1017,7 @@ public class AiContextTool implements IMcpTool
         if (methodStart < 0)
         {
             md.append("## Source: ").append(module.moduleType); //$NON-NLS-1$
-            md.append(" (method '").append(focusMethod).append("' not found)\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
+            md.append(" (method '").append(MarkdownContainment.data(focusMethod)).append("' not found)\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
             return;
         }
 

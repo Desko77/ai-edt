@@ -270,7 +270,7 @@ public class MetadataObjectsReader
             .append(searched == 1 ? " open project" : " open projects").append("\n\n"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         if (nameFilter != null && !nameFilter.isEmpty())
         {
-            out.append("Name filter: `").append(nameFilter).append("`\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
+            out.append("Name filter: ").append(MarkdownContainment.codeSpan(nameFilter)).append("\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
         }
         for (String section : sections)
         {
