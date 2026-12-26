@@ -868,8 +868,20 @@ and `е`/`ё` are matched; short words must be whole words. `*`, `?`, and `\` ar
 `metadataType` filters owners (e.g. `Catalog` or `Справочник`), and `limit` caps rows (50 by default,
 100 at most). Read `scope` and `incomplete` before treating an empty answer as absence. An EDT
 fallback covers top-level objects only. Use `fqn` in operations that resolve nested addresses;
-with `get_metadata_details`, pass the owner (first two FQN segments) and `sections`, e.g.
-`Attributes` or `Tabular Sections`. A predefined item has an owner `fqn` and `elementName`.
+with `get_metadata_details`, pass the whole `fqn`: `Catalog.X.Attribute.Y` answers with the card
+of that attribute, `Catalog.X.TabularSection.T` with the tabular section and its attributes,
+`Document.X.Form.F` with the form. The card opens with the full address and names the kind, the
+synonym, the comment, the type and the notable properties; `full: true` widens it to every
+property, and `outline` / `sections` act on it (`Properties`, `All Properties` with `full`, and
+`Attributes` for a tabular section). A standard attribute the model does not store
+(`Document.X.StandardAttribute.Date`) is shown with the platform defaults and marked as not
+saved; reading writes nothing. A standard attribute is also named in Russian, in any case
+(`Document.X.StandardAttribute.Дата`): the name is translated through the owner's standard
+fields, the card opens with the canonical English address, and a refusal lists both spellings
+of the attributes the platform provides. A part that does not resolve is refused by name with the close
+ones, never answered with the owner's card. The owner's own card is still the two-segment
+address with `sections`, e.g. `Catalog.X` and `Attributes` or `Tabular Sections`. A predefined
+item has an owner `fqn` and `elementName`.
 For common names, `sampleFqns` gives up to three examples from `ownerCount` owners.
 
 `insights operation=subscription_handlers` finds applicable event subscriptions in one selected
@@ -985,7 +997,7 @@ Not every tool belongs to a facade. These are called by name.
 | Tool | Use it for |
 |---|---|
 | `get_metadata_objects` | The objects of a configuration, filtered by type and name. Omit `projectName` to search every open project at once - useful when you are looking for where an object lives. The synonym language is resolved from its code and Markdown cells are escaped; against an external project the type filter is not claimed. |
-| `get_metadata_details` | One object in depth: attributes, tabular sections, forms, modules. |
+| `get_metadata_details` | One object in depth: attributes, tabular sections, forms, modules. A nested address opens the element itself. |
 | `get_command_interface` | The command interface of a subsystem: what it shows and in what order. Checks that the project is ready and reads the interface inside a model read transaction. A nested subsystem address is taken in both forms, `Subsystem.A.Subsystem.B` and `Subsystem.A.B`. |
 | `generate_event_handlers` | Handler stubs for the events of an OBJECT module - catalogs, documents, registers. Not for form handlers: those come from the form operations of `edit_metadata`. Read the stub before relying on it; the parameter lists come from a table here, not from the platform. |
 | `copy_object` | Copies an object into another project as its own, not adopted; forms, modules and presentation travel with it. |

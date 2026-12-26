@@ -6,13 +6,13 @@ other than the server are named with the bundle in front (`oform:ops`).
 
 | Bucket | Classes | Meaning |
 |---|---:|---|
-| direct | 210 | a test class named after it |
+| direct | 211 | a test class named after it |
 | exercised | 340 | reached by some other test |
 | tool-sweep | 22 | declaration checked by the registry-wide contract sweep |
 | ui-bound | 40 | needs a display or an extension point |
 | workspace-bound | 20 | drives a live EDT project or debug session |
 | untested | 0 | plain logic nothing touches |
-| **total** | **632** | across 1108 test classes |
+| **total** | **633** | across 1111 test classes |
 
 ## untested (0)
 
@@ -536,7 +536,7 @@ _none_
 **workbench**
 - McpStatusBarItem
 
-## direct (210)
+## direct (211)
 
 **(root)**
 - BrowserOrigin
@@ -713,6 +713,7 @@ _none_
 
 **toolkit/mdreport**
 - MarkdownWriter
+- NestedMetadataFormatter
 
 **toolkit/ops**
 - AiContextTool
@@ -798,13 +799,13 @@ closes.
 | 1 | 0 |
 | 2 | 5 |
 | 3-4 | 28 |
-| 5-8 | 58 |
+| 5-8 | 59 |
 | 9-16 | 74 |
 | 17+ | 45 |
 
-8025 test methods across 1108 test classes; 210 classes have a test of their own, median 10 methods each.
+8062 test methods across 1111 test classes; 211 classes have a test of their own, median 10 methods each.
 
-Read the total against the width table, not on its own. Where a class has a named test it is not thin, but only 210 of 632 classes have one: 22 are covered by the registry-wide contract sweep and 20 need a live EDT project, so their assurance comes from live verification rather than from this number. Comparing the total with another suite compares how much is unit-testable as much as how much is tested.
+Read the total against the width table, not on its own. Where a class has a named test it is not thin, but only 211 of 633 classes have one: 22 are covered by the registry-wide contract sweep and 20 need a live EDT project, so their assurance comes from live verification rather than from this number. Comparing the total with another suite compares how much is unit-testable as much as how much is tested.
 
 ### Resting on 2 test method(s) or fewer (5)
 

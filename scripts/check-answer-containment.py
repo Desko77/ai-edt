@@ -157,10 +157,10 @@ ALLOWED = {
     ("toolkit/ops/FormItemsOps.java", "lines[i]"):
         "the body of an embedded tool answer being parsed, not Markdown output",
     ("toolkit/ops/MetadataDetailsReader.java",
-     "formatObjectDetails(configuration, fqn, full, effectiveLanguage, view, supportMode)"):
-        "the metadata report is rendered and contained by MarkdownWriter",
+     "objectSection(configuration, fqn, full, effectiveLanguage, view, supportMode, version)"):
+        "the metadata report is rendered and contained by MarkdownWriter; its refusals contain the address and names they name",
     ("toolkit/ops/MetadataDetailsReader.java",
-     "externalObjectSection(normalized -> ExternalProjectResolver.resolveByFqn(project, normalized), fqn, full, effectiveLanguage, view.sections, view.outline)"):
+     "externalObjectSection( normalized -> ExternalProjectResolver.resolveByFqn(project, normalized), fqn, full, effectiveLanguage, view.sections, view.outline, version)"):
         "the metadata report is rendered and contained by MarkdownWriter",
     ("toolkit/ops/ModuleSourceReader.java", 'String.format(" ", i + 1, lines.get(i))'):
         "the line number is written before the source line by the format string",

@@ -88,4 +88,32 @@ public final class MetadataFormatterHub
     {
         return MetadataFormatter.format(object, full, language, sections, outline, supportMode);
     }
+
+    /**
+     * Describes one nested element of a metadata object: the attribute, the tabular section, the
+     * form or the standard attribute that an address names under its owner.
+     * <p>
+     * The owner's description stays what it is. This is the element on its own, under its own
+     * address: compact by default, every property with {@code full}, and a tabular section's
+     * attributes in both.
+     * </p>
+     *
+     * @param child the element; may be a plain model object, which a standard attribute is
+     * @param address the full address, written as the heading
+     * @param kind the canonical English kind the address names the element by, for example
+     *            {@code Attribute}; may be <code>null</code>
+     * @param defaults <code>true</code> for a standard attribute the model does not store, shown
+     *            with the platform defaults and marked so
+     * @param full <code>true</code> to dump every property the model holds
+     * @param language which language to prefer out of a synonym; may be <code>null</code>
+     * @param sections the section headings to keep; <code>null</code> or empty returns every section
+     * @param outline <code>true</code> to answer with the section map alone
+     * @return the markdown, never <code>null</code>. It opens at heading level 2
+     */
+    public static String formatNested(org.eclipse.emf.ecore.EObject child, String address, String kind,
+        boolean defaults, boolean full, String language, Set<String> sections, boolean outline)
+    {
+        return NestedMetadataFormatter.format(child, address, kind, defaults, full, language, sections,
+            outline);
+    }
 }
