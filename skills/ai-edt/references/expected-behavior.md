@@ -107,6 +107,19 @@ physical write and comparison target. A write to a physical file with unsaved ed
 refused; save or revert the editor first. Ordinary-form module addresses are `src/`-relative paths,
 not module FQNs or paths prefixed with the project name; a leading `src/` is accepted and stripped.
 
+After a successful file-backed write, `write_module_source` can compare BSL validation of the old
+module text and the saved text, in separate isolated resources. The previous-problems section uses
+the current line only when the diff maps the old source line uniquely; otherwise it marks the
+original line. New findings are counted as a multiset, so an added duplicate remains new even when
+its message matches an existing finding. The two passes run in order under one short budget. A busy
+workspace/validator, timeout, failure or text change before or after comparison yields
+`validationDiffStatus: notChecked` with a reason, without a zero-count claim or a write failure.
+Every response names `validationDiffScope: isolatedModuleBsl`, including `checked` with zero new
+findings. This check excludes background project checks and may miss project-level
+`undefined-variable` findings. It is not a project-wide diagnostics result; run
+`diagnostics operation=revalidate_objects` for the object, then `diagnostics operation=get_project_errors`
+for project findings.
+
 ## Large configurations
 
 - A project-wide search with no filter times out. Narrow it by `metadataType` or `fileMask` every

@@ -185,8 +185,10 @@ public class TheWriteModuleSourceRecordIsSmallerWithoutLosingItsContractTest
     public void everyRecordedPhraseRemainsOnItsProperty() throws IOException
     {
         List<String> missing = new ArrayList<>();
-        missing.addAll(phrasesMissing("fixture", fixture())); //$NON-NLS-1$
-        missing.addAll(phrasesMissing("live", liveRecord())); //$NON-NLS-1$
+        JsonObject fixture = fixture();
+        JsonObject live = liveRecord();
+        missing.addAll(phrasesMissing("fixture", fixture, false)); //$NON-NLS-1$
+        missing.addAll(phrasesMissing("live", live, true)); //$NON-NLS-1$
         assertTrue(String.join("\n", missing), missing.isEmpty()); //$NON-NLS-1$
     }
 
@@ -272,7 +274,7 @@ public class TheWriteModuleSourceRecordIsSmallerWithoutLosingItsContractTest
      * @return one line per missing phrase. Empty when every phrase is on its property.
      * @throws IOException when the condition matrix cannot be read
      */
-    private static List<String> phrasesMissing(String label, JsonObject entry) throws IOException
+    private static List<String> phrasesMissing(String label, JsonObject entry, boolean current) throws IOException
     {
         JsonArray rows = JsonParser.parseString(resource(CONDITIONS)).getAsJsonObject()
             .getAsJsonArray(TOOL);
@@ -286,8 +288,11 @@ public class TheWriteModuleSourceRecordIsSmallerWithoutLosingItsContractTest
             String id = condition.get("id").getAsString(); //$NON-NLS-1$
             assertTrue(id, ids.add(id));
             String property = location(condition);
+            JsonArray requires = "W27".equals(id) //$NON-NLS-1$
+                ? condition.getAsJsonArray(current ? "requires" : "beforeRequires") //$NON-NLS-1$ //$NON-NLS-2$
+                : condition.getAsJsonArray("requires"); //$NON-NLS-1$
             String text = textOf(entry, property);
-            for (JsonElement required : condition.getAsJsonArray("requires")) //$NON-NLS-1$
+            for (JsonElement required : requires)
             {
                 String token = required.getAsString();
                 if (!holds(text, token))
