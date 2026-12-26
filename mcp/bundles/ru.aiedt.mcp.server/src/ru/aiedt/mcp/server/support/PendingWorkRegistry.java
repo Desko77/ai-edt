@@ -337,6 +337,20 @@ public final class PendingWorkRegistry
     private final ConcurrentHashMap<String, PendingEntry> stopping = new ConcurrentHashMap<>();
 
     /**
+     * Keys a {@link #cancelAndStop(String, PendingEntry)} holds from new runs, for the whole of
+     * that cancel: from its first look at the key until the domain's stopper has answered.
+     * <p>
+     * A key is reused, and the stopper is asked by the key. Without the hold, a run that took the
+     * key after the cancelled entry left it - while the old body was leaving, or while the stopper
+     * was at work - was found by the stopper and stopped in the cancelled run's place. The hold is
+     * a count rather than a flag, so that two cancels of one key do not free it under each other,
+     * and a map entry rather than a lock: {@link #getOrStart} reads it and refuses, nothing waits
+     * on it. Decided in the same two places {@link #stopping} is, and for the same reason.
+     * </p>
+     */
+    private final ConcurrentHashMap<String, Integer> cancelling = new ConcurrentHashMap<>();
+
+    /**
      * How long a cancel through the call's flag waits for the work to leave before it reports the
      * work as still running. Tests shorten it.
      */
@@ -464,6 +478,8 @@ public final class PendingWorkRegistry
      * <p>
      * A key held by a run whose body has not left - cancelled, detached, or stopped being tracked
      * - refuses the call instead of starting a second copy of the work (see {@link #stopping}).
+     * A cancel of the key in progress holds it the same way (see {@link #cancelling}): the stopper
+     * that cancel asks by the key must find the cancelled run, and nothing that took its place.
      * The refusal is decided twice: once before the mapping, and once inside it, because a drop
      * can take the key between the two reads and the mapping is where the entry's absence was
      * just observed.
@@ -477,7 +493,7 @@ public final class PendingWorkRegistry
     public PendingEntry getOrStart(String runKey, Function<PendingEntry, String> work)
     {
         PendingEntry stillStopping = stopping.get(runKey);
-        if (stillStopping != null && !stillStopping.workHasLeft())
+        if (isBeingCancelled(runKey) || (stillStopping != null && !stillStopping.workHasLeft()))
         {
             return refusedWhileStopping(runKey, stillStopping);
         }
@@ -508,7 +524,7 @@ public final class PendingWorkRegistry
             // key free: the absence this mapping was called for is then the drop's doing, and a
             // second copy of work whose first body still executes must not be dispatched under it.
             PendingEntry taken = stopping.get(k);
-            if (taken != null && !taken.workHasLeft())
+            if (isBeingCancelled(k) || (taken != null && !taken.workHasLeft()))
             {
                 return null;
             }
@@ -930,14 +946,6 @@ public final class PendingWorkRegistry
     private static final String CANCEL_REASON = "the run was cancelled"; //$NON-NLS-1$
 
     /**
-     * Drops the entry and completes its tracking future.
-     * <p>
-     * A body still executing keeps the key held: the run goes into {@link #stopping} BEFORE the
-     * entry leaves {@link #entries}, so a repeat that has already passed {@link #getOrStart}'s
-     * first read of the stopping map cannot slip between the two writes and come away with a
-     * second copy of the work.
-     * </p>
-     *
      * @param runKey the key.
      * @return whether the key was known
      */
@@ -948,19 +956,87 @@ public final class PendingWorkRegistry
         {
             return false;
         }
+        // What this path always answered: the key was known. Whether the removal won is the
+        // entry-naming path's question (see below). And by key the hold under the key is the
+        // body's until the body leaves, whether or not the removal won.
+        dropHeldEntry(runKey, entry, false);
+        return true;
+    }
+
+    /**
+     * As {@link #dropEntry(String)}, for a caller that names the entry it read rather than the
+     * key.
+     * <p>
+     * A key is reused: a refusal collected by {@code await()} drops its entry, and the repeat call
+     * starts another run under the same key. A task cancelling the run it was opened for has to
+     * take THAT run away and leave the other one alone. So the entry is compared against the key
+     * before anything is done to it, and the removal is by value: a run that takes the key in
+     * between is neither dropped nor stopped, and the caller's own entry is the only one whose
+     * future is ever touched.
+     * </p>
+     *
+     * @param runKey the key.
+     * @param entry the entry the caller read; nothing happens unless the key still holds it
+     * @return whether that entry was the one removed
+     */
+    private boolean dropEntry(String runKey, PendingEntry entry)
+    {
+        if (entry == null || entries.get(runKey) != entry)
+        {
+            return false;
+        }
+        return dropHeldEntry(runKey, entry, true);
+    }
+
+    /**
+     * Drops an entry the key holds, and completes its tracking future.
+     * <p>
+     * A body still executing keeps the key held: the run goes into {@link #stopping} BEFORE the
+     * entry leaves {@link #entries}, so a repeat that has already passed {@link #getOrStart}'s
+     * first read of the stopping map cannot slip between the two writes and come away with a
+     * second copy of the work. The hold is laid only when nothing held the key for this entry
+     * already - a drop that came first put it there, and it is that drop's to take away.
+     * </p>
+     * <p>
+     * The removal is by value, and when it loses - the entry was collected or dropped by another
+     * hand between the identity check and here - what becomes of the hold depends on how the
+     * caller named the entry. By key ({@code cancel}, {@code detach},
+     * {@link #cancelAndStop(String)}), the hold stays until the body leaves, as it always did: the
+     * body still executes, and a repeat must not come away with a second copy of it. By entry (a
+     * task cancelling the run it was opened for, see {@link #cancelAndStop(String, PendingEntry)}),
+     * the hold this call laid is taken back: the key is no longer this entry's, and the task's own
+     * cancel holds the key from new runs for its duration instead (see {@link #cancelling}).
+     * Nothing else is touched: another run's hold stays.
+     * </p>
+     *
+     * @param runKey the key, read to hold {@code entry}
+     * @param entry the run to drop
+     * @param theCallNamedTheEntry whether the caller named the entry rather than the key
+     * @return whether this entry was the one removed
+     */
+    private boolean dropHeldEntry(String runKey, PendingEntry entry, boolean theCallNamedTheEntry)
+    {
         if (entry.future != null && !entry.future.isDone())
         {
             entry.future.cancel(true);
         }
+        boolean held = false;
         if (entry.workIsRunning())
         {
             PendingEntry detached = entry;
-            stopping.put(runKey, detached);
+            held = stopping.putIfAbsent(runKey, detached) == null;
             // Runs at once when the body left in between, so the key is never held by a run that
             // is already gone.
             detached.attachWorkExit(() -> stopping.remove(runKey, detached));
         }
-        entries.remove(runKey, entry);
+        boolean known = entries.remove(runKey, entry);
+        if (!known && held && theCallNamedTheEntry)
+        {
+            // Lost the removal, and the caller named the entry: the key is no longer this
+            // entry's, and the hold this call laid on its behalf is taken back. By key the hold
+            // stays - the body still executes, and a repeat must not start a second copy of it.
+            stopping.remove(runKey, entry);
+        }
         // A test parks a repeat call here, after the entry has left the map and while the key
         // belongs to the body that has not left. Production leaves the gate unset.
         Runnable gate = afterEntryDetached;
@@ -968,7 +1044,7 @@ public final class PendingWorkRegistry
         {
             gate.run();
         }
-        return true;
+        return known;
     }
 
     /**
@@ -1069,6 +1145,90 @@ public final class PendingWorkRegistry
         // the flag is the only channel most of these domains have.
         raiseTheFlag(entry);
         dropEntry(runKey);
+        return stopWhatRemains(runKey, entry, wasRunning);
+    }
+
+    /**
+     * As {@link #cancelAndStop(String)}, for a caller that names the entry it read rather than the
+     * key.
+     * <p>
+     * The flag is raised on that entry, whatever the key holds now: it is the entry's own, and a
+     * run that has left the registry can still be reached through nothing else. The entry is then
+     * taken from the key only while the key still holds it (see {@link #dropEntry(String,
+     * PendingEntry)}). When it does not - the entry was collected, detached or replaced, and the
+     * key names another run - that other run is left alone entirely, the stopper included: asked by
+     * key, it would find the other run's client or process. Nothing is answered but
+     * {@link StopOutcome#NOTHING_TO_STOP}.
+     * </p>
+     * <p>
+     * From the first look at the key until the stopper has answered, the key is held from new runs
+     * (see {@link #cancelling}). So the entry the identity check passed is the one the removal
+     * takes unless another hand collected it first - and then the hold the drop laid is taken back
+     * and no stopper is asked - and the run the stopper finds under the key, if any, is the one
+     * that was cancelled. A second look at the key would not do: between it and the stopper the
+     * old body may leave and another run take the key while the stopper is at work.
+     * </p>
+     *
+     * @param runKey the key.
+     * @param entry the run the caller read and means to stop, or {@code null} when it found none
+     * @return what {@link #cancelAndStop(String)} answers for a run that was taken from the key,
+     *         and {@link StopOutcome#NOTHING_TO_STOP} when the key held another run or nothing
+     */
+    public StopOutcome cancelAndStop(String runKey, PendingEntry entry)
+    {
+        if (entry == null)
+        {
+            return StopOutcome.NOTHING_TO_STOP;
+        }
+        // No new run takes the key from here until the stopper has answered: asked by the key,
+        // it would find that run and stop it in this entry's place. A count, so a second cancel
+        // of the key does not free it under this one.
+        beginCancelling(runKey);
+        try
+        {
+            boolean wasRunning = !entry.isDone();
+            raiseTheFlag(entry);
+            if (!dropEntry(runKey, entry))
+            {
+                return StopOutcome.NOTHING_TO_STOP;
+            }
+            return stopWhatRemains(runKey, entry, wasRunning);
+        }
+        finally
+        {
+            endCancelling(runKey);
+        }
+    }
+
+    /** Whether a cancel-and-stop of the key is in progress. */
+    private boolean isBeingCancelled(String runKey)
+    {
+        return cancelling.containsKey(runKey);
+    }
+
+    /** Holds the key from new runs for one cancel-and-stop. */
+    private void beginCancelling(String runKey)
+    {
+        cancelling.compute(runKey, (k, holding) -> holding == null ? Integer.valueOf(1) : holding + 1);
+    }
+
+    /** Releases the hold one cancel-and-stop laid, once the last of them on the key has ended. */
+    private void endCancelling(String runKey)
+    {
+        cancelling.compute(runKey, (k, holding) -> holding == null || holding <= 1 ? null : holding - 1);
+    }
+
+    /**
+     * What stopping came to once the entry has left the key: the domain's stopper is asked, and
+     * a run that was live is waited on for its body to leave.
+     *
+     * @param runKey the key the entry was dropped from
+     * @param entry the run that was dropped, or {@code null} when the key held nothing
+     * @param wasRunning whether that run had not finished when the cancel began
+     * @return what the stopper reported, or whether the body left
+     */
+    private StopOutcome stopWhatRemains(String runKey, PendingEntry entry, boolean wasRunning)
+    {
         StopOutcome told = askTheStopper(runKey);
         if (told == StopOutcome.STOPPED)
         {
@@ -1503,8 +1663,14 @@ public final class PendingWorkRegistry
          */
         private volatile ArgumentValueRefusedException argumentRefusal;
 
-        /** The registry this entry belongs to, so an awaited refusal can clear its record. */
-        private PendingWorkRegistry owner;
+        /**
+         * The registry this entry belongs to, so an awaited refusal can clear its record.
+         * <p>
+         * Read as well by a task cancelling the run it was opened for: the entry may have left
+         * the registry and the key may name another run, so the domain is asked of the entry.
+         * </p>
+         */
+        PendingWorkRegistry owner;
         /** Set when the cached result exceeds the oversized threshold (short TTL). */
         public volatile boolean oversized;
         public volatile long completedAt;
