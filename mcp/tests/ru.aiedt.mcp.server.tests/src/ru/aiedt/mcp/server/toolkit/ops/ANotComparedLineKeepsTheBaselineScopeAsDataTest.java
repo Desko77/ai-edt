@@ -82,7 +82,7 @@ public class ANotComparedLineKeepsTheBaselineScopeAsDataTest
         return new Diagnostic("Document.Orders", "bsl-empty-block", "Empty block", "ERRORS"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
     }
 
-    private static String answerWithOneFindingOutsideTheScope()
+    private String answerWithOneFindingOutsideTheScope()
     {
         return ProjectProblemsReader.renderSinceBaseline(root, "Project", //$NON-NLS-1$ //$NON-NLS-2$
             List.of(outsideTheScope()), 1, "", null, null, null, new HashSet<>(), false, //$NON-NLS-1$
