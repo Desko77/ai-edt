@@ -246,6 +246,27 @@ public class NestedMetadataDetailsTest
     }
 
     /**
+     * The kind of a standard attribute is read in any case, English or Russian, and the card opens
+     * with the canonical address.
+     */
+    @Test
+    public void theKindOfAStandardAttributeIsReadInAnyCase()
+    {
+        Configuration configuration = FACTORY.createConfiguration();
+        Catalog catalog = catalog(configuration, "X"); //$NON-NLS-1$
+        catalog.getFields().add(standardField("Code", "\u041a\u043e\u0434")); //$NON-NLS-1$ //$NON-NLS-2$
+
+        for (String address : new String[] { "Catalog.X.standardattribute.\u041a\u043e\u0434", //$NON-NLS-1$
+            "Catalog.X.\u0421\u0442\u0430\u043d\u0434\u0430\u0440\u0442\u043d\u044b\u0439\u0420\u0435\u043a\u0432\u0438\u0437\u0438\u0442.\u041a\u043e\u0434" }) //$NON-NLS-1$
+        {
+            String answer = details(configuration, address, false);
+            assertTrue(address + ":\n" + answer, answer.startsWith("## Catalog.X.StandardAttribute.Code\n")); //$NON-NLS-1$ //$NON-NLS-2$
+            assertTrue(address, answer.contains("not saved in the model")); //$NON-NLS-1$
+        }
+        assertEquals(0, catalog.getStandardAttributes().size());
+    }
+
+    /**
      * A standard attribute that is not stored and whose standard fields cannot be read is refused
      * differently from a name the platform does not provide: the model simply cannot tell.
      */

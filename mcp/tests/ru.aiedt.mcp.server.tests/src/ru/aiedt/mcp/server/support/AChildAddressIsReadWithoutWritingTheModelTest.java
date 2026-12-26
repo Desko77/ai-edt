@@ -264,6 +264,34 @@ public class AChildAddressIsReadWithoutWritingTheModelTest
         return document;
     }
 
+    /**
+     * The reading walk reads the kind of a standard attribute in any spelling and case, English
+     * or Russian, so an unstored attribute is answered whatever way the kind was written.
+     */
+    @Test
+    public void theReadingWalkReadsTheStandardAttributeKindInAnyCase()
+    {
+        Catalog catalog = catalog();
+        catalog.getFields().add(standardField("Code", "\u041a\u043e\u0434")); //$NON-NLS-1$ //$NON-NLS-2$
+        for (String kind : List.of("standardattribute", "STANDARDATTRIBUTE", //$NON-NLS-1$
+            "\u0441\u0442\u0430\u043d\u0434\u0430\u0440\u0442\u043d\u044b\u0439\u0440\u0435\u043a\u0432\u0438\u0437\u0438\u0442", //$NON-NLS-1$
+            "\u0421\u0442\u0430\u043d\u0434\u0430\u0440\u0442\u043d\u044b\u0439\u0420\u0435\u043a\u0432\u0438\u0437\u0438\u0442")) //$NON-NLS-1$
+        {
+            ChildResolution resolution = BmObjectHelper.resolveChildReadOnly(catalog,
+                new String[] { "Catalog", "X", kind, "\u041a\u043e\u0434" }, 2, Version.LATEST); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            assertEquals(kind, Status.DEFAULTS, resolution.status);
+            assertEquals(kind, "Code", ((StandardAttribute)resolution.object).getName()); //$NON-NLS-1$ //$NON-NLS-2$
+        }
+        assertEquals(0, catalog.getStandardAttributes().size());
+
+        // The writing walk keeps its exact spelling, as it always has: a lower-case kind
+        // materializes nothing there.
+        Catalog bare = catalog();
+        assertNull(BmObjectHelper.resolveChildByPath(bare,
+            new String[] { "Catalog", "X", "standardattribute", "Code" }, 2)); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        assertEquals(0, bare.getStandardAttributes().size());
+    }
+
     private static Catalog catalog()
     {
         Catalog catalog = FACTORY.createCatalog();

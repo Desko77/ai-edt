@@ -14,9 +14,11 @@ import java.util.Set;
 
 import org.junit.Test;
 
+import com._1c.g5.v8.dt.metadata.mdclass.AttributeUse;
 import com._1c.g5.v8.dt.metadata.mdclass.CatalogAttribute;
 import com._1c.g5.v8.dt.metadata.mdclass.CatalogCommand;
 import com._1c.g5.v8.dt.metadata.mdclass.CatalogTabularSection;
+import com._1c.g5.v8.dt.metadata.mdclass.DataProcessorTabularSection;
 import com._1c.g5.v8.dt.metadata.mdclass.MdClassFactory;
 import com._1c.g5.v8.dt.metadata.mdclass.StandardAttribute;
 import com._1c.g5.v8.dt.metadata.mdclass.TabularSectionAttribute;
@@ -140,6 +142,53 @@ public class NestedMetadataFormatterTest
         assertTrue(card, card.contains("| Storage | " + NestedMetadataFormatter.DEFAULTS_NOT_SAVED + " |")); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue(card, card.contains("| Data History | ")); //$NON-NLS-1$
         assertTrue(card, card.contains("| Fill Checking | ")); //$NON-NLS-1$
+    }
+
+    /**
+     * A catalog tabular section carries Use and Line Number Length, and its card shows both - once,
+     * in the compact view and in the full one alike.
+     */
+    @Test
+    public void aCatalogTabularSectionCardCarriesUseAndLineNumberLengthOnceInBothViews()
+    {
+        CatalogTabularSection section = FACTORY.createCatalogTabularSection();
+        section.setName("T"); //$NON-NLS-1$
+        section.setUse(AttributeUse.FOR_FOLDER);
+        section.setLineNumberLength(7);
+        TabularSectionAttribute price = FACTORY.createTabularSectionAttribute();
+        price.setName("Price"); //$NON-NLS-1$
+        section.getAttributes().add(price);
+
+        for (boolean full : new boolean[] { false, true })
+        {
+            String card = NestedMetadataFormatter.format(section, "Catalog.X.TabularSection.T", //$NON-NLS-1$
+                "TabularSection", false, full, "en", null, false); //$NON-NLS-1$
+            assertTrue("full=" + full + ":\n" + card, card.contains("| Use | ForFolder |")); //$NON-NLS-1$ //$NON-NLS-2$
+            assertTrue("full=" + full + ":\n" + card, card.contains("| Line Number Length | 7 |")); //$NON-NLS-1$ //$NON-NLS-2$
+            assertEquals("full=" + full + ":\n" + card, 1, count(card, "| Use | ForFolder |")); //$NON-NLS-1$ //$NON-NLS-2$
+            assertEquals("full=" + full + ":\n" + card, 1, count(card, "| Line Number Length | 7 |")); //$NON-NLS-1$ //$NON-NLS-2$
+            assertEquals("full=" + full + ":\n" + card, 1, count(card, "| Fill Checking | DontCheck |")); //$NON-NLS-1$ //$NON-NLS-2$
+        }
+    }
+
+    /**
+     * A tabular section kind that has neither property shows neither, in either view: nothing is
+     * invented for a kind, and nothing the model does not hold is written as a row.
+     */
+    @Test
+    public void aTabularSectionKindWithoutThosePropertiesShowsNeither()
+    {
+        DataProcessorTabularSection section = FACTORY.createDataProcessorTabularSection();
+        section.setName("T"); //$NON-NLS-1$
+
+        for (boolean full : new boolean[] { false, true })
+        {
+            String card = NestedMetadataFormatter.format(section, "DataProcessor.P.TabularSection.T", //$NON-NLS-1$
+                "TabularSection", false, full, "en", null, false); //$NON-NLS-1$
+            assertFalse("full=" + full + ":\n" + card, card.contains("| Use |")); //$NON-NLS-1$ //$NON-NLS-2$
+            assertFalse("full=" + full + ":\n" + card, card.contains("| Line Number Length |")); //$NON-NLS-1$ //$NON-NLS-2$
+            assertTrue("full=" + full + ":\n" + card, card.contains("| Fill Checking | ")); //$NON-NLS-1$ //$NON-NLS-2$
+        }
     }
 
     /** {@code outline} answers the section map; {@code sections} keeps the named section alone. */

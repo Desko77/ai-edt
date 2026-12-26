@@ -94,6 +94,10 @@ final class NestedMetadataFormatter
         PROPERTY_FEATURES.put("Create On Input", "createOnInput"); //$NON-NLS-1$ //$NON-NLS-2$
         PROPERTY_FEATURES.put("Fill Value", "fillValue"); //$NON-NLS-1$ //$NON-NLS-2$
         PROPERTY_FEATURES.put("Data History", "dataHistory"); //$NON-NLS-1$ //$NON-NLS-2$
+        // A tabular section's own rows, as its owner's table writes them. The kinds that lack the
+        // property lack the feature too, so the generator never produces the row and this agrees.
+        PROPERTY_FEATURES.put("Use", "use"); //$NON-NLS-1$ //$NON-NLS-2$
+        PROPERTY_FEATURES.put("Line Number Length", "lineNumberLength"); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     private NestedMetadataFormatter()

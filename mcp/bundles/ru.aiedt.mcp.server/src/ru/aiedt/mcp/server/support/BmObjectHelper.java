@@ -2869,7 +2869,11 @@ public final class BmObjectHelper
                     name, collectionsOf(current));
             }
             EObject found = findChildByNameReflective(list, name);
-            if (found == null && isStandardAttributeKind(kind) && !materialize)
+            // The reading walk reads the kind the way the caller wrote it, in any case; the
+            // writing walk keeps to the exact spelling it always required.
+            boolean standard = materialize ? isStandardAttributeKind(kind)
+                : isStandardAttributeKindInAnyCase(kind);
+            if (found == null && standard && !materialize)
             {
                 // The model stores a standard attribute under its English name, and the caller may
                 // have written the Russian one (Дата for Date). Both spellings live on the owner's
@@ -2879,7 +2883,7 @@ public final class BmObjectHelper
                 found = english == null || english.equals(name) ? null
                     : findChildByNameReflective(list, english);
             }
-            if (found == null && isStandardAttributeKind(kind))
+            if (found == null && standard)
             {
                 if (materialize)
                 {
@@ -2903,6 +2907,22 @@ public final class BmObjectHelper
         }
         return new ChildResolution(ChildResolution.Status.RESOLVED, current, path, null, null, null,
             List.of());
+    }
+
+    /**
+     * Whether a kind segment names the StandardAttribute collection in any spelling and case.
+     * <p>
+     * The kind table is keyed in lower case, so the collection is found whatever way the kind is
+     * written; the reading walk, which answers an address rather than writes to it, recognizes the
+     * standard attribute by the same rule.
+     * </p>
+     *
+     * @param kind the kind segment as the caller wrote it
+     * @return <code>true</code> when it names the standard attributes
+     */
+    private static boolean isStandardAttributeKindInAnyCase(String kind)
+    {
+        return "StandardAttribute".equals(canonicalChildKind(kind)); //$NON-NLS-1$
     }
 
     /**
