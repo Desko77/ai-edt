@@ -89,6 +89,31 @@ public class ModuleProblemDiffTest
     }
 
     @Test
+    public void aUniqueFindingFarBeyondThePreviewDiffBudgetIsStillMatchedAfterAnInsertedDuplicate()
+    {
+        List<String> before = new ArrayList<>();
+        before.add("original call");
+        for (int i = 0; i < 1100; i++)
+        {
+            before.add("old filler " + i);
+        }
+        before.add("far unique call");
+        List<String> after = new ArrayList<>();
+        after.add("new duplicate call");
+        after.addAll(before);
+
+        ModuleProblemDiff.Result diff = ModuleProblemDiff.compare(before, after,
+            List.of(error(1, "same"), error(1102, "same")),
+            List.of(error(1, "same"), error(2, "same"), error(1103, "same")));
+
+        assertEquals(2, diff.previous());
+        assertEquals(0, diff.resolved());
+        assertEquals(1, diff.newTotal());
+        assertEquals(1, diff.added().get(0).problem().line());
+        assertFalse(diff.added().get(0).uncertain());
+    }
+
+    @Test
     public void responseShowsResolvedAndNewFindingsSeparately()
     {
         var oldFinding = error(2, "old failure");
@@ -110,7 +135,7 @@ public class ModuleProblemDiffTest
             + "- ERROR line 3 [test-check]: new failure")); //$NON-NLS-1$
         assertTrue(response, response.contains("**Previous module problems (before write):**\n" //$NON-NLS-1$
             + "- ERROR line 2 (original line 2) [test-check]: old failure")); //$NON-NLS-1$
-        assertTrue(response, response.contains("may not include project-level undefined-variable findings")); //$NON-NLS-1$
+        assertTrue(response, response.contains("may miss undefined-variable even at zero")); //$NON-NLS-1$
     }
 
     @Test
@@ -203,7 +228,7 @@ public class ModuleProblemDiffTest
 
         assertTrue(response, response.contains("validationDiffStatus: notChecked")); //$NON-NLS-1$
         assertTrue(response, response.contains("validationDiffScope: isolatedModuleBsl")); //$NON-NLS-1$
-        assertTrue(response, response.contains("may not include project-level undefined-variable findings")); //$NON-NLS-1$
+        assertTrue(response, response.contains("may miss undefined-variable even at zero")); //$NON-NLS-1$
         assertTrue(response, response.contains("three-second validation budget expired")); //$NON-NLS-1$
         assertFalse(response, response.contains("validationNewTotal:")); //$NON-NLS-1$
         assertFalse(response, response.contains("**New module problems (after write):**")); //$NON-NLS-1$

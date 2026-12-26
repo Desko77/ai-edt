@@ -261,10 +261,11 @@
       "property": "validateAfterWrite",
       "requires": [
         "default: true",
-        "'validation' section",
-        "errors / warnings / codeStyle",
-        "Pass false",
-        "batch",
+        "isolated BSL before/after",
+        "report scope",
+        "may miss undefined-variable at zero",
+        "For project findings",
+        "Batch: false",
         "get_project_errors"
       ]
     },

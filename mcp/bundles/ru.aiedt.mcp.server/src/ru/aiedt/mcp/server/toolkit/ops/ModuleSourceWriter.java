@@ -254,13 +254,10 @@ public class ModuleSourceWriter implements IMcpTool
                     + "Procedure/EndProcedure, Function/EndFunction, If/EndIf, While/EndDo, " //$NON-NLS-1$
                     + "For/EndDo, Try/EndTry pairs; true writes regardless.") //$NON-NLS-1$
             .booleanProperty("validateAfterWrite", //$NON-NLS-1$
-                "After a successful file-backed write, validate the before/after BSL text in isolated " //$NON-NLS-1$
-                    + "module resources (default: true). The response contains validationDiffStatus, " //$NON-NLS-1$
-                    + "validationDiffScope=isolatedModuleBsl, and separate old/new findings. This does " //$NON-NLS-1$
-                    + "not include background project checks and may miss project-level undefined-variable " //$NON-NLS-1$
-                    + "findings, including when checked reports zero. For project findings, run diagnostics " //$NON-NLS-1$
-                    + "operation=revalidate_objects and then diagnostics operation=get_project_errors. " //$NON-NLS-1$
-                    + "In a batch, pass false and check project diagnostics once at the end.") //$NON-NLS-1$
+                "After file writes (default: true), validate isolated BSL before/after; report scope, " //$NON-NLS-1$
+                    + "status and old/new findings. Not project checks; may miss undefined-variable at " //$NON-NLS-1$
+                    + "zero. For project findings run diagnostics revalidate_objects, then " //$NON-NLS-1$
+                    + "get_project_errors. Batch: false, check once.") //$NON-NLS-1$
             .booleanProperty("confirmFullReplace", //$NON-NLS-1$
                 "Has to be true when a write would strip away more than 50% of a module's lines, " //$NON-NLS-1$
                     + "so a stray edit cannot wipe a large module. Removals above 30% proceed with " //$NON-NLS-1$

@@ -87,6 +87,23 @@ final class ModuleProblemDiff
 
     private record Key(String severity, String checkId, String message) { }
 
+    /** Exact line mappings for unique text lines; storage is linear in module size. */
+    private static final class LineMap
+    {
+        private final int[] oldToNew;
+
+        private LineMap(int[] oldToNew)
+        {
+            this.oldToNew = oldToNew;
+        }
+
+        Integer newLine(int oldLine)
+        {
+            return oldLine > 0 && oldLine <= oldToNew.length && oldToNew[oldLine - 1] > 0
+                ? Integer.valueOf(oldToNew[oldLine - 1]) : null;
+        }
+    }
+
     private static final Comparator<Finding> ORDER = Comparator
         .comparingInt((Finding finding) -> "ERROR".equals(finding.severity) ? 0 : 1) //$NON-NLS-1$
         .thenComparingInt(finding -> finding.line > 0 ? finding.line : Integer.MAX_VALUE)
@@ -124,6 +141,13 @@ final class ModuleProblemDiff
     static Report report(List<String> before, List<String> after, Validation oldValidation,
         Validation newValidation)
     {
+        LineMap lineMap = lineMap(before, after);
+        return report(before, after, oldValidation, newValidation, lineMap);
+    }
+
+    private static Report report(List<String> before, List<String> after, Validation oldValidation,
+        Validation newValidation, LineMap lineMap)
+    {
         StringBuilder text = new StringBuilder();
         text.append("validationDiffScope: isolatedModuleBsl\n"); //$NON-NLS-1$
         if (!oldValidation.checked || !newValidation.checked)
@@ -134,12 +158,12 @@ final class ModuleProblemDiff
                 .append("\n**Module validation difference was not checked:** ") //$NON-NLS-1$
                 .append(safe(reason))
                 .append(". This isolated BSL check excludes background project checks and may miss " //$NON-NLS-1$
-                    + "project-level undefined-variable findings. Use diagnostics operation=revalidate_objects " //$NON-NLS-1$
+                    + "undefined-variable even at zero. Use diagnostics operation=revalidate_objects " //$NON-NLS-1$
                     + "for the object, then diagnostics operation=get_project_errors for project findings."); //$NON-NLS-1$
             return new Report("notChecked", reason, text.toString()); //$NON-NLS-1$
         }
 
-        Result diff = compare(before, after, oldValidation.findings, newValidation.findings);
+        Result diff = compare(before, after, oldValidation.findings, newValidation.findings, lineMap);
         text.append("validationDiffStatus: checked\n") //$NON-NLS-1$
             .append("validationPrevious: ").append(diff.previous).append('\n') //$NON-NLS-1$
             .append("validationResolved: ").append(diff.resolved).append('\n') //$NON-NLS-1$
@@ -179,7 +203,7 @@ final class ModuleProblemDiff
             for (Finding finding : oldValidation.findings.subList(0,
                 Math.min(LIMIT, oldValidation.findings.size())))
             {
-                Integer currentLine = mappedOldLine(before, after, finding.line);
+                Integer currentLine = lineMap.newLine(finding.line);
                 text.append("- ").append(finding.severity).append(" line ")
                     .append(currentLine != null ? currentLine : finding.line);
                 if (currentLine != null && currentLine.intValue() != finding.line)
@@ -195,33 +219,40 @@ final class ModuleProblemDiff
             }
         }
         text.append("\nThis isolated BSL check excludes background project checks and may miss " //$NON-NLS-1$
-            + "project-level undefined-variable findings. Use diagnostics operation=revalidate_objects " //$NON-NLS-1$
+            + "undefined-variable even at zero. Use diagnostics operation=revalidate_objects " //$NON-NLS-1$
             + "for the object, then diagnostics operation=get_project_errors for project findings."); //$NON-NLS-1$
         return new Report("checked", null, text.toString()); //$NON-NLS-1$
     }
 
-    private static Integer mappedOldLine(List<String> before, List<String> after, int oldLine)
+    private static LineMap lineMap(List<String> before, List<String> after)
     {
-        if (oldLine < 1)
+        Map<String, Integer> oldPositions = new HashMap<>();
+        Set<String> repeatedOld = new HashSet<>();
+        for (int i = 0; i < before.size(); i++)
         {
-            return null;
-        }
-        Set<String> repeated = repeatedLines(before);
-        repeated.addAll(repeatedLines(after));
-        Integer mapped = null;
-        for (DiffModuleTool.DiffLine edit : ModuleSourceWriter.lineDiff(before, after))
-        {
-            if (edit.type == DiffModuleTool.DiffLine.Type.EQUAL && edit.oldLineNum == oldLine
-                && !repeated.contains(edit.text))
+            String line = before.get(i);
+            if (oldPositions.putIfAbsent(line, i + 1) != null)
             {
-                if (mapped != null)
-                {
-                    return null;
-                }
-                mapped = edit.newLineNum;
+                repeatedOld.add(line);
             }
         }
-        return mapped;
+        Map<String, Integer> newCounts = new HashMap<>();
+        for (String line : after)
+        {
+            newCounts.merge(line, 1, Integer::sum);
+        }
+        int[] oldToNew = new int[before.size()];
+        for (int i = 0; i < after.size(); i++)
+        {
+            String line = after.get(i);
+            Integer oldLine = oldPositions.get(line);
+            if (oldLine == null || repeatedOld.contains(line) || newCounts.get(line).intValue() != 1)
+            {
+                continue;
+            }
+            oldToNew[oldLine.intValue() - 1] = i + 1;
+        }
+        return new LineMap(oldToNew);
     }
 
     static String validateAndRender(IProject project, List<String> before, List<String> after)
@@ -272,6 +303,7 @@ final class ModuleProblemDiff
     private static Report validateAndRenderSequentially(IProject project, List<String> before,
         List<String> after, long deadline)
     {
+        LineMap lineMap = lineMap(before, after);
         Validation[] results = new Validation[2];
         String[] sources = {String.join("\n", before), String.join("\n", after)}; //$NON-NLS-1$
         for (int i = 0; i < sources.length; i++)
@@ -306,7 +338,7 @@ final class ModuleProblemDiff
         {
             results[1] = Validation.unavailable("three-second validation budget expired"); //$NON-NLS-1$
         }
-        return report(before, after, results[0], results[1]);
+        return report(before, after, results[0], results[1], lineMap);
     }
 
     private static List<Finding> validateOne(IProject project, String source, long deadline)
@@ -388,19 +420,14 @@ final class ModuleProblemDiff
     static Result compare(List<String> before, List<String> after, List<Finding> oldFindings,
         List<Finding> newFindings)
     {
+        return compare(before, after, oldFindings, newFindings, lineMap(before, after));
+    }
+
+    private static Result compare(List<String> before, List<String> after, List<Finding> oldFindings,
+        List<Finding> newFindings, LineMap lineMap)
+    {
         Map<Key, List<Finding>> oldGroups = group(oldFindings);
         Map<Key, List<Finding>> newGroups = group(newFindings);
-        Map<Integer, Integer> movedLines = new HashMap<>();
-        Set<String> repeated = repeatedLines(before);
-        repeated.addAll(repeatedLines(after));
-        for (DiffModuleTool.DiffLine edit : ModuleSourceWriter.lineDiff(before, after))
-        {
-            if (edit.type == DiffModuleTool.DiffLine.Type.EQUAL
-                && (before.equals(after) || !repeated.contains(edit.text)))
-            {
-                movedLines.put(edit.oldLineNum, edit.newLineNum);
-            }
-        }
 
         int previous = 0;
         int uncertain = 0;
@@ -416,7 +443,7 @@ final class ModuleProblemDiff
             for (Finding finding : old)
             {
                 Integer mapped = before.equals(after) && finding.line > 0
-                    ? Integer.valueOf(finding.line) : movedLines.get(finding.line);
+                    ? Integer.valueOf(finding.line) : lineMap.newLine(finding.line);
                 if (mapped != null)
                 {
                     remainingByLine.merge(mapped, 1, Integer::sum);
@@ -458,17 +485,4 @@ final class ModuleProblemDiff
         return result;
     }
 
-    private static Set<String> repeatedLines(List<String> lines)
-    {
-        Set<String> seen = new HashSet<>();
-        Set<String> repeated = new HashSet<>();
-        for (String line : lines)
-        {
-            if (!seen.add(line))
-            {
-                repeated.add(line);
-            }
-        }
-        return repeated;
-    }
 }
