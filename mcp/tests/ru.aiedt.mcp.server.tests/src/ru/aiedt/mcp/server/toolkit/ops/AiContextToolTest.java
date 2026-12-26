@@ -8,6 +8,7 @@ package ru.aiedt.mcp.server.toolkit.ops;
 
 import static org.junit.Assert.*;
 
+import java.lang.reflect.Method;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -112,6 +113,23 @@ public class AiContextToolTest
 
         String result = tool.execute(params);
         assertTrue(result.contains("target is required")); //$NON-NLS-1$
+    }
+
+    /** A nested metadata address is distinct from a two-segment owner FQN. */
+    @Test
+    public void testNestedMetadataAddressIsNotClassifiedAsTopLevelObject() throws Exception
+    {
+        Method classify = AiContextTool.class.getDeclaredMethod("classifyTarget", String.class); //$NON-NLS-1$
+        classify.setAccessible(true);
+        Object nested = classify.invoke(new AiContextTool(),
+            "Catalog.SyntheticCatalog.TabularSection.SyntheticRows"); //$NON-NLS-1$
+        Object topLevel = classify.invoke(new AiContextTool(), "Catalog.SyntheticCatalog"); //$NON-NLS-1$
+        Object modulePath = classify.invoke(new AiContextTool(),
+            "Catalogs/SyntheticCatalog/ObjectModule.bsl"); //$NON-NLS-1$
+
+        assertEquals("NESTED_METADATA_ADDRESS", nested.toString()); //$NON-NLS-1$
+        assertEquals("METADATA_OBJECT", topLevel.toString()); //$NON-NLS-1$
+        assertEquals("MODULE_PATH", modulePath.toString()); //$NON-NLS-1$
     }
 
     // -- Result file name --
