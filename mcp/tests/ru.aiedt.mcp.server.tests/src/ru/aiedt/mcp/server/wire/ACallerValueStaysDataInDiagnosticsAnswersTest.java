@@ -8,22 +8,14 @@ package ru.aiedt.mcp.server.wire;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
-import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
-import java.lang.reflect.InvocationHandler;
-import java.lang.reflect.Proxy;
 import java.util.HashMap;
 import java.util.Map;
 
 import org.junit.Test;
-import org.osgi.framework.FrameworkUtil;
-import org.osgi.framework.ServiceRegistration;
 
-import com._1c.g5.v8.dt.validation.marker.IMarkerManager;
-
-import ru.aiedt.mcp.server.Activator;
 import ru.aiedt.mcp.server.toolkit.ops.DiagnosticsFacadeTool;
 import ru.aiedt.mcp.server.wire.jsonrpc.ToolCallResult;
 
@@ -32,17 +24,19 @@ import ru.aiedt.mcp.server.wire.jsonrpc.ToolCallResult;
  * the next line of it into a heading or a code fence of the plugin's answer: the plugin's own
  * heading stays where it was, and the value stays readable.
  * <p>
- * Two answers write such a value raw. {@code get_project_errors} quotes an unknown
- * {@code severity} in a {@code # Request Failed} refusal, and {@code help} with {@code find}
- * puts the query into the first line of the answer. Neither opens the way the router reads as a
- * failure, so the containment the wire applies to a refused Markdown answer does not reach them:
- * the value has to be contained where it is written.
+ * Two answers write such a value raw. {@code get_project_errors} echoes an {@code objects}
+ * argument that is not a JSON array in a {@code # Request Failed} refusal, and {@code help} with
+ * {@code find} puts the query into the first line of the answer. Neither opens the way the router
+ * reads as a failure, so the containment the wire applies to a refused Markdown answer does not
+ * reach them: the value has to be contained where it is written. The same refusal quotes an
+ * unknown {@code severity} the same way, but {@code get_project_errors} asks for the marker
+ * service before it reads that argument, so a headless run cannot reach it; that path is verified
+ * against a running EDT instead.
  * </p>
  * <p>
- * CommonMark ends a line at LF, at CRLF and at a lone CR alike, so all three are asked for. A
- * headless runtime may offer no marker service, and {@code get_project_errors} asks for one
- * before it reads {@code severity}: a stand-in {@code IMarkerManager} is registered around the
- * calls that need it and taken away after them. Nothing in the product opens to let this test in.
+ * CommonMark ends a line at LF, at CRLF and at a lone CR alike, so all three are asked for. Both
+ * answers are written before any project or service is touched, which is what makes the test
+ * deterministic without a runtime behind it.
  * </p>
  */
 public class ACallerValueStaysDataInDiagnosticsAnswersTest
@@ -61,9 +55,13 @@ public class ACallerValueStaysDataInDiagnosticsAnswersTest
 
     private static final String OWN_FIND_HEADING = "# diagnostics - find \"Probe63"; //$NON-NLS-1$
 
-    /** The severity value is quoted in the refusal; its next line must stay data. */
+    private static final String OBJECTS_REFUSAL =
+        "# Request Failed\n\nobjects must be a JSON array of FQN strings, " //$NON-NLS-1$
+            + "e.g. [\"Catalog.Products\", \"Document.SalesOrder\"] - got: "; //$NON-NLS-1$
+
+    /** The objects value is echoed in the refusal; its next line must stay data. */
     @Test
-    public void aSeverityValueKeepsItsNextLineOutOfTheRefusalsStructure() throws Exception
+    public void anObjectsValueKeepsItsNextLineOutOfTheRefusalsStructure()
     {
         for (String lineEnding : LINE_ENDINGS)
         {
@@ -71,10 +69,12 @@ public class ACallerValueStaysDataInDiagnosticsAnswersTest
             {
                 Map<String, String> params = new HashMap<>();
                 params.put("operation", "get_project_errors"); //$NON-NLS-1$ //$NON-NLS-2$
-                params.put("severity", "probe" + lineEnding + structure); //$NON-NLS-1$
+                params.put("objects", "probe" + lineEnding + structure); //$NON-NLS-1$
 
-                String answer = getProjectErrorsWithAMarkerManager(params);
+                String answer = new DiagnosticsFacadeTool().execute(params);
 
+                assertTrue("the answer is the objects refusal: " + answer, //$NON-NLS-1$
+                    answer.startsWith(OBJECTS_REFUSAL + "probe")); //$NON-NLS-1$
                 assertValueStaysData(answer, OWN_REFUSAL_HEADING, "probe", structure); //$NON-NLS-1$
             }
         }
@@ -101,16 +101,14 @@ public class ACallerValueStaysDataInDiagnosticsAnswersTest
 
     /** A value without a line break answers exactly as it did before. */
     @Test
-    public void anOrdinaryValueReadsAsBefore() throws Exception
+    public void anOrdinaryValueReadsAsBefore()
     {
-        Map<String, String> severityParams = new HashMap<>();
-        severityParams.put("operation", "get_project_errors"); //$NON-NLS-1$ //$NON-NLS-2$
-        severityParams.put("severity", "probe"); //$NON-NLS-1$
+        Map<String, String> objectsParams = new HashMap<>();
+        objectsParams.put("operation", "get_project_errors"); //$NON-NLS-1$ //$NON-NLS-2$
+        objectsParams.put("objects", "Catalog.Products"); //$NON-NLS-1$ //$NON-NLS-2$
 
-        assertEquals("# Request Failed\n\nUnrecognized severity 'probe'. " //$NON-NLS-1$
-            + "Use a group level (ERROR, WARNING, INFO, ALL) or one of the concrete native " //$NON-NLS-1$
-            + "levels (ERRORS, BLOCKER, CRITICAL, MAJOR, MINOR, TRIVIAL, NONE).", //$NON-NLS-1$
-            getProjectErrorsWithAMarkerManager(severityParams));
+        assertEquals(OBJECTS_REFUSAL + "Catalog.Products", //$NON-NLS-1$
+            new DiagnosticsFacadeTool().execute(objectsParams));
 
         Map<String, String> findParams = new HashMap<>();
         findParams.put("operation", "help"); //$NON-NLS-1$ //$NON-NLS-2$
@@ -172,57 +170,6 @@ public class ACallerValueStaysDataInDiagnosticsAnswersTest
         {
             assertFalse("line " + i + " of the answer opened plugin structure: " + answer, //$NON-NLS-1$ //$NON-NLS-2$
                 lines[i].startsWith(structure));
-        }
-    }
-
-    /**
-     * Runs {@code diagnostics} while a marker service stands in for the one a headless runtime
-     * may not have, so that {@code get_project_errors} reaches the place that reads
-     * {@code severity}. The stand-in is never asked for a marker: an unknown severity is refused
-     * before any is read.
-     *
-     * @param params the call's arguments
-     * @return the tool's answer
-     * @throws Exception when waiting for the stand-in to be tracked is interrupted
-     */
-    private static String getProjectErrorsWithAMarkerManager(Map<String, String> params)
-        throws Exception
-    {
-        InvocationHandler present = (proxy, method, args) -> {
-            if (method.getDeclaringClass() == Object.class)
-            {
-                switch (method.getName())
-                {
-                case "toString": //$NON-NLS-1$
-                    return "marker manager stand-in"; //$NON-NLS-1$
-                case "hashCode": //$NON-NLS-1$
-                    return Integer.valueOf(System.identityHashCode(proxy));
-                default:
-                    return Boolean.valueOf(proxy == args[0]);
-                }
-            }
-            throw new UnsupportedOperationException(method.getName());
-        };
-        IMarkerManager standIn = (IMarkerManager)Proxy.newProxyInstance(
-            IMarkerManager.class.getClassLoader(), new Class<?>[] {IMarkerManager.class}, present);
-        ServiceRegistration<IMarkerManager> registration = FrameworkUtil.getBundle(Activator.class)
-            .getBundleContext().registerService(IMarkerManager.class, standIn, null);
-        try
-        {
-            Activator activator = Activator.getDefault();
-            assertNotNull("the plugin bundle is running", activator); //$NON-NLS-1$
-            long deadline = System.currentTimeMillis() + 5_000L;
-            while (activator.getMarkerManager() == null && System.currentTimeMillis() < deadline)
-            {
-                Thread.sleep(20L);
-            }
-            assertNotNull("the stand-in marker manager was not picked up by the plugin", //$NON-NLS-1$
-                activator.getMarkerManager());
-            return new DiagnosticsFacadeTool().execute(params);
-        }
-        finally
-        {
-            registration.unregister();
         }
     }
 }
