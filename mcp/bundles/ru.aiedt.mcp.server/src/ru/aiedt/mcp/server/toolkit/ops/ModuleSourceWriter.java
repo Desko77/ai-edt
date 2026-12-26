@@ -254,9 +254,13 @@ public class ModuleSourceWriter implements IMcpTool
                     + "Procedure/EndProcedure, Function/EndFunction, If/EndIf, While/EndDo, " //$NON-NLS-1$
                     + "For/EndDo, Try/EndTry pairs; true writes regardless.") //$NON-NLS-1$
             .booleanProperty("validateAfterWrite", //$NON-NLS-1$
-                "EDT validation after a successful write (default: true) adds a 'validation' section " //$NON-NLS-1$
-                    + "with errors / warnings / codeStyle counts and a hint. In a batch, pass false; " //$NON-NLS-1$
-                    + "call get_project_errors once at the end.") //$NON-NLS-1$
+                "After a successful file-backed write, validate the before/after BSL text in isolated " //$NON-NLS-1$
+                    + "module resources (default: true). The response contains validationDiffStatus, " //$NON-NLS-1$
+                    + "validationDiffScope=isolatedModuleBsl, and separate old/new findings. This does " //$NON-NLS-1$
+                    + "not include background project checks and may miss project-level undefined-variable " //$NON-NLS-1$
+                    + "findings, including when checked reports zero. For project findings, run diagnostics " //$NON-NLS-1$
+                    + "operation=revalidate_objects and then diagnostics operation=get_project_errors. " //$NON-NLS-1$
+                    + "In a batch, pass false and check project diagnostics once at the end.") //$NON-NLS-1$
             .booleanProperty("confirmFullReplace", //$NON-NLS-1$
                 "Has to be true when a write would strip away more than 50% of a module's lines, " //$NON-NLS-1$
                     + "so a stray edit cannot wipe a large module. Removals above 30% proceed with " //$NON-NLS-1$
@@ -844,7 +848,7 @@ public class ModuleSourceWriter implements IMcpTool
 
             // --- step 13: write file ---
             PersistenceResult persistence;
-            String validationDiff = null;
+            ModuleProblemDiff.Report validationReport = null;
             String delivery = null;
             boolean unchanged = false;
             if (provided != null)
@@ -885,35 +889,35 @@ public class ModuleSourceWriter implements IMcpTool
                         validatedLines = BslModuleAccess.readFileLines(file);
                         if (!revisionDigestOf(validatedLines).equals(revisionDigestOf(newLines)))
                         {
-                            validationDiff = ModuleProblemDiff.notChecked(validatedLines,
+                            validationReport = ModuleProblemDiff.notCheckedReport(validatedLines,
                                 "module text changed after the write"); //$NON-NLS-1$
                         }
                         else
                         {
-                            validationDiff = ModuleProblemDiff.validateAndRender(project, originalLines,
+                            validationReport = ModuleProblemDiff.validateAndReport(project, originalLines,
                                 validatedLines);
                         }
                     }
                     catch (Exception e)
                     {
-                        validationDiff = ModuleProblemDiff.notChecked(originalLines,
+                        validationReport = ModuleProblemDiff.notCheckedReport(originalLines,
                             "module text could not be verified after write: " + TextSuggest.safeMessage(e)); //$NON-NLS-1$
                     }
-                    if (validatedLines != null && validationDiff != null
-                        && validationDiff.startsWith("validationDiffStatus: checked")) //$NON-NLS-1$
+                    if (validatedLines != null && validationReport != null
+                        && "checked".equals(validationReport.status())) //$NON-NLS-1$
                     {
                         try
                         {
                             List<String> afterValidation = BslModuleAccess.readFileLines(file);
                             if (!revisionDigestOf(afterValidation).equals(revisionDigestOf(validatedLines)))
                             {
-                                validationDiff = ModuleProblemDiff.notChecked(afterValidation,
+                                validationReport = ModuleProblemDiff.notCheckedReport(afterValidation,
                                     "module text changed during validation"); //$NON-NLS-1$
                             }
                         }
                         catch (Exception e)
                         {
-                            validationDiff = ModuleProblemDiff.notChecked(validatedLines,
+                            validationReport = ModuleProblemDiff.notCheckedReport(validatedLines,
                                 "module text could not be verified after validation: " //$NON-NLS-1$
                                     + TextSuggest.safeMessage(e));
                         }
@@ -921,7 +925,7 @@ public class ModuleSourceWriter implements IMcpTool
                 }
                 else if (validateAfterWrite)
                 {
-                    validationDiff = ModuleProblemDiff.notChecked(originalLines, "module text was unchanged"); //$NON-NLS-1$
+                    validationReport = ModuleProblemDiff.notCheckedReport(originalLines, "module text was unchanged"); //$NON-NLS-1$
                 }
             }
 
@@ -941,18 +945,13 @@ public class ModuleSourceWriter implements IMcpTool
                 // expectedRevisionDigest instead of reading the module back to prove its state.
                 .put("revisionDigest", revisionDigestOf(newLines)); //$NON-NLS-1$
 
-            if (validationDiff != null)
+            if (validationReport != null)
             {
-                String diffStatus = validationDiff.startsWith("validationDiffStatus: checked") //$NON-NLS-1$
-                    ? "checked" : "notChecked"; //$NON-NLS-1$ //$NON-NLS-2$
-                fm.put("validationDiffStatus", diffStatus); //$NON-NLS-1$
-                if ("notChecked".equals(diffStatus)) //$NON-NLS-1$
+                fm.put("validationDiffStatus", validationReport.status()); //$NON-NLS-1$
+                fm.put("validationDiffScope", "isolatedModuleBsl"); //$NON-NLS-1$ //$NON-NLS-2$
+                if (validationReport.reason() != null)
                 {
-                    int reasonPrefix = "validationDiffReason: ".length(); //$NON-NLS-1$
-                    int reasonStart = validationDiff.indexOf("validationDiffReason: ") + reasonPrefix; //$NON-NLS-1$
-                    int reasonEnd = validationDiff.indexOf('\n', reasonStart);
-                    fm.put("validationDiffReason", validationDiff.substring(reasonStart, //$NON-NLS-1$
-                        reasonEnd >= 0 ? reasonEnd : validationDiff.length()));
+                    fm.put("validationDiffReason", validationReport.reason()); //$NON-NLS-1$
                 }
             }
 
@@ -1016,10 +1015,10 @@ public class ModuleSourceWriter implements IMcpTool
                         + ") even though EDT itself will not flag it - rename or delete one.**"); //$NON-NLS-1$
             }
 
-            if (validationDiff != null)
+            if (validationReport != null)
             {
                 body.append("\n\n**BSL validation difference (module text only):**\n") //$NON-NLS-1$
-                    .append(validationDiff);
+                    .append(validationReport.body());
             }
 
             return fm.wrapContent(body.toString());

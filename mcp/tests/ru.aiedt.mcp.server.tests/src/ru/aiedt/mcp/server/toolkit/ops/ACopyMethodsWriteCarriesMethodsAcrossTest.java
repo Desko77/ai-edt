@@ -244,6 +244,8 @@ public class ACopyMethodsWriteCarriesMethodsAcrossTest
 
         assertTrue(answer, answer.contains("status: success")); //$NON-NLS-1$
         assertTrue(answer, answer.contains("validationDiffStatus: notChecked")); //$NON-NLS-1$
+        assertTrue(answer, answer.contains("validationDiffScope: isolatedModuleBsl")); //$NON-NLS-1$
+        assertTrue(answer, answer.contains("may not include project-level undefined-variable findings")); //$NON-NLS-1$
         assertTrue(answer, answer.contains("revisionDigest: ")); //$NON-NLS-1$
         assertFalse(answer, answer.contains("status: error")); //$NON-NLS-1$
         assertTrue(answer, answer.contains("validationDiffReason:")); //$NON-NLS-1$

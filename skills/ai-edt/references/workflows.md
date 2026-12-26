@@ -28,9 +28,11 @@ its actual response decide whether the chosen arguments are accepted.
 2. `write_module_source` with a targeted mode: `replaceMethod` by name, or `replaceLines` with
    `expectedText` so a shifted file fails loudly instead of silently overwriting the wrong lines.
    After a successful file-backed write, inspect its module-only before/after validation sections.
+   `validationDiffScope: isolatedModuleBsl` names the check's scope, even when `checked` reports zero.
+   It may miss project-level `undefined-variable` findings and excludes background project checks.
    `validationDiffStatus: notChecked` names why the comparison was unavailable; it does not mean the
-   module is clean and does not mean the write failed. This short sequential check is not a
-   substitute for project-wide diagnostics.
+   module is clean and does not mean the write failed. For project findings, run
+   `diagnostics operation=revalidate_objects` on the object, then `diagnostics operation=get_project_errors`.
 3. `validate_query` immediately for any query text you touched.
 4. `diagnostics operation=revalidate_objects` on the object, then
    `diagnostics operation=get_project_errors` filtered to it.

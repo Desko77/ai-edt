@@ -269,11 +269,14 @@ effective preset can differ from the saved one.
     and `&` directives), and any edit between preview and apply is a refusal, so nothing is
     deleted on a stale view.
     After a successful file-backed write, `write_module_source` also validates the before/after BSL
-    text in isolated resources and reports module-level old and new findings separately. It runs two
-    sequential passes within one short budget; `validationDiffStatus: notChecked` names a timeout,
-    busy validator, failure or changed text. This is not a project-wide diagnostics result; use
-    `diagnostics operation=get_project_errors` for project findings. A validation problem never
-    reverses or re-labels a write that already succeeded.
+    text in isolated resources and reports module-level old and new findings separately. Every
+    response names `validationDiffScope: isolatedModuleBsl`, including `checked` with zero new
+    findings. This check excludes background project checks and may miss project-level
+    `undefined-variable` findings. For project findings, run
+    `diagnostics operation=revalidate_objects` on the object, then
+    `diagnostics operation=get_project_errors`. `validationDiffStatus: notChecked` names a timeout,
+    busy validator, failure or changed text. A validation problem never reverses or re-labels a write
+    that already succeeded.
 2. **Edit managed forms through `edit_metadata` form operations**, not by hand-writing `.form` XML.
 3. **Validate every query you write or change** with `validate_query`, immediately, not in a batch
    at the end. For data composition queries pass `dcsMode=true`. Add `describeResult=true` before

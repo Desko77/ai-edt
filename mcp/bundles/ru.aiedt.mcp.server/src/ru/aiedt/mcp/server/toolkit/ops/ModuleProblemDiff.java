@@ -83,6 +83,8 @@ final class ModuleProblemDiff
         }
     }
 
+    record Report(String status, String reason, String body) { }
+
     private record Key(String severity, String checkId, String message) { }
 
     private static final Comparator<Finding> ORDER = Comparator
@@ -98,6 +100,11 @@ final class ModuleProblemDiff
         return render(before, before, unavailable, unavailable);
     }
 
+    static Report notCheckedReport(List<String> before, String reason)
+    {
+        return new Report("notChecked", reason, notChecked(before, reason)); //$NON-NLS-1$
+    }
+
     static int maximumConcurrentPasses()
     {
         return VALIDATOR.getMaximumPoolSize();
@@ -111,7 +118,14 @@ final class ModuleProblemDiff
     static String render(List<String> before, List<String> after, Validation oldValidation,
         Validation newValidation)
     {
+        return report(before, after, oldValidation, newValidation).body;
+    }
+
+    static Report report(List<String> before, List<String> after, Validation oldValidation,
+        Validation newValidation)
+    {
         StringBuilder text = new StringBuilder();
+        text.append("validationDiffScope: isolatedModuleBsl\n"); //$NON-NLS-1$
         if (!oldValidation.checked || !newValidation.checked)
         {
             String reason = !oldValidation.checked ? oldValidation.reason : newValidation.reason;
@@ -119,8 +133,10 @@ final class ModuleProblemDiff
                 .append("validationDiffReason: ").append(safe(reason)).append('\n') //$NON-NLS-1$
                 .append("\n**Module validation difference was not checked:** ") //$NON-NLS-1$
                 .append(safe(reason))
-                .append(". Use diagnostics get_project_errors to inspect current project findings."); //$NON-NLS-1$
-            return text.toString();
+                .append(". This isolated BSL check excludes background project checks and may miss " //$NON-NLS-1$
+                    + "project-level undefined-variable findings. Use diagnostics operation=revalidate_objects " //$NON-NLS-1$
+                    + "for the object, then diagnostics operation=get_project_errors for project findings."); //$NON-NLS-1$
+            return new Report("notChecked", reason, text.toString()); //$NON-NLS-1$
         }
 
         Result diff = compare(before, after, oldValidation.findings, newValidation.findings);
@@ -178,7 +194,10 @@ final class ModuleProblemDiff
                     .append(safe(finding.message)).append('\n');
             }
         }
-        return text.toString();
+        text.append("\nThis isolated BSL check excludes background project checks and may miss " //$NON-NLS-1$
+            + "project-level undefined-variable findings. Use diagnostics operation=revalidate_objects " //$NON-NLS-1$
+            + "for the object, then diagnostics operation=get_project_errors for project findings."); //$NON-NLS-1$
+        return new Report("checked", null, text.toString()); //$NON-NLS-1$
     }
 
     private static Integer mappedOldLine(List<String> before, List<String> after, int oldLine)
@@ -207,20 +226,25 @@ final class ModuleProblemDiff
 
     static String validateAndRender(IProject project, List<String> before, List<String> after)
     {
+        return validateAndReport(project, before, after).body;
+    }
+
+    static Report validateAndReport(IProject project, List<String> before, List<String> after)
+    {
         if (WorkspacePhase.busy())
         {
-            return render(before, after, Validation.unavailable("workspace background validation is busy"), //$NON-NLS-1$
+            return report(before, after, Validation.unavailable("workspace background validation is busy"), //$NON-NLS-1$
                 Validation.unavailable("workspace background validation is busy")); //$NON-NLS-1$
         }
         long deadline = System.nanoTime() + BUDGET_NANOS;
-        Future<String> future;
+        Future<Report> future;
         try
         {
             future = VALIDATOR.submit(() -> validateAndRenderSequentially(project, before, after, deadline));
         }
         catch (RuntimeException e)
         {
-            return notChecked(before, "module validation is busy"); //$NON-NLS-1$
+            return notCheckedReport(before, "module validation is busy"); //$NON-NLS-1$
         }
         try
         {
@@ -230,22 +254,22 @@ final class ModuleProblemDiff
         catch (TimeoutException e)
         {
             future.cancel(true);
-            return notChecked(before, "three-second validation budget expired"); //$NON-NLS-1$
+            return notCheckedReport(before, "three-second validation budget expired"); //$NON-NLS-1$
         }
         catch (InterruptedException e)
         {
             future.cancel(true);
             Thread.currentThread().interrupt();
-            return notChecked(before, "validation was interrupted"); //$NON-NLS-1$
+            return notCheckedReport(before, "validation was interrupted"); //$NON-NLS-1$
         }
         catch (ExecutionException e)
         {
-            return notChecked(before, "BSL validator unavailable: " + safe(e.getCause() == null //$NON-NLS-1$
+            return notCheckedReport(before, "BSL validator unavailable: " + safe(e.getCause() == null //$NON-NLS-1$
                 ? e.getMessage() : e.getCause().getMessage()));
         }
     }
 
-    private static String validateAndRenderSequentially(IProject project, List<String> before,
+    private static Report validateAndRenderSequentially(IProject project, List<String> before,
         List<String> after, long deadline)
     {
         Validation[] results = new Validation[2];
@@ -282,7 +306,7 @@ final class ModuleProblemDiff
         {
             results[1] = Validation.unavailable("three-second validation budget expired"); //$NON-NLS-1$
         }
-        return render(before, after, results[0], results[1]);
+        return report(before, after, results[0], results[1]);
     }
 
     private static List<Finding> validateOne(IProject project, String source, long deadline)

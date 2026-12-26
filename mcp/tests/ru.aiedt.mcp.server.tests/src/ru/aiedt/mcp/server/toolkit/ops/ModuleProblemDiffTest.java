@@ -99,6 +99,8 @@ public class ModuleProblemDiffTest
             ModuleProblemDiff.Validation.checked(List.of(newFinding)));
 
         assertTrue(response, response.contains("validationDiffStatus: checked")); //$NON-NLS-1$
+        assertTrue(response, response.contains("validationDiffScope: isolatedModuleBsl")); //$NON-NLS-1$
+        assertFalse(response, response.contains("validationDiffReason:")); //$NON-NLS-1$
         assertTrue(response, response.contains("validationPrevious: 0")); //$NON-NLS-1$
         assertTrue(response, response.contains("validationResolved: 1")); //$NON-NLS-1$
         assertTrue(response, response.contains("validationNewTotal: 1")); //$NON-NLS-1$
@@ -108,6 +110,45 @@ public class ModuleProblemDiffTest
             + "- ERROR line 3 [test-check]: new failure")); //$NON-NLS-1$
         assertTrue(response, response.contains("**Previous module problems (before write):**\n" //$NON-NLS-1$
             + "- ERROR line 2 (original line 2) [test-check]: old failure")); //$NON-NLS-1$
+        assertTrue(response, response.contains("may not include project-level undefined-variable findings")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void checkedReportHasStructuredStatusWithoutAReason()
+    {
+        ModuleProblemDiff.Report report = ModuleProblemDiff.report(List.of("same"), List.of("same"),
+            ModuleProblemDiff.Validation.checked(List.of()), ModuleProblemDiff.Validation.checked(List.of()));
+
+        assertEquals("checked", report.status()); //$NON-NLS-1$
+        assertNull(report.reason());
+        assertTrue(report.body().contains("validationDiffStatus: checked")); //$NON-NLS-1$
+        assertFalse(report.body().contains("validationDiffReason:")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void notCheckedReportCarriesStructuredReason()
+    {
+        ModuleProblemDiff.Report report = ModuleProblemDiff.notCheckedReport(List.of("same"),
+            "module validation is busy"); //$NON-NLS-1$
+
+        assertEquals("notChecked", report.status()); //$NON-NLS-1$
+        assertEquals("module validation is busy", report.reason()); //$NON-NLS-1$
+        assertTrue(report.body().contains("validationDiffStatus: notChecked")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void validationReportCarriesStatusAndReasonWithoutParsingItsBody()
+    {
+        ModuleProblemDiff.Report checked = ModuleProblemDiff.report(List.of("old"), List.of("new"),
+            ModuleProblemDiff.Validation.checked(List.of()), ModuleProblemDiff.Validation.checked(List.of()));
+        ModuleProblemDiff.Report notChecked = ModuleProblemDiff.report(List.of("old"), List.of("new"),
+            ModuleProblemDiff.Validation.unavailable("validator busy"),
+            ModuleProblemDiff.Validation.unavailable("validator busy")); //$NON-NLS-1$
+
+        assertEquals("checked", checked.status()); //$NON-NLS-1$
+        assertNull(checked.reason());
+        assertEquals("notChecked", notChecked.status()); //$NON-NLS-1$
+        assertEquals("validator busy", notChecked.reason()); //$NON-NLS-1$
     }
 
     @Test
@@ -147,6 +188,7 @@ public class ModuleProblemDiffTest
             ModuleProblemDiff.Validation.unavailable("validator timed out"));
 
         assertTrue(response, response.contains("validationDiffStatus: notChecked")); //$NON-NLS-1$
+        assertTrue(response, response.contains("validationDiffScope: isolatedModuleBsl")); //$NON-NLS-1$
         assertTrue(response, response.contains("validator timed out")); //$NON-NLS-1$
         assertFalse(response, response.contains("validationNewTotal:")); //$NON-NLS-1$
         assertFalse(response, response.contains("Nothing to flag")); //$NON-NLS-1$
@@ -160,6 +202,8 @@ public class ModuleProblemDiffTest
             ModuleProblemDiff.Validation.unavailable("three-second validation budget expired"));
 
         assertTrue(response, response.contains("validationDiffStatus: notChecked")); //$NON-NLS-1$
+        assertTrue(response, response.contains("validationDiffScope: isolatedModuleBsl")); //$NON-NLS-1$
+        assertTrue(response, response.contains("may not include project-level undefined-variable findings")); //$NON-NLS-1$
         assertTrue(response, response.contains("three-second validation budget expired")); //$NON-NLS-1$
         assertFalse(response, response.contains("validationNewTotal:")); //$NON-NLS-1$
         assertFalse(response, response.contains("**New module problems (after write):**")); //$NON-NLS-1$

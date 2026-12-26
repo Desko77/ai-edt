@@ -88,8 +88,11 @@ original line. New findings are counted as a multiset, so an added duplicate rem
 its message matches an existing finding. The two passes run in order under one short budget. A busy
 workspace/validator, timeout, failure or text change before or after comparison yields
 `validationDiffStatus: notChecked` with a reason, without a zero-count claim or a write failure.
-This check covers only this module and does not replace project-wide/background diagnostics; use
-`diagnostics operation=get_project_errors` for those.
+Every response names `validationDiffScope: isolatedModuleBsl`, including `checked` with zero new
+findings. This check excludes background project checks and may miss project-level
+`undefined-variable` findings. It is not a project-wide diagnostics result; run
+`diagnostics operation=revalidate_objects` for the object, then `diagnostics operation=get_project_errors`
+for project findings.
 
 ## Large configurations
 
