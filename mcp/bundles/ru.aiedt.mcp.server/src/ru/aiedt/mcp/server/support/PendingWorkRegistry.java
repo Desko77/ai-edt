@@ -918,7 +918,7 @@ public final class PendingWorkRegistry
      *
      * @param entry the run, or {@code null} for a key nothing holds
      */
-    private static void raiseTheFlag(PendingEntry entry)
+    static void raiseTheFlag(PendingEntry entry)
     {
         if (entry != null && entry.cancellation != null && !entry.workHasLeft())
         {
@@ -1907,6 +1907,26 @@ public final class PendingWorkRegistry
         public boolean resumableBy(String name)
         {
             return name != null && name.equals(startedBy);
+        }
+
+        /**
+         * Whether a write of this run has claimed its start on the EDT UI thread under the call
+         * that started the run.
+         * <p>
+         * Read off the scope the run re-enters and the call it carries: {@code UiSync.write} claims
+         * the start on that call, and the claim is never released, so this says whether the run is
+         * past the point where anything on this side can keep its write from landing. A run
+         * started outside a call, or one whose call has already gone, answers {@code false}: there
+         * is nothing it could have claimed.
+         * </p>
+         *
+         * @return {@code true} once a write of this run started on the UI thread
+         */
+        public boolean uiWriteStarted()
+        {
+            ToolCallScope scope = this.scope;
+            ru.aiedt.mcp.server.RunningToolCall call = scope == null ? null : scope.runningCall();
+            return call != null && call.hasStartedUiWrite();
         }
 
         private List<Runnable> settleWorkExit()

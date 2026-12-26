@@ -23,7 +23,6 @@ import org.eclipse.emf.common.util.EList;
 import org.eclipse.emf.ecore.EObject;
 import org.eclipse.emf.ecore.EReference;
 import org.eclipse.swt.widgets.Display;
-import org.eclipse.ui.PlatformUI;
 
 import com._1c.g5.v8.bm.core.IBmObject;
 import com._1c.g5.v8.bm.core.IBmTransaction;
@@ -58,6 +57,9 @@ import ru.aiedt.mcp.server.support.BmDefinedTypeHelper;
 import ru.aiedt.mcp.server.support.BmEventSubscriptionHelper;
 import ru.aiedt.mcp.server.support.BmExtensionHelper;
 import ru.aiedt.mcp.server.support.PendingWorkRegistry;
+import ru.aiedt.mcp.server.support.FailureShape;
+import ru.aiedt.mcp.server.support.ToolCallScope;
+import ru.aiedt.mcp.server.support.UiSync;
 import ru.aiedt.mcp.server.support.BmFormGeneratorHelper;
 import ru.aiedt.mcp.server.support.BmFormHelper;
 import ru.aiedt.mcp.server.support.BmFormResourceHelper;
@@ -350,6 +352,12 @@ public class EditMetadataTool implements IMcpTool
         {
             if (!Boolean.FALSE.equals(entry.get("ok"))) //$NON-NLS-1$
             {
+                continue;
+            }
+            if (Boolean.TRUE.equals(entry.get("skipped"))) //$NON-NLS-1$
+            {
+                // An operation the batch never reached did not fail; the stop that kept it is
+                // said by the message this is appended to.
                 continue;
             }
             if (named == FAILURES_NAMED)
@@ -864,10 +872,20 @@ public class EditMetadataTool implements IMcpTool
         {
             // The same call issued twice in a row is two requests, not one: the second must run
             // against the project as it stands now and answer for itself. Only a poll by runKey
-            // replays what an earlier call started.
+            // replays what an earlier call started - and a call keyed by an operationId, which is
+            // the same request sent again. The store that keys it answers a finished run from its
+            // own cache; this is for the run it handed back as Pending and then evicted, so a
+            // repeat under the same key finds the run finished here and replays it rather than
+            // dropping it as a stale cache and writing a second time.
             PendingWorkRegistry.PendingEntry prior = reg.get(runKey);
             if (prior != null && prior.isDone())
             {
+                String finished = keyed() ? replayUnlessFailed(prior) : null;
+                if (finished != null)
+                {
+                    reg.remove(runKey, prior);
+                    return finished;
+                }
                 reg.remove(runKey);
             }
             entry = reg.getOrStart(runKey, job -> applyOne(op, params));
@@ -908,6 +926,37 @@ public class EditMetadataTool implements IMcpTool
     }
 
     /**
+     * The result of a finished run a keyed repeat may answer with, or <code>null</code> when the
+     * run has to be made again.
+     * <p>
+     * A run that succeeded is the write the repeat asks for: its result is the repeat's answer,
+     * and nothing is written a second time. A run that failed left nothing behind, and the repeat
+     * is the retry the allow-retry policy permits - it runs again.
+     * </p>
+     *
+     * @param prior the finished run, still held by the registry
+     * @return its result to replay, or <code>null</code> to run the operation again
+     */
+    private static String replayUnlessFailed(PendingWorkRegistry.PendingEntry prior)
+    {
+        String finished = prior.await(1L);
+        return finished != null && !FailureShape.looksFailed(finished) ? finished : null;
+    }
+
+    /**
+     * Whether this call is keyed by a client {@code operationId}, which makes a repeat of it the
+     * same write rather than a second one.
+     *
+     * @return whether the call carries a key
+     */
+    private static boolean keyed()
+    {
+        ToolCallScope scope = ToolCallScope.current();
+        String operationId = scope == null ? null : scope.operationId();
+        return operationId != null && !operationId.isBlank();
+    }
+
+    /**
      * The parameters that make two calls the same call.
      *
      * @param params the call parameters, never {@code null}
@@ -939,28 +988,58 @@ public class EditMetadataTool implements IMcpTool
     private String applyOne(String op, Map<String, String> params)
     {
         // All operations require BM access on the UI thread. Hold the mutation lock across it so a
-        // single op cannot slip in between two sub-operations of a concurrent batch (and vice versa).
-        AtomicReference<String> resultRef = new AtomicReference<>();
-        Display display = PlatformUI.getWorkbench().getDisplay();
+        // single op cannot slip in between two sub-operations of a concurrent batch (and vice versa),
+        // and no longer than the start budget: a UI thread that never takes the write answers busy,
+        // the lock is released, and the next writer is not held behind a wedged UI.
+        String target = targetFor(op, params);
         MetadataMutationLock.acquire();
         try
         {
-            display.syncExec(() -> {
+            return UiSync.write(target, uiStartBudgetMs, () -> {
                 try
                 {
-                    resultRef.set(dispatch(op, params));
+                    return dispatch(op, params);
                 }
                 catch (Exception e)
                 {
-                    resultRef.set(answerFor(op, e));
+                    return answerFor(op, e);
                 }
             });
+        }
+        catch (UiSync.UiBusyException refused)
+        {
+            // Nothing started, so nothing was changed; the tag keeps a busy refusal apart from
+            // an unknown outcome, and the message names the operation's target.
+            return UiSync.writeError(refused, target).toJson();
         }
         finally
         {
             MetadataMutationLock.release();
         }
-        return resultRef.get();
+    }
+
+    /**
+     * How long a write waits for the UI thread to start it, in milliseconds, before the operation
+     * answers busy and lets go of the mutation lock. The default is {@link UiSync#DEFAULT_TIMEOUT_MS};
+     * tests shorten it.
+     */
+    static volatile long uiStartBudgetMs = UiSync.DEFAULT_TIMEOUT_MS;
+
+    /**
+     * What the write of one operation, or of one entry of a batch, is about - for the refusals
+     * that name it: the object or form the operation works on, and the operation.
+     *
+     * @param op the normalized operation name
+     * @param params the operation's arguments
+     * @return the target, never blank
+     */
+    static String targetFor(String op, Map<String, String> params)
+    {
+        String fqn = params.get("ownerFqn"); //$NON-NLS-1$
+        if (fqn == null || fqn.isBlank()) fqn = params.get("objectFqn"); //$NON-NLS-1$
+        if (fqn == null || fqn.isBlank()) fqn = params.get("formFqn"); //$NON-NLS-1$
+        if (fqn == null || fqn.isBlank()) fqn = params.get("projectName"); //$NON-NLS-1$
+        return (fqn == null || fqn.isBlank() ? op : fqn + " (" + op + ")"); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     /**
@@ -1276,6 +1355,11 @@ public class EditMetadataTool implements IMcpTool
         int okCount = 0;
         int failCount = 0;
         int stoppedAt = -1;
+        // Why the batch stopped before an operation it never reached: the UI thread did not start
+        // that operation's write, or the call was cancelled or answered before it could. The
+        // operation is not a failure - it did not run - and the batch does not go on queueing the
+        // rest behind a UI thread that is not taking writes, holding the mutation lock all the while.
+        String stoppedBecause = null;
         // Hold the mutation lock across the whole batch so no other edit applies a change between
         // two of its sub-operations. The lock is reentrant, so this is safe even if the batch runs
         // inside another exclusive section.
@@ -1322,12 +1406,13 @@ public class EditMetadataTool implements IMcpTool
             }
             try
             {
-                AtomicReference<String> ref = new AtomicReference<>();
-                Display display = PlatformUI.getWorkbench().getDisplay();
-                display.syncExec(() -> {
+                // One bounded write per entry: the UI thread has the start budget to take it, and
+                // between entries it is free to pump its events. A raw syncExec held the mutation
+                // lock for as long as the UI stayed wedged, and every other writer with it.
+                String json = UiSync.write(targetFor(subOp, opParams), uiStartBudgetMs, () -> {
                     try
                     {
-                        ref.set(dispatch(subOp, opParams));
+                        return dispatch(subOp, opParams);
                     }
                     catch (Exception e)
                     {
@@ -1340,10 +1425,9 @@ public class EditMetadataTool implements IMcpTool
                         {
                             Activator.logError("batch op " + subOp + " failed", e); //$NON-NLS-1$ //$NON-NLS-2$
                         }
-                        ref.set(ToolResult.error(TextSuggest.safeMessage(e)).toJson());
+                        return ToolResult.error(TextSuggest.safeMessage(e)).toJson();
                     }
                 });
-                String json = ref.get();
                 entry.put("response", json); //$NON-NLS-1$
                 boolean isOk = false;
                 try
@@ -1380,6 +1464,16 @@ public class EditMetadataTool implements IMcpTool
                     absent.putIfAbsent(objectKey(created), Integer.valueOf(i));
                 }
             }
+            catch (UiSync.UiBusyException busy)
+            {
+                // This operation's write never started, so nothing it would have changed was
+                // changed; the operations before it are committed, as a batch always commits
+                // them. The batch stops here rather than paying the same wait for every
+                // remaining operation with the mutation lock held.
+                stoppedBecause = busy.getMessage();
+                stoppedAt = i;
+                break;
+            }
             catch (Exception e)
             {
                 entry.put("ok", false); //$NON-NLS-1$
@@ -1398,7 +1492,9 @@ public class EditMetadataTool implements IMcpTool
         {
             // Record the operations that did not run, so the caller sees exactly where the batch stopped,
             // which ops were skipped, and that earlier successful ops were NOT rolled back.
-            for (int j = stoppedAt + 1; j < ops.size(); j++)
+            // A batch stopped before an operation it never reached skips that operation too: it
+            // did not fail, it did not run.
+            for (int j = stoppedBecause != null ? stoppedAt : stoppedAt + 1; j < ops.size(); j++)
             {
                 Map<String, Object> skipped = new LinkedHashMap<>();
                 skipped.put("index", j); //$NON-NLS-1$
@@ -1406,6 +1502,10 @@ public class EditMetadataTool implements IMcpTool
                     JsonUtils.extractStringArgument(ops.get(j), "operation"))); //$NON-NLS-1$
                 skipped.put("ok", false); //$NON-NLS-1$
                 skipped.put("skipped", true); //$NON-NLS-1$
+                if (stoppedBecause != null)
+                {
+                    skipped.put("skippedBecause", stoppedBecause); //$NON-NLS-1$
+                }
                 results.add(skipped);
                 skippedCount++;
             }
@@ -1415,8 +1515,18 @@ public class EditMetadataTool implements IMcpTool
             .put("ok", okCount) //$NON-NLS-1$
             .put("fail", failCount) //$NON-NLS-1$
             .put("skipped", skippedCount) //$NON-NLS-1$
-            .put("stoppedOnError", stoppedAt >= 0) //$NON-NLS-1$
+            .put("stoppedOnError", stoppedAt >= 0 && stoppedBecause == null) //$NON-NLS-1$
             .put("batchResults", results); //$NON-NLS-1$
+        // What the batch demotes itself with, when something kept it from being clean: the stop
+        // first, then the failures - one sentence for the text channel, as the detail is in the
+        // structured members.
+        String demotedWith = stoppedBecause == null ? null
+            : "The batch stopped before operation " + stoppedAt + " (" //$NON-NLS-1$ //$NON-NLS-2$
+                + JsonUtils.normalizeOperationToken(JsonUtils.extractStringArgument(ops.get(stoppedAt), "operation")) //$NON-NLS-1$
+                + "): " + stoppedBecause + " " + (stoppedAt == 0 //$NON-NLS-1$
+                    ? "No operation of the batch ran." //$NON-NLS-1$
+                    : "The " + stoppedAt + " operation(s) before it are committed, because a batch " //$NON-NLS-1$ //$NON-NLS-2$
+                        + "commits each operation separately."); //$NON-NLS-1$
         // The batch used to answer success:true whatever happened inside it - including
         // ok:0, fail:6, every single operation rejected. A caller reading the top-level
         // flag was told the edit went through when nothing had. The flag now means what
@@ -1425,8 +1535,17 @@ public class EditMetadataTool implements IMcpTool
         // passes for a clean one.
         if (failCount > 0)
         {
-            batchResult = batchResult.demote(batchFailureText(failCount, okCount + failCount + skippedCount,
-                !anyApplied) + whyEachFailed(results));
+            String failures = batchFailureText(failCount, okCount + failCount + skippedCount, !anyApplied)
+                + whyEachFailed(results);
+            demotedWith = demotedWith == null ? failures : demotedWith + " " + whyEachFailed(results); //$NON-NLS-1$
+        }
+        if (stoppedBecause != null)
+        {
+            batchResult.put("stoppedBecause", stoppedBecause); //$NON-NLS-1$
+        }
+        if (demotedWith != null)
+        {
+            batchResult = batchResult.demote(demotedWith);
         }
         return batchResult.toJson();
         }

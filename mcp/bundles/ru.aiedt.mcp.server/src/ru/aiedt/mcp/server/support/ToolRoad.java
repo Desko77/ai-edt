@@ -536,37 +536,35 @@ public final class ToolRoad
         ToolCallScope parent = ToolCallScope.current();
         if (parent != null)
         {
-            // Nested: the caller's flag is the one a cancel should reach, and its permit is the
-            // one this call inherits when it holds one.
             Ticket ticket = admission.ticket();
+            // Nested: the caller's flag is the one a cancel should reach, and its permit is the
+            // one this call inherits when it holds one. The body gets a scope of its own for
+            // the call's operationId - the key the store keyed this call by, which a facade
+            // reads to tell a keyed repeat from a fresh call - so the caller's scope keeps its
+            // own key, and a call that carries none is not keyed by its caller's.
+            ToolCallScope childScope = parent.withOperationId(flat.get(ARG_OPERATION_ID));
             if (ticket != null && ticket.holdsPermit())
             {
                 // The child took a permit its caller did not have. Bound to the scope for the
                 // body's duration, so a grandchild under the child inherits that permit - and so
                 // work the body dispatches to a registry re-enters the child's scope rather than
-                // the caller's permit-less one. The caller's scope comes back after the body.
-                ToolCallScope childScope = parent.withTicket(ticket);
-                ToolCallScope.enter(childScope);
-                try
-                {
-                    return runAndRecord(found, flat, ticket, origin);
-                }
-                finally
-                {
-                    ToolCallScope.enter(parent);
-                    releaseUnlessDispatchedWorkStillRuns(ticket, childScope);
-                }
+                // the caller's permit-less one.
+                childScope = childScope.withTicket(ticket);
             }
+            // The caller's scope comes back after the body.
+            ToolCallScope.enter(childScope);
             try
             {
                 return runAndRecord(found, flat, ticket, origin);
             }
             finally
             {
-                releaseUnlessDispatchedWorkStillRuns(ticket, parent);
+                ToolCallScope.enter(parent);
+                releaseUnlessDispatchedWorkStillRuns(ticket, childScope);
             }
         }
         ToolCallScope scope = ToolCallScope.create(null);
+        scope.setOperationId(flat.get(ARG_OPERATION_ID));
         scope.adoptTicket(admission.ticket());
         ToolCallScope.enter(scope);
         try

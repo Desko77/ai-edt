@@ -213,7 +213,7 @@ public class EditFormTool implements IMcpTool
         // timed-out call leaves queued never runs, so the refusal below is true.
         try
         {
-            return UiSync.call(() -> executeInternal(projectName, formFqn, operation, params));
+            return UiSync.write(formFqn, () -> executeInternal(projectName, formFqn, operation, params));
         }
         catch (UiSync.UiOutcomeUnknownException e)
         {
@@ -1720,9 +1720,7 @@ public class EditFormTool implements IMcpTool
             .put("tool", NAME) //$NON-NLS-1$
             .put("status", "error") //$NON-NLS-1$ //$NON-NLS-2$
             .put("tag", unknown.tag()) //$NON-NLS-1$
-            .wrapContent(TextSuggest.safeMessage(unknown)
-                + " Do not retry the operation: it may have applied. Read the form with " //$NON-NLS-1$
-                + "get_form_structure first and retry only what the read shows as missing."); //$NON-NLS-1$
+            .wrapContent(UiSync.unknownWriteMessage(unknown.target()));
     }
 
     /**

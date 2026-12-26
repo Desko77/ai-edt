@@ -33,11 +33,30 @@ import org.eclipse.swt.widgets.Display;
  * the write may contradict. An interrupt can still break that wait; what it earns is a
  * {@link UiOutcomeUnknownException}, tagged apart so a caller does not read it as a retryable
  * busy condition - the started work may still apply.
+ *
+ * <p><b>Writes.</b> A mutator goes through {@link #write} instead, and the difference is what an
+ * answer costs. A read the waiter gave up on is a read that can be repeated; a write that started
+ * while the caller read "nothing was changed" is a write the caller repeats. So a write is either
+ * refused before it starts - and then nothing changed, truly, because the queued runnable is taken
+ * out by the same claim a cancel or an operator signal would have lost - or it is waited for to
+ * its real outcome, whatever reaches the waiter meanwhile. An interrupt of that wait is noted and
+ * handed back, not answered: the write may still be committing, and the caller's locks and keys
+ * stay held until it is done. {@link #writeError} shapes either refusal for the JSON tools, and
+ * {@link #unknownWriteMessage} is the one wording of an unknown outcome, for every format.
  */
 public final class UiSync
 {
     /** How long to wait for the UI thread before giving up, when no explicit timeout is given. */
     public static final long DEFAULT_TIMEOUT_MS = 60_000L;
+
+    /** What a write refused by a cancel before its start is told. */
+    private static final String REFUSED_BY_CANCEL =
+        "The EDT UI write was cancelled before it started; nothing was changed"; //$NON-NLS-1$
+
+    /** What a write refused because a signal answered the call first is told. */
+    private static final String REFUSED_BY_SIGNAL =
+        "The EDT UI write did not start: an operator signal answered the call before the write " //$NON-NLS-1$
+            + "began; nothing was changed"; //$NON-NLS-1$
 
     private UiSync()
     {
@@ -74,6 +93,11 @@ public final class UiSync
         {
             return work.get();
         }
+        return dispatchRead(work, timeoutMs);
+    }
+
+    private static <T> T dispatchRead(Supplier<T> work, long timeoutMs)
+    {
         // The UI thread has no scope of its own, and the binding is a ThreadLocal, so work
         // handed over unwrapped would read no cancellation flag and every checkpoint
         // inside it would answer "not cancelled" for the life of the call. The flag travels;
@@ -140,10 +164,14 @@ public final class UiSync
             {
                 Thread.currentThread().interrupt();
                 throw new UiOutcomeUnknownException("Interrupted while the work was already running on the " //$NON-NLS-1$
-                    + "EDT UI thread; it may still apply"); //$NON-NLS-1$
+                    + "EDT UI thread; it may still apply", "the requested target"); //$NON-NLS-1$
             }
         }
-        Throwable f = failure.get();
+        return valueOrThrow(result.get(), failure.get());
+    }
+
+    private static <T> T valueOrThrow(T result, Throwable f)
+    {
         if (f instanceof RuntimeException)
         {
             throw (RuntimeException)f;
@@ -158,7 +186,247 @@ public final class UiSync
             // compiler; it still belongs to the caller, wrapped so the signature holds.
             throw new RuntimeException(f);
         }
-        return result.get();
+        return result;
+    }
+
+    /**
+     * Dispatches a write to the UI thread with the {@link #DEFAULT_TIMEOUT_MS default start
+     * budget}.
+     *
+     * @param <T> the result type
+     * @param target what the write is about, named in every refusal
+     * @param work the write; must not be <code>null</code>
+     * @return the write's own result
+     * @throws UiBusyException when the UI thread did not start the write in time, the call was
+     *             cancelled or answered by a signal before it started, or the wait was interrupted
+     *             before it started - nothing was changed in each case
+     */
+    public static <T> T write(String target, Supplier<T> work)
+    {
+        return write(target, DEFAULT_TIMEOUT_MS, work);
+    }
+
+    /**
+     * Dispatches a write to the UI thread, waiting at most {@code startTimeoutMs} for the UI
+     * thread to start it and then for as long as the write takes.
+     *
+     * @param <T> the result type
+     * @param target what the write is about, named in every refusal
+     * @param startTimeoutMs how long to wait for the UI thread to start the write
+     * @param work the write; must not be <code>null</code>
+     * @return the write's own result
+     * @throws UiBusyException when the write did not start - nothing was changed
+     */
+    public static <T> T write(String target, long startTimeoutMs, Supplier<T> work)
+    {
+        return writeOnUi(Display.getCurrent() != null ? Runnable::run : Display.getDefault()::asyncExec,
+            target, startTimeoutMs, work);
+    }
+
+    // The dispatcher seam lets tests drive both sides of the production start race without EDT.
+    static <T> T writeOnUi(java.util.function.Consumer<Runnable> post, String target,
+        long startTimeoutMs, Supplier<T> work)
+    {
+        ToolCallScope scope = ToolCallScope.current();
+        ToolCallScope.Cancellation cancellation = scope == null ? null : scope.cancellation();
+        ru.aiedt.mcp.server.RunningToolCall runningCall = scope == null ? null : scope.runningCall();
+        Supplier<T> carried = ToolCallScope.carryCancellation(work);
+        // The same border a read uses: the runnable claims PENDING -> STARTED, a waiter that gives
+        // the write up claims PENDING -> ABANDONED, and exactly one of them wins.
+        AtomicReference<QueueState> state = new AtomicReference<>(QueueState.PENDING);
+        AtomicReference<T> result = new AtomicReference<>();
+        AtomicReference<Throwable> failure = new AtomicReference<>();
+        // Why the runnable itself found the write refused, in the caller's words.
+        AtomicReference<String> refusal = new AtomicReference<>();
+        CountDownLatch startResolved = new CountDownLatch(1);
+        CountDownLatch done = new CountDownLatch(1);
+        long queuedAt = System.nanoTime();
+        Runnable takeOutOfQueue = () -> {
+            if (state.compareAndSet(QueueState.PENDING, QueueState.ABANDONED))
+            {
+                startResolved.countDown();
+                done.countDown();
+            }
+        };
+        Runnable task = () -> {
+            String refused = claimTheStart(state, runningCall, cancellation);
+            if (refused != null)
+            {
+                refusal.set(refused);
+                takeOutOfQueue.run();
+                startResolved.countDown();
+                done.countDown();
+                return;
+            }
+            long began = System.nanoTime();
+            long queueWaitMs = elapsedMillis(queuedAt);
+            startResolved.countDown();
+            try
+            {
+                result.set(carried.get());
+            }
+            catch (Throwable problem)
+            {
+                failure.set(problem);
+            }
+            finally
+            {
+                done.countDown();
+                ru.aiedt.mcp.server.Activator.logDebug("UI write " + target + ": queueWaitMs=" //$NON-NLS-1$ //$NON-NLS-2$
+                    + queueWaitMs + ", executionMs=" + elapsedMillis(began)); //$NON-NLS-1$
+            }
+        };
+        if (cancellation != null)
+        {
+            cancellation.onCancel(takeOutOfQueue);
+        }
+        boolean interrupted = Thread.interrupted();
+        try
+        {
+            if (interrupted && state.compareAndSet(QueueState.PENDING, QueueState.ABANDONED))
+            {
+                throw interruptedBeforeWrite();
+            }
+            if (state.get() == QueueState.PENDING)
+            {
+                try
+                {
+                    post.accept(task);
+                }
+                catch (org.eclipse.swt.SWTException unavailable)
+                {
+                    if (state.compareAndSet(QueueState.PENDING, QueueState.ABANDONED))
+                    {
+                        throw new UiBusyException("The EDT UI could not accept the write; nothing was changed"); //$NON-NLS-1$
+                    }
+                }
+            }
+            try
+            {
+                if (!startResolved.await(Math.max(0L, startTimeoutMs - elapsedMillis(queuedAt)),
+                    TimeUnit.MILLISECONDS) && state.compareAndSet(QueueState.PENDING, QueueState.ABANDONED))
+                {
+                    throw new UiBusyException("The EDT UI thread did not start the write within " //$NON-NLS-1$
+                        + startTimeoutMs + " ms (it is busy, or a modal dialog is open); nothing was changed"); //$NON-NLS-1$
+                }
+            }
+            catch (InterruptedException stoppedWaiting)
+            {
+                interrupted = true;
+                if (state.compareAndSet(QueueState.PENDING, QueueState.ABANDONED))
+                {
+                    throw interruptedBeforeWrite();
+                }
+            }
+            // A claimed write owns its result. Do not release caller-side mutation locks or tell
+            // callers to retry while the original write may still be committing: an interrupt of
+            // this wait is noted and handed back, and the wait goes on.
+            while (true)
+            {
+                try
+                {
+                    done.await();
+                    break;
+                }
+                catch (InterruptedException stoppedWaiting)
+                {
+                    interrupted = true;
+                }
+            }
+            if (state.get() == QueueState.ABANDONED)
+            {
+                String why = refusal.get();
+                throw new UiBusyException(why != null ? why : REFUSED_BY_CANCEL);
+            }
+            return valueOrThrow(result.get(), failure.get());
+        }
+        finally
+        {
+            if (cancellation != null)
+            {
+                cancellation.removeCancelListener(takeOutOfQueue);
+            }
+            if (interrupted)
+            {
+                Thread.currentThread().interrupt();
+            }
+        }
+    }
+
+    /**
+     * The one claim of a write's start, on the UI thread: the queue state and then the call's
+     * arbitration, both under the call's cancellation so a cancel that landed first is seen.
+     *
+     * @param state the queue state of this write
+     * @param runningCall the call the write runs under; may be {@code null} outside a call
+     * @param cancellation the call's cancellation; may be {@code null}
+     * @return {@code null} once the write is claimed and may run, else the refusal in the caller's
+     *         words
+     */
+    private static String claimTheStart(AtomicReference<QueueState> state,
+        ru.aiedt.mcp.server.RunningToolCall runningCall, ToolCallScope.Cancellation cancellation)
+    {
+        AtomicReference<String> refused = new AtomicReference<>(REFUSED_BY_CANCEL);
+        java.util.function.BooleanSupplier claim = () -> {
+            if (!state.compareAndSet(QueueState.PENDING, QueueState.STARTED))
+            {
+                return false;
+            }
+            if (runningCall != null && !runningCall.beginUiWrite())
+            {
+                refused.set(REFUSED_BY_SIGNAL);
+                state.set(QueueState.ABANDONED);
+                return false;
+            }
+            refused.set(null);
+            return true;
+        };
+        boolean claimed = cancellation == null ? claim.getAsBoolean()
+            : cancellation.claimUnlessCancelled(claim);
+        return claimed ? null : refused.get();
+    }
+
+    private static UiBusyException interruptedBeforeWrite()
+    {
+        return new UiBusyException("Interrupted before the EDT UI write started; nothing was changed"); //$NON-NLS-1$
+    }
+
+    private static long elapsedMillis(long sinceNanos)
+    {
+        return TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - sinceNanos);
+    }
+
+    /**
+     * A write refusal in the JSON shape, with its machine-readable tag. A busy refusal keeps its
+     * message and its {@code uiBusy} tag; an unknown outcome carries the {@code outcomeUnknown}
+     * tag, names the target as a member of its own, and says what to read.
+     *
+     * @param exception the refusal a write ended in
+     * @param target what the write was about
+     * @return the refusal as a tool result
+     */
+    public static ru.aiedt.mcp.server.wire.ToolResult writeError(UiBusyException exception, String target)
+    {
+        if (exception instanceof UiOutcomeUnknownException unknown)
+        {
+            String tag = unknown.tag();
+            return ru.aiedt.mcp.server.wire.ToolResult.error(unknownWriteMessage(target))
+                .put("tag", tag).put(tag, target); //$NON-NLS-1$
+        }
+        return ru.aiedt.mcp.server.wire.ToolResult.error(exception.getMessage()).put("tag", exception.tag()); //$NON-NLS-1$
+    }
+
+    /**
+     * An unavailable result is neither proof of rollback nor permission to repeat a write. The one
+     * wording, for JSON, YAML and Markdown alike: the target, a read, and no blind repeat.
+     *
+     * @param target what the write was about
+     * @return the advice
+     */
+    public static String unknownWriteMessage(String target)
+    {
+        return "The write outcome is unknown. Re-read " + target + " to check what changed; " //$NON-NLS-1$ //$NON-NLS-2$
+            + "do not repeat the write blindly."; //$NON-NLS-1$
     }
 
     /**
@@ -197,7 +465,7 @@ public final class UiSync
                 + "nothing was changed"); //$NON-NLS-1$
         }
         return new UiOutcomeUnknownException("Interrupted while the work was already running on the " //$NON-NLS-1$
-            + "EDT UI thread; it may still apply"); //$NON-NLS-1$
+            + "EDT UI thread; it may still apply", "the requested target"); //$NON-NLS-1$
     }
 
     /**
@@ -268,7 +536,8 @@ public final class UiSync
      * catches this one; what differs is the tag. {@code uiBusy} reads as "nothing was changed,
      * retry", which a started work may contradict - a retried add/remove would race the write
      * already running or repeat it. This one tags {@code outcomeUnknown}: not retryable, read
-     * the target's state first.
+     * the target's state first. {@link #write} never raises it - a write is waited for - so it
+     * reaches a caller from {@link #call} alone, and {@link #target()} names what to read.
      * </p>
      */
     public static final class UiOutcomeUnknownException
@@ -276,12 +545,35 @@ public final class UiSync
     {
         private static final long serialVersionUID = 1L;
 
+        /** What no caller named: the advice still says to read, without saying what. */
+        private static final String THE_REQUESTED_TARGET = "the requested target"; //$NON-NLS-1$
+
+        private final String target;
+
         /**
          * @param message what happened
          */
         public UiOutcomeUnknownException(String message)
         {
+            this(message, THE_REQUESTED_TARGET);
+        }
+
+        /**
+         * @param message what happened
+         * @param target what the work was about, for the advice that sends the caller to read it
+         */
+        public UiOutcomeUnknownException(String message, String target)
+        {
             super(message);
+            this.target = target == null || target.isBlank() ? THE_REQUESTED_TARGET : target;
+        }
+
+        /**
+         * @return what the work was about
+         */
+        public String target()
+        {
+            return target;
         }
 
         @Override

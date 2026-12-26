@@ -28,21 +28,29 @@ import ru.aiedt.mcp.server.RunningToolCall;
  * it forks, or re-establish a scope on the new thread.
  *
  * <p>The fields are wired incrementally. The response byte cap is read by the router's response path
- * (D3): a per-call {@link #responseByteLimit()} overrides the preference. Still to be wired: the
- * cancellation trigger's producers (the operator signal and a client disconnect) and its consumers
- * (the mutators and the cancellable scans), and the idempotency key - later reliability work.
+ * (D3): a per-call {@link #responseByteLimit()} overrides the preference. The cancellation flag is
+ * raised by the operator signal and by a client withdrawal, and read by the mutators and the
+ * cancellable scans; a write queued for the UI thread registers with it so a cancel that lands
+ * before the write starts takes it out of the queue. The idempotency key is set by the road from
+ * the call's {@code operationId}, and read by a facade that has to tell a keyed repeat from a
+ * fresh call.
  */
 public final class ToolCallScope
 {
     /**
      * A one-way cancellation flag with an optional human-readable reason. Set once; further requests
-     * to cancel keep the first reason.
+     * to cancel keep the first reason. A cancellation also reaches the listeners a queued write
+     * registered, each under this flag's monitor so that a claim of a start and a cancel are
+     * decided one before the other.
      */
     public static final class Cancellation
     {
         private final AtomicBoolean cancelled = new AtomicBoolean();
 
         private final AtomicReference<String> reason = new AtomicReference<>();
+
+        /** Told when the flag rises, under this flag's monitor. */
+        private final List<Runnable> cancelListeners = new ArrayList<>();
 
         /**
          * Public so a {@link RunningToolCall} can own one from the moment it is created and the scope
@@ -69,13 +77,57 @@ public final class ToolCallScope
          *
          * @param why a short reason, shown to the agent; may be <code>null</code>
          */
-        public void cancel(String why)
+        public synchronized void cancel(String why)
         {
             if (why != null)
             {
                 this.reason.compareAndSet(null, why);
             }
             this.cancelled.set(true);
+            for (Runnable listener : cancelListeners)
+            {
+                listener.run();
+            }
+        }
+
+        /**
+         * Claims a start unless this flag already rose, as one step with a cancel: the claim is
+         * taken under the flag's monitor, so a cancel that landed first is seen by it and a cancel
+         * that lands after it waits for the claim.
+         *
+         * @param claim what claims the start; answers whether it did
+         * @return whether the start was claimed
+         */
+        synchronized boolean claimUnlessCancelled(java.util.function.BooleanSupplier claim)
+        {
+            return !isCancelled() && claim.getAsBoolean();
+        }
+
+        /**
+         * Registers a listener for the flag rising; a flag that already rose tells it at once.
+         *
+         * @param listener what takes the queued work out
+         */
+        synchronized void onCancel(Runnable listener)
+        {
+            if (isCancelled())
+            {
+                listener.run();
+            }
+            else
+            {
+                cancelListeners.add(listener);
+            }
+        }
+
+        /**
+         * Drops a listener, once its work no longer waits for the flag.
+         *
+         * @param listener the listener {@link #onCancel} registered
+         */
+        synchronized void removeCancelListener(Runnable listener)
+        {
+            cancelListeners.remove(listener);
         }
 
         /**
@@ -180,11 +232,16 @@ public final class ToolCallScope
      */
     private ToolCallScope(ToolCallScope caller, ToolRoad.Ticket ticket)
     {
+        this(caller, ticket, caller.operationId);
+    }
+
+    private ToolCallScope(ToolCallScope caller, ToolRoad.Ticket ticket, String operationId)
+    {
         this.runningCall = caller.runningCall;
         this.cancellation = caller.cancellation;
         this.clientGone = caller.clientGone;
         this.responseByteLimit = caller.responseByteLimit;
-        this.operationId = caller.operationId;
+        this.operationId = operationId;
         this.timeoutSeconds = caller.timeoutSeconds;
         this.ticket = ticket;
     }
@@ -206,6 +263,23 @@ public final class ToolCallScope
     public ToolCallScope withTicket(ToolRoad.Ticket ticket)
     {
         return new ToolCallScope(this, Objects.requireNonNull(ticket, "ticket")); //$NON-NLS-1$
+    }
+
+    /**
+     * A scope like this one whose idempotency key is the given one, for the body of a call that
+     * carries an {@code operationId} and holds no permit of its own.
+     * <p>
+     * The key belongs to the call, not to the caller: the road reads it off the call's arguments
+     * and the body decides by it whether a repeat under the same key replays or runs. Derived
+     * rather than written in place, so the caller's scope keeps its own key once the call returns.
+     * </p>
+     *
+     * @param operationId the call's idempotency key, or {@code null} when it carries none
+     * @return a scope like this one carrying that key
+     */
+    public ToolCallScope withOperationId(String operationId)
+    {
+        return new ToolCallScope(this, this.ticket, operationId);
     }
 
     /**

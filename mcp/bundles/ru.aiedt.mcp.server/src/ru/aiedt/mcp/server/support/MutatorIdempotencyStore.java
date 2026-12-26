@@ -28,10 +28,16 @@ import ru.aiedt.mcp.server.wire.ToolResult;
  * <ul>
  *   <li>a SUCCESS result is cached under the key for {@link #COMPLETED_TTL_MS}, so a
  *       later retry with the same id replays it WITHOUT mutating again;</li>
- *   <li>a FAILURE result (or a thrown exception) is evicted, so a retry re-runs -
+ *   <li>a known FAILURE result (or a thrown exception) is evicted, so a retry re-runs -
  *       the allow-retry policy, safe because every keyed mutator is a single BM
  *       transaction (or file write) that leaves no durable effect on failure (the
- *       multi-step mutators that could partially apply are excluded upstream).</li>
+ *       multi-step mutators that could partially apply are excluded upstream);</li>
+ *   <li>a result whose outcome is UNKNOWN ({@link FailureShape#isOutcomeUnknown}) is kept
+ *       like a success and replayed: the write may have landed, and the key is the only
+ *       thing standing between a repeat and a second write;</li>
+ *   <li>a {@code Pending} envelope is not a result at all - it is the handle of a run still
+ *       going - and is evicted, so the repeat reaches the tool, which resumes or replays the
+ *       run rather than answering the same stale handle forever.</li>
  * </ul>
  * The store is in-memory: on an EDT restart / self-update the keys are lost, so a
  * retry issued across a restart may run the mutation a second time. This is a
@@ -106,11 +112,33 @@ public final class MutatorIdempotencyStore
             // fresh caller re-runs. Never remove before completing.
             e.completedAtMillis = System.currentTimeMillis();
             e.future.complete(result);
-            if (threw || looksFailed(result))
+            if (threw || !kept(result))
             {
                 this.entries.remove(key, e);
             }
         }
+    }
+
+    /**
+     * Whether a finished result is kept under the key and replayed to a repeat.
+     * <p>
+     * A success is. So is an unknown outcome: it reads as a failure, but it may be a write that
+     * landed, and the repeat that a retry would run is the one thing the key exists to stop. A
+     * known failure is not - nothing was left behind, and the retry may run. A {@code Pending}
+     * envelope is neither: it names a run still going, and cached under the key it would answer
+     * every repeat with the same handle and never with the run's result.
+     * </p>
+     *
+     * @param result what the mutator answered
+     * @return whether the entry stays
+     */
+    private static boolean kept(String result)
+    {
+        if (PendingEnvelope.isCandidate(result))
+        {
+            return false;
+        }
+        return !looksFailed(result) || FailureShape.isOutcomeUnknown(result);
     }
 
     private String waitAsDuplicate(Entry e, long waiterTimeoutMs)

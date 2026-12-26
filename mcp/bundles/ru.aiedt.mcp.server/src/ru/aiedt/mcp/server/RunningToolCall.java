@@ -35,6 +35,12 @@ import ru.aiedt.mcp.server.wire.McpServerMeta;
  * clicking on - and only one answer may go out. A one-shot latch decides who wins, so the loser
  * writes nothing at all rather than half a document on top of someone else's.
  * </p>
+ * <p>
+ * The race is not open for the whole call. Once a write has claimed its start under the call
+ * ({@link #beginUiWrite()}), the write's own outcome is the only honest answer - "interrupted,
+ * retry" would double a write that is landing - and a signal from then on is not arbitrated.
+ * Before that claim the signal wins as it always did, and the write it beat does not run.
+ * </p>
  */
 public class RunningToolCall
 {
@@ -85,6 +91,19 @@ public class RunningToolCall
 
     /** Set exactly once, by whoever answers first. */
     private final AtomicBoolean responded = new AtomicBoolean();
+
+    /**
+     * Whether a write has claimed its start under this call, and never cleared.
+     * <p>
+     * From the first claim to the moment the result is sent, the call's answer is the write's
+     * outcome: a signal that took the connection in between would tell the agent the write was
+     * interrupted while it was landing, and the retry that follows would double it. The claim is
+     * the call's rather than one write's, so a batch's later writes and the gap between a write's
+     * end and its result's sending are covered as well. Guarded by this, like the arbitration it
+     * takes part in.
+     * </p>
+     */
+    private boolean uiWriteStarted;
 
     /** Who answered the agent, once somebody has; set exactly once. */
     private final AtomicReference<McpHistory.Answer> answer = new AtomicReference<>();
@@ -297,6 +316,13 @@ public class RunningToolCall
      */
     public synchronized Delivery sendSignalResponse(OperatorSignal signal)
     {
+        // A claimed UI write cannot be stopped. Let the request return its real result rather than
+        // answering RETRY while that write may still commit. Before a write claims, the signal can
+        // win, and a write that then asks to claim is refused and leaves without writing.
+        if (uiWriteStarted)
+        {
+            return Delivery.NOT_ARBITRATED;
+        }
         if (!responded.compareAndSet(false, true))
         {
             return Delivery.NOT_ARBITRATED;
@@ -332,6 +358,37 @@ public class RunningToolCall
         }
         answered(McpHistory.Answer.bySignal(signal, delivery == Delivery.DELIVERED));
         return delivery;
+    }
+
+    /**
+     * Claims the start of a UI write under this call, unless a signal already answered the agent.
+     * <p>
+     * One step with the arbitration: a signal that won the connection before this is asked makes
+     * the claim fail, and a claim that landed first makes every later signal
+     * {@link Delivery#NOT_ARBITRATED}. A call the tool itself answered - a {@code Pending} envelope
+     * whose run goes on writing - is no obstacle: only a signal replaces the result.
+     * </p>
+     *
+     * @return <code>false</code> when the write must not run
+     */
+    public synchronized boolean beginUiWrite()
+    {
+        McpHistory.Answer who = answer.get();
+        if (who != null && McpHistory.ARBITRATED_BY_SIGNAL.equals(who.arbitratedBy()))
+        {
+            return false;
+        }
+        uiWriteStarted = true;
+        return true;
+    }
+
+    /**
+     * @return whether a UI write has claimed its start under this call and its result has not
+     *         been replaced by a signal
+     */
+    public synchronized boolean hasStartedUiWrite()
+    {
+        return uiWriteStarted;
     }
 
     /**
