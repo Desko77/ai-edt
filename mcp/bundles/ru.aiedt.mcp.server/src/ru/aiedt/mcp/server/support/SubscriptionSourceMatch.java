@@ -298,6 +298,11 @@ public final class SubscriptionSourceMatch
                 result.issues.add("unreadableSourceType"); //$NON-NLS-1$
                 return;
             }
+            // EDT uses this bare name for record sets of nested recalculations, not top-level objects.
+            if ("RecalculationRecordSet".equals(address)) //$NON-NLS-1$
+            {
+                return;
+            }
             int dot = address.indexOf('.');
             if (dot > 0 && address.regionMatches(true, 0, DEFINED, 0, DEFINED.length()))
             {

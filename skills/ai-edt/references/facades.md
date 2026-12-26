@@ -889,9 +889,12 @@ For common names, `sampleFqns` gives up to three examples from `ownerCount` owne
 `event=BeforeWrite` or `ПередЗаписью`. Omit `event` for all events. The operation matches full
 source types (object, manager, record set and similar value kinds), common categories and
 nested defined types. It does not confuse `CatalogRef.Products` with `CatalogObject.Products`.
+The bare `RecalculationRecordSet` refers to nested recalculations, not top-level objects;
+it neither matches nor makes a subscription unresolved or partial on its own.
 
 Read `matches` and `unresolved` together. A match with an unread branch carries `unreadSource`
-and is not repeated in `unresolved`. Each match indexes the `handlers` and `reasons` arrays
+and is not repeated in `unresolved`. For `unsupportedSourceType`, the affected row in either
+list gives the exact type names in `unsupportedSourceTypes`. Each match indexes the `handlers` and `reasons` arrays
 starting at zero. Handler names are declarations; `handlerVerification: "notChecked"` does not
 confirm method existence. `limit` caps each list (default 50, maximum 200), not the counts;
 `truncated` flags omitted rows. With `countsComplete: false`, counts are partial because of a
