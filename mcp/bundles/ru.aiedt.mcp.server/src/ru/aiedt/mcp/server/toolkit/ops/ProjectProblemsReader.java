@@ -478,7 +478,7 @@ public class ProjectProblemsReader
                 && !ResourcesPlugin.getWorkspace().getRoot().getProject(projectName).exists())
             {
                 return "# Request Failed\n\n" //$NON-NLS-1$
-                    + MarkdownContainment.data(ProjectResolver.describeNotFound(projectName)));
+                    + MarkdownContainment.data(ProjectResolver.describeNotFound(projectName));
             }
 
             String resolvedScope = scope == null ? "all" : scope.toLowerCase(Locale.ROOT); //$NON-NLS-1$
