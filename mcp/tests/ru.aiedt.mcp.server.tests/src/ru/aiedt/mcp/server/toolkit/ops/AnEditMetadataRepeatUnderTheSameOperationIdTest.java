@@ -76,6 +76,8 @@ public class AnEditMetadataRepeatUnderTheSameOperationIdTest
 
     private McpRequestRouter router;
 
+    private GatedEditMetadataTool gatedTool;
+
     @Before
     public void aRouterAndAPresetThatLetTheWriteThrough()
     {
@@ -243,9 +245,10 @@ public class AnEditMetadataRepeatUnderTheSameOperationIdTest
      * A poll by {@code runKey} alone and a repeat of the key, arriving together while the run is
      * finished but uncollected: both are answered from the one run, and no second run starts.
      * <p>
-     * The poll consumes the run and the repeat replays it; arriving together, one of them could
-     * find the run already taken by the other and start a second write. Both go through the store
-     * under the key, so one collects and the other waits on it.
+     * The test holds the first facade lookup after it has captured the completed entry, then lets
+     * the other call reach its result before releasing that lookup. Both HTTP requests therefore
+     * overlap before the first can collect/remove; the idempotency store's shared key still decides
+     * which call collects and which one replays. The opposite arrival order is checked as well.
      * </p>
      *
      * @throws Exception when the seeded run cannot be driven
@@ -253,42 +256,98 @@ public class AnEditMetadataRepeatUnderTheSameOperationIdTest
     @Test
     public void aKeylessPollRacingARepeatOfTheKeyIsAnsweredFromTheOneRun() throws Exception
     {
-        Map<String, String> repeat = keyedCall("racing-" + System.nanoTime()); //$NON-NLS-1$ //$NON-NLS-2$
+        McpToolCatalog catalog = McpToolCatalog.getInstance();
+        IMcpTool original = catalog.getTool(EditMetadataTool.NAME);
+        gatedTool = new GatedEditMetadataTool();
+        catalog.unregister(EditMetadataTool.NAME);
+        try
+        {
+            catalog.register(gatedTool);
+            assertTrue("the test facade was registered", //$NON-NLS-1$
+                catalog.getTool(EditMetadataTool.NAME) == gatedTool);
+            assertRaceWithFirstLookup(true);
+            assertRaceWithFirstLookup(false);
+        }
+        finally
+        {
+            gatedTool.clearGate();
+            catalog.unregister(EditMetadataTool.NAME);
+            if (original != null)
+            {
+                catalog.register(original);
+            }
+        }
+    }
+
+    private void assertRaceWithFirstLookup(boolean repeatFirst) throws Exception
+    {
+        Map<String, String> repeat = keyedCall((repeatFirst ? "repeat-first-" : "poll-first-") //$NON-NLS-1$ //$NON-NLS-2$
+            + System.nanoTime());
         String operationId = repeat.get("operationId"); //$NON-NLS-1$
         String runKey = runKeyOf(repeat);
         AtomicInteger writes = new AtomicInteger();
         seedAFinishedRun(runKey, operationId, REAL, writes);
+        Map<String, String> poll = keylessPoll(runKey);
+        gatedTool.gate(runKey);
+        AtomicReference<String> polled = new AtomicReference<>();
+        AtomicReference<String> repeated = new AtomicReference<>();
+        Thread repeatCaller = offTheDisplay("keyed-repeat-owner", () -> { //$NON-NLS-1$
+            repeated.set(http(repeat));
+            return null;
+        });
+        Thread pollCaller = offTheDisplay("keyless-poll-duplicate", () -> { //$NON-NLS-1$
+            polled.set(http(poll));
+            return null;
+        });
+        Thread first = repeatFirst ? repeatCaller : pollCaller;
+        Thread second = repeatFirst ? pollCaller : repeatCaller;
+        boolean firstStarted = false;
+        boolean secondStarted = false;
+        try
+        {
+            first.start();
+            firstStarted = true;
+            assertTrue("the first caller captured the finished run before collection", //$NON-NLS-1$
+                gatedTool.entryCaptured.await(10, TimeUnit.SECONDS));
+            second.start();
+            secondStarted = true;
+            assertTrue("the second caller looked up the finished entry before collection", //$NON-NLS-1$
+                gatedTool.secondLookup.await(10, TimeUnit.SECONDS));
+            // Both callers now hold a reference to the same completed entry before either can
+            // collect it. Whichever entered the store first owns the result; the other replays it.
+            gatedTool.releaseEntry.countDown();
+            first.join(30_000L);
+            assertFalse("the first caller returned", first.isAlive()); //$NON-NLS-1$
+            second.join(30_000L);
+            assertFalse("the second caller returned", second.isAlive()); //$NON-NLS-1$
+        }
+        finally
+        {
+            gatedTool.releaseEntry.countDown();
+            if (firstStarted)
+            {
+                first.join(30_000L);
+            }
+            if (secondStarted)
+            {
+                second.join(30_000L);
+            }
+        }
+        assertTrue("the callers answer, they do not throw: " + backgroundFailures, backgroundFailures.isEmpty()); //$NON-NLS-1$
+        assertEquals(REAL, polled.get());
+        assertEquals(REAL, repeated.get());
+        assertEquals("one write", 1, writes.get()); //$NON-NLS-1$
+        assertNull("the run is consumed once", PendingWorkRegistry.UPDATE.get(runKey)); //$NON-NLS-1$
+    }
+
+    private static Map<String, String> keylessPoll(String runKey)
+    {
         Map<String, String> poll = new LinkedHashMap<>();
         poll.put("operation", "create_form"); //$NON-NLS-1$
         poll.put("projectName", "NoSuchProjectForKeyedRepeat"); //$NON-NLS-1$
         poll.put("ownerFqn", "Catalog.NoSuch"); //$NON-NLS-1$
         poll.put("runKey", runKey); //$NON-NLS-1$
-        AtomicReference<String> polled = new AtomicReference<>();
-        AtomicReference<String> repeated = new AtomicReference<>();
-        List<Thread> callers = List.of(
-            offTheDisplay("keyless-poll", () -> { //$NON-NLS-1$
-                polled.set(http(poll));
-                return null;
-            }),
-            offTheDisplay("keyed-repeat", () -> { //$NON-NLS-1$
-                repeated.set(http(repeat));
-                return null;
-            }));
-        for (Thread caller : callers)
-        {
-            caller.start();
-        }
-        for (Thread caller : callers)
-        {
-            caller.join(30_000L);
-            assertFalse("the caller has to come back within the join", caller.isAlive()); //$NON-NLS-1$
-        }
-        assertTrue("the callers answer, they do not throw: " + backgroundFailures, backgroundFailures.isEmpty()); //$NON-NLS-1$
-
-        assertEquals(REAL, polled.get());
-        assertEquals(REAL, repeated.get());
-        assertEquals("one write", 1, writes.get()); //$NON-NLS-1$
-        assertNull("the run is consumed once", PendingWorkRegistry.UPDATE.get(runKey)); //$NON-NLS-1$
+        return poll;
     }
 
     /**
@@ -772,6 +831,66 @@ public class AnEditMetadataRepeatUnderTheSameOperationIdTest
         {
             catalog.register(tool);
             added.add(tool.getName());
+        }
+    }
+
+    private static final class GatedEditMetadataTool extends EditMetadataTool
+    {
+        private volatile CountDownLatch entryCaptured = new CountDownLatch(1);
+
+        private volatile CountDownLatch secondLookup = new CountDownLatch(1);
+
+        private volatile CountDownLatch releaseEntry = new CountDownLatch(1);
+
+        private volatile String gatedRunKey;
+
+        private final AtomicInteger lookupCount = new AtomicInteger();
+
+        void gate(String runKey)
+        {
+            entryCaptured = new CountDownLatch(1);
+            secondLookup = new CountDownLatch(1);
+            releaseEntry = new CountDownLatch(1);
+            gatedRunKey = runKey;
+            lookupCount.set(0);
+        }
+
+        void clearGate()
+        {
+            gatedRunKey = null;
+            releaseEntry.countDown();
+        }
+
+        @Override
+        PendingWorkRegistry.PendingEntry findPendingEntry(PendingWorkRegistry reg, String runKey)
+        {
+            PendingWorkRegistry.PendingEntry entry = super.findPendingEntry(reg, runKey);
+            if (entry == null || !runKey.equals(gatedRunKey))
+            {
+                return entry;
+            }
+            int lookup = lookupCount.incrementAndGet();
+            if (lookup == 1)
+            {
+                entryCaptured.countDown();
+                try
+                {
+                    if (!releaseEntry.await(10, TimeUnit.SECONDS))
+                    {
+                        throw new IllegalStateException("test lookup gate was not released"); //$NON-NLS-1$
+                    }
+                }
+                catch (InterruptedException interrupted)
+                {
+                    Thread.currentThread().interrupt();
+                    throw new IllegalStateException(interrupted);
+                }
+            }
+            else if (lookup == 2)
+            {
+                secondLookup.countDown();
+            }
+            return entry;
         }
     }
 }

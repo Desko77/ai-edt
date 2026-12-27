@@ -862,7 +862,7 @@ public class EditMetadataTool implements IMcpTool
         PendingWorkRegistry.PendingEntry entry;
         if (providedRunKey != null && !providedRunKey.isEmpty())
         {
-            entry = reg.get(runKey);
+            entry = findPendingEntry(reg, runKey);
             if (entry == null)
             {
                 return ToolResult.error("runKey not found - the operation either finished and its " //$NON-NLS-1$
@@ -913,7 +913,7 @@ public class EditMetadataTool implements IMcpTool
             // own cache; this is for the run it handed back as Pending and then evicted, so a
             // repeat under the same key finds the run finished here and replays it rather than
             // dropping it as a stale cache and writing a second time.
-            PendingWorkRegistry.PendingEntry prior = reg.get(runKey);
+            PendingWorkRegistry.PendingEntry prior = findPendingEntry(reg, runKey);
             if (prior != null && prior.isDone())
             {
                 String finished = keyed() ? replayUnlessFailed(prior) : null;
@@ -938,6 +938,12 @@ public class EditMetadataTool implements IMcpTool
         }
 
         return collect(reg, runKey, entry, op, softTimeoutMs);
+    }
+
+    /** Reads one pending entry; package-private so a test tool can gate the read after it succeeds. */
+    PendingWorkRegistry.PendingEntry findPendingEntry(PendingWorkRegistry reg, String runKey)
+    {
+        return reg.get(runKey);
     }
 
     /**
