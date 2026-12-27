@@ -337,8 +337,22 @@ public final class ReleaseAdoption
     static void refreshRepositories(IMetadataRepositoryManager metadata,
         IArtifactRepositoryManager artifacts, URI site, IProgressMonitor monitor) throws Exception
     {
-        metadata.refreshRepository(site, monitor);
-        artifacts.refreshRepository(site, monitor);
+        if (metadata.contains(site))
+        {
+            metadata.refreshRepository(site, monitor);
+        }
+        else
+        {
+            metadata.loadRepository(site, monitor);
+        }
+        if (artifacts.contains(site))
+        {
+            artifacts.refreshRepository(site, monitor);
+        }
+        else
+        {
+            artifacts.loadRepository(site, monitor);
+        }
     }
 
     /**

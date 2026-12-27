@@ -33,8 +33,6 @@ import org.eclipse.equinox.p2.query.IQueryable;
 import org.eclipse.equinox.p2.repository.artifact.IArtifactRepositoryManager;
 import org.eclipse.equinox.p2.repository.metadata.IMetadataRepository;
 import org.eclipse.equinox.p2.repository.metadata.IMetadataRepositoryManager;
-import org.junit.After;
-import org.junit.Before;
 import org.junit.Test;
 import org.osgi.framework.Bundle;
 import org.osgi.framework.BundleContext;
@@ -56,14 +54,7 @@ public class ReleaseAdoptionTest
 
     private Path temporaryRoot;
 
-    @Before
-    public void createTemporaryRoot() throws Exception
-    {
-        temporaryRoot = Files.createTempDirectory("p2 refresh test with spaces "); //$NON-NLS-1$
-    }
-
-    @After
-    public void deleteTemporaryRoot() throws Exception
+    private void deleteTemporaryRoot() throws Exception
     {
         if (temporaryRoot != null)
         {
@@ -86,7 +77,9 @@ public class ReleaseAdoptionTest
     @Test
     public void refreshAcceptsAValidLocalRepositoryUnknownToBothManagers() throws Exception
     {
+        temporaryRoot = Files.createTempDirectory("p2 refresh test with spaces "); //$NON-NLS-1$
         URI repository = temporaryRoot.resolve("local repository").toUri(); //$NON-NLS-1$
+        Files.createDirectory(Path.of(repository));
         Path validatorArea = Files.createDirectory(temporaryRoot.resolve("validator agent")); //$NON-NLS-1$
         Path refreshArea = Files.createDirectory(temporaryRoot.resolve("refresh agent")); //$NON-NLS-1$
         IProvisioningAgent validator = null;
@@ -150,6 +143,114 @@ public class ReleaseAdoptionTest
             {
                 refreshAgent.stop();
             }
+            deleteTemporaryRoot();
+        }
+    }
+
+    @Test
+    public void refreshLoadsAnUnknownArtifactRepositoryWhenMetadataIsAlreadyKnown() throws Exception
+    {
+        temporaryRoot = Files.createTempDirectory("p2 mixed refresh test with spaces "); //$NON-NLS-1$
+        URI repository = temporaryRoot.resolve("local repository").toUri(); //$NON-NLS-1$
+        Files.createDirectory(Path.of(repository));
+        IProvisioningAgent agent = null;
+        try
+        {
+            agent = createAgent(temporaryRoot.resolve("agent").toUri()); //$NON-NLS-1$
+            IMetadataRepositoryManager metadata = agent.getService(IMetadataRepositoryManager.class);
+            IArtifactRepositoryManager artifacts = agent.getService(IArtifactRepositoryManager.class);
+            assertNotNull("metadata manager is unavailable", metadata); //$NON-NLS-1$
+            assertNotNull("artifact manager is unavailable", artifacts); //$NON-NLS-1$
+            assertNotNull("metadata repository creation failed", metadata.createRepository(repository,
+                "local mixed refresh fixture", IMetadataRepositoryManager.TYPE_SIMPLE_REPOSITORY, Map.of())); //$NON-NLS-1$
+            assertNotNull("artifact repository creation failed", artifacts.createRepository(repository,
+                "local mixed refresh fixture", IArtifactRepositoryManager.TYPE_SIMPLE_REPOSITORY, Map.of())); //$NON-NLS-1$
+            assertTrue("could not clear artifact registration", artifacts.removeRepository(repository)); //$NON-NLS-1$
+            assertTrue("artifact repository must start unknown", !artifacts.contains(repository)); //$NON-NLS-1$
+
+            ReleaseAdoption.refreshRepositories(metadata, artifacts, repository, new NullProgressMonitor());
+
+            assertTrue("metadata repository must remain known after refresh", metadata.contains(repository)); //$NON-NLS-1$
+            assertTrue("artifact repository must be loaded", artifacts.contains(repository)); //$NON-NLS-1$
+        }
+        finally
+        {
+            if (agent != null)
+            {
+                agent.stop();
+            }
+            deleteTemporaryRoot();
+        }
+    }
+
+    @Test
+    public void refreshLoadsAnUnknownMetadataRepositoryWhenArtifactsAreAlreadyKnown() throws Exception
+    {
+        temporaryRoot = Files.createTempDirectory("p2 mixed metadata refresh test with spaces "); //$NON-NLS-1$
+        URI repository = temporaryRoot.resolve("local repository").toUri(); //$NON-NLS-1$
+        Files.createDirectory(Path.of(repository));
+        IProvisioningAgent agent = null;
+        try
+        {
+            agent = createAgent(temporaryRoot.resolve("agent").toUri()); //$NON-NLS-1$
+            IMetadataRepositoryManager metadata = agent.getService(IMetadataRepositoryManager.class);
+            IArtifactRepositoryManager artifacts = agent.getService(IArtifactRepositoryManager.class);
+            assertNotNull("metadata manager is unavailable", metadata); //$NON-NLS-1$
+            assertNotNull("artifact manager is unavailable", artifacts); //$NON-NLS-1$
+            assertNotNull("metadata repository creation failed", metadata.createRepository(repository,
+                "local mixed refresh fixture", IMetadataRepositoryManager.TYPE_SIMPLE_REPOSITORY, Map.of())); //$NON-NLS-1$
+            assertNotNull("artifact repository creation failed", artifacts.createRepository(repository,
+                "local mixed refresh fixture", IArtifactRepositoryManager.TYPE_SIMPLE_REPOSITORY, Map.of())); //$NON-NLS-1$
+            assertTrue("could not clear metadata registration", metadata.removeRepository(repository)); //$NON-NLS-1$
+            assertTrue("metadata repository must start unknown", !metadata.contains(repository)); //$NON-NLS-1$
+
+            ReleaseAdoption.refreshRepositories(metadata, artifacts, repository, new NullProgressMonitor());
+
+            assertTrue("metadata repository must be loaded", metadata.contains(repository)); //$NON-NLS-1$
+            assertTrue("artifact repository must remain known after refresh", artifacts.contains(repository)); //$NON-NLS-1$
+        }
+        finally
+        {
+            if (agent != null)
+            {
+                agent.stop();
+            }
+            deleteTemporaryRoot();
+        }
+    }
+
+    @Test
+    public void refreshesBothKnownRepositoriesOnEveryCall() throws Exception
+    {
+        temporaryRoot = Files.createTempDirectory("p2 repeat refresh test with spaces "); //$NON-NLS-1$
+        URI repository = temporaryRoot.resolve("local repository").toUri(); //$NON-NLS-1$
+        Files.createDirectory(Path.of(repository));
+        IProvisioningAgent agent = null;
+        try
+        {
+            agent = createAgent(temporaryRoot.resolve("agent").toUri()); //$NON-NLS-1$
+            IMetadataRepositoryManager metadata = agent.getService(IMetadataRepositoryManager.class);
+            IArtifactRepositoryManager artifacts = agent.getService(IArtifactRepositoryManager.class);
+            assertNotNull("metadata manager is unavailable", metadata); //$NON-NLS-1$
+            assertNotNull("artifact manager is unavailable", artifacts); //$NON-NLS-1$
+            assertNotNull("metadata repository creation failed", metadata.createRepository(repository,
+                "local repeat refresh fixture", IMetadataRepositoryManager.TYPE_SIMPLE_REPOSITORY, Map.of())); //$NON-NLS-1$
+            assertNotNull("artifact repository creation failed", artifacts.createRepository(repository,
+                "local repeat refresh fixture", IArtifactRepositoryManager.TYPE_SIMPLE_REPOSITORY, Map.of())); //$NON-NLS-1$
+
+            ReleaseAdoption.refreshRepositories(metadata, artifacts, repository, new NullProgressMonitor());
+            ReleaseAdoption.refreshRepositories(metadata, artifacts, repository, new NullProgressMonitor());
+
+            assertTrue("metadata repository must remain known after repeated refresh", metadata.contains(repository)); //$NON-NLS-1$
+            assertTrue("artifact repository must remain known after repeated refresh", artifacts.contains(repository)); //$NON-NLS-1$
+        }
+        finally
+        {
+            if (agent != null)
+            {
+                agent.stop();
+            }
+            deleteTemporaryRoot();
         }
     }
 
