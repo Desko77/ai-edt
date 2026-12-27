@@ -44,6 +44,13 @@ assistants can work against the live EDT model instead of scraping project files
 - **ALWAYS BUILD WHEN CODE CHANGES ARE COMPLETE.** After finishing a set of Java changes, run the
   Maven/Tycho build yourself - do not ask for approval and do not defer it.
 - **ALL CODE AND INTERFACE MUST BE IN ENGLISH.**
+- **Clean up after each task.** Track what you create. Once the task is complete, remove its
+  unneeded temporary files, logs, test builds, exports, disposable projects and test databases,
+  clean worktrees and merged local branches. Verify ownership, exact paths or identifiers and
+  lack of active users first. Preserve deliverables, required evidence, rollback material and
+  anything another task still needs. Check for uncommitted, untracked and ignored work before
+  removing a worktree. Use supported tools and existing permissions only; never force removal
+  or touch shared installations or user data. Verify cleanup and report any leftovers and why.
 - Before committing, verify `git diff --cached` carries no private data: real project or customer
   names, absolute local paths, IP addresses, credentials, non-default dev ports.
 - **A CHANGE IS NOT DELIVERED UNTIL IT IS DESCRIBED AND RELEASED.** When work lands on `main`,
