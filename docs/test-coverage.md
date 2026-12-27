@@ -7,12 +7,12 @@ other than the server are named with the bundle in front (`oform:ops`).
 | Bucket | Classes | Meaning |
 |---|---:|---|
 | direct | 212 | a test class named after it |
-| exercised | 340 | reached by some other test |
-| tool-sweep | 22 | declaration checked by the registry-wide contract sweep |
+| exercised | 341 | reached by some other test |
+| tool-sweep | 21 | declaration checked by the registry-wide contract sweep |
 | ui-bound | 40 | needs a display or an extension point |
 | workspace-bound | 20 | drives a live EDT project or debug session |
 | untested | 0 | plain logic nothing touches |
-| **total** | **634** | across 1124 test classes |
+| **total** | **634** | across 1125 test classes |
 
 ## untested (0)
 
@@ -118,14 +118,13 @@ _none_
 - UpdateNoticePopup
 - UpdateRestart
 
-## tool-sweep (22)
+## tool-sweep (21)
 
 **toolkit/ops**
 - AttributeAdder
 - BreakpointsLister
 - ConfigurationInfoReader
 - DebugStateReader
-- DefinitionNavigator
 - DialogAnswerer
 - DiskResynchronizer
 - EdtVersionReader
@@ -144,7 +143,7 @@ _none_
 - SelfStatusTool
 - UninstallExtensionTool
 
-## exercised (340)
+## exercised (341)
 
 **(root)**
 - Activator
@@ -431,6 +430,7 @@ _none_
 - DebugThreadOwnership
 - DebugVariableWriter
 - DebugVariablesReader
+- DefinitionNavigator
 - DependencyGraphTool
 - DetectQueryAntiPatternsTool
 - DiagnosticsFacadeTool
@@ -804,9 +804,9 @@ closes.
 | 9-16 | 75 |
 | 17+ | 46 |
 
-8152 test methods across 1124 test classes; 212 classes have a test of their own, median 10 methods each.
+8158 test methods across 1125 test classes; 212 classes have a test of their own, median 10 methods each.
 
-Read the total against the width table, not on its own. Where a class has a named test it is not thin, but only 212 of 634 classes have one: 22 are covered by the registry-wide contract sweep and 20 need a live EDT project, so their assurance comes from live verification rather than from this number. Comparing the total with another suite compares how much is unit-testable as much as how much is tested.
+Read the total against the width table, not on its own. Where a class has a named test it is not thin, but only 212 of 634 classes have one: 21 are covered by the registry-wide contract sweep and 20 need a live EDT project, so their assurance comes from live verification rather than from this number. Comparing the total with another suite compares how much is unit-testable as much as how much is tested.
 
 ### Resting on 2 test method(s) or fewer (5)
 

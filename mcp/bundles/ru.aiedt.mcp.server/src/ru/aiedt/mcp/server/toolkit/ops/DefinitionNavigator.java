@@ -478,8 +478,10 @@ public class DefinitionNavigator
     private String buildNotFoundResponse(Configuration config, String first, String second)
     {
         StringBuilder builder = new StringBuilder();
-        builder.append("## No such symbol: ").append(first).append(".").append(second) //$NON-NLS-1$ //$NON-NLS-2$
-            .append("\n\n"); //$NON-NLS-1$
+        // Both parts are the caller's text. Contained one by one, so an ordinary symbol reads
+        // exactly as before and a line break inside either part cannot open a heading below.
+        builder.append("## No such symbol: ").append(MarkdownContainment.data(first)) //$NON-NLS-1$
+            .append(".").append(MarkdownContainment.data(second)).append("\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
 
         if (MetadataTypeCatalog.isMetadataTypeName(first))
         {
