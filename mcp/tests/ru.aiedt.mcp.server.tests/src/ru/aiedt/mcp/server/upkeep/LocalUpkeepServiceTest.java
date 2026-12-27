@@ -126,9 +126,9 @@ public class LocalUpkeepServiceTest
             return;
         }
         java.util.List<Path> paths;
-        try (java.util.stream.Stream<Path> paths = Files.walk(root))
+        try (java.util.stream.Stream<Path> walk = Files.walk(root))
         {
-            paths = paths.sorted(java.util.Comparator.reverseOrder()).toList();
+            paths = walk.sorted(java.util.Comparator.reverseOrder()).toList();
         }
         java.io.IOException failure = null;
         for (Path path : paths)
@@ -234,6 +234,7 @@ public class LocalUpkeepServiceTest
         try
         {
             other = Files.createTempDirectory("upkeep-local-source-other-"); //$NON-NLS-1$
+            Path otherRepository = other;
             Files.writeString(repository.resolve("p2.index"), supportedIndex()); //$NON-NLS-1$
             Files.write(repository.resolve("content.jar"), metadataJar()); //$NON-NLS-1$
             Files.write(repository.resolve("artifacts.jar"), artifactsJar()); //$NON-NLS-1$
@@ -415,6 +416,7 @@ public class LocalUpkeepServiceTest
         try
         {
             other = Files.createTempDirectory("upkeep-local-source-other-"); //$NON-NLS-1$
+            Path otherRepository = other;
             Files.writeString(repository.resolve("p2.index"), supportedIndex()); //$NON-NLS-1$
             Files.write(repository.resolve("content.jar"), metadataJar()); //$NON-NLS-1$
             Files.write(repository.resolve("artifacts.jar"), artifactsJar()); //$NON-NLS-1$
@@ -429,7 +431,7 @@ public class LocalUpkeepServiceTest
             AtomicReference<LocalUpkeepService> serviceRef = new AtomicReference<>();
             LocalUpkeepService service = new LocalUpkeepService(ledger, selection::get, (source, monitor) -> {
                 assertTrue("check receives a bounded monitor", monitor != null); //$NON-NLS-1$
-                selection.set(other.toString());
+                selection.set(otherRepository.toString());
                 serviceRef.get().selectionChanged();
                 selection.set(repository.toString());
                 serviceRef.get().selectionChanged();
