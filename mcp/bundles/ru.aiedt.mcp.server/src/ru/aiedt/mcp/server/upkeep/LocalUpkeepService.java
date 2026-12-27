@@ -254,13 +254,13 @@ public final class LocalUpkeepService
     Result check(IProgressMonitor suppliedMonitor)
     {
         refreshSelectionGeneration();
-        offer.set(null);
-        offersById.clear();
         java.util.Optional<UpkeepLedger.Lease> claim = ledger.beginLocal(UpkeepLedger.Work.CHECK);
         if (claim.isEmpty())
         {
             return failure("another update operation is active or a restart is pending"); //$NON-NLS-1$
         }
+        offer.set(null);
+        offersById.clear();
         UpkeepLedger.Lease lease = claim.get();
         long generation = ledger.localGeneration();
         UpdateDeadline deadline = UpdateDeadline.wrapIfNeeded(suppliedMonitor,
@@ -469,17 +469,18 @@ public final class LocalUpkeepService
         try
         {
             String trimmed = raw.trim();
-            if (trimmed.startsWith("\\\\") || trimmed.startsWith("//")) //$NON-NLS-1$
+            Path requested = Paths.get(trimmed);
+            if (trimmed.startsWith("\\\\") || trimmed.startsWith("//") //$NON-NLS-1$
+                || !requested.isAbsolute() || hasSymbolicLink(requested))
             {
                 return null;
             }
-            Path path = Paths.get(trimmed);
-            if (!path.isAbsolute() || !Files.isDirectory(path))
+            if (!Files.isDirectory(requested, LinkOption.NOFOLLOW_LINKS))
             {
                 return null;
             }
             int depth = 0;
-            for (Path segment : path)
+            for (Path segment : requested)
             {
                 if ("..".equals(segment.toString())) //$NON-NLS-1$
                 {
@@ -494,7 +495,7 @@ public final class LocalUpkeepService
                     depth++;
                 }
             }
-            URI normalized = path.toRealPath().toUri().normalize();
+            URI normalized = requested.toRealPath(LinkOption.NOFOLLOW_LINKS).toUri().normalize();
             if (!"file".equalsIgnoreCase(normalized.getScheme()) //$NON-NLS-1$
                 || (normalized.getAuthority() != null && !normalized.getAuthority().isEmpty()))
             {
@@ -506,6 +507,29 @@ public final class LocalUpkeepService
         {
             return null;
         }
+    }
+
+    private static boolean hasSymbolicLink(Path path)
+    {
+        Path absolute = path.toAbsolutePath().normalize();
+        Path current = absolute.getRoot();
+        if (current == null)
+        {
+            return true;
+        }
+        if (Files.isSymbolicLink(current))
+        {
+            return true;
+        }
+        for (Path segment : absolute)
+        {
+            current = current.resolve(segment);
+            if (Files.isSymbolicLink(current))
+            {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** Clears any outstanding local proposal after an operator preference change. */

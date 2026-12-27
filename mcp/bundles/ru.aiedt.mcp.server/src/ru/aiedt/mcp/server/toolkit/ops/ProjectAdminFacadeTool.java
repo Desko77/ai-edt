@@ -125,7 +125,7 @@ public class ProjectAdminFacadeTool implements IMcpTool
         return "Project and configuration administration: list, inspect, create, delete, " //$NON-NLS-1$
             + "resync, restart, answer dialogs, list subsystems, self-upkeep. create_project, " //$NON-NLS-1$
             + "delete_project and resync_to_disk mutate; restart_edt restarts the host EDT. " //$NON-NLS-1$
-            + "Pass operation=<name> (snake_case; camelCase accepted; operation=help for the " //$NON-NLS-1$
+            + "Pass operation=<name> (snake_case; camelCase accepted; operation=help for " //$NON-NLS-1$
             + "catalog). The facade routes only - no dryRun. The standalone tools remain for " //$NON-NLS-1$
             + "back-compat."; //$NON-NLS-1$
     }
@@ -304,8 +304,7 @@ public class ProjectAdminFacadeTool implements IMcpTool
                 + "waiting on, so a call blocked behind a question goes on without a person. " //$NON-NLS-1$
                 + "Read the dialog first: self_status names its title, message and buttons, and " //$NON-NLS-1$
                 + "so does any Pending answer while one is up. Nothing is pressed on its own.\n"); //$NON-NLS-1$
-            sb.append("- **self_upkeep** - whether a newer build of this plugin is published " //$NON-NLS-1$
-                + "on the configured update site.\n"); //$NON-NLS-1$
+            sb.append("- **self_upkeep** - check or install a published or configured local build.\n"); //$NON-NLS-1$
             sb.append("- **list_subsystems** - configuration subsystems as a hierarchy.\n"); //$NON-NLS-1$
             sb.append("- **help** - this catalog. Pass topic=workflow for the operation-picker " //$NON-NLS-1$
                 + "guide.\n"); //$NON-NLS-1$
@@ -327,7 +326,7 @@ public class ProjectAdminFacadeTool implements IMcpTool
             sb.append("| EDT shows an object as valid but disk is stale | resync_to_disk |\n"); //$NON-NLS-1$
             sb.append("| Apply a plugin update / recover a stuck IDE | restart_edt |\n"); //$NON-NLS-1$
             sb.append("| A modal dialog is holding a call | answer_dialog |\n"); //$NON-NLS-1$
-            sb.append("| Is there a newer AI-EDT build to install | self_upkeep |\n"); //$NON-NLS-1$
+            sb.append("| Check or install an AI-EDT build | self_upkeep |\n"); //$NON-NLS-1$
             sb.append("| See the subsystem tree with command-interface flags | " //$NON-NLS-1$
                 + "list_subsystems |\n"); //$NON-NLS-1$
             return sb.toString();

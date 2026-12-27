@@ -58,8 +58,13 @@ final class LocalP2Snapshot implements AutoCloseable
         {
             throw new IOException("unsupported local repository address"); //$NON-NLS-1$
         }
-        Path source = Path.of(selectedSource).toRealPath(LinkOption.NOFOLLOW_LINKS);
-        if (!Files.isDirectory(source, LinkOption.NOFOLLOW_LINKS) || Files.isSymbolicLink(source))
+        Path requestedSource = Path.of(selectedSource);
+        if (Files.isSymbolicLink(requestedSource))
+        {
+            throw new IOException("local source is a symbolic link"); //$NON-NLS-1$
+        }
+        Path source = requestedSource.toRealPath(LinkOption.NOFOLLOW_LINKS);
+        if (!Files.isDirectory(source, LinkOption.NOFOLLOW_LINKS))
         {
             throw new IOException("local source is not a plain directory"); //$NON-NLS-1$
         }
@@ -216,13 +221,21 @@ final class LocalP2Snapshot implements AutoCloseable
         }
         int featureGroupUnits = 0;
         int featureJarUnits = 0;
+        int categoryUnits = 0;
         NodeList units = doc.getElementsByTagName("unit"); //$NON-NLS-1$
         for (int i = 0; i < units.getLength(); i++)
         {
             Element unit = (Element)units.item(i);
-            if (!"false".equals(unit.getAttribute("singleton"))) //$NON-NLS-1$ //$NON-NLS-2$
+            if (unit.hasAttribute("singleton")) //$NON-NLS-1$
             {
-                throw new IOException("unsupported installable unit shape"); //$NON-NLS-1$
+                if (!"false".equals(unit.getAttribute("singleton"))) //$NON-NLS-1$
+                {
+                    throw new IOException("unsupported installable unit shape"); //$NON-NLS-1$
+                }
+            }
+            else if (!hasSupportedArtifact(unit, metadataArtifactKeys) && !hasCategoryMarker(unit))
+            {
+                throw new IOException("unsupported unit without singleton declaration"); //$NON-NLS-1$
             }
             if ("ru.aiedt.mcp.server.feature.feature.group".equals(unit.getAttribute("id"))) //$NON-NLS-1$ //$NON-NLS-2$
             {
@@ -232,15 +245,46 @@ final class LocalP2Snapshot implements AutoCloseable
             {
                 featureJarUnits++;
             }
+            if (hasCategoryMarker(unit))
+            {
+                categoryUnits++;
+            }
             requireOnlyDirect(unit, Set.of("update", "properties", "provides", "requires", //$NON-NLS-1$ //$NON-NLS-2$
                 "artifacts", "touchpoint", "touchpointData", "licenses", "copyright", "filter", //$NON-NLS-1$ //$NON-NLS-2$
                 "instructions", "translation", "metaRequirements")); //$NON-NLS-1$ //$NON-NLS-2$
         }
-        if (featureGroupUnits != 1 || featureJarUnits != 1)
+        if (featureGroupUnits != 1 || featureJarUnits != 1 || categoryUnits != 1)
         {
-            throw new IOException("expected one AI-EDT feature group and feature jar unit"); //$NON-NLS-1$
+            throw new IOException("expected one feature group, feature jar and category unit"); //$NON-NLS-1$
         }
         return metadataArtifactKeys;
+    }
+
+    private static boolean hasSupportedArtifact(Element unit, Set<String> metadataArtifactKeys)
+    {
+        NodeList artifacts = unit.getElementsByTagName("artifact"); //$NON-NLS-1$
+        if (artifacts.getLength() != 1)
+        {
+            return false;
+        }
+        Element artifact = (Element)artifacts.item(0);
+        return metadataArtifactKeys.contains(artifact.getAttribute("classifier") + "|" //$NON-NLS-1$
+            + artifact.getAttribute("id") + "|" + artifact.getAttribute("version")); //$NON-NLS-1$
+    }
+
+    private static boolean hasCategoryMarker(Element unit)
+    {
+        NodeList properties = unit.getElementsByTagName("property"); //$NON-NLS-1$
+        for (int i = 0; i < properties.getLength(); i++)
+        {
+            Element property = (Element)properties.item(i);
+            if ("org.eclipse.equinox.p2.type.category".equals(property.getAttribute("name")) //$NON-NLS-1$
+                && "true".equalsIgnoreCase(property.getAttribute("value"))) //$NON-NLS-1$
+            {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static void validateIndex(String text) throws IOException

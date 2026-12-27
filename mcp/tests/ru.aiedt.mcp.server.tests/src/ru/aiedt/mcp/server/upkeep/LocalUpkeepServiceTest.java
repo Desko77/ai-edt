@@ -44,20 +44,23 @@ public class LocalUpkeepServiceTest
             + "<properties size='2'><property name='p2.timestamp' value='1'/>" //$NON-NLS-1$
             + "<property name='p2.compressed' value='true'/></properties>" //$NON-NLS-1$
             + "<units size='7'>" //$NON-NLS-1$
-            + "<unit id='ru.aiedt.mcp.server.feature.feature.jar' version='2.0.0' singleton='false'><artifacts size='1'>" //$NON-NLS-1$
+            + "<unit id='ru.aiedt.mcp.server.feature.feature.jar' version='2.0.0'><artifacts size='1'>" //$NON-NLS-1$
             + "<artifact classifier='org.eclipse.update.feature' id='ru.aiedt.mcp.server.feature' version='2.0.0'/></artifacts></unit>" //$NON-NLS-1$
             + "<unit id='ru.aiedt.mcp.server.feature.feature.group' version='2.0.0' singleton='false'>" //$NON-NLS-1$
             + "<provides size='1'><provided namespace='org.eclipse.equinox.p2.iu' name='ru.aiedt.mcp.server.feature.feature.group' version='2.0.0'/></provides>" //$NON-NLS-1$
             + "<requires size='0'/><artifacts size='0'/>" //$NON-NLS-1$
             + "</unit>" //$NON-NLS-1$
-            + "<unit id='ru.aiedt.mcp.server' version='2.0.0' singleton='false'><provides size='1'/>" //$NON-NLS-1$
+            + "<unit id='ru.aiedt.mcp.server' version='2.0.0'><provides size='1'/>" //$NON-NLS-1$
             + "<requires size='0'/><artifacts size='1'><artifact classifier='osgi.bundle' id='ru.aiedt.mcp.server' version='2.0.0'/></artifacts></unit>" //$NON-NLS-1$
-            + "<unit id='ru.aiedt.mcp.oform' version='2.0.0' singleton='false'><artifacts size='1'>" //$NON-NLS-1$
+            + "<unit id='ru.aiedt.mcp.oform' version='2.0.0'><artifacts size='1'>" //$NON-NLS-1$
             + "<artifact classifier='osgi.bundle' id='ru.aiedt.mcp.oform' version='2.0.0'/></artifacts></unit>" //$NON-NLS-1$
-            + "<unit id='ru.aiedt.mcp.oform.editor' version='2.0.0' singleton='false'><artifacts size='1'>" //$NON-NLS-1$
+            + "<unit id='ru.aiedt.mcp.oform.editor' version='2.0.0'><artifacts size='1'>" //$NON-NLS-1$
             + "<artifact classifier='osgi.bundle' id='ru.aiedt.mcp.oform.editor' version='2.0.0'/></artifacts></unit>" //$NON-NLS-1$
             + "<unit id='a.jre.javase' version='17.0.0' singleton='false'/>" //$NON-NLS-1$
-            + "<unit id='202612261917.ai-edt' version='2.0.0' singleton='false'/>" //$NON-NLS-1$
+            + "<unit id='202612270647.ai-edt' version='1.0.0'><properties size='3'>" //$NON-NLS-1$
+            + "<property name='org.eclipse.equinox.p2.name' value='AI-EDT'/>" //$NON-NLS-1$
+            + "<property name='org.eclipse.equinox.p2.description' value='AI-EDT fixture'/>" //$NON-NLS-1$
+            + "<property name='org.eclipse.equinox.p2.type.category' value='true'/></properties></unit>" //$NON-NLS-1$
             + "</units></repository>"; //$NON-NLS-1$
     }
 
@@ -188,6 +191,172 @@ public class LocalUpkeepServiceTest
                 checked.offerId()).success());
             assertEquals(1, installs.get());
             assertEquals(ReleaseOffer.State.RESTART_PENDING, ledger.current().state());
+        }
+        finally
+        {
+            deleteRepository(repository);
+        }
+    }
+
+    @Test
+    public void aBusyCheckDoesNotDiscardTheCurrentOneShotOffer() throws Exception
+    {
+        Path repository = Files.createTempDirectory("upkeep-local-busy-check-"); //$NON-NLS-1$
+        try
+        {
+            Files.writeString(repository.resolve("p2.index"), supportedIndex()); //$NON-NLS-1$
+            Files.write(repository.resolve("content.jar"), metadataJar()); //$NON-NLS-1$
+            Files.write(repository.resolve("artifacts.jar"), artifactsJar()); //$NON-NLS-1$
+            populatePayloads(repository);
+            UpkeepLedger ledger = new UpkeepLedger();
+            AtomicReference<String> selection = new AtomicReference<>(repository.toString());
+            AtomicInteger installs = new AtomicInteger();
+            LocalUpkeepService service = service(ledger, selection, installs);
+            LocalUpkeepService.Result offer = service.check();
+            assertTrue(offer.message(), offer.success());
+            java.util.Optional<UpkeepLedger.Lease> active = ledger.begin(UpkeepLedger.Work.CHECK);
+            assertTrue(active.isPresent());
+            try
+            {
+                assertFalse(service.check().success());
+            }
+            finally
+            {
+                ledger.release(active.get());
+            }
+            LocalUpkeepService.Result installed = service.install(true, offer.source(),
+                offer.offeredVersion(), offer.offerId());
+            assertTrue(installed.message(), installed.success());
+            assertEquals(1, installs.get());
+        }
+        finally
+        {
+            deleteRepository(repository);
+        }
+    }
+
+    @Test
+    public void aCheckStartedAfterPreviousWorkRevokesTheOldOffer() throws Exception
+    {
+        Path repository = Files.createTempDirectory("upkeep-local-recheck-"); //$NON-NLS-1$
+        try
+        {
+            Files.writeString(repository.resolve("p2.index"), supportedIndex()); //$NON-NLS-1$
+            Files.write(repository.resolve("content.jar"), metadataJar()); //$NON-NLS-1$
+            Files.write(repository.resolve("artifacts.jar"), artifactsJar()); //$NON-NLS-1$
+            populatePayloads(repository);
+            AtomicReference<String> selection = new AtomicReference<>(repository.toString());
+            AtomicInteger installs = new AtomicInteger();
+            LocalUpkeepService service = service(new UpkeepLedger(), selection, installs);
+            LocalUpkeepService.Result first = service.check();
+            assertTrue(first.message(), first.success());
+            LocalUpkeepService.Result next = service.check();
+            assertTrue(next.message(), next.success());
+            assertFalse(service.install(true, first.source(), first.offeredVersion(), first.offerId())
+                .success());
+            assertEquals(0, installs.get());
+        }
+        finally
+        {
+            deleteRepository(repository);
+        }
+    }
+
+    @Test
+    public void aCompetingCheckDuringInstallDoesNotCallTheReader() throws Exception
+    {
+        Path repository = Files.createTempDirectory("upkeep-local-installing-"); //$NON-NLS-1$
+        try
+        {
+            Files.writeString(repository.resolve("p2.index"), supportedIndex()); //$NON-NLS-1$
+            Files.write(repository.resolve("content.jar"), metadataJar()); //$NON-NLS-1$
+            Files.write(repository.resolve("artifacts.jar"), artifactsJar()); //$NON-NLS-1$
+            populatePayloads(repository);
+            AtomicReference<String> selection = new AtomicReference<>(repository.toString());
+            AtomicInteger installCalls = new AtomicInteger();
+            AtomicInteger readCalls = new AtomicInteger();
+            AtomicReference<LocalUpkeepService> serviceRef = new AtomicReference<>();
+            LocalUpkeepService service = new LocalUpkeepService(new UpkeepLedger(), selection::get,
+                (source, monitor) -> {
+                    readCalls.incrementAndGet();
+                    return new LocalUpkeepService.RepositoryVersions(Version.create("1.0.0"), //$NON-NLS-1$
+                        Version.create("2.0.0")); //$NON-NLS-1$
+                }, (source, version, monitor) -> {
+                        installCalls.incrementAndGet();
+                        assertFalse("a competing check must not replace the active offer", //$NON-NLS-1$
+                            serviceRef.get().check().success());
+                        return true;
+                    });
+            serviceRef.set(service);
+            LocalUpkeepService.Result offer = service.check();
+            assertTrue(offer.message(), offer.success());
+            LocalUpkeepService.Result installed = service.install(true, offer.source(),
+                offer.offeredVersion(), offer.offerId());
+            assertTrue(installed.message(), installed.success());
+            assertEquals(1, installCalls.get());
+            assertEquals(2, readCalls.get());
+        }
+        finally
+        {
+            deleteRepository(repository);
+        }
+    }
+
+    @Test
+    public void anUnrelatedUnitWithoutSingletonDeclarationIsRefused() throws Exception
+    {
+        String metadata = contentXmlWithChild().replace(
+            "<unit id='202612270647.ai-edt' version='1.0.0'><properties size='3'>", //$NON-NLS-1$
+            "<unit id='unknown.unit' version='1.0.0'><properties size='3'>"); //$NON-NLS-1$
+        metadata = metadata.replace("org.eclipse.equinox.p2.type.category", "not.category"); //$NON-NLS-1$ //$NON-NLS-2$
+        Path repository = Files.createTempDirectory("upkeep-local-invalid-unit-"); //$NON-NLS-1$
+        try
+        {
+            Files.writeString(repository.resolve("p2.index"), supportedIndex()); //$NON-NLS-1$
+            Files.write(repository.resolve("content.jar"), zip("content.xml", metadata)); //$NON-NLS-1$
+            Files.write(repository.resolve("artifacts.jar"), artifactsJar()); //$NON-NLS-1$
+            populatePayloads(repository);
+            AtomicInteger calls = new AtomicInteger();
+            LocalUpkeepService service = new LocalUpkeepService(new UpkeepLedger(),
+                repository::toString, (source, monitor) -> {
+                    calls.incrementAndGet();
+                    return null;
+                }, (source, version, monitor) -> {
+                    calls.incrementAndGet();
+                    return true;
+                });
+            assertFalse(service.check().success());
+            assertEquals(0, calls.get());
+        }
+        finally
+        {
+            deleteRepository(repository);
+        }
+    }
+
+    @Test
+    public void aProductMarkerDoesNotSubstituteForTheRequiredCategoryMarker() throws Exception
+    {
+        String metadata = contentXmlWithChild().replace(
+            "org.eclipse.equinox.p2.type.category", "org.eclipse.equinox.p2.type.product"); //$NON-NLS-1$ //$NON-NLS-2$
+        Path repository = Files.createTempDirectory("upkeep-local-product-not-category-"); //$NON-NLS-1$
+        try
+        {
+            Files.writeString(repository.resolve("p2.index"), supportedIndex()); //$NON-NLS-1$
+            Files.write(repository.resolve("content.jar"), zip("content.xml", metadata)); //$NON-NLS-1$
+            Files.write(repository.resolve("artifacts.jar"), artifactsJar()); //$NON-NLS-1$
+            populatePayloads(repository);
+            AtomicInteger calls = new AtomicInteger();
+            LocalUpkeepService service = new LocalUpkeepService(new UpkeepLedger(),
+                repository::toString, (source, monitor) -> {
+                    calls.incrementAndGet();
+                    return null;
+                }, (source, version, monitor) -> {
+                    calls.incrementAndGet();
+                    return true;
+                });
+            assertFalse(service.check().success());
+            assertEquals(0, calls.get());
         }
         finally
         {
@@ -746,6 +915,97 @@ public class LocalUpkeepServiceTest
                     Files.deleteIfExists(outside);
                 }
             }
+        }
+    }
+
+    @Test
+    public void aSymlinkedRepositoryRootIsRefusedBeforeFakeReader() throws Exception
+    {
+        Path repository = Files.createTempDirectory("upkeep-local-symlink-root-"); //$NON-NLS-1$
+        Path outside = null;
+        Path linkedRepository = null;
+        Path linkRoot = null;
+        boolean createdLink = false;
+        try
+        {
+            Files.writeString(repository.resolve("p2.index"), supportedIndex()); //$NON-NLS-1$
+            Files.write(repository.resolve("content.jar"), metadataJar()); //$NON-NLS-1$
+            Files.write(repository.resolve("artifacts.jar"), artifactsJar()); //$NON-NLS-1$
+            populatePayloads(repository);
+            outside = Files.createTempDirectory("upkeep-local-root-target-"); //$NON-NLS-1$
+            linkedRepository = repository.resolveSibling(repository.getFileName() + "-link"); //$NON-NLS-1$
+            try
+            {
+                Files.createSymbolicLink(linkedRepository, outside);
+                createdLink = true;
+            }
+            catch (UnsupportedOperationException e)
+            {
+                Assume.assumeNoException("symbolic links are unsupported by this filesystem", e); //$NON-NLS-1$
+            }
+            catch (java.io.IOException e)
+            {
+                if (isWindowsSymlinkPrivilegeUnavailable(e))
+                {
+                    Assume.assumeNoException("Windows symbolic-link privilege is unavailable", e); //$NON-NLS-1$
+                }
+                throw e;
+            }
+            linkRoot = linkedRepository;
+            Path selectedLink = linkRoot;
+            LocalUpkeepService service = new LocalUpkeepService(new UpkeepLedger(),
+                () -> selectedLink.toString(), (source, monitor) -> {
+                    fail("repository root symlink must be refused before reader"); //$NON-NLS-1$
+                    return null;
+                }, (source, version, monitor) -> {
+                    fail("repository root symlink must be refused before installer"); //$NON-NLS-1$
+                    return false;
+                });
+            assertFalse(service.check().success());
+        }
+        finally
+        {
+            try
+            {
+                if (createdLink)
+                {
+                    Files.deleteIfExists(linkedRepository);
+                }
+            }
+            finally
+            {
+                try
+                {
+                    if (outside != null)
+                    {
+                        deleteRepository(outside);
+                    }
+                }
+                finally
+                {
+                    deleteRepository(repository);
+                }
+            }
+        }
+    }
+
+    @Test
+    public void snapshotCanInspectAnOptionalTemporaryCopyOfARealRepository() throws Exception
+    {
+        String configuredPath = System.getProperty("aiedt.test.localRepository"); //$NON-NLS-1$
+        Assume.assumeTrue("set -Daiedt.test.localRepository to a temporary repository copy", //$NON-NLS-1$
+            configuredPath != null && !configuredPath.trim().isEmpty());
+        Path copy = Path.of(configuredPath).toAbsolutePath().normalize();
+        Assume.assumeTrue("copy must be under aiedt-local-p2-inspection/repository-copy", //$NON-NLS-1$
+            "repository-copy".equals(copy.getFileName().toString()) //$NON-NLS-1$
+                && copy.getParent() != null
+                && "aiedt-local-p2-inspection".equals(copy.getParent().getFileName().toString())); //$NON-NLS-1$
+        try (LocalP2Snapshot snapshot = LocalP2Snapshot.create(copy.toUri()))
+        {
+            assertTrue("snapshot digest must match before any p2 access", //$NON-NLS-1$
+                snapshot.stillMatches(snapshot.digest()));
+            assertTrue("snapshot must be a temporary file repository", //$NON-NLS-1$
+                "file".equalsIgnoreCase(snapshot.uri().getScheme())); //$NON-NLS-1$
         }
     }
 

@@ -114,9 +114,8 @@ public class SelfUpkeepTool
             + "a deadline expiry ends in state timed_out, while a user cancel ends in state cancelled. " //$NON-NLS-1$
             + "Unless restart=false, EDT restarts when the install finishes; restart=false leaves the " //$NON-NLS-1$
             + "profile updated and the old code running until the next start. " //$NON-NLS-1$
-            + "action=check_local reads only the operator-selected local p2 directory; " //$NON-NLS-1$
-            + "action=install_local needs confirm=true, exact source, exact version and one-shot " //$NON-NLS-1$
-            + "offerId from that local check. A new check or changed selection revokes the offer. " //$NON-NLS-1$
+            + "check_local reads the configured local p2 source; install_local needs " //$NON-NLS-1$
+            + "confirm=true and the latest check's exact source, version and offerId. " //$NON-NLS-1$
             + "action=help explains the settings. " //$NON-NLS-1$
             + "Until releases are signed, an install may wait on EDT's own trust prompt, which " //$NON-NLS-1$
             + "only a person at the keyboard can answer. " //$NON-NLS-1$
@@ -135,8 +134,8 @@ public class SelfUpkeepTool
                     + "accepted and no restart is pending; " //$NON-NLS-1$
                     + "install - start a background install of version=<the exact offered version>, " //$NON-NLS-1$
                     + "returning at once; poll status for the outcome; " //$NON-NLS-1$
-                    + "check_local - read the operator-selected local directory; " //$NON-NLS-1$
-                    + "install_local - confirm exact source, version and offerId; " //$NON-NLS-1$
+                    + "check_local - read mcpUpkeepLocalSource; " //$NON-NLS-1$
+                    + "install_local - confirm source, version and offerId; " //$NON-NLS-1$
                     + "help - what the settings mean and how to point this at a site.") //$NON-NLS-1$
             .booleanProperty("confirm", //$NON-NLS-1$
                 "install only, and required: this replaces the running IDE's plugin code. " //$NON-NLS-1$
@@ -528,11 +527,10 @@ public class SelfUpkeepTool
             + "It starts a background job for that named version - not whatever the site holds at " //$NON-NLS-1$
             + "that moment - and returns at once with state `installing`; poll `action=status` for " //$NON-NLS-1$
             + "the outcome. EDT restarts " //$NON-NLS-1$
-            + "`action=check_local` reads only the operator-selected local p2 directory. `action=install_local` " //$NON-NLS-1$
-            + "needs `confirm=true`, exact normalized `source`, exact `version` and one-shot `offerId` " //$NON-NLS-1$
-            + "from the latest local check. A new check or changing/clearing the local selection revokes " //$NON-NLS-1$
-            + "the offer. The local selection is configured separately as `mcpUpkeepLocalSource`; it " //$NON-NLS-1$
-            + "does not modify the saved update site or p2 trust.\n\n" //$NON-NLS-1$
+            + "`action=check_local` reads `mcpUpkeepLocalSource`. `action=install_local` needs " //$NON-NLS-1$
+            + "`confirm=true` and the latest check's exact normalized `source`, `version` and one-shot " //$NON-NLS-1$
+            + "`offerId`. A new check or changing/clearing the local selection revokes the offer. " //$NON-NLS-1$
+            + "It is separate from the saved site and p2 trust.\n\n" //$NON-NLS-1$
             + "when the install finishes unless `restart=false`. A check has a 60-second network " //$NON-NLS-1$
             + "deadline and the install job has a 15-minute deadline that also covers waiting on " //$NON-NLS-1$
             + "EDT's trust prompt. Until releases are signed, p2 cannot verify what it downloads " //$NON-NLS-1$

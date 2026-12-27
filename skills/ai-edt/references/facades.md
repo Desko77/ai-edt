@@ -1027,8 +1027,9 @@ refused under it both as a direct call and as the facade operation: `update_data
 ## Plugin self-update
 
 `project_admin operation=self_upkeep` is the Canonical route to the standalone `self_upkeep` tool;
-the standalone name stays callable and takes the same arguments. The action argument is `action`,
-not `operation`: `status` (default), `check`, `install` or `help`; an unknown action is refused with
+the standalone name stays callable with the same arguments. The action argument is `action`, not
+`operation`: `status` (default), `check`, `install`, `check_local`, `install_local` or `help`;
+an unknown action is refused with
 the accepted list. Switching `self_upkeep` off in the tool settings also switches off the facade
 operation: the facade checks the gate and refuses rather than bypassing it.
 
@@ -1076,6 +1077,14 @@ An invalid value is refused before the install. When the background install fini
 server runs inside EDT, so reconnect once `/health` answers again. With `restart=false` the profile
 stays updated and the old code keeps running until the next EDT start. While the state is
 `restart_pending`, no new check or install starts: the restart comes first.
+
+`check_local` reads only the separate `mcpUpkeepLocalSource` directory, never the saved update site.
+It requires the category IU marker `org.eclipse.equinox.p2.type.category=true`, snapshots a supported
+local Tycho repository, and returns a one-shot `offerId`, exact normalized
+`source`, installed version and offered version. `install_local` requires `confirm=true` and those
+exact source/version/offerId values. A later check or a change to the selected source invalidates the
+offer. An unavailable source or a repository outside the supported local artifact layout is refused
+before the p2 reader; installing uses the local snapshot and still leaves trust prompts to EDT.
 
 Defaults. The feature ships with the background lookup off, although a default update site is already
 set: `https://desko77.github.io/ai-edt/`; local sites are not allowed by default. With these shipped
