@@ -58,9 +58,14 @@ another key is another write. A `Pending` envelope is not cached under the key, 
 unknown outcome evicted.
 
 All of it is in memory, and an EDT restart resets it. The run registry keeps a finished,
-uncollected result for five minutes (two when it exceeds 4 MB of characters) and a run nobody
-returned to for up to thirty minutes while its body executes; the key store keeps a successful
-result for five minutes after the call. A repeat past those windows writes again.
+uncollected result for five minutes (two when it exceeds 4 194 304 characters). Its default
+thirty-minute abandoned-entry TTL applies only to work whose body has not begun; a body already
+executing is not evicted by that TTL. The key store keeps a successful or `outcomeUnknown` result
+for five minutes after the call finishes. `Pending` is not cached as a result. A late poll after
+the result was collected may return `runKey not found`. After a TTL expires or EDT restarts, the
+same key no longer guarantees protection from a second write: inspect the target before deciding
+whether to submit again. For `outcomeUnknown`, always re-read the named target and never repeat the
+write blindly.
 
 ## The preset in force for this run
 
