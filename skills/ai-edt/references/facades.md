@@ -1072,11 +1072,11 @@ job settles, `status` reports `restart_pending` on success, or one of the error 
 
 `restart` applies to `install` and `install_local`, defaults to `true` and uses the same boolean spellings: a
 missing or blank value means `true`, `false`/`0`/`no` turns it off, and `true`/`1`/`yes` turns it on.
-An invalid value is refused before the install. When the background install finishes in
-`restart_pending`, the tool runs `restart_edt action=restart`; the MCP connection drops because the
-server runs inside EDT, so reconnect once `/health` answers again. With `restart=false` the profile
-stays updated and the old code keeps running until the next EDT start. While the state is
-`restart_pending`, no new check or install starts: the restart comes first.
+An invalid value is refused before the install. The site-based `install` runs in the background; when
+it finishes in `restart_pending`, the tool runs `restart_edt action=restart`. The MCP connection drops
+because the server runs inside EDT, so reconnect once `/health` answers again. With `restart=false`
+the profile stays updated and the old code keeps running until the next EDT start. While the
+site-based install state is `restart_pending`, no new check or install starts: the restart comes first.
 
 `check_local` reads only the separate `mcpUpkeepLocalSource` directory, never the saved update site.
 It requires the category IU marker `org.eclipse.equinox.p2.type.category=true`, snapshots a supported
@@ -1084,10 +1084,12 @@ local Tycho repository, and returns a one-shot `offerId`, exact normalized
 `source`, installed version and offered version. `install_local` requires `confirm=true` and those
 exact source, `version=<offeredVersion>` and offerId values. Only a new check that starts work
 invalidates the offer; a busy check preserves it. A change to the selected source also invalidates
-the offer. Unless `restart=false`, a successful local install restarts EDT; false leaves the profile
-updated and the old code running until the next start. An unavailable source or repository outside
-the supported local artifact layout is refused before the p2 reader; install uses the local snapshot
-and leaves trust prompts to EDT.
+the offer. Unlike the site-based background install, `install_local` completes synchronously and
+does not return `state=restart_pending`. After a successful local install, unless `restart=false`,
+the tool immediately runs `restart_edt action=restart`; false leaves the profile updated and the old
+code running until the next start. An unavailable source or repository outside the supported local
+artifact layout is refused before the p2 reader; install uses the local snapshot and leaves trust
+prompts to EDT.
 
 Defaults. The feature ships with the background lookup off, although a default update site is already
 set: `https://desko77.github.io/ai-edt/`; local sites are not allowed by default. With these shipped
@@ -1106,9 +1108,10 @@ refused. `file:` is accepted only with **Accept a local directory (file:) as the
 enabled. Updating from a site requires an installation p2 manages: with `managed=false` (a PDE
 launch, dropins or another profile) there is nothing to update. Until releases are signed, p2 cannot
 verify what it downloads and may show EDT's own trust prompt; only a person at the keyboard can
-answer it. An install through the tool runs in the background and may wait on that prompt for its
-15-minute deadline; expiry ends as `timed_out`, and a user cancel in the Eclipse progress view ends
-as `cancelled`. The site is not fetched again during install. Whoever controls the configured
+answer it. A site-based `install` through the tool runs in the background and may wait on that prompt
+for its 15-minute deadline; expiry ends as `timed_out`, and a user cancel in the Eclipse progress
+view ends as `cancelled`. `install_local` is synchronous and does not return `state=restart_pending`.
+The site is not fetched again during install. Whoever controls the configured
 address decides what code would enter the IDE; the tool neither answers the trust prompt for the
 user nor changes the signature policy. Read-only, Debug & Test and Code Review switch `self_upkeep`
 off.
