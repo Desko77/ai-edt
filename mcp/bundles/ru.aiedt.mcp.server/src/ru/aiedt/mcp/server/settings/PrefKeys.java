@@ -255,6 +255,9 @@ public final class PrefKeys
     /** Whether a <code>file:</code> site is accepted, which exists for testing a local build. */
     public static final String PREF_UPKEEP_ALLOW_LOCAL_SITE = "mcpUpkeepAllowLocalSite"; //$NON-NLS-1$
 
+    /** One operator-selected local p2 directory for the explicit local upkeep route. */
+    public static final String PREF_UPKEEP_LOCAL_SOURCE = "mcpUpkeepLocalSource"; //$NON-NLS-1$
+
     /** Whether finding a newer build raises a small notice that does not block anything. */
     public static final String PREF_UPKEEP_NOTIFY_POPUP = "mcpUpkeepNotifyPopup"; //$NON-NLS-1$
 

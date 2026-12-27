@@ -180,6 +180,8 @@ public class ReleaseSweepTest
         assertTrue(ReleaseSweep.affectsSchedule(PrefKeys.PREF_UPKEEP_INTERVAL_HOURS));
         assertTrue(ReleaseSweep.affectsSchedule(PrefKeys.PREF_UPKEEP_STARTUP_DELAY_MINUTES));
         assertTrue(ReleaseSweep.affectsSchedule(PrefKeys.PREF_UPKEEP_ALLOW_LOCAL_SITE));
+        assertFalse("local-source selection must not reschedule the saved-site watcher", //$NON-NLS-1$
+            ReleaseSweep.affectsSchedule(PrefKeys.PREF_UPKEEP_LOCAL_SOURCE));
     }
 
     @Test
@@ -187,6 +189,11 @@ public class ReleaseSweepTest
     {
         assertTrue(ReleaseSweep.invalidatesOffer(PrefKeys.PREF_UPKEEP_SITE_URL));
         assertTrue(ReleaseSweep.invalidatesOffer(PrefKeys.PREF_UPKEEP_ALLOW_LOCAL_SITE));
+        assertFalse("local-source selection invalidates only local offers", //$NON-NLS-1$
+            ReleaseSweep.invalidatesOffer(PrefKeys.PREF_UPKEEP_LOCAL_SOURCE));
+        assertTrue("local-source selection invalidates local offers", //$NON-NLS-1$
+            ReleaseSweep.invalidatesLocalOffer(PrefKeys.PREF_UPKEEP_LOCAL_SOURCE));
+        assertFalse(ReleaseSweep.invalidatesLocalOffer(PrefKeys.PREF_UPKEEP_SITE_URL));
         // A new interval moves the next question without making the last answer wrong.
         assertFalse(ReleaseSweep.invalidatesOffer(PrefKeys.PREF_UPKEEP_INTERVAL_HOURS));
         assertFalse(ReleaseSweep.invalidatesOffer(PrefKeys.PREF_UPKEEP_STARTUP_DELAY_MINUTES));

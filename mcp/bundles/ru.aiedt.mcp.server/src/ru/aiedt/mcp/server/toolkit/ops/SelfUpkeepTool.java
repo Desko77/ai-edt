@@ -60,6 +60,10 @@ public class SelfUpkeepTool
 
     private static final String ACTION_INSTALL = "install"; //$NON-NLS-1$
 
+    private static final String ACTION_CHECK_LOCAL = "check_local"; //$NON-NLS-1$
+
+    private static final String ACTION_INSTALL_LOCAL = "install_local"; //$NON-NLS-1$
+
     private static final String ACTION_HELP = "help"; //$NON-NLS-1$
 
     private final ReleaseSweep sweep;
@@ -103,13 +107,16 @@ public class SelfUpkeepTool
             + "pending: then it BLOCKS until the site answers or its 60-second network deadline " //$NON-NLS-1$
             + "expires. Otherwise it returns the current snapshot immediately without touching the " //$NON-NLS-1$
             + "network. " //$NON-NLS-1$
-            + "action=install needs confirm=true and version=<the exact offered version>, starts a " //$NON-NLS-1$
+            + "action=install needs confirm=true and version=<offeredVersion from status/check>, starts a " //$NON-NLS-1$
             + "background job for that named version and returns at once with state installing - " //$NON-NLS-1$
             + "poll action=status for the outcome. " //$NON-NLS-1$
             + "The job has a 15-minute deadline that also includes any wait on EDT's own trust prompt; " //$NON-NLS-1$
             + "a deadline expiry ends in state timed_out, while a user cancel ends in state cancelled. " //$NON-NLS-1$
-            + "Unless restart=false, EDT restarts when the install finishes; restart=false leaves the " //$NON-NLS-1$
+            + "Unless restart=false, EDT restarts when either install finishes; false leaves the " //$NON-NLS-1$
             + "profile updated and the old code running until the next start. " //$NON-NLS-1$
+            + "check_local reads the configured local p2 source. install_local needs confirm=true, " //$NON-NLS-1$
+            + "exact source, version=<offeredVersion> and offerId from check_local. " //$NON-NLS-1$
+            + "A successful install_local restarts EDT unless restart=false. " //$NON-NLS-1$
             + "action=help explains the settings. " //$NON-NLS-1$
             + "Until releases are signed, an install may wait on EDT's own trust prompt, which " //$NON-NLS-1$
             + "only a person at the keyboard can answer. " //$NON-NLS-1$
@@ -126,20 +133,26 @@ public class SelfUpkeepTool
                 "status (default) - report what is known, no network; " //$NON-NLS-1$
                     + "check - ask the saved site now and wait for the answer, when its address is " //$NON-NLS-1$
                     + "accepted and no restart is pending; " //$NON-NLS-1$
-                    + "install - start a background install of version=<the exact offered version>, " //$NON-NLS-1$
+                    + "install - start a background install of version=<offeredVersion>, " //$NON-NLS-1$
                     + "returning at once; poll status for the outcome; " //$NON-NLS-1$
+                    + "check_local - read mcpUpkeepLocalSource; " //$NON-NLS-1$
+                    + "install_local - confirm=true, source, version and offerId; " //$NON-NLS-1$
                     + "help - what the settings mean and how to point this at a site.") //$NON-NLS-1$
             .booleanProperty("confirm", //$NON-NLS-1$
-                "install only, and required: this replaces the running IDE's plugin code. " //$NON-NLS-1$
-                    + "Anything but true refuses. Pair it with version=<the exact offered version>.") //$NON-NLS-1$
+                "install/install_local only, required: confirms replacing the running IDE's plugin code. " //$NON-NLS-1$
+                    + "Anything but true refuses.") //$NON-NLS-1$
             .booleanProperty("restart", //$NON-NLS-1$
-                "install only: restart EDT when the install finishes to activate the new " //$NON-NLS-1$
-                    + "version (default true). false leaves the profile updated and the old code " //$NON-NLS-1$
-                    + "running until EDT is restarted.") //$NON-NLS-1$
+                "install/install_local: restart EDT after a successful install (default true); " //$NON-NLS-1$
+                    + "restart=false disables it, leaving the new profile with the old code running.") //$NON-NLS-1$
             .stringProperty("version", //$NON-NLS-1$
-                "install only, and required there: the exact offeredVersion shown to the user. " //$NON-NLS-1$
-                    + "A missing, malformed or no-longer-offered value is refused before anything " //$NON-NLS-1$
-                    + "is queued.") //$NON-NLS-1$
+                "install only: exact offeredVersion from status/check is required. " //$NON-NLS-1$
+                    + "install_local only: exact offeredVersion from check_local is required. " //$NON-NLS-1$
+                    + "Malformed or mismatched values are refused.") //$NON-NLS-1$
+            .stringProperty("source", //$NON-NLS-1$
+                "install_local only, required: exact normalized source from check_local; " //$NON-NLS-1$
+                    + "it does not select a source.") //$NON-NLS-1$
+            .stringProperty("offerId", //$NON-NLS-1$
+                "install_local only, required: one-shot offerId from check_local.") //$NON-NLS-1$
             .build();
     }
 
@@ -168,12 +181,48 @@ public class SelfUpkeepTool
         {
             return report(action, sweep.checkNow(null), sweep.isRunning());
         }
+        if (ACTION_CHECK_LOCAL.equals(action))
+        {
+            return localReport(action, sweep.localUpkeep().check());
+        }
         if (ACTION_INSTALL.equals(action))
         {
             return install(params);
         }
+        if (ACTION_INSTALL_LOCAL.equals(action))
+        {
+            Boolean confirmed = JsonUtils.extractBooleanArgumentNullable(params, "confirm"); //$NON-NLS-1$
+            Boolean restartArg = JsonUtils.extractBooleanArgumentNullable(params, "restart"); //$NON-NLS-1$
+            String source = JsonUtils.extractStringArgument(params, "source"); //$NON-NLS-1$
+            String version = JsonUtils.extractStringArgument(params, "version"); //$NON-NLS-1$
+            String offerId = JsonUtils.extractStringArgument(params, "offerId"); //$NON-NLS-1$
+            String answer = localReport(action, sweep.localUpkeep().install(
+                confirmed != null && confirmed, source, version, offerId));
+            if ((restartArg == null || restartArg.booleanValue())
+                && answer.contains("\"success\":true") //$NON-NLS-1$
+                && answer.contains("restart required")) //$NON-NLS-1$
+            {
+                new RestartEdtTool().execute(Map.of("action", "restart")); //$NON-NLS-1$ //$NON-NLS-2$
+            }
+            return answer;
+        }
         return ToolResult.error("Unknown action '" + action //$NON-NLS-1$
-            + "' - use status, check, install or help.").toJson(); //$NON-NLS-1$
+            + "' - use status, check, install, check_local, install_local or help.").toJson(); //$NON-NLS-1$
+    }
+
+    private static String localReport(String action, ru.aiedt.mcp.server.upkeep.LocalUpkeepService.Result result)
+    {
+        ToolResult answer = result.success() ? ToolResult.success() : ToolResult.error(result.message());
+        answer.put("action", action).put("source", result.source()) //$NON-NLS-1$
+            .put("installedVersion", result.installedVersion()) //$NON-NLS-1$
+            .put("offeredVersion", result.offeredVersion()) //$NON-NLS-1$
+            .put("offerId", result.offerId()).put("message", result.message()); //$NON-NLS-1$ //$NON-NLS-2$
+        String running = runningVersion();
+        if (running != null)
+        {
+            answer.put("runningVersion", running); //$NON-NLS-1$
+        }
+        return answer.toJson();
     }
 
     /**
@@ -473,13 +522,17 @@ public class SelfUpkeepTool
             + "IDE. That is the whole security boundary; nothing else here substitutes for " //$NON-NLS-1$
             + "choosing an address you trust.\n\n" //$NON-NLS-1$
             + "## Installing\n\n" //$NON-NLS-1$
-            + "`action=install` needs `confirm=true` and `version=<the exact offered version>`; a " //$NON-NLS-1$
+            + "`action=install` needs `confirm=true` and `version=<offeredVersion from status/check>`; a " //$NON-NLS-1$
             + "missing, malformed or no-longer-offered version is refused before anything is queued. " //$NON-NLS-1$
             + "It starts a background job for that named version - not whatever the site holds at " //$NON-NLS-1$
             + "that moment - and returns at once with state `installing`; poll `action=status` for " //$NON-NLS-1$
-            + "the outcome. EDT restarts " //$NON-NLS-1$
-            + "when the install finishes unless `restart=false`. A check has a 60-second network " //$NON-NLS-1$
-            + "deadline and the install job has a 15-minute deadline that also covers waiting on " //$NON-NLS-1$
+            + "the outcome. Unless `restart=false`, EDT restarts after a successful install. " //$NON-NLS-1$
+            + "`action=check_local` reads `mcpUpkeepLocalSource`. `action=install_local` needs " //$NON-NLS-1$
+            + "`confirm=true`, exact normalized `source`, `version=<offeredVersion>` and one-shot " //$NON-NLS-1$
+            + "`offerId` from check_local. Only a new check that starts work revokes the offer; a " //$NON-NLS-1$
+            + "busy check does not. Changing/clearing the local selection also revokes it. " //$NON-NLS-1$
+            + "It is separate from the saved site and p2 trust. A saved-site check has a 60-second " //$NON-NLS-1$
+            + "network deadline; either install has a 15-minute deadline, including any wait on " //$NON-NLS-1$
             + "EDT's trust prompt. Until releases are signed, p2 cannot verify what it downloads " //$NON-NLS-1$
             + "and asks through EDT's own trust prompt, so an install may wait for a person.\n\n" //$NON-NLS-1$
             + "The Updates section on the Workbench tab has the same manual route: **Check for Updates** asks " //$NON-NLS-1$

@@ -223,8 +223,8 @@ public final class OperationContract
             }
             contract.add("schemaRequires", schemaRequires); //$NON-NLS-1$
             contract.addProperty("requirednessNote", //$NON-NLS-1$
-                "The schema's required list applies to the call, not to this operation; " //$NON-NLS-1$
-                    + "per-argument requiredness is not derived from the handler."); //$NON-NLS-1$
+                "Schema requirements apply to the call, not this operation; handler " //$NON-NLS-1$
+                    + "requiredness is not derived."); //$NON-NLS-1$
         }
         else if (unionSchema)
         {
@@ -239,9 +239,8 @@ public final class OperationContract
             }
             contract.add("schemaRequires", schemaRequires); //$NON-NLS-1$
             contract.addProperty("requirednessNote", //$NON-NLS-1$
-                "This is the facade's union schema: its required list applies to the call, not to " //$NON-NLS-1$
-                    + "one operation. Only the arguments it explicitly requires carry required; " //$NON-NLS-1$
-                    + "per-argument requiredness for an operation is not derived here."); //$NON-NLS-1$
+                "Facade union requirements apply to the call, not one operation; handler " //$NON-NLS-1$
+                    + "requiredness is not derived."); //$NON-NLS-1$
         }
         else
         {

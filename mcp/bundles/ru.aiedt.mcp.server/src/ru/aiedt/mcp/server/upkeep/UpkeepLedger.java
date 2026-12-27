@@ -129,6 +129,9 @@ public final class UpkeepLedger
     private ReleaseOffer current = ReleaseOffer.dormant();
     private Lease active;
     private int generation;
+
+    private long localGeneration;
+
     private long nextLeaseId = 1L;
 
     /**
@@ -185,6 +188,50 @@ public final class UpkeepLedger
     {
         Optional<Begin> begun = beginWithPrevious(work);
         return begun.isPresent() ? Optional.of(begun.get().lease()) : Optional.empty();
+    }
+
+    /** Takes the shared work slot for local upkeep without replacing the saved-site offer. */
+    Optional<Lease> beginLocal(Work work)
+    {
+        if (work == null)
+        {
+            return Optional.empty();
+        }
+        synchronized (monitor)
+        {
+            if (active != null || !UpkeepPolicy.mayStartWork(current.state()))
+            {
+                return Optional.empty();
+            }
+            Lease lease = new Lease(nextLeaseId++, generation, work);
+            active = lease;
+            return Optional.of(lease);
+        }
+    }
+
+    long localGeneration()
+    {
+        synchronized (monitor)
+        {
+            return localGeneration;
+        }
+    }
+
+    void localSourceChanged()
+    {
+        synchronized (monitor)
+        {
+            localGeneration++;
+        }
+    }
+
+    boolean localLeaseCurrent(Lease lease, long expectedLocalGeneration)
+    {
+        synchronized (monitor)
+        {
+            return active == lease && lease.generation == generation
+                && localGeneration == expectedLocalGeneration;
+        }
     }
 
     /**
@@ -252,6 +299,31 @@ public final class UpkeepLedger
                 current = result;
             }
             return publish;
+        }
+    }
+
+    /** Completes local work without publishing a local check offer into the saved-site state. */
+    boolean completeLocal(Lease lease, ReleaseOffer result)
+    {
+        if (lease == null || result == null)
+        {
+            return false;
+        }
+        synchronized (monitor)
+        {
+            if (active != lease)
+            {
+                return false;
+            }
+            active = null;
+            if (result.state() == ReleaseOffer.State.RESTART_PENDING)
+            {
+                // A successfully applied install is a profile fact and survives any intervening
+                // source-selection reconfiguration, just like the normal install path.
+                current = result;
+                return true;
+            }
+            return lease.generation == generation;
         }
     }
 

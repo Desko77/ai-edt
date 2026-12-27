@@ -127,7 +127,7 @@ public final class ArgumentVocabulary
     /** The operation argument a facade dispatches on. */
     private static final String ARG_OPERATION = "operation"; //$NON-NLS-1$
 
-    /** The operation argument the debugger and the upkeep tools dispatch on instead. */
+    /** The action argument the debugger dispatches on. Upkeep actions are schema-declared. */
     private static final String ARG_ACTION = "action"; //$NON-NLS-1$
 
     /** The schema member that carries a tool's declared arguments. */

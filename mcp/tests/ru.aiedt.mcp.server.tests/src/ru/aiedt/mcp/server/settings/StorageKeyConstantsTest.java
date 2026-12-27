@@ -92,7 +92,8 @@ public class StorageKeyConstantsTest
             PrefKeys.PREF_UPKEEP_ENABLED, PrefKeys.PREF_UPKEEP_SITE_URL,
             PrefKeys.PREF_UPKEEP_INTERVAL_HOURS, PrefKeys.PREF_UPKEEP_STARTUP_DELAY_MINUTES,
             PrefKeys.PREF_UPKEEP_LAST_CHECK_MILLIS, PrefKeys.PREF_UPKEEP_LAST_CHECK_SITE,
-            PrefKeys.PREF_UPKEEP_ALLOW_LOCAL_SITE, PrefKeys.PREF_UPKEEP_NOTIFY_POPUP,
+            PrefKeys.PREF_UPKEEP_ALLOW_LOCAL_SITE, PrefKeys.PREF_UPKEEP_LOCAL_SOURCE,
+            PrefKeys.PREF_UPKEEP_NOTIFY_POPUP,
             PrefKeys.PREF_UPKEEP_NOTIFIED_VERSION})
         {
             assertNotNull(key);
@@ -111,6 +112,7 @@ public class StorageKeyConstantsTest
         assertEquals("mcpUpkeepLastCheckMillis", PrefKeys.PREF_UPKEEP_LAST_CHECK_MILLIS); //$NON-NLS-1$
         assertEquals("mcpUpkeepLastCheckSite", PrefKeys.PREF_UPKEEP_LAST_CHECK_SITE); //$NON-NLS-1$
         assertEquals("mcpUpkeepAllowLocalSite", PrefKeys.PREF_UPKEEP_ALLOW_LOCAL_SITE); //$NON-NLS-1$
+        assertEquals("mcpUpkeepLocalSource", PrefKeys.PREF_UPKEEP_LOCAL_SOURCE); //$NON-NLS-1$
         assertEquals("mcpUpkeepNotifyPopup", PrefKeys.PREF_UPKEEP_NOTIFY_POPUP); //$NON-NLS-1$
         assertEquals("mcpUpkeepNotifiedVersion", PrefKeys.PREF_UPKEEP_NOTIFIED_VERSION); //$NON-NLS-1$
     }
