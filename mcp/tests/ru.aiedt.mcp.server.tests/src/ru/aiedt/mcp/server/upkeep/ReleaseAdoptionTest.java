@@ -24,6 +24,7 @@ import java.util.Set;
 import org.eclipse.core.runtime.NullProgressMonitor;
 import org.eclipse.equinox.p2.core.IProvisioningAgent;
 import org.eclipse.equinox.p2.core.IProvisioningAgentProvider;
+import org.eclipse.equinox.p2.core.ProvisionException;
 import org.eclipse.equinox.p2.metadata.IInstallableUnit;
 import org.eclipse.equinox.p2.metadata.MetadataFactory;
 import org.eclipse.equinox.p2.metadata.MetadataFactory.InstallableUnitDescription;
@@ -152,7 +153,7 @@ public class ReleaseAdoptionTest
         }
     }
 
-    private static IProvisioningAgent createAgent(URI location)
+    private static IProvisioningAgent createAgent(URI location) throws ProvisionException
     {
         Bundle bundle = FrameworkUtil.getBundle(ReleaseAdoptionTest.class);
         assertNotNull("test must run inside OSGi", bundle); //$NON-NLS-1$
