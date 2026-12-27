@@ -329,6 +329,12 @@ public final class ReleaseAdoption
         }
     }
 
+    /** Local-source path shares the planner but has a distinct call site for fake substitution. */
+    static Outcome installLocal(URI source, Version expected, IProgressMonitor monitor)
+    {
+        return install(source, expected, monitor);
+    }
+
     /**
      * Builds a context that can only reach the configured address.
      *

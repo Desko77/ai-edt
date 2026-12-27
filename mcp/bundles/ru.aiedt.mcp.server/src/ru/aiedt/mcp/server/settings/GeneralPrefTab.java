@@ -160,6 +160,8 @@ public class GeneralPrefTab
 
     private Text upkeepSiteText;
 
+    private Text upkeepLocalSourceText;
+
     private Spinner upkeepIntervalSpinner;
 
     private Button upkeepNotifyCheck;
@@ -393,6 +395,7 @@ public class GeneralPrefTab
     {
         store.setValue(PrefKeys.PREF_UPKEEP_ENABLED, upkeepEnabledCheck.getSelection());
         store.setValue(PrefKeys.PREF_UPKEEP_SITE_URL, upkeepSiteText.getText().trim());
+        store.setValue(PrefKeys.PREF_UPKEEP_LOCAL_SOURCE, upkeepLocalSourceText.getText().trim());
         store.setValue(PrefKeys.PREF_UPKEEP_INTERVAL_HOURS, upkeepIntervalSpinner.getSelection());
         store.setValue(PrefKeys.PREF_UPKEEP_NOTIFY_POPUP, upkeepNotifyCheck.getSelection());
         store.setValue(PrefKeys.PREF_UPKEEP_ALLOW_LOCAL_SITE, upkeepAllowLocalCheck.getSelection());
@@ -427,6 +430,7 @@ public class GeneralPrefTab
         requireTokenCheck.setSelection(store.getDefaultBoolean(PrefKeys.PREF_AUTH_ENABLED));
         upkeepEnabledCheck.setSelection(store.getDefaultBoolean(PrefKeys.PREF_UPKEEP_ENABLED));
         upkeepSiteText.setText(store.getDefaultString(PrefKeys.PREF_UPKEEP_SITE_URL));
+        upkeepLocalSourceText.setText(store.getDefaultString(PrefKeys.PREF_UPKEEP_LOCAL_SOURCE));
         upkeepIntervalSpinner.setSelection(
             store.getDefaultInt(PrefKeys.PREF_UPKEEP_INTERVAL_HOURS));
         upkeepNotifyCheck.setSelection(store.getDefaultBoolean(PrefKeys.PREF_UPKEEP_NOTIFY_POPUP));
@@ -699,6 +703,10 @@ public class GeneralPrefTab
             fireValidation();
             refreshUpkeepStatus();
         });
+        upkeepLocalSourceText = pathRow(section, "Local update source:", //$NON-NLS-1$
+            "One absolute local p2 repository directory used only by action=check_local and " //$NON-NLS-1$
+                + "action=install_local. Empty disables this route. This is separate from the saved site.", //$NON-NLS-1$
+            PrefKeys.PREF_UPKEEP_LOCAL_SOURCE);
         spacer(section);
 
         Label intervalLabel = new Label(section, SWT.NONE);

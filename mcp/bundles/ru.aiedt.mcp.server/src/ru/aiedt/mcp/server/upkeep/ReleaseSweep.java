@@ -86,9 +86,17 @@ public final class ReleaseSweep
         Collections.unmodifiableSet(new HashSet<>(Arrays.asList(PrefKeys.PREF_UPKEEP_SITE_URL,
             PrefKeys.PREF_UPKEEP_ALLOW_LOCAL_SITE)));
 
+    private static final Set<String> INVALIDATES_LOCAL_OFFER =
+        Collections.singleton(PrefKeys.PREF_UPKEEP_LOCAL_SOURCE);
+
+    private String localSourceSnapshot;
+
     private static final ReleaseSweep INSTANCE = new ReleaseSweep();
 
     private final UpkeepLedger ledger = new UpkeepLedger();
+
+    private final LocalUpkeepService localUpkeep = LocalUpkeepService.production(ledger,
+        () -> pluginStore().getString(PrefKeys.PREF_UPKEEP_LOCAL_SOURCE));
 
     private final Supplier<IPreferenceStore> storeSource;
 
@@ -121,6 +129,7 @@ public final class ReleaseSweep
     ReleaseSweep(Supplier<IPreferenceStore> storeSource)
     {
         this.storeSource = storeSource == null ? ReleaseSweep::pluginStore : storeSource;
+        this.localSourceSnapshot = this.storeSource.get().getString(PrefKeys.PREF_UPKEEP_LOCAL_SOURCE);
     }
 
     /**
@@ -137,6 +146,12 @@ public final class ReleaseSweep
     public UpkeepLedger ledger()
     {
         return ledger;
+    }
+
+    /** @return the local route sharing this sweep's work slot but not its saved-site offer */
+    public LocalUpkeepService localUpkeep()
+    {
+        return localUpkeep;
     }
 
     /**
@@ -393,6 +408,11 @@ public final class ReleaseSweep
         return property != null && INVALIDATES_OFFER.contains(property);
     }
 
+    static boolean invalidatesLocalOffer(String property)
+    {
+        return property != null && INVALIDATES_LOCAL_OFFER.contains(property);
+    }
+
     /**
      * Whether a finished pass produced an answer worth remembering as the last check.
      * <p>
@@ -416,6 +436,19 @@ public final class ReleaseSweep
     private void settingChanged(PropertyChangeEvent event)
     {
         String property = event == null ? null : event.getProperty();
+        if (invalidatesLocalOffer(property))
+        {
+            String next = store().getString(PrefKeys.PREF_UPKEEP_LOCAL_SOURCE);
+            synchronized (this)
+            {
+                if (!java.util.Objects.equals(localSourceSnapshot, next))
+                {
+                    localSourceSnapshot = next;
+                    localUpkeep.selectionChanged();
+                }
+            }
+            return;
+        }
         if (!affectsSchedule(property))
         {
             return;

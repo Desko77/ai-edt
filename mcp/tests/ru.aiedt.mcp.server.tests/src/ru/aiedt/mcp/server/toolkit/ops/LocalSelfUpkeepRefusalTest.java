@@ -26,7 +26,7 @@ import ru.aiedt.mcp.server.wire.ArgumentValueRefusedException;
  */
 public class LocalSelfUpkeepRefusalTest
 {
-    private static final String LOCAL_SOURCE_PREFERENCE = "mcpUpkeepLocalSource"; //$NON-NLS-1$
+    private static final String LOCAL_SOURCE_PREFERENCE = PrefKeys.PREF_UPKEEP_LOCAL_SOURCE;
 
     @Test
     public void aLocalCheckWithoutAnOperatorSelectionRefusesAndLeavesSavedSiteSettingsUntouched()
@@ -119,6 +119,28 @@ public class LocalSelfUpkeepRefusalTest
             answer.contains("Unknown action")); //$NON-NLS-1$
         assertTrue("the invalid source or version must be identified: " + answer, //$NON-NLS-1$
             answer.contains("source") || answer.contains("version")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void theToolSchemaKeepsLocalSourceOutOfTheSelectionArguments()
+    {
+        String schema = new SelfUpkeepTool().getInputSchema();
+        assertTrue(schema, schema.contains("check_local")); //$NON-NLS-1$
+        assertTrue(schema, schema.contains("install_local")); //$NON-NLS-1$
+        assertTrue(schema, schema.contains("offerId")); //$NON-NLS-1$
+        assertTrue(schema, schema.contains("source")); //$NON-NLS-1$
+        assertFalse("source is an exact confirmation, not a way to select a directory", //$NON-NLS-1$
+            schema.contains("localPath")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void savedSiteActionsKeepTheirExistingContract()
+    {
+        SelfUpkeepTool tool = new SelfUpkeepTool();
+        String schema = tool.getInputSchema();
+        assertTrue(schema, schema.contains("check - ask the saved site")); //$NON-NLS-1$
+        assertTrue(schema, schema.contains("install - start a background install")); //$NON-NLS-1$
+        assertTrue(schema, schema.contains("version")); //$NON-NLS-1$
     }
 
     private static Map<String, String> params(String action)
