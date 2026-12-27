@@ -228,8 +228,7 @@ public final class ReleaseAdoption
             // current: a long-lived manager can answer from a copy loaded earlier in the session,
             // and then the check would see a new version while the install insists there is nothing
             // to do.
-            metadata.refreshRepository(site, monitor);
-            artifacts.refreshRepository(site, monitor);
+            refreshRepositories(metadata, artifacts, site, monitor);
             if (isCancelled(monitor))
             {
                 throw new OperationCanceledException();
@@ -333,6 +332,27 @@ public final class ReleaseAdoption
     static Outcome installLocal(URI source, Version expected, IProgressMonitor monitor)
     {
         return install(source, expected, monitor);
+    }
+
+    static void refreshRepositories(IMetadataRepositoryManager metadata,
+        IArtifactRepositoryManager artifacts, URI site, IProgressMonitor monitor) throws Exception
+    {
+        if (metadata.contains(site))
+        {
+            metadata.refreshRepository(site, monitor);
+        }
+        else
+        {
+            metadata.loadRepository(site, monitor);
+        }
+        if (artifacts.contains(site))
+        {
+            artifacts.refreshRepository(site, monitor);
+        }
+        else
+        {
+            artifacts.loadRepository(site, monitor);
+        }
     }
 
     /**
