@@ -551,7 +551,6 @@ public class LocalUpkeepServiceTest
         {
             Files.writeString(repository.resolve("p2.index"), supportedIndex()); //$NON-NLS-1$
             Files.write(repository.resolve("content.jar"), metadataJar()); //$NON-NLS-1$
-            // Replace an artifact identity while preserving the descriptor shape.
             String xml = "<?xml version='1.0' encoding='UTF-8'?>" //$NON-NLS-1$
                 + "<?artifactRepository version='1.1.0'?>" //$NON-NLS-1$
                 + "<repository type='org.eclipse.equinox.p2.artifact.repository.simpleRepository' version='1'>" //$NON-NLS-1$
@@ -560,8 +559,11 @@ public class LocalUpkeepServiceTest
                 + "<mappings size='3'><rule filter='(&amp; (classifier=osgi.bundle))' output='${repoUrl}/plugins/${id}_${version}.jar'/>" //$NON-NLS-1$
                 + "<rule filter='(&amp; (classifier=org.eclipse.update.feature))' output='${repoUrl}/features/${id}_${version}.jar'/>" //$NON-NLS-1$
                 + "<rule filter='(&amp; (classifier=binary))' output='${repoUrl}/binary/${id}_${version}'/></mappings>" //$NON-NLS-1$
-                + "<artifacts size='1'><artifact classifier='osgi.bundle' id='not.in.metadata' version='2.0.0'/></artifacts>" //$NON-NLS-1$
-                + "</repository>"; //$NON-NLS-1$
+                + "<artifacts size='4'><artifact classifier='osgi.bundle' id='not.in.metadata' version='2.0.0'/>" //$NON-NLS-1$
+                + "<artifact classifier='org.eclipse.update.feature' id='ru.aiedt.mcp.server.feature' version='2.0.0'/>" //$NON-NLS-1$
+                + "<artifact classifier='osgi.bundle' id='ru.aiedt.mcp.oform' version='2.0.0'/>" //$NON-NLS-1$
+                + "<artifact classifier='osgi.bundle' id='ru.aiedt.mcp.oform.editor' version='2.0.0'/>" //$NON-NLS-1$
+                + "</artifacts></repository>"; //$NON-NLS-1$
             Files.write(repository.resolve("artifacts.jar"), zip("artifacts.xml", xml)); //$NON-NLS-1$
             populatePayloads(repository);
             AtomicInteger calls = new AtomicInteger();
@@ -751,7 +753,8 @@ public class LocalUpkeepServiceTest
     {
         return System.getProperty("os.name", "").toLowerCase(java.util.Locale.ROOT).contains("windows") //$NON-NLS-1$ //$NON-NLS-2$
             && error.getMessage() != null
-            && error.getMessage().toLowerCase(java.util.Locale.ROOT).contains("privilege is not held"); //$NON-NLS-1$
+            && error.getMessage().toLowerCase(java.util.Locale.ROOT)
+                .contains("клиент не обладает требуемыми правами"); //$NON-NLS-1$
     }
 
     private static LocalUpkeepService service(UpkeepLedger ledger, AtomicReference<String> selection,

@@ -380,6 +380,7 @@ final class LocalP2Snapshot implements AutoCloseable
                 {
                     throw new IOException("unsupported bundle artifact format"); //$NON-NLS-1$
                 }
+                result.add(classifier + "|" + id + "|" + version); //$NON-NLS-1$
             }
             else if (FEATURE.equals(classifier))
             {
@@ -388,6 +389,7 @@ final class LocalP2Snapshot implements AutoCloseable
                 {
                     throw new IOException("unsupported feature artifact format"); //$NON-NLS-1$
                 }
+                result.add(classifier + "|" + id + "|" + version); //$NON-NLS-1$
             }
             else if ("binary".equals(classifier)) //$NON-NLS-1$
             {

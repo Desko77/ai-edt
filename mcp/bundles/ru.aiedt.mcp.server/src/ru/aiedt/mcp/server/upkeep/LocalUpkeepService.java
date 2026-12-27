@@ -24,6 +24,8 @@ import org.eclipse.equinox.p2.metadata.Version;
 import org.eclipse.core.runtime.IProgressMonitor;
 import org.eclipse.core.runtime.OperationCanceledException;
 
+import ru.aiedt.mcp.server.wire.ArgumentValueRefusedException;
+
 /** Local update route isolated from saved-site offers and preferences. */
 public final class LocalUpkeepService
 {
@@ -345,6 +347,16 @@ public final class LocalUpkeepService
         {
             return failure("install_local needs confirm=true"); //$NON-NLS-1$
         }
+        Version approved;
+        try
+        {
+            approved = Version.create(versionText);
+        }
+        catch (RuntimeException e)
+        {
+            throw new ArgumentValueRefusedException("version", versionText, "is malformed", //$NON-NLS-1$ //$NON-NLS-2$
+                "an exact p2 version string"); //$NON-NLS-1$
+        }
         Offer expected = offerId == null ? null : offersById.get(offerId);
         URI source = selectedSource();
         if (expected == null || source == null || offerId == null || !expected.id.equals(offerId))
@@ -355,15 +367,6 @@ public final class LocalUpkeepService
             || !expected.source.equals(source))
         {
             return failure("source does not exactly match the local offer"); //$NON-NLS-1$
-        }
-        Version approved;
-        try
-        {
-            approved = Version.create(versionText);
-        }
-        catch (RuntimeException e)
-        {
-            return failure("version is malformed"); //$NON-NLS-1$
         }
         if (approved == null || !expected.offered.equals(approved))
         {
