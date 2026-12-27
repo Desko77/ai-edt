@@ -66,6 +66,9 @@ public class NaparnikAskTest
 {
     private static final String VERSION = "1.0.7.v202608311234"; //$NON-NLS-1$
 
+    /** The patch the stand carried on 2026-12-27: the profile copy of 1.1.1. */
+    private static final String PATCH = "1.1.1.v202612241433"; //$NON-NLS-1$
+
     private FakeHost host;
 
     private Door door;
@@ -195,6 +198,60 @@ public class NaparnikAskTest
         String error = doc.get("error").getAsString(); //$NON-NLS-1$
         assertTrue(error, error.contains("1.0.5")); //$NON-NLS-1$
         assertTrue(error, error.contains("1.0.7")); //$NON-NLS-1$
+        assertTrue(error, error.contains("1.1.1")); //$NON-NLS-1$
+        assertTrue(host.sent.isEmpty());
+    }
+
+    @Test
+    public void theNewestPatchIsAskedWithTheReadSet()
+    {
+        install(PATCH, "ACTIVE"); //$NON-NLS-1$
+
+        JsonObject doc = ask();
+
+        assertTrue(doc.toString(), doc.get("success").getAsBoolean()); //$NON-NLS-1$
+        assertEquals(PATCH, doc.get("naparnikVersion").getAsString()); //$NON-NLS-1$
+        assertEquals("read", doc.get("toolPolicy").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals(NaparnikTool.ALLOWED_TOOLS, strings(doc, "allowedTools")); //$NON-NLS-1$
+        assertEquals(1, host.sent.size());
+        assertEquals(NaparnikTool.ALLOWED_TOOLS, new ArrayList<>(host.sent.get(0).allowedTools()));
+    }
+
+    @Test
+    public void aPatchAboveTheNewestIsRefusedBeforeAnyRequest()
+    {
+        install("1.1.2.v202701010000", "RESOLVED"); //$NON-NLS-1$ //$NON-NLS-2$
+
+        JsonObject doc = ask();
+
+        assertFalse(doc.get("success").getAsBoolean()); //$NON-NLS-1$
+        String error = doc.get("error").getAsString(); //$NON-NLS-1$
+        assertTrue(error, error.contains("com.e1c.edt.ai 1.1.2.v202701010000")); //$NON-NLS-1$
+        assertTrue(error, error.contains("outside the supported versions")); //$NON-NLS-1$
+        assertTrue(error, error.contains("1.1.1")); //$NON-NLS-1$
+        assertTrue(host.sent.isEmpty());
+    }
+
+    @Test
+    public void theNewestPatchStillCancelsWritersInReadMode()
+    {
+        install(PATCH, "RESOLVED"); //$NON-NLS-1$
+
+        JsonObject doc = askOutside("Execute"); //$NON-NLS-1$
+
+        assertCancelledOutside(doc, "Execute"); //$NON-NLS-1$
+    }
+
+    @Test
+    public void theNewestPatchStillRefusesAskWhileTheBridgeIsOff()
+    {
+        install(PATCH, "RESOLVED"); //$NON-NLS-1$
+        bridge.set(false);
+
+        JsonObject doc = ask();
+
+        assertFalse(doc.get("success").getAsBoolean()); //$NON-NLS-1$
+        assertTrue(doc.get("error").getAsString().contains("mcpNaparnikBridgeEnabled")); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue(host.sent.isEmpty());
     }
 
