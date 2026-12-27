@@ -1075,8 +1075,9 @@ missing or blank value means `true`, `false`/`0`/`no` turns it off, and `true`/`
 An invalid value is refused before the install. The site-based `install` runs in the background; when
 it finishes in `restart_pending`, the tool runs `restart_edt action=restart`. The MCP connection drops
 because the server runs inside EDT, so reconnect once `/health` answers again. With `restart=false`
-the profile stays updated and the old code keeps running until the next EDT start. While the
-site-based install state is `restart_pending`, no new check or install starts: the restart comes first.
+the profile stays updated and the old code keeps running until the next EDT start. While the common
+update state is `restart_pending` after `install` or `install_local`, no new check or install starts
+until EDT restarts.
 
 `check_local` reads only the separate `mcpUpkeepLocalSource` directory, never the saved update site.
 It requires the category IU marker `org.eclipse.equinox.p2.type.category=true`, snapshots a supported
