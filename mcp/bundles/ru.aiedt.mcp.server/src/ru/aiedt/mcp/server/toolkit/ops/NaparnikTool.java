@@ -59,9 +59,14 @@ public class NaparnikTool
      * 1.1.0.v202611201536 kept every reflected link as well. That was compared with {@code javap}
      * against 1.0.8, class for class: every class, constructor, method and field
      * {@code OsgiNaparnikHost} reflects has the same signature, and the facade and the tools
-     * implementations stay in {@code com.e1c.edt.ai}.
+     * implementations stay in {@code com.e1c.edt.ai}. 1.1.1.v202612241433 was compared the same
+     * way on 2026-12-27, against the installed 1.0.7.v202609241153 and 1.0.8.v202609241142: the
+     * same members in the same bundles, the singletons and the context as before, and the two
+     * failure texts the bridge names. The ten tool classes new in 1.1.1 are not in
+     * {@link #ALLOWED_TOOLS}, so the read set did not grow. No question has gone to 1.1.1
+     * through this bridge on a stand yet.
      */
-    static final List<String> SUPPORTED_VERSIONS = List.of("1.0.7", "1.0.8", "1.1.0"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+    static final List<String> SUPPORTED_VERSIONS = List.of("1.0.7", "1.0.8", "1.1.0", "1.1.1"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
 
     /** The versions as one line, for the sentences that name them all. */
     static final String SUPPORTED_VERSIONS_TEXT = String.join(", ", SUPPORTED_VERSIONS); //$NON-NLS-1$
@@ -215,10 +220,10 @@ public class NaparnikTool
     @Override
     public String getDescription()
     {
-        return "Asks 1C:Naparnik 1.0.7, 1.0.8 or 1.1.0 a question, and reports whether one of "
+        return "Asks 1C:Naparnik 1.0.7, 1.0.8, 1.1.0 or 1.1.1 a question, and reports whether one of " //$NON-NLS-1$
             + "them is installed. " //$NON-NLS-1$
             + "operation=status only lists bundles. probe=true starts the Naparnik UI bundle if it " //$NON-NLS-1$
-            + "is not already running. operation=ask sends the question. The question, and whatever " //$NON-NLS-1$
+            + "is not running. operation=ask sends the question. The question, and whatever " //$NON-NLS-1$
             + "Naparnik's tools read, goes to the 1C:Naparnik service. The bridge " //$NON-NLS-1$
             + "(mcpNaparnikBridgeEnabled) is off by default. With it on, ask allows only read tools " //$NON-NLS-1$
             + "unless mcpNaparnikAllToolsEnabled is on, in which case Naparnik may change metadata, " //$NON-NLS-1$
