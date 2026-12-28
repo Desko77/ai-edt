@@ -173,13 +173,13 @@ Supporting scripts:
 - **McpToolCatalog** (`toolkit/McpToolCatalog.java`) - thread-safe registry singleton. Registration
   and enablement are separate questions: a tool is registered at startup and may still be switched
   off by preferences. Each tool owns a capability id; a duplicate capability is a programming error.
-- **Tool implementations** live in `toolkit/ops/`. `python scripts/check-tool-catalog.py` prints the
-  callable tool count it reconciles between `ToolCategory` and the catalog - 156 when this was
-  written. `python scripts/check-skill-coverage.py --place skills/ai-edt` prints, as "Advertised
-  under Canonical", the number the default Canonical preset's `tools/list` offers - 53 when this was
-  written: the facades plus the tools no facade covers. The rest stay hidden but callable as
-  backward-compatible aliases. Both numbers go stale on every tool added - read them off the scripts
-  and a live `tools/list` rather than trusting what is written here.
+- **Tool implementations** live in `toolkit/ops/`. `python scripts/check-tool-catalog.py` reconciles
+  156 callable tool names between `ToolCategory` and the documented catalog.
+  `python scripts/check-skill-coverage.py --place skills/ai-edt` reports 53 as "Advertised under
+  Canonical": the facades plus the tools no facade covers. The rest stay hidden but callable as
+  backward-compatible aliases under Canonical. Use these static checks to refresh the counts.
+  To see what a particular server advertises under its active preset and settings, query its live
+  `tools/list`.
 - **Facades** - `code_search`, `launch_debugger`, `edit_metadata`, `diagnostics`, `project_admin`,
   `infobase_admin`, `config_io`, `insights`, `security_audit`, `docs_lookup`, `workspace_marks`,
   `extension_workshop`, `yaxunit_tests` and others expose many operations behind one tool name.
