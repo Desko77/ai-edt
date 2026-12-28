@@ -151,7 +151,8 @@ public class ProjectAdminFacadeTool implements IMcpTool
                     + "get_configuration_properties, list_configurations.") //$NON-NLS-1$
             .stringProperty("version", //$NON-NLS-1$
                 "create_project: platform runtime version 'major.minor.micro'. Optional - " //$NON-NLS-1$
-                    + "defaults to the latest this EDT supports.") //$NON-NLS-1$
+                    + "defaults to the latest this EDT supports. self_upkeep install/install_local: " //$NON-NLS-1$
+                    + "exact offeredVersion from status/check or check_local, respectively.") //$NON-NLS-1$
             .stringProperty("synonym", //$NON-NLS-1$
                 "create_project: synonym of the new root Configuration. Omitted - generated from " //$NON-NLS-1$
                     + "the project name, stored under ru until the configuration exists; explicit " //$NON-NLS-1$
@@ -163,7 +164,12 @@ public class ProjectAdminFacadeTool implements IMcpTool
                 "resync_to_disk: top-object FQNs to force-export to disk (required).") //$NON-NLS-1$
             .stringProperty("action", //$NON-NLS-1$
                 "restart_edt: restart (default, relaunching the workspace) or shutdown " //$NON-NLS-1$
-                    + "(leaves EDT down).") //$NON-NLS-1$
+                    + "(leaves EDT down). self_upkeep: status (default), check, install, " //$NON-NLS-1$
+                    + "check_local, install_local, help.") //$NON-NLS-1$
+            .booleanProperty("confirm", "self_upkeep install/install_local: requires true.") //$NON-NLS-1$ //$NON-NLS-2$
+            .stringProperty("source", "install_local: exact source from check_local, not a selection.") //$NON-NLS-1$ //$NON-NLS-2$
+            .stringProperty("offerId", "install_local: one-shot offerId from check_local.") //$NON-NLS-1$ //$NON-NLS-2$
+            .booleanProperty("restart", "self_upkeep install/install_local: restart on success (default true).") //$NON-NLS-1$ //$NON-NLS-2$
             .integerProperty("delayMs", //$NON-NLS-1$
                 "restart_edt: response-delivery delay; default 1000, max 60000 ms.") //$NON-NLS-1$
             .stringProperty("type", //$NON-NLS-1$
