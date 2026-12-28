@@ -117,6 +117,34 @@ public class ASubscriptionAnswerStaysCompactOnSyntheticDataTest
         assertFalse(unresolved.has("issues"));
     }
 
+    @Test
+    public void anUnsupportedSourceTypeIsNamedWithoutChangingItsIssueOrCounts()
+    {
+        var config = fixture();
+        add(config, "BeforeWrite", "FutureRecordSet.Sample");
+        add(config, "BeforeWrite", "CatalogObject.Products", "CatalogObject.Products.Extra");
+
+        var answer = answer(config, "BeforeWrite");
+        assertTrue(answer.get("countsComplete").getAsBoolean());
+        assertEquals(1, answer.get("matchCount").getAsInt());
+        assertEquals(1, answer.get("unresolvedCount").getAsInt());
+        assertEquals(1, answer.get("partialMatchCount").getAsInt());
+        var unresolved = answer.getAsJsonArray("unresolved");
+        var matches = answer.getAsJsonArray("matches");
+        assertEquals(1, unresolved.size());
+        assertEquals(1, matches.size());
+        var unresolvedRow = unresolved.get(0).getAsJsonObject();
+        var matchRow = matches.get(0).getAsJsonObject();
+        assertEquals("EventSubscription.S0", unresolvedRow.get("subscription").getAsString());
+        assertEquals("EventSubscription.S1", matchRow.get("subscription").getAsString());
+        var issues = JsonParser.parseString("[\"unsupportedSourceType\"]");
+        assertEquals(issues, unresolvedRow.get("issues"));
+        assertEquals(issues, matchRow.get("unreadSource"));
+        assertEquals(JsonParser.parseString("[\"FutureRecordSet.Sample\"]"), unresolvedRow.get("unsupportedSourceTypes"));
+        assertEquals(JsonParser.parseString("[\"CatalogObject.Products.Extra\"]"),
+            matchRow.get("unsupportedSourceTypes"));
+    }
+
     private static com._1c.g5.v8.dt.metadata.mdclass.Configuration fixture()
     {
         var config = MdClassFactory.eINSTANCE.createConfiguration();
@@ -129,15 +157,18 @@ public class ASubscriptionAnswerStaysCompactOnSyntheticDataTest
         return config;
     }
 
-    private static void add(com._1c.g5.v8.dt.metadata.mdclass.Configuration config, String event, String address)
+    private static void add(com._1c.g5.v8.dt.metadata.mdclass.Configuration config, String event, String... addresses)
     {
         var subscription = MdClassFactory.eINSTANCE.createEventSubscription();
         subscription.setName("S" + config.getEventSubscriptions().size());
         subscription.setEvent(event);
         var source = McoreFactory.eINSTANCE.createTypeDescription();
-        var type = McoreFactory.eINSTANCE.createType();
-        type.setName(address);
-        source.getTypes().add(type);
+        for (String address : addresses)
+        {
+            var type = McoreFactory.eINSTANCE.createType();
+            type.setName(address);
+            source.getTypes().add(type);
+        }
         subscription.setSource(source);
         config.getEventSubscriptions().add(subscription);
     }
