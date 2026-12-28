@@ -84,9 +84,8 @@ public final class ReleaseOffer
     }
 
     /**
-     * The initial state when the background lookup is off or no update site is configured. The
-     * shipped configuration is this state because the lookup is off, even though the default
-     * update site is already set.
+     * The initial state before the watcher reads its settings, or when background checks are off
+     * or no update site is configured.
      *
      * @return a dormant snapshot
      */

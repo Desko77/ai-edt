@@ -50,7 +50,7 @@ public class ReleaseSweepTest
     private static final long MINUTE = 60L * 1000L;
 
     @Test
-    public void aFreshInstallationHasNothingToWatch()
+    public void anUninitializedStoreHasNothingToWatch()
     {
         Schedule schedule = ReleaseSweep.read(new PreferenceStore());
         assertFalse(schedule.runnable());
@@ -71,14 +71,16 @@ public class ReleaseSweepTest
     public void aConfiguredSiteRunsOnlyOnceTheFeatureIsSwitchedOn()
     {
         PreferenceStore store = new PreferenceStore();
+        store.setDefault(PrefKeys.PREF_UPKEEP_ENABLED, PrefKeys.DEFAULT_UPKEEP_ENABLED);
         store.setValue(PrefKeys.PREF_UPKEEP_SITE_URL, SITE);
+        store.setValue(PrefKeys.PREF_UPKEEP_ENABLED, false);
 
         Schedule off = ReleaseSweep.read(store);
         assertFalse(off.runnable());
         // Dormant, not "awaiting an answer": the address is fine, nobody asked for it to be used.
         assertEquals(State.DORMANT, off.startingPoint().state());
 
-        store.setValue(PrefKeys.PREF_UPKEEP_ENABLED, true);
+        store.setToDefault(PrefKeys.PREF_UPKEEP_ENABLED);
         Schedule on = ReleaseSweep.read(store);
         assertTrue(on.runnable());
         assertEquals(State.NO_DATA, on.startingPoint().state());
@@ -242,18 +244,20 @@ public class ReleaseSweepTest
     }
 
     @Test
-    public void startingOnAFreshInstallationSchedulesNothing()
+    public void startingWithShippedDefaultsSchedulesACheck()
     {
-        // The shipped configuration keeps the background lookup off, so no job, no background
-        // network and nothing in the status bar. This is also what keeps the feature out of the
-        // way in a headless runtime like this one even though a default update site is set.
-        ReleaseSweep sweep = new ReleaseSweep();
+        PreferenceStore source = new PreferenceStore();
+        source.setDefault(PrefKeys.PREF_UPKEEP_ENABLED, PrefKeys.DEFAULT_UPKEEP_ENABLED);
+        source.setDefault(PrefKeys.PREF_UPKEEP_SITE_URL, PrefKeys.DEFAULT_UPKEEP_SITE_URL);
+        source.setDefault(PrefKeys.PREF_UPKEEP_INTERVAL_HOURS, PrefKeys.DEFAULT_UPKEEP_INTERVAL_HOURS);
+        source.setDefault(PrefKeys.PREF_UPKEEP_STARTUP_DELAY_MINUTES, PrefKeys.DEFAULT_UPKEEP_STARTUP_DELAY_MINUTES);
+        ReleaseSweep sweep = new ReleaseSweep(() -> source);
         try
         {
             sweep.start();
             assertTrue(sweep.isRunning());
-            assertFalse(sweep.pending());
-            assertEquals(State.DORMANT, sweep.ledger().current().state());
+            assertTrue(sweep.pending());
+            assertEquals(State.NO_DATA, sweep.ledger().current().state());
         }
         finally
         {
@@ -264,7 +268,7 @@ public class ReleaseSweepTest
     @Test
     public void aSlotHeldByOtherWorkOnlyPostponesTheCheck()
     {
-        ReleaseSweep sweep = new ReleaseSweep();
+        ReleaseSweep sweep = new ReleaseSweep(PreferenceStore::new);
         try
         {
             sweep.start();
@@ -296,7 +300,7 @@ public class ReleaseSweepTest
         // is not the branch under test. Drain the build families first, or the last assertion below
         // fails wherever a build happens to be queued - which on a busy CI runner is a coin toss.
         quietWorkspace();
-        ReleaseSweep sweep = new ReleaseSweep();
+        ReleaseSweep sweep = new ReleaseSweep(PreferenceStore::new);
         try
         {
             sweep.start();
@@ -324,7 +328,7 @@ public class ReleaseSweepTest
     @Test
     public void aPendingRestartStopsTheWatcherAskingAgain()
     {
-        ReleaseSweep sweep = new ReleaseSweep();
+        ReleaseSweep sweep = new ReleaseSweep(PreferenceStore::new);
         try
         {
             sweep.start();

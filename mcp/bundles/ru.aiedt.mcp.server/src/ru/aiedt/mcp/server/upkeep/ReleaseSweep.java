@@ -158,10 +158,8 @@ public final class ReleaseSweep
      * Brings the watcher up: attaches the preference listener, establishes the initial state and
      * schedules the first check if there is anything to check.
      * <p>
-     * The listener is attached even when the feature is switched off, and that is the point of
-     * doing this unconditionally at startup. The feature ships dormant, so every first-time user
-     * arrives by switching it on in a running IDE; without a listener already in place, nothing
-     * would happen until they restarted, and the setting would look broken.
+     * The listener is attached even when background checks are switched off so a user can enable
+     * them without restarting the IDE.
      * </p>
      * <p>
      * Never throws. It is called from workbench startup, ahead of unrelated work, and a fault in
