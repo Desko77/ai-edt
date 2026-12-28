@@ -17,6 +17,7 @@ import org.eclipse.core.resources.ResourcesPlugin;
 
 import ru.aiedt.mcp.server.Activator;
 import ru.aiedt.mcp.server.wire.SchemaComposer;
+import ru.aiedt.mcp.server.wire.MarkdownContainment;
 import ru.aiedt.mcp.server.wire.JsonUtils;
 import ru.aiedt.mcp.server.toolkit.IMcpTool;
 import ru.aiedt.mcp.server.support.BmFormHelper;
@@ -135,25 +136,13 @@ public class EditFormTool implements IMcpTool
                 + "22 frequent commands get an auto-icon. Standard commands are " //$NON-NLS-1$
                 + "rejected on DataProcessor / ExternalDataProcessor / " //$NON-NLS-1$
                 + "ExternalReport forms - use a regular command + addCommandHandler.") //$NON-NLS-1$
-            .booleanProperty("autoGenerateColumns", //$NON-NLS-1$
-                "When adding a table with dataPath, " //$NON-NLS-1$
-                + "automatically create FormField columns for every attribute of " //$NON-NLS-1$
-                + "the underlying tabular section / value-table form attribute. " //$NON-NLS-1$
-                + "Field names are prefixed with the parent table name " //$NON-NLS-1$
-                + "(ТоварыКоличество instead of Количество) to avoid a platform " //$NON-NLS-1$
-                + "render-time crash. Default: false.") //$NON-NLS-1$
+            .booleanProperty("autoGenerateColumns", "With a table added by dataPath, create FormField columns for every attribute of the underlying tabular section / value-table form attribute; their names carry the parent table name prefix (ТоварыКоличество, not Количество) to avoid a platform render-time crash. Default: false.") //$NON-NLS-1$
             .stringProperty("picture", //$NON-NLS-1$
                 "Picture reference for addDecoration with elementType=Picture. " //$NON-NLS-1$
                 + "Accepts StdPicture.X / StdExtPicture.X (validated against the " //$NON-NLS-1$
                 + "platform registry) or CommonPicture.X (validated against the " //$NON-NLS-1$
                 + "project configuration). Typo'd names fail before write.") //$NON-NLS-1$
-            .booleanProperty("hyperlink", //$NON-NLS-1$
-                "Render the element as a clickable hyperlink. Applies to Label " //$NON-NLS-1$
-                + "decorations (addDecoration elementType=Label) and Label fields " //$NON-NLS-1$
-                + "(addField elementType=Label), setting hyperlink=true on the " //$NON-NLS-1$
-                + "LabelDecorationExtInfo / LabelFieldExtInfo. Ignored (with a note " //$NON-NLS-1$
-                + "in the response) for Picture decorations and non-Label fields. " //$NON-NLS-1$
-                + "Default: false.") //$NON-NLS-1$
+            .booleanProperty("hyperlink", "Render the element as a clickable hyperlink. Applies to Label decorations (addDecoration elementType=Label) and Label fields (addField elementType=Label), setting hyperlink=true on the LabelDecorationExtInfo / LabelFieldExtInfo. Ignored, with a note in the response, for Picture decorations and non-Label fields. Default: false.") //$NON-NLS-1$
             .build();
     }
 
@@ -224,7 +213,7 @@ public class EditFormTool implements IMcpTool
         // timed-out call leaves queued never runs, so the refusal below is true.
         try
         {
-            return UiSync.call(() -> executeInternal(projectName, formFqn, operation, params));
+            return UiSync.write(formFqn, () -> executeInternal(projectName, formFqn, operation, params));
         }
         catch (UiSync.UiOutcomeUnknownException e)
         {
@@ -740,11 +729,11 @@ public class EditFormTool implements IMcpTool
         String siblingWarning = placeFormItem(helper, container, button, beforeName);
 
         StringBuilder body = new StringBuilder();
-        body.append("Button '").append(name).append("' added to form successfully.\n"); //$NON-NLS-1$ //$NON-NLS-2$
-        body.append("- Name: ").append(name).append('\n'); //$NON-NLS-1$
+        body.append("Button '").append(MarkdownContainment.data(name)).append("' added to form successfully.\n"); //$NON-NLS-1$ //$NON-NLS-2$
+        body.append("- Name: ").append(MarkdownContainment.data(name)).append('\n'); //$NON-NLS-1$
         if (titleOnCommand)
         {
-            body.append("- Title: ").append(title).append(" (on command; button inherits)\n"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            body.append("- Title: ").append(MarkdownContainment.data(title)).append(" (on command; button inherits)\n"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         }
         else
         {
@@ -934,9 +923,9 @@ public class EditFormTool implements IMcpTool
         }
 
         StringBuilder body = new StringBuilder();
-        body.append("Table '").append(name).append("' added to form successfully.\n"); //$NON-NLS-1$ //$NON-NLS-2$
-        body.append("- Name: ").append(name).append('\n'); //$NON-NLS-1$
-        body.append("- Title: ").append(title).append('\n'); //$NON-NLS-1$
+        body.append("Table '").append(MarkdownContainment.data(name)).append("' added to form successfully.\n"); //$NON-NLS-1$ //$NON-NLS-2$
+        body.append("- Name: ").append(MarkdownContainment.data(name)).append('\n'); //$NON-NLS-1$
+        body.append("- Title: ").append(MarkdownContainment.data(title)).append('\n'); //$NON-NLS-1$
         if (dataPath != null)
         {
             body.append("- DataPath: ").append(dataPath).append('\n'); //$NON-NLS-1$
@@ -1399,9 +1388,9 @@ public class EditFormTool implements IMcpTool
         String siblingWarning = placeFormItem(helper, container, decoration, beforeName);
 
         StringBuilder body = new StringBuilder();
-        body.append("Decoration '").append(name).append("' added to form successfully.\n"); //$NON-NLS-1$ //$NON-NLS-2$
-        body.append("- Name: ").append(name).append('\n'); //$NON-NLS-1$
-        body.append("- Title: ").append(title).append('\n'); //$NON-NLS-1$
+        body.append("Decoration '").append(MarkdownContainment.data(name)).append("' added to form successfully.\n"); //$NON-NLS-1$ //$NON-NLS-2$
+        body.append("- Name: ").append(MarkdownContainment.data(name)).append('\n'); //$NON-NLS-1$
+        body.append("- Title: ").append(MarkdownContainment.data(title)).append('\n'); //$NON-NLS-1$
         body.append("- Type: ").append(decorationType).append('\n'); //$NON-NLS-1$
         if (isPictureDecoration && picture != null && !picture.isEmpty())
         {
@@ -1731,9 +1720,7 @@ public class EditFormTool implements IMcpTool
             .put("tool", NAME) //$NON-NLS-1$
             .put("status", "error") //$NON-NLS-1$ //$NON-NLS-2$
             .put("tag", unknown.tag()) //$NON-NLS-1$
-            .wrapContent(TextSuggest.safeMessage(unknown)
-                + " Do not retry the operation: it may have applied. Read the form with " //$NON-NLS-1$
-                + "get_form_structure first and retry only what the read shows as missing."); //$NON-NLS-1$
+            .wrapContent(UiSync.unknownWriteMessage(unknown.target()));
     }
 
     /**
@@ -1786,11 +1773,11 @@ public class EditFormTool implements IMcpTool
         body.append("- Operation: ").append(operation).append('\n'); //$NON-NLS-1$
         if (name != null)
         {
-            body.append("- Name: ").append(name).append('\n'); //$NON-NLS-1$
+            body.append("- Name: ").append(MarkdownContainment.data(name)).append('\n'); //$NON-NLS-1$
         }
         if (title != null)
         {
-            body.append("- Title: ").append(title).append('\n'); //$NON-NLS-1$
+            body.append("- Title: ").append(MarkdownContainment.data(title)).append('\n'); //$NON-NLS-1$
         }
         if (elementType != null)
         {

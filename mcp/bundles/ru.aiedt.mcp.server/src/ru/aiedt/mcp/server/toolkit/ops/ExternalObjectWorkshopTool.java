@@ -7,6 +7,7 @@
 package ru.aiedt.mcp.server.toolkit.ops;
 
 import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -77,14 +78,11 @@ public class ExternalObjectWorkshopTool implements IMcpTool
             .stringProperty("kind", "ExternalDataProcessor | ExternalReport (required for create; Russian " //$NON-NLS-1$ //$NON-NLS-2$
                 + "aliases ВнешняяОбработка / ВнешнийОтчет accepted)") //$NON-NLS-1$
             .stringProperty("name", "New external object and project name (required for create)") //$NON-NLS-1$
+            .stringProperty("synonym", "create: synonym of the new root object. Omitted - generated from the name. With parentProjectName the parent configuration's default language applies, otherwise ru; no namePrefix is stripped. A JSON object of language codes sets several languages; explicit text is kept as given.") //$NON-NLS-1$
             .stringProperty("parentProjectName", "Optional parent 1C configuration project - supplies the " //$NON-NLS-1$ //$NON-NLS-2$
                 + "platform version and type-resolution context. Omit for a standalone object (the platform " //$NON-NLS-1$
                 + "version is then taken from any open 1C project in the workspace).") //$NON-NLS-1$
-            .stringProperty("targetProjectName", //$NON-NLS-1$
-                "import_external_object: an EXISTING external-object container project " //$NON-NLS-1$
-                    + "(V8ExternalObjectsNature, e.g. a shared 'ВнешниеОбработкиОтчеты') to import the " //$NON-NLS-1$
-                    + "binary INTO. The object is added as another item of that container; types resolve " //$NON-NLS-1$
-                    + "through the container's parent configuration (no markers). Required for import.") //$NON-NLS-1$
+            .stringProperty("targetProjectName", "import_external_object: an EXISTING external-object container project (V8ExternalObjectsNature, e.g. a shared 'ВнешниеОбработкиОтчеты') to import the binary into. The object is added as another item of that container; types resolve through the container's parent configuration (no markers). Required for import.") //$NON-NLS-1$
             .stringProperty("inputPath", //$NON-NLS-1$
                 "import_external_object: absolute path of the .epf / .erf binary to import. Required " //$NON-NLS-1$
                     + "for import.") //$NON-NLS-1$
@@ -92,11 +90,7 @@ public class ExternalObjectWorkshopTool implements IMcpTool
                 "import_external_object: the application whose infobase hosts the Designer that converts " //$NON-NLS-1$
                     + "the binary (see get_applications). Optional when the base configuration has one " //$NON-NLS-1$
                     + "application; refused when it has several and none is named.") //$NON-NLS-1$
-            .stringProperty("baseProjectName", //$NON-NLS-1$
-                "import_external_object: the configuration project the imported object belongs to. " //$NON-NLS-1$
-                    + "A container does not carry that link - the IDE's own import wizard asks for " //$NON-NLS-1$
-                    + "it - so name it here when the container has no parent project. Omitted, the " //$NON-NLS-1$
-                    + "container's parent is used, and the import refuses when there is none.") //$NON-NLS-1$
+            .stringProperty("baseProjectName", "import_external_object: the configuration project the imported object belongs to. A container does not carry that link - the IDE's own import wizard asks for it - so name it here when the container has no parent project. Omitted, the container's parent is used, and the import refuses when there is none.") //$NON-NLS-1$
             .build();
     }
 
@@ -261,6 +255,7 @@ public class ExternalObjectWorkshopTool implements IMcpTool
     {
         String name = JsonUtils.extractStringArgument(params, "name"); //$NON-NLS-1$
         String kind = JsonUtils.extractStringArgument(params, "kind"); //$NON-NLS-1$
+        String synonym = JsonUtils.extractStringArgument(params, "synonym"); //$NON-NLS-1$
         String parentProjectName = JsonUtils.extractStringArgument(params, "parentProjectName"); //$NON-NLS-1$
         if (name == null || name.isEmpty())
         {
@@ -294,7 +289,7 @@ public class ExternalObjectWorkshopTool implements IMcpTool
         }
 
         BmExternalObjectProjectHelper.CreateResult res =
-            BmExternalObjectProjectHelper.createExternalObjectProject(name, kind, parent);
+            BmExternalObjectProjectHelper.createExternalObjectProject(name, kind, parent, synonym);
         if (!res.ok)
         {
             String message = res.error != null ? res.error : "create external object project failed"; //$NON-NLS-1$
@@ -304,7 +299,7 @@ public class ExternalObjectWorkshopTool implements IMcpTool
             }
             return ToolResult.error(message).toJson();
         }
-        return ToolResult.success()
+        ToolResult answer = ToolResult.success()
             .put("operation", "create") //$NON-NLS-1$ //$NON-NLS-2$
             .put("createdProjectName", res.createdProjectName) //$NON-NLS-1$
             .put("kind", res.kind) //$NON-NLS-1$
@@ -315,7 +310,21 @@ public class ExternalObjectWorkshopTool implements IMcpTool
                 + "form layout, write_module_source for the ObjectModule, then export_object to build the " //$NON-NLS-1$
                 + (res.kind != null && res.kind.contains("Report") ? ".erf." : ".epf.")) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             .put("note", res.hint != null ? res.hint //$NON-NLS-1$
-                : "Project created. Run clean_project if EDT does not show it immediately.") //$NON-NLS-1$
-            .toJson();
+                : "Project created. Run clean_project if EDT does not show it immediately."); //$NON-NLS-1$
+        if (res.synonym != null)
+        {
+            answer.put("synonym", res.synonym).put("synonymApplied", true); //$NON-NLS-1$ //$NON-NLS-2$
+            if (res.synonymSource != null)
+            {
+                answer.put("synonymSource", res.synonymSource); //$NON-NLS-1$
+            }
+        }
+        else if (res.synonymError != null)
+        {
+            Map<String, Object> reason = new LinkedHashMap<>();
+            reason.put("reason", res.synonymError); //$NON-NLS-1$
+            answer.put("synonymApplied", false).put("synonymNotSet", reason); //$NON-NLS-1$ //$NON-NLS-2$
+        }
+        return answer.toJson();
     }
 }

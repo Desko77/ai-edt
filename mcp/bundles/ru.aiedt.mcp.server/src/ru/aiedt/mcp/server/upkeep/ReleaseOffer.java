@@ -37,7 +37,11 @@ public final class ReleaseOffer
      */
     public enum State
     {
-        /** No update site is configured. The feature is asleep: no schedule, no network, no mark. */
+        /**
+         * The background lookup is off or no update site is configured. Nothing is scheduled; no
+         * background check, network or mark. An explicit check may still run when a site is saved
+         * and accepted.
+         */
         DORMANT,
         /** A site is configured but no answer has been obtained from it yet. */
         NO_DATA,
@@ -52,7 +56,11 @@ public final class ReleaseOffer
         /** The profile has been updated but the old code is still running; a restart completes it. */
         RESTART_PENDING,
         /** The last check could not be completed. {@link ReleaseOffer#note()} says why. */
-        CHECK_FAILED
+        CHECK_FAILED,
+        /** A check or install was stopped by the user's cancellation before applying anything. */
+        CANCELLED,
+        /** A check or install ran out of its network deadline before applying anything. */
+        TIMED_OUT
     }
 
     private final State state;
@@ -76,8 +84,8 @@ public final class ReleaseOffer
     }
 
     /**
-     * The state of an installation that has no update site configured - the shipped default, and
-     * therefore the state most users are in until they choose a source.
+     * The initial state before the watcher reads its settings, or when background checks are off
+     * or no update site is configured.
      *
      * @return a dormant snapshot
      */
@@ -157,6 +165,38 @@ public final class ReleaseOffer
     {
         return new ReleaseOffer(State.CHECK_FAILED, site, installed, null, checkedAtMillis, note,
             true);
+    }
+
+    /**
+     * A check or install stopped before it applied anything, because the monitor was cancelled.
+     *
+     * @param site normalized site URI, may be <code>null</code>
+     * @param installed version recorded in the profile before the attempt, may be <code>null</code>
+     * @param offered version the site offered before the attempt, may be <code>null</code>
+     * @param note human-readable explanation of what was stopped
+     * @param atMillis wall-clock time the cancellation was established
+     * @return a cancelled snapshot
+     */
+    public static ReleaseOffer cancelled(URI site, Version installed, Version offered, String note,
+        long atMillis)
+    {
+        return new ReleaseOffer(State.CANCELLED, site, installed, offered, atMillis, note, true);
+    }
+
+    /**
+     * A check or install ran out of its network deadline before applying anything.
+     *
+     * @param site normalized site URI, may be <code>null</code>
+     * @param installed version recorded in the profile before the attempt, may be <code>null</code>
+     * @param offered version the site offered before the attempt, may be <code>null</code>
+     * @param note human-readable explanation that the deadline expired
+     * @param atMillis wall-clock time the timeout was established
+     * @return a timed-out snapshot
+     */
+    public static ReleaseOffer timedOut(URI site, Version installed, Version offered, String note,
+        long atMillis)
+    {
+        return new ReleaseOffer(State.TIMED_OUT, site, installed, offered, atMillis, note, true);
     }
 
     /**

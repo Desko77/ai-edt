@@ -210,18 +210,20 @@ public final class PrefKeys
     // ---- upkeep --------------------------------------------------------------------------------
     //
     // The plugin can look for a newer build of itself on a p2 update site and install it on command.
-    // The whole feature sleeps until a site is configured, which is why the shipped address is empty:
-    // no schedule, no network, no indicator, nothing to explain to someone who never asked for it.
+    // Background checks default to on. Manual checks use the saved site regardless of this switch.
 
-    /** Whether the plugin looks for newer builds of itself at all. */
+    /**
+     * Whether the plugin looks for newer builds of itself in the background. Manual checks do not
+     * depend on it.
+     */
     public static final String PREF_UPKEEP_ENABLED = "mcpUpkeepEnabled"; //$NON-NLS-1$
 
     /**
-     * The p2 update site to read.
+     * The p2 update site to read. Shipped as the plugin's own site; empty means none is configured.
      * <p>
      * Whoever controls this address executes code in this IDE. That is the whole security model,
-     * stated plainly: only <code>https</code> is accepted, and a local directory additionally needs
-     * {@link #PREF_UPKEEP_ALLOW_LOCAL_SITE}.
+     * stated plainly: <code>https</code> is accepted, and a local <code>file:</code> directory
+     * additionally needs {@link #PREF_UPKEEP_ALLOW_LOCAL_SITE}.
      * </p>
      */
     public static final String PREF_UPKEEP_SITE_URL = "mcpUpkeepSiteUrl"; //$NON-NLS-1$
@@ -250,6 +252,9 @@ public final class PrefKeys
 
     /** Whether a <code>file:</code> site is accepted, which exists for testing a local build. */
     public static final String PREF_UPKEEP_ALLOW_LOCAL_SITE = "mcpUpkeepAllowLocalSite"; //$NON-NLS-1$
+
+    /** One operator-selected local p2 directory for the explicit local upkeep route. */
+    public static final String PREF_UPKEEP_LOCAL_SOURCE = "mcpUpkeepLocalSource"; //$NON-NLS-1$
 
     /** Whether finding a newer build raises a small notice that does not block anything. */
     public static final String PREF_UPKEEP_NOTIFY_POPUP = "mcpUpkeepNotifyPopup"; //$NON-NLS-1$
@@ -451,15 +456,10 @@ public final class PrefKeys
     /** Shipped marker decoration style. */
     public static final String DEFAULT_MARKERS_DECORATION_STYLE = MARKERS_STYLE_SUFFIX;
 
-    /** Shipped upkeep: off. Nothing goes looking for updates until someone asks it to. */
-    public static final boolean DEFAULT_UPKEEP_ENABLED = false;
+    /** Background update checks are enabled by default. Installation still requires confirmation. */
+    public static final boolean DEFAULT_UPKEEP_ENABLED = true;
 
-    /**
-     * Shipped update site: the one this plugin is published to. Filling it in costs nothing while
-     * {@link #DEFAULT_UPKEEP_ENABLED} keeps the check off - the address is read only once someone
-     * turns the check on - and it saves that person from typing a URL they have no reason to know
-     * by heart. Anyone serving their own builds overwrites the field.
-     */
+    /** Default site for both scheduled and manual checks: the site this plugin is published to. */
     public static final String DEFAULT_UPKEEP_SITE_URL = "https://desko77.github.io/ai-edt/"; //$NON-NLS-1$
 
     /** Shipped interval between checks, in hours. */

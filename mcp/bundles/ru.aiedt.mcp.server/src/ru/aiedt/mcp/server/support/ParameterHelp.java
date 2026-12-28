@@ -6,9 +6,11 @@
 
 package ru.aiedt.mcp.server.support;
 
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
@@ -68,6 +70,48 @@ public final class ParameterHelp
      */
     public static String render(String toolName, String inputSchema, Map<String, String> detail)
     {
+        return renderInternal(toolName, toolName, toolName, toolName, inputSchema, detail, null, true);
+    }
+
+    /**
+     * Every parameter of a facade's union schema, where a missing {@code required} mark does not
+     * make one argument optional for any of the operations sharing it. The embedded contract keeps
+     * the schema's explicit required arguments and carries no {@code required} claim for the rest.
+     *
+     * @param toolName the tool's wire name, for the heading.
+     * @param inputSchema the facade's union schema.
+     * @param detail parameter name to the rules whose description no longer carries them; may be
+     *            empty.
+     * @return markdown, or a line saying why there is none
+     */
+    public static String renderUnion(String toolName, String inputSchema, Map<String, String> detail)
+    {
+        return renderInternal(toolName, toolName, toolName, toolName, inputSchema, detail, null, false);
+    }
+
+    /**
+     * The contract of one operation of a facade that routes it to a tool.
+     *
+     * @param heading the operation name, for the heading
+     * @param tool the wire name of the facade the caller addresses
+     * @param operation the operation asked about
+     * @param schemaOwner the tool whose schema declares this operation's arguments
+     * @param inputSchema that tool's schema
+     * @param detail parameter name to the rules its description no longer carries; may be empty
+     * @param purpose what the operation does, or <code>null</code>
+     * @return markdown, or a line saying why there is none
+     */
+    public static String renderOperation(String heading, String tool, String operation,
+        String schemaOwner, String inputSchema, Map<String, String> detail, String purpose)
+    {
+        return renderInternal(heading, tool, operation, schemaOwner, inputSchema, detail, purpose,
+            true);
+    }
+
+    private static String renderInternal(String heading, String tool, String operation,
+        String schemaOwner, String inputSchema, Map<String, String> detail, String purpose,
+        boolean optionalMayBeStated)
+    {
         JsonObject schema;
         try
         {
@@ -91,7 +135,7 @@ public final class ParameterHelp
         if (declared != null && !declared.isJsonObject())
         {
             // Present and not an object is malformed, which is a different answer from empty.
-            return "## " + toolName + " - parameters\n\nThis tool's schema declares a " //$NON-NLS-1$ //$NON-NLS-2$
+            return "## " + heading + " - parameters\n\nThis tool's schema declares a " //$NON-NLS-1$ //$NON-NLS-2$
                 + "properties member that is not an object, so its parameters cannot be listed " //$NON-NLS-1$
                 + "here."; //$NON-NLS-1$
         }
@@ -99,18 +143,29 @@ public final class ParameterHelp
         {
             // Absent is not empty either: a schema with no properties member says nothing about
             // what the tool takes, and answering "takes no parameters" would settle that.
-            return "## " + toolName + " - parameters\n\nThis tool's schema declares no " //$NON-NLS-1$ //$NON-NLS-2$
+            return "## " + heading + " - parameters\n\nThis tool's schema declares no " //$NON-NLS-1$ //$NON-NLS-2$
                 + "properties member, so what it takes is not stated there."; //$NON-NLS-1$
         }
         JsonObject properties = declared.getAsJsonObject();
         if (properties.size() == 0)
         {
             // Said, not left blank: a tool that takes nothing and a tool whose parameters could not
-            // be listed read the same way when the answer is empty.
-            return "## " + toolName + " - parameters\n\nThis tool takes no parameters."; //$NON-NLS-1$ //$NON-NLS-2$
+            // be listed read the same way when the answer is empty. The structured contract is
+            // still built, with an empty argument list, so "takes nothing" is a fact a consumer
+            // can read as data rather than only as a sentence it has to parse.
+            StringBuilder empty = new StringBuilder("## ").append(heading) //$NON-NLS-1$
+                .append(" - parameters\n\n"); //$NON-NLS-1$
+            JsonObject contract = contractOfSchema(schemaOwner, tool, operation, purpose,
+                inputSchema, detail, !optionalMayBeStated);
+            if (contract != null)
+            {
+                appendContractBlock(empty, schemaOwner + ".getInputSchema()", //$NON-NLS-1$
+                    "all properties declared by this schema", contract); //$NON-NLS-1$
+            }
+            return empty.append("This tool takes no parameters.").toString(); //$NON-NLS-1$
         }
 
-        StringBuilder text = new StringBuilder("## ").append(toolName) //$NON-NLS-1$
+        StringBuilder text = new StringBuilder("## ").append(heading) //$NON-NLS-1$
             .append(" - parameters\n\n"); //$NON-NLS-1$
         Set<String> required = new HashSet<>();
         JsonElement insistedOn = schema.get("required"); //$NON-NLS-1$
@@ -136,6 +191,15 @@ public final class ParameterHelp
             text.append("_This schema's required list is not a list of names, so which of " //$NON-NLS-1$
                 + "these must be present is not stated below._\n\n"); //$NON-NLS-1$
         }
+        JsonObject contract = requirednessKnown
+            ? contractOfSchema(schemaOwner, tool, operation, purpose, inputSchema, detail,
+                !optionalMayBeStated)
+            : null;
+        if (contract != null)
+        {
+            appendContractBlock(text, schemaOwner + ".getInputSchema()", //$NON-NLS-1$
+                "all properties declared by this schema", contract); //$NON-NLS-1$
+        }
         // Copied into a sorted map by hand rather than through JsonObject.asMap, which arrived in
         // a later Gson than the one this bundle ships.
         Map<String, JsonElement> sorted = new TreeMap<>();
@@ -156,8 +220,9 @@ public final class ParameterHelp
             }
             JsonObject declaredProperty = property.getValue().getAsJsonObject();
             text.append("  _").append(kindOf(declaredProperty)); //$NON-NLS-1$
-            text.append(requirednessKnown && required.contains(property.getKey())
-                ? ", required_\n\n" : "_\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
+            text.append(!requirednessKnown ? "_\n\n" //$NON-NLS-1$
+                : required.contains(property.getKey()) ? ", required_\n\n" //$NON-NLS-1$
+                : optionalMayBeStated ? ", optional_\n\n" : "_\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
             JsonElement described = declaredProperty.get("description"); //$NON-NLS-1$
             text.append(described != null && described.isJsonPrimitive()
                 ? described.getAsString()
@@ -168,6 +233,13 @@ public final class ParameterHelp
             if (rules != null && !rules.isEmpty())
             {
                 text.append("\n\n").append(rules); //$NON-NLS-1$
+            }
+            JsonObject argument = OperationContract.argument(contract, property.getKey());
+            String facts = argument == null ? "" //$NON-NLS-1$
+                : factsOf(argument, kindOf(declaredProperty), "\n");
+            if (!facts.isEmpty())
+            {
+                text.append("\n\n").append(facts); //$NON-NLS-1$
             }
             text.append("\n\n"); //$NON-NLS-1$
         }
@@ -216,6 +288,33 @@ public final class ParameterHelp
     public static String renderNamed(String operation, String inputSchema,
         Collection<String> established, Collection<String> shared, Map<String, String> detail)
     {
+        return renderNamed(operation, operation, inputSchema, established, shared, detail,
+            "schema/operation-parameters.tsv", null); //$NON-NLS-1$
+    }
+
+    /**
+     * The same, naming the tool the operation belongs to and the map the argument set came from.
+     * <p>
+     * A facade operation's contract names the facade in {@code tool} and the operation in
+     * {@code operation}. The schema it was read from is the facade's union schema, and the set of
+     * arguments belonging to this operation is the operation-parameter map derived from the
+     * source; both are named in the structured contract so a consumer can check either.
+     * </p>
+     *
+     * @param tool the wire name of the facade
+     * @param operation the operation asked about, for the heading
+     * @param inputSchema the facade's own schema, where the descriptions live
+     * @param established parameter names established for this operation
+     * @param shared the rest of what the operation accepts, established for no operation in
+     *            particular
+     * @param detail parameter name to the rules its description no longer carries; may be empty
+     * @param argumentSource where the argument set came from, named for the caller
+     * @return markdown, or a line saying why there is none
+     */
+    public static String renderNamed(String tool, String operation, String inputSchema,
+        Collection<String> established, Collection<String> shared, Map<String, String> detail,
+        String argumentSource, String purpose)
+    {
         // An unreadable schema costs the descriptions, not the names: those came from the map and
         // are the half a caller needs most. Returning here would have hidden them to report a
         // problem with the other half.
@@ -234,8 +333,14 @@ public final class ParameterHelp
             return text.append("The parameters of this operation are not recorded here. What " //$NON-NLS-1$
                 + "this facade declares in its own schema still applies.\n").toString(); //$NON-NLS-1$
         }
+        JsonObject contract = OperationContract.build(tool, operation, purpose, inputSchema,
+            established, shared, detail, tool + ".getInputSchema()", argumentSource); //$NON-NLS-1$
+        if (contract != null)
+        {
+            appendContractBlock(text, tool + ".getInputSchema()", argumentSource, contract); //$NON-NLS-1$
+        }
         appendGroup(text, properties, schemaRead, established,
-            "Established for this operation\n\n", detail); //$NON-NLS-1$
+            "Established for this operation\n\n", detail, contract); //$NON-NLS-1$
         // Not "read for every operation": the derivation attributes to an operation everything the
         // facade reads on the way down, and for a facade that dispatches with a switch that walk
         // does not stop at the handlers - so this group holds arguments of sibling operations too.
@@ -244,12 +349,12 @@ public final class ParameterHelp
         // operation's own.
         appendGroup(text, properties, schemaRead, shared,
             "Accepted here, not established as this operation's - the facade reads them on the " //$NON-NLS-1$
-                + "way down, and some belong to its other operations\n\n", detail); //$NON-NLS-1$
+                + "way down, and some belong to its other operations\n\n", detail, contract); //$NON-NLS-1$
         return text.toString();
     }
 
     private static void appendGroup(StringBuilder text, JsonObject properties, boolean schemaRead,
-        Collection<String> names, String heading, Map<String, String> detail)
+        Collection<String> names, String heading, Map<String, String> detail, JsonObject contract)
     {
         if (names.isEmpty())
         {
@@ -275,6 +380,13 @@ public final class ParameterHelp
                     // On its own line: the rules continue the description rather than repeating it,
                     // and a list where one entry runs to a paragraph stops reading as a list.
                     text.append("\n  ").append(rules); //$NON-NLS-1$
+                }
+                JsonObject argument = OperationContract.argument(contract, name);
+                String facts = argument == null ? "" //$NON-NLS-1$
+                    : factsOf(argument, kindOf(declared), "\n  "); //$NON-NLS-1$
+                if (!facts.isEmpty())
+                {
+                    text.append("\n  ").append(facts); //$NON-NLS-1$
                 }
             }
             else if (!schemaRead)
@@ -302,6 +414,97 @@ public final class ParameterHelp
             text.append("\n"); //$NON-NLS-1$
         }
         text.append("\n"); //$NON-NLS-1$
+    }
+
+    /**
+     * The contract of a schema rendered whole: a single operation's schema states requiredness for
+     * every argument, a facade's union schema states it only where the schema itself requires it.
+     *
+     * @param schemaOwner the tool whose schema is rendered.
+     * @param tool the wire name of the tool the caller addresses.
+     * @param operation the operation the contract is about.
+     * @param purpose what the operation does, or <code>null</code>.
+     * @param inputSchema the schema being rendered.
+     * @param detail parameter name to the rules the description no longer carries.
+     * @param unionSchema whether this is the facade's whole union schema.
+     * @return the contract, or <code>null</code> when the schema cannot be read as a property schema
+     */
+    private static JsonObject contractOfSchema(String schemaOwner, String tool, String operation,
+        String purpose, String inputSchema, Map<String, String> detail, boolean unionSchema)
+    {
+        String schemaSource = schemaOwner + ".getInputSchema()"; //$NON-NLS-1$
+        String argumentSource = "all properties declared by this schema"; //$NON-NLS-1$
+        return unionSchema
+            ? OperationContract.buildUnion(tool, purpose, inputSchema, detail, schemaSource,
+                argumentSource)
+            : OperationContract.build(tool, operation, purpose, inputSchema, null, null, detail,
+                schemaSource, argumentSource);
+    }
+
+    /**
+     * Puts the source line and the stable JSON block at the start of a parameter answer.
+     *
+     * @param text the answer being built.
+     * @param schemaSource where the schema came from.
+     * @param argumentSource where the argument set came from.
+     * @param contract the built contract.
+     */
+    private static void appendContractBlock(StringBuilder text, String schemaSource,
+        String argumentSource, JsonObject contract)
+    {
+        text.append("Source: schema `").append(schemaSource).append("`; arguments from ") //$NON-NLS-1$ //$NON-NLS-2$
+            .append(argumentSource).append(".\n\n"); //$NON-NLS-1$
+        text.append(OperationContract.fence(contract)).append("\n"); //$NON-NLS-1$
+    }
+
+    /**
+     * The declared facts about one argument beyond its type and description.
+     *
+     * @param argument the argument's objects from the contract.
+     * @param type the kind already rendered beside the name.
+     * @param separator how the lines are joined.
+     * @return the lines, or an empty string when the schema declares none.
+     */
+    private static String factsOf(JsonObject argument, String type, String separator)
+    {
+        StringBuilder facts = new StringBuilder();
+        JsonElement form = argument.get("form"); //$NON-NLS-1$
+        if (form != null && form.isJsonPrimitive() && !type.equals(form.getAsString()))
+        {
+            appendFact(facts, separator, "Form: " + form.getAsString()); //$NON-NLS-1$
+        }
+        if (argument.has("default")) //$NON-NLS-1$
+        {
+            appendFact(facts, separator, "Default: " + jsonText(argument.get("default"))); //$NON-NLS-1$ //$NON-NLS-2$
+        }
+        JsonElement allowed = argument.get("allowedValues"); //$NON-NLS-1$
+        if (allowed != null && allowed.isJsonArray())
+        {
+            List<String> values = new ArrayList<>();
+            for (JsonElement value : allowed.getAsJsonArray())
+            {
+                values.add(jsonText(value));
+            }
+            if (!values.isEmpty())
+            {
+                appendFact(facts, separator, "Allowed values: " + String.join(", ", values)); //$NON-NLS-1$ //$NON-NLS-2$
+            }
+        }
+        return facts.toString();
+    }
+
+    private static void appendFact(StringBuilder facts, String separator, String line)
+    {
+        if (facts.length() > 0)
+        {
+            facts.append(separator);
+        }
+        facts.append(line);
+    }
+
+    private static String jsonText(JsonElement value)
+    {
+        return value != null && value.isJsonPrimitive() ? value.getAsString() : String.valueOf(value);
     }
 
     private static JsonObject propertiesOf(String inputSchema)
@@ -334,23 +537,6 @@ public final class ParameterHelp
      */
     private static String kindOf(JsonObject property)
     {
-        JsonElement type = property.get("type"); //$NON-NLS-1$
-        String named = type != null && type.isJsonPrimitive() ? type.getAsString() : "unknown"; //$NON-NLS-1$
-        if (!"array".equals(named)) //$NON-NLS-1$
-        {
-            return named;
-        }
-        JsonElement items = property.get("items"); //$NON-NLS-1$
-        if (items != null && items.isJsonObject())
-        {
-            JsonElement inner = items.getAsJsonObject().get("type"); //$NON-NLS-1$
-            if (inner != null && inner.isJsonPrimitive())
-            {
-                // An array of what: a caller sending strings where objects are wanted is refused by
-                // the client before the request is made, and "array" alone does not say which.
-                return "array of " + inner.getAsString(); //$NON-NLS-1$
-            }
-        }
-        return named;
+        return OperationContract.kindOf(property);
     }
 }

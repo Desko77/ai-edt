@@ -258,23 +258,25 @@ final class ObjectOps
     }
 
     /**
-     * Says which folded flag carries a value the boolean reader will not recognise.
+     * Checks the folded boolean flags of a common module.
      * <p>
-     * These six are read as arguments rather than applied as properties, so the generic setter -
-     * which would have refused an unusable value - never sees them. The boolean reader answers
-     * "not given" to anything outside true/false/1/0/yes/no, and "not given" is indistinguishable
-     * from a flag the caller left out.
+     * These six are read as arguments rather than applied as properties, so the generic setter
+     * never sees them. Each is handed to the shared boolean extractor: the accepted spellings are
+     * {@code true/false/1/0/yes/no}, case-insensitively and with surrounding spaces ignored; an
+     * absent or blank value is not an error; any other supplied value throws
+     * {@code ArgumentValueRefusedException}, naming the argument, the value and the allowed form.
      * </p>
      *
      * @param declared the members of the properties object.
      * @param isCommonModule whether the object being created reads these as arguments.
-     * @return the refusal text, or <code>null</code> when every folded flag is readable
+     * @throws ru.aiedt.mcp.server.wire.ArgumentValueRefusedException when a folded flag carries a
+     *             value outside the accepted boolean spellings
      */
-    static String unreadableFlag(Map<String, String> declared, boolean isCommonModule)
+    static void unreadableFlag(Map<String, String> declared, boolean isCommonModule)
     {
         if (!isCommonModule)
         {
-            return null;
+            return;
         }
         for (Map.Entry<String, String> given : declared.entrySet())
         {
@@ -282,14 +284,9 @@ final class ObjectOps
             {
                 continue;
             }
-            if (JsonUtils.extractBooleanArgumentNullable(
-                Collections.singletonMap(given.getKey(), given.getValue()), given.getKey()) == null)
-            {
-                return "'" + given.getKey() + "' takes true or false, and '" + given.getValue() //$NON-NLS-1$ //$NON-NLS-2$
-                    + "' is neither. Nothing was created."; //$NON-NLS-1$
-            }
+            JsonUtils.extractBooleanArgumentNullable(
+                Collections.singletonMap(given.getKey(), given.getValue()), given.getKey());
         }
-        return null;
     }
 
     /**
@@ -430,15 +427,11 @@ final class ObjectOps
             effective.putIfAbsent(given.getKey(), given.getValue());
         }
 
-        // A flag folded in from the properties object goes through the boolean reader, and that
-        // reader answers "not given" to anything it does not recognise. Without this check
-        // {"server":"tru"} would read as an unnamed context, the default would be written, and the
-        // call would succeed as though the property had never been asked for.
-        String unreadable = unreadableFlag(declared, "CommonModule".equals(englishType)); //$NON-NLS-1$
-        if (unreadable != null)
-        {
-            return ToolResult.error(unreadable).toJson();
-        }
+        // A flag folded in from the properties object goes through the boolean reader, and a
+        // value outside the accepted spellings is refused there rather than read as an unnamed
+        // context. Without this check {"server":"tru"} would reach the argument default, and the
+        // call could succeed as though the property had never been asked for.
+        unreadableFlag(declared, "CommonModule".equals(englishType)); //$NON-NLS-1$
 
         // 3.8.2: extension CommonModule guards (privileged, global+server). The flags are
         // hoisted to finals so the BM task below can also APPLY them to the created module
@@ -709,6 +702,10 @@ final class ObjectOps
         if (sr.applied)
         {
             ok.put("synonym", sr.value).put("synonymApplied", true); //$NON-NLS-1$ //$NON-NLS-2$
+            if (sr.source != null)
+            {
+                ok.put("synonymSource", sr.source); //$NON-NLS-1$
+            }
         }
         else if (sr.error != null)
         {
@@ -1042,7 +1039,8 @@ final class ObjectOps
                     if (propertyValue == null || propertyValue.trim().isEmpty())
                     {
                         md.getSynonym().clear();
-                        synonymOut[0] = EditMetadataTool.SynonymResult.ok("<cleared>"); //$NON-NLS-1$
+                        synonymOut[0] = EditMetadataTool.SynonymResult.ok("<cleared>", //$NON-NLS-1$
+                            EditMetadataTool.SYNONYM_SOURCE_EXPLICIT);
                         return "synonym=<cleared>"; //$NON-NLS-1$
                     }
                     EditMetadataTool.SynonymResult sr = EditMetadataTool.applyMdObjectSynonym(md,

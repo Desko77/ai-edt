@@ -10,6 +10,7 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.fail;
 
 import java.lang.reflect.Method;
 import java.util.LinkedHashMap;
@@ -33,6 +34,7 @@ import com.google.gson.JsonParser;
 import ru.aiedt.mcp.server.support.BmExtensionHelper;
 import ru.aiedt.mcp.server.support.BmObjectHelper;
 import ru.aiedt.mcp.server.support.ChildBorrow;
+import ru.aiedt.mcp.server.wire.ArgumentValueRefusedException;
 
 /**
  * The children a real metadata object owns are the ones the walk asks to place.
@@ -142,12 +144,19 @@ public class ABorrowedChildLiesInTheExtensionTest
         params.put("objectFqn", "Catalog.Goods");
         params.put("includeChildren", "maybe");
 
-        JsonObject json = JsonParser.parseString(new ExtensionWorkshopTool().execute(params)).getAsJsonObject();
-
-        assertFalse(json.get("success").getAsBoolean());
-        assertTrue(json.get("error").getAsString(), json.get("error").getAsString().contains("includeChildren"));
-        assertFalse(json.get("error").getAsString().contains("NoSuchProjectAtAll"));
-        assertFalse(json.has("children"));
+        try
+        {
+            new ExtensionWorkshopTool().execute(params);
+            fail("an includeChildren value outside the boolean spellings must be refused"); //$NON-NLS-1$
+        }
+        catch (ArgumentValueRefusedException refused)
+        {
+            assertTrue(refused.getMessage(), refused.getMessage().contains("includeChildren")); //$NON-NLS-1$
+            assertTrue(refused.getMessage(), refused.getMessage().contains("is not a boolean")); //$NON-NLS-1$
+            assertTrue(refused.getMessage(), refused.getMessage().contains("Nothing was executed")); //$NON-NLS-1$
+            assertTrue(refused.getMessage(), refused.getMessage().contains("Allowed form:")); //$NON-NLS-1$
+            assertEquals("maybe", refused.suppliedValue()); //$NON-NLS-1$
+        }
     }
 
     /** Omitted and false are the same answer, and it carries none of the child fields. */

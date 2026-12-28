@@ -15,6 +15,7 @@ import java.io.IOException;
 import java.lang.reflect.Field;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Set;
 
 import org.eclipse.jface.preference.IPreferenceStore;
 import org.eclipse.swt.widgets.Display;
@@ -168,6 +169,34 @@ public class TheNextOkStartsAServerAFailedRestartStoppedTest
         assertTrue("a stopped server owes nothing to a save", page.performOk()); //$NON-NLS-1$
         assertEquals("so no start is asked for", 0, server.starts); //$NON-NLS-1$
         assertFalse("and it stays stopped", server.running); //$NON-NLS-1$
+    }
+
+    /**
+     * A save made while an environment session preset rules the running server changes only the
+     * next start: OK must save the user's choice and leave the server alone.
+     */
+    @Test
+    public void aSaveUnderASessionPresetDoesNotRestartTheServer()
+    {
+        RecordingEndpoint server = (RecordingEndpoint)endpoint;
+        server.running = true;
+        store.setValue(PrefKeys.PREF_TOOL_PRESET, ToolProfile.ALL_TOOLS.name());
+
+        McpSettingsPage page = new McpSettingsPage(
+            new ToolSettingsStore("READ_ONLY", warning -> { //$NON-NLS-1$
+                // A valid preset produces no warning.
+            }));
+        page.createContents(shell);
+        ToolSettingsStore.getInstance().setUnlistedTools(Set.of("edit_metadata")); //$NON-NLS-1$
+        assertTrue("the page has to have a tool change to save", //$NON-NLS-1$
+            toolsTabOf(page).hasChanges());
+
+        assertTrue("the save closes the page", page.performOk()); //$NON-NLS-1$
+        assertEquals("the session preset rules the server, so no restart is asked for", 0, //$NON-NLS-1$
+            server.restarts);
+        assertEquals("and no start is asked for either", 0, server.starts); //$NON-NLS-1$
+        assertEquals("the save wrote the tab's selection for the next start", //$NON-NLS-1$
+            "", store.getString(PrefKeys.PREF_UNLISTED_TOOLS)); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     /**

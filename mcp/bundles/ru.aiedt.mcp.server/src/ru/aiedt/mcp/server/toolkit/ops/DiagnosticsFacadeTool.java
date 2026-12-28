@@ -17,6 +17,7 @@ import java.util.List;
 import java.util.Map;
 
 import ru.aiedt.mcp.server.wire.SchemaComposer;
+import ru.aiedt.mcp.server.wire.MarkdownContainment;
 import ru.aiedt.mcp.server.wire.JsonUtils;
 import ru.aiedt.mcp.server.support.DiagnosticsBaselineStore;
 import ru.aiedt.mcp.server.support.ModelHoldProbe;
@@ -322,10 +323,10 @@ public class DiagnosticsFacadeTool implements IMcpTool
         catch (java.io.IOException failed)
         {
             return "# Request Failed\n\nCould not write the baseline: " //$NON-NLS-1$
-                + ProjectProblemsReader.failureText(failed);
+                + MarkdownContainment.data(ProjectProblemsReader.failureText(failed));
         }
         StringBuilder builder = new StringBuilder("# Baseline Saved\n\n"); //$NON-NLS-1$
-        builder.append("**Project:** ").append(projectName).append("\n"); //$NON-NLS-1$ //$NON-NLS-2$
+        builder.append("**Project:** ").append(MarkdownContainment.data(projectName)).append("\n"); //$NON-NLS-1$ //$NON-NLS-2$
         builder.append("**Area:** "); //$NON-NLS-1$
         if (saved.objects.isEmpty())
         {
@@ -333,13 +334,15 @@ public class DiagnosticsFacadeTool implements IMcpTool
         }
         else
         {
-            builder.append("objects ").append(String.join(", ", saved.objects)).append("\n"); //$NON-NLS-1$ //$NON-NLS-2$
+            builder.append("objects ").append(MarkdownContainment.data(String.join(", ", saved.objects))) //$NON-NLS-1$ //$NON-NLS-2$
+                .append("\n"); //$NON-NLS-1$
         }
         builder.append("**Saved at:** ").append(saved.savedAt).append("\n"); //$NON-NLS-1$ //$NON-NLS-2$
         builder.append("**Recorded:** ").append(describeBaselineCounts(saved.diagnostics)) //$NON-NLS-1$
             .append("\n"); //$NON-NLS-1$
         builder.append("\nget_project_errors with sinceBaseline=true and projectName=") //$NON-NLS-1$
-            .append(projectName).append(" answers only what appears after this moment.\n"); //$NON-NLS-1$
+            .append(MarkdownContainment.data(projectName)) //$NON-NLS-1$
+            .append(" answers only what appears after this moment.\n"); //$NON-NLS-1$
         return unresolved + builder.toString();
     }
 
@@ -372,14 +375,14 @@ public class DiagnosticsFacadeTool implements IMcpTool
         catch (java.io.IOException failed)
         {
             return "# Request Failed\n\nCould not remove the baseline: " //$NON-NLS-1$
-                + ProjectProblemsReader.failureText(failed);
+                + MarkdownContainment.data(ProjectProblemsReader.failureText(failed));
         }
         if (!removed)
         {
-            return "# No Baseline\n\nProject '" + projectName + "' has no baseline recorded. " //$NON-NLS-1$ //$NON-NLS-2$
+            return "# No Baseline\n\nProject '" + MarkdownContainment.data(projectName) + "' has no baseline recorded. " //$NON-NLS-1$ //$NON-NLS-2$
                 + "Nothing was removed."; //$NON-NLS-1$
         }
-        return "# Baseline Cleared\n\n**Project:** " + projectName //$NON-NLS-1$
+        return "# Baseline Cleared\n\n**Project:** " + MarkdownContainment.data(projectName) //$NON-NLS-1$
             + " - the baseline has been removed.\n"; //$NON-NLS-1$
     }
 
@@ -410,7 +413,7 @@ public class DiagnosticsFacadeTool implements IMcpTool
                     text.append(", "); //$NON-NLS-1$
                 }
                 first = false;
-                text.append(entry.getKey()).append(": ").append(entry.getValue()); //$NON-NLS-1$
+                text.append(MarkdownContainment.data(entry.getKey())).append(": ").append(entry.getValue()); //$NON-NLS-1$
             }
         }
         return text.toString();
@@ -490,7 +493,17 @@ public class DiagnosticsFacadeTool implements IMcpTool
             // derived" and "takes nothing" alike and answers both as "not recorded". This
             // operation takes no argument of its own by design, and a caller asking what to send
             // has to be told that rather than sent looking for a parameter that does not exist.
-            return "# model_availability - parameters\n\n" //$NON-NLS-1$
+            String schemaSource = NAME + ".getInputSchema()"; //$NON-NLS-1$
+            String argumentSource = "schema/operation-parameters.tsv#DiagnosticsFacadeTool:model_availability"; //$NON-NLS-1$
+            com.google.gson.JsonObject contract = ru.aiedt.mcp.server.support.OperationContract.build(
+                NAME, "model_availability", //$NON-NLS-1$
+                "Whether EDT's transaction layer is free, who holds it and for how long.", //$NON-NLS-1$
+                schema, java.util.Collections.<String> emptyList(), java.util.Collections.<String> emptyList(),
+                null, schemaSource, argumentSource);
+            String contractBlock = contract == null ? "" //$NON-NLS-1$
+                : ru.aiedt.mcp.server.support.OperationContract.fence(contract);
+            return "# model_availability - parameters\n\nSource: schema `" + schemaSource //$NON-NLS-1$
+                + "`; arguments from " + argumentSource + ".\n\n" + contractBlock + "\n" //$NON-NLS-1$ //$NON-NLS-2$
                 + "The operation takes no argument of its own: `operation=model_availability` is " //$NON-NLS-1$
                 + "the whole call. It reads the live transaction state and answers a verdict - " //$NON-NLS-1$
                 + "`clear`, `held`, `heldWithWaiters`, `heldPastThreshold` or `notRead` - with the " //$NON-NLS-1$

@@ -114,6 +114,29 @@ public class AiContextToolTest
         assertTrue(result.contains("target is required")); //$NON-NLS-1$
     }
 
+    /** A nested metadata address is distinct from a two-segment owner FQN. */
+    @Test
+    public void testNestedMetadataAddressIsRefusedWithoutLosingItsOwnerOrTail()
+    {
+        String address = "Catalog.SyntheticCatalog.TabularSection.SyntheticRows"; //$NON-NLS-1$
+        String result = AiContextTool.unsupportedNestedTarget(address);
+
+        assertTrue(result, result.contains("Catalog.SyntheticCatalog")); //$NON-NLS-1$
+        assertTrue(result, result.contains(address));
+        assertTrue(result, result.contains("get_metadata_details")); //$NON-NLS-1$
+        assertFalse(result, result.contains("Object not found")); //$NON-NLS-1$
+        assertFalse(result, result.contains("# Context: Catalog.SyntheticCatalog")); //$NON-NLS-1$
+
+        assertEquals(AiContextTool.TargetType.NESTED_METADATA_ADDRESS,
+            new AiContextTool().classifyTarget(address));
+        assertEquals(AiContextTool.TargetType.METADATA_OBJECT,
+            new AiContextTool().classifyTarget("Catalog.SyntheticCatalog")); //$NON-NLS-1$
+        assertEquals(AiContextTool.TargetType.COMMON_MODULE,
+            new AiContextTool().classifyTarget("CommonModule.SyntheticModule")); //$NON-NLS-1$
+        assertEquals(AiContextTool.TargetType.MODULE_PATH, new AiContextTool().classifyTarget( //$NON-NLS-1$
+            "Catalogs/SyntheticCatalog/ObjectModule.bsl")); //$NON-NLS-1$
+    }
+
     // -- Result file name --
 
     @Test

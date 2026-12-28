@@ -6,6 +6,8 @@
 
 package ru.aiedt.mcp.server.support;
 
+import ru.aiedt.mcp.server.wire.MarkdownContainment;
+
 /**
  * Makes arbitrary text safe to drop into a Markdown answer.
  * <p>
@@ -24,10 +26,10 @@ public final class MarkdownTableHelper
     /**
      * Escapes a value for use as a single Markdown table cell.
      * <p>
-     * A cell cannot hold the column separator, and it cannot span lines. The bar is escaped, a line
-     * feed becomes a space and a carriage return is dropped, so CRLF collapses to one space. Nothing
-     * else is touched - in particular a backslash stays a backslash, because cells carry Windows
-     * paths and doubling their separators would misreport them.
+     * A cell cannot hold the column separator, and it cannot span lines. The bar is escaped, and
+     * every line ending - CRLF, CR or LF - becomes one space. Nothing else is touched - in particular
+     * a backslash stays a backslash, because cells carry Windows paths and doubling their separators
+     * would misreport them.
      * </p>
      *
      * @param text the value; may be <code>null</code>
@@ -40,8 +42,9 @@ public final class MarkdownTableHelper
             return ""; //$NON-NLS-1$
         }
         return text.replace("|", "\\|") //$NON-NLS-1$ //$NON-NLS-2$
-            .replace("\n", " ") //$NON-NLS-1$ //$NON-NLS-2$
-            .replace("\r", ""); //$NON-NLS-1$ //$NON-NLS-2$
+            .replace("\r\n", " ") //$NON-NLS-1$ //$NON-NLS-2$
+            .replace('\r', ' ')
+            .replace('\n', ' ');
     }
 
     /**
@@ -62,7 +65,7 @@ public final class MarkdownTableHelper
         {
             return ""; //$NON-NLS-1$
         }
-        return text.replace("\\", "\\\\") //$NON-NLS-1$ //$NON-NLS-2$
+        String escaped = text.replace("\\", "\\\\") //$NON-NLS-1$ //$NON-NLS-2$
             .replace("*", "\\*") //$NON-NLS-1$ //$NON-NLS-2$
             .replace("_", "\\_") //$NON-NLS-1$ //$NON-NLS-2$
             .replace("`", "\\`") //$NON-NLS-1$ //$NON-NLS-2$
@@ -70,5 +73,8 @@ public final class MarkdownTableHelper
             .replace("]", "\\]") //$NON-NLS-1$ //$NON-NLS-2$
             .replace("<", "\\<") //$NON-NLS-1$ //$NON-NLS-2$
             .replace(">", "\\>"); //$NON-NLS-1$ //$NON-NLS-2$
+        // A hash is only structure at the start of a line, so it is escaped there and left alone
+        // inside a sentence. This also catches a value carrying its own line breaks.
+        return MarkdownContainment.data(escaped);
     }
 }

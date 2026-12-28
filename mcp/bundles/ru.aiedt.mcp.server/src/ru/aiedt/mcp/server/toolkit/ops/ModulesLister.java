@@ -26,6 +26,7 @@ import com._1c.g5.v8.dt.metadata.mdclass.MdObject;
 
 import ru.aiedt.mcp.server.Activator;
 import ru.aiedt.mcp.server.wire.SchemaComposer;
+import ru.aiedt.mcp.server.support.MarkdownTableHelper;
 import ru.aiedt.mcp.server.wire.JsonUtils;
 import ru.aiedt.mcp.server.toolkit.IMcpTool;
 import ru.aiedt.mcp.server.support.MetadataTypeCatalog;
@@ -560,10 +561,10 @@ public class ModulesLister
             {
                 fileKinds.add(module.moduleType);
             }
-            builder.append("| ").append(module.modulePath) //$NON-NLS-1$
-                .append(" | ").append(module.moduleType) //$NON-NLS-1$
-                .append(" | ").append(module.parentType) //$NON-NLS-1$
-                .append(" | ").append(module.parentName) //$NON-NLS-1$
+            builder.append("| ").append(MarkdownTableHelper.escapeForTable(module.modulePath)) //$NON-NLS-1$
+                .append(" | ").append(MarkdownTableHelper.escapeForTable(module.moduleType)) //$NON-NLS-1$
+                .append(" | ").append(MarkdownTableHelper.escapeForTable(module.parentType)) //$NON-NLS-1$
+                .append(" | ").append(MarkdownTableHelper.escapeForTable(module.parentName)) //$NON-NLS-1$
                 .append(" |\n"); //$NON-NLS-1$
         }
         for (java.util.Map.Entry<String, Integer> kind : providedKinds.entrySet())

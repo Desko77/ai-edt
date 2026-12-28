@@ -34,7 +34,7 @@ import com.google.gson.JsonPrimitive;
 import ru.aiedt.mcp.server.toolkit.ops.ProjectAdminFacadeTool;
 
 /**
- * The executable contract of the {@code project_admin} record: its published shape, its seventeen
+ * The executable contract of the {@code project_admin} record: its published shape, its 22
  * arguments and the caller-relevant condition each one carries, and the weight of the record
  * against the original 3698-byte one.
  * <p>
@@ -81,14 +81,15 @@ public class ProjectAdminRecordContractTest
      */
     private static final int ORIGINAL_RECORD_BYTES = 3698;
 
-    /** The seventeen arguments in the order the facade declares them. */
+    /** The 22 arguments in the order the facade declares them. */
     private static final List<String> PROPERTY_ORDER = List.of(
-        "operation", "button", "topic", "find", "projectName", "version", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$
-        "deleteContent", "objects", "action", "delayMs", "type", "nameFilter", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$
-        "includeContent", "limit", "refresh", "waitTimeoutMs", "language"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
+        "operation", "button", "topic", "find", "projectName", "version", "synonym", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$ //$NON-NLS-7$
+        "deleteContent", "objects", "action", "confirm", "source", "offerId", "restart", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$ //$NON-NLS-7$
+        "delayMs", "type", "nameFilter", "includeContent", "limit", "refresh", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$
+        "waitTimeoutMs", "language"); //$NON-NLS-1$ //$NON-NLS-2$
 
     /**
-     * The whole ordered record without its prose, as the original declarations define it: the
+     * The whole ordered record without its prose, as the declarations define it: the
      * property names and their order, each declared type, the string items of the one array, the
      * single required argument, and the annotations of a writer whose reach is this machine.
      * <p>
@@ -96,13 +97,16 @@ public class ProjectAdminRecordContractTest
      * output it is meant to judge records whatever the output happens to be and cannot fail.
      * </p>
      */
-    private static final String ORIGINAL_NON_DESCRIPTION_RECORD =
+    private static final String EXPECTED_NON_DESCRIPTION_RECORD =
         "{\"name\":\"project_admin\",\"inputSchema\":{\"type\":\"object\",\"properties\":{" //$NON-NLS-1$
             + "\"operation\":{\"type\":\"string\"},\"button\":{\"type\":\"string\"}," //$NON-NLS-1$
             + "\"topic\":{\"type\":\"string\"},\"find\":{\"type\":\"string\"}," //$NON-NLS-1$
             + "\"projectName\":{\"type\":\"string\"},\"version\":{\"type\":\"string\"}," //$NON-NLS-1$
+            + "\"synonym\":{\"type\":\"string\"}," //$NON-NLS-1$
             + "\"deleteContent\":{\"type\":\"boolean\"},\"objects\":{\"type\":\"array\"," //$NON-NLS-1$
             + "\"items\":{\"type\":\"string\"}},\"action\":{\"type\":\"string\"}," //$NON-NLS-1$
+            + "\"confirm\":{\"type\":\"boolean\"},\"source\":{\"type\":\"string\"}," //$NON-NLS-1$
+            + "\"offerId\":{\"type\":\"string\"},\"restart\":{\"type\":\"boolean\"}," //$NON-NLS-1$
             + "\"delayMs\":{\"type\":\"integer\"},\"type\":{\"type\":\"string\"}," //$NON-NLS-1$
             + "\"nameFilter\":{\"type\":\"string\"},\"includeContent\":{\"type\":\"boolean\"}," //$NON-NLS-1$
             + "\"limit\":{\"type\":\"integer\"},\"refresh\":{\"type\":\"boolean\"}," //$NON-NLS-1$
@@ -172,17 +176,17 @@ public class ProjectAdminRecordContractTest
         JsonObject published = publishedRecord();
         assertEquals("the non-description record changed - a property, its order, a type, the " //$NON-NLS-1$
             + "required list or the annotations is part of the contract, not prose", //$NON-NLS-1$
-            ORIGINAL_NON_DESCRIPTION_RECORD, withoutDescriptions(published).toString());
+            EXPECTED_NON_DESCRIPTION_RECORD, withoutDescriptions(published).toString());
     }
 
     /**
-     * Every one of the seventeen arguments is still in the record, in the original order, with its
+     * Every one of the 22 arguments is in the record, in the declared order, with its
      * declared type, and the whole record still insists on exactly one of them.
      *
      * @throws IOException when {@code tools/list} cannot be read
      */
     @Test
-    public void theSeventeenArgumentsAreStillDeclaredInTheirOriginalOrder() throws IOException
+    public void all22ArgumentsArePublishedInTheirDeclaredOrder() throws IOException
     {
         JsonObject published = publishedRecord();
         JsonObject properties = propertiesOf(published);
@@ -200,7 +204,7 @@ public class ProjectAdminRecordContractTest
     }
 
     /**
-     * The condition matrix covers all seventeen arguments and the published record satisfies every
+     * The condition matrix covers all 22 arguments and the published record satisfies every
      * row: the operation each argument applies to, the values it takes, its default, its cap or
      * its direction. This is the positive half of the executable contract.
      *
@@ -1002,9 +1006,14 @@ public class ProjectAdminRecordContractTest
         types.put("find", "string"); //$NON-NLS-1$ //$NON-NLS-2$
         types.put("projectName", "string"); //$NON-NLS-1$ //$NON-NLS-2$
         types.put("version", "string"); //$NON-NLS-1$ //$NON-NLS-2$
+        types.put("synonym", "string"); //$NON-NLS-1$ //$NON-NLS-2$
         types.put("deleteContent", "boolean"); //$NON-NLS-1$ //$NON-NLS-2$
         types.put("objects", "array"); //$NON-NLS-1$ //$NON-NLS-2$
         types.put("action", "string"); //$NON-NLS-1$ //$NON-NLS-2$
+        types.put("confirm", "boolean"); //$NON-NLS-1$ //$NON-NLS-2$
+        types.put("source", "string"); //$NON-NLS-1$ //$NON-NLS-2$
+        types.put("offerId", "string"); //$NON-NLS-1$ //$NON-NLS-2$
+        types.put("restart", "boolean"); //$NON-NLS-1$ //$NON-NLS-2$
         types.put("delayMs", "integer"); //$NON-NLS-1$ //$NON-NLS-2$
         types.put("type", "string"); //$NON-NLS-1$ //$NON-NLS-2$
         types.put("nameFilter", "string"); //$NON-NLS-1$ //$NON-NLS-2$
@@ -1017,7 +1026,7 @@ public class ProjectAdminRecordContractTest
     }
 
     /**
-     * The seventeen matrix rows: for each argument, the phrases its description must still carry
+     * The 22 matrix rows: for each argument, the phrases its description must still carry
      * and the claims it must not make.
      *
      * @return the matrix, one row per property
@@ -1044,7 +1053,10 @@ public class ProjectAdminRecordContractTest
             List.of()));
         checks.add(new PropertyCheck("version", "version", //$NON-NLS-1$ //$NON-NLS-2$
             List.of("create_project", "major.minor.micro", "optional", "default", "latest", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
-                "EDT"), //$NON-NLS-1$
+                "EDT", "exact offeredVersion", "install (status/check)", "install_local (check_local)"), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            List.of()));
+        checks.add(new PropertyCheck("synonym", "synonym", //$NON-NLS-1$ //$NON-NLS-2$
+            List.of("create_project", "generated", "stored under ru", "explicit"), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
             List.of()));
         checks.add(new PropertyCheck("deleteContent", "deleteContent", //$NON-NLS-1$ //$NON-NLS-2$
             List.of("delete_project", "from disk", "default false", "keep", "workspace"), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
@@ -1053,7 +1065,18 @@ public class ProjectAdminRecordContractTest
             List.of("resync_to_disk", "top-object", "FQN", "export", "to disk", "required"), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$
             List.of("import", "from disk"))); //$NON-NLS-1$ //$NON-NLS-2$
         checks.add(new PropertyCheck("action", "action", //$NON-NLS-1$ //$NON-NLS-2$
-            List.of("restart", "default", "relaunch", "shutdown", "down"), List.of())); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
+            List.of("restart", "default", "relaunch", "shutdown", "down", "self_upkeep", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$
+                "restart (default", "status (default)/check/install/check_local/install_local/help"), //$NON-NLS-1$ //$NON-NLS-2$
+            List.of()));
+        checks.add(new PropertyCheck("confirm", "confirm", //$NON-NLS-1$ //$NON-NLS-2$
+            List.of("install/install_local", "must be true"), List.of("default true"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        checks.add(new PropertyCheck("source", "source", //$NON-NLS-1$ //$NON-NLS-2$
+            List.of("install_local", "required", "exact normalized check_local source", "not a selector"), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            List.of()));
+        checks.add(new PropertyCheck("offerId", "offerId", //$NON-NLS-1$ //$NON-NLS-2$
+            List.of("install_local", "required", "one-shot check_local ID"), List.of())); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        checks.add(new PropertyCheck("restart", "restart", //$NON-NLS-1$ //$NON-NLS-2$
+            List.of("install/install_local", "restart on success", "default true"), List.of("default false"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
         checks.add(new PropertyCheck("delayMs", "delayMs", //$NON-NLS-1$ //$NON-NLS-2$
             List.of("delay", "response", "default 1000", "max 60000"), List.of())); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
         checks.add(new PropertyCheck("type", "type", //$NON-NLS-1$ //$NON-NLS-2$

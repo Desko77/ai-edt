@@ -92,15 +92,13 @@ public class ExternalDataSourceWorkshopTool implements IMcpTool
     @Override
     public String getDescription()
     {
-        return "External data source (ВнешнийИсточникДанных) content constructor. " //$NON-NLS-1$
-            + "Builds Tables, their Fields and Functions of an ExternalDataSource. " //$NON-NLS-1$
-            + "Create the ExternalDataSource first via edit_metadata create_object " //$NON-NLS-1$
-            + "objectType=ExternalDataSource, then add_table / add_field / add_function " //$NON-NLS-1$
-            + "(+ remove_field, list). A Table is a separate top-object; a Field is " //$NON-NLS-1$
-            + "inline in the Table; a Function is inline in the ExternalDataSource. Pass " //$NON-NLS-1$
-            + "ownerFqn=ExternalDataSource.<name> for tables/functions, " //$NON-NLS-1$
-            + "ownerFqn=ExternalDataSource.<eds>.Table.<t> for fields. Delete a whole " //$NON-NLS-1$
-            + "Table with delete_metadata_object; OLAP cubes are not yet supported."; //$NON-NLS-1$
+        return "External data source (ВнешнийИсточникДанных) content constructor: Tables " //$NON-NLS-1$
+            + "(separate top-objects), inline Fields, inline Functions. Create the " //$NON-NLS-1$
+            + "ExternalDataSource first via edit_metadata create_object " //$NON-NLS-1$
+            + "objectType=ExternalDataSource. ownerFqn=ExternalDataSource.<name> for " //$NON-NLS-1$
+            + "tables/functions, ownerFqn=ExternalDataSource.<eds>.Table.<t> for fields. " //$NON-NLS-1$
+            + "Delete a whole Table with delete_metadata_object; OLAP cubes are not yet " //$NON-NLS-1$
+            + "supported. Call operation=help for the operations and contracts."; //$NON-NLS-1$
     }
 
     @Override
@@ -114,8 +112,10 @@ public class ExternalDataSourceWorkshopTool implements IMcpTool
     {
         return SchemaComposer.object()
             .stringProperty("operation", //$NON-NLS-1$
-                "add_table / add_field / add_function / remove_field / remove_function / list / help", //$NON-NLS-1$
+                "Operation name. Call operation=help for the catalog; topic=<operation> for its " //$NON-NLS-1$
+                    + "contract.",
                 true)
+            .stringProperty("topic", "Help topic; an operation name answers with its contract.") //$NON-NLS-1$ //$NON-NLS-2$
             .stringProperty("projectName", "Name of the EDT project to work in") //$NON-NLS-1$ //$NON-NLS-2$
             .stringProperty("ownerFqn", //$NON-NLS-1$
                 "ExternalDataSource.<name> for add_table/add_function/list; " //$NON-NLS-1$
@@ -126,7 +126,10 @@ public class ExternalDataSourceWorkshopTool implements IMcpTool
                 "add_field/remove_field: table name (with dataSourceName, alternative to ownerFqn)") //$NON-NLS-1$
             .stringProperty("name", //$NON-NLS-1$
                 "Name of the table / field / function to add or remove") //$NON-NLS-1$
-            .stringProperty("synonym", "Synonym (localized, stored under ru)") //$NON-NLS-1$ //$NON-NLS-2$
+            .stringProperty("synonym", //$NON-NLS-1$
+                "Synonym of the new table / field / function. When omitted it is generated from " //$NON-NLS-1$
+                    + "the name in the configuration default language (namePrefix stripped, acronyms " //$NON-NLS-1$
+                    + "kept). A JSON object of language codes sets several languages.") //$NON-NLS-1$
             .stringProperty("nameInDataSource", //$NON-NLS-1$
                 "add_table/add_field: name of the object in the external DB (default = name)") //$NON-NLS-1$
             .stringProperty("tableType", //$NON-NLS-1$
@@ -166,7 +169,7 @@ public class ExternalDataSourceWorkshopTool implements IMcpTool
         }
         if ("help".equalsIgnoreCase(op)) //$NON-NLS-1$
         {
-            return handleHelp();
+            return handleHelp(params);
         }
         if (!OPS.containsKey(op))
         {
@@ -250,6 +253,7 @@ public class ExternalDataSourceWorkshopTool implements IMcpTool
         final String edsFqn = edsFqn(edsName);
         final String tableFqn = edsFqn + ".Table." + name; //$NON-NLS-1$
         final boolean[] created = { false };
+        final EditMetadataTool.SynonymResult[] synonymOut = { null };
 
         String txErr = runInTx(c.bmModel, "eds.add_table", dryRun, tx -> { //$NON-NLS-1$
             Object ownerObj = tx.getTopObjectByFqn(edsFqn);
@@ -272,7 +276,7 @@ public class ExternalDataSourceWorkshopTool implements IMcpTool
                 throw new RuntimeException("MdClassFactory.createTable() unavailable on this EDT runtime"); //$NON-NLS-1$
             }
             table.setName(name);
-            putSynonym(table, synonym, name);
+            synonymOut[0] = EditMetadataTool.applyMdObjectSynonym(table, synonym, name, c.project);
             table.setNameInDataSource(nameInDataSource != null && !nameInDataSource.isEmpty()
                 ? nameInDataSource : name);
             if (expression != null && !expression.isEmpty())
@@ -309,6 +313,7 @@ public class ExternalDataSourceWorkshopTool implements IMcpTool
             // time (was log-only) - surface it so the agent can re-drive it.
             r.put("diskFlushPending", Boolean.TRUE); //$NON-NLS-1$
         }
+        putSynonymOutcome(r, synonymOut[0]);
         return r.toJson();
     }
 
@@ -354,6 +359,7 @@ public class ExternalDataSourceWorkshopTool implements IMcpTool
         final List<String> unresolvedTypes = new ArrayList<>();
         final boolean[] created = { false };
         final boolean[] typeApplied = { false };
+        final EditMetadataTool.SynonymResult[] synonymOut = { null };
 
         String txErr = runInTx(c.bmModel, "eds.add_field", dryRun, tx -> { //$NON-NLS-1$
             Object ownerObj = tx.getTopObjectByFqn(tableFqn);
@@ -376,7 +382,7 @@ public class ExternalDataSourceWorkshopTool implements IMcpTool
                 throw new RuntimeException("MdClassFactory.createField() unavailable on this EDT runtime"); //$NON-NLS-1$
             }
             field.setName(name);
-            putSynonym(field, synonym, name);
+            synonymOut[0] = EditMetadataTool.applyMdObjectSynonym(field, synonym, name, project);
             field.setNameInDataSource(nameInDataSource != null && !nameInDataSource.isEmpty()
                 ? nameInDataSource : name);
             table.getTableFields().add(field);
@@ -437,6 +443,7 @@ public class ExternalDataSourceWorkshopTool implements IMcpTool
             }
             r.put("typeApplication", typeApply); //$NON-NLS-1$
         }
+        putSynonymOutcome(r, synonymOut[0]);
         return r.toJson();
     }
 
@@ -481,6 +488,7 @@ public class ExternalDataSourceWorkshopTool implements IMcpTool
         final String functionFqn = edsFqn + ".Function." + name; //$NON-NLS-1$
         final boolean[] created = { false };
         final boolean[] typeApplied = { false };
+        final EditMetadataTool.SynonymResult[] synonymOut = { null };
 
         String txErr = runInTx(c.bmModel, "eds.add_function", dryRun, tx -> { //$NON-NLS-1$
             Object ownerObj = tx.getTopObjectByFqn(edsFqn);
@@ -503,7 +511,7 @@ public class ExternalDataSourceWorkshopTool implements IMcpTool
                 throw new RuntimeException("MdClassFactory.createFunction() unavailable on this EDT runtime"); //$NON-NLS-1$
             }
             fn.setName(name);
-            putSynonym(fn, synonym, name);
+            synonymOut[0] = EditMetadataTool.applyMdObjectSynonym(fn, synonym, name, project);
             if (expression != null && !expression.isEmpty())
             {
                 fn.setExpressionInDataSource(expression);
@@ -548,6 +556,7 @@ public class ExternalDataSourceWorkshopTool implements IMcpTool
             // time (was log-only) - surface it so the agent can re-drive it.
             r.put("diskFlushPending", Boolean.TRUE); //$NON-NLS-1$
         }
+        putSynonymOutcome(r, synonymOut[0]);
         return r.toJson();
     }
 
@@ -1017,13 +1026,17 @@ public class ExternalDataSourceWorkshopTool implements IMcpTool
         return "ExternalDataSource." + edsName; //$NON-NLS-1$
     }
 
-    private static void putSynonym(MdObject obj, String synonym, String fallbackName)
+    /**
+     * Adds the synonym outcome to an answer when the call created something. An idempotent call
+     * that found the element exists had no outcome and changes nothing - the existing element and
+     * its synonym are left alone.
+     *
+     * @param r the answer being built
+     * @param sr the outcome from the creating transaction, or <code>null</code>
+     */
+    private static void putSynonymOutcome(ToolResult r, EditMetadataTool.SynonymResult sr)
     {
-        String value = synonym != null && !synonym.isEmpty() ? synonym : fallbackName;
-        if (value != null && !value.isEmpty() && obj.getSynonym() != null)
-        {
-            obj.getSynonym().put("ru", value); //$NON-NLS-1$
-        }
+        EditMetadataTool.putSynonymTags(r, sr);
     }
 
     private static ExternalDataSourceTableType parseTableType(String s)
@@ -1098,8 +1111,38 @@ public class ExternalDataSourceWorkshopTool implements IMcpTool
         return m;
     }
 
-    private String handleHelp()
+    private String handleHelp(Map<String, String> params)
     {
+        String asked = JsonUtils.extractStringArgument(params, "topic"); //$NON-NLS-1$
+        if (asked != null && !asked.isBlank())
+        {
+            String operation = JsonUtils.normalizeOperationToken(asked);
+            if (OPS.containsKey(operation))
+            {
+                java.util.List<String> parameters =
+                    ru.aiedt.mcp.server.support.OperationParameters.of(
+                        "ExternalDataSourceWorkshopTool", operation); //$NON-NLS-1$
+                java.util.Set<String> own = new java.util.LinkedHashSet<>();
+                for (String entry : ru.aiedt.mcp.server.support.OperationParameters
+                    .establishedFor("ExternalDataSourceWorkshopTool", operation)) //$NON-NLS-1$
+                {
+                    own.add(ru.aiedt.mcp.server.support.OperationParameters.nameOf(entry));
+                }
+                java.util.Set<String> shared = new java.util.LinkedHashSet<>(parameters);
+                shared.removeAll(own);
+                String text = ru.aiedt.mcp.server.support.ParameterHelp.renderNamed(NAME,
+                    operation, getInputSchema(), own, shared, java.util.Collections.emptyMap(),
+                    "schema/operation-parameters.tsv#ExternalDataSourceWorkshopTool:" + operation, //$NON-NLS-1$
+                    OPS.get(operation));
+                return ToolResult.success().put("topic", asked).put("operation", operation) //$NON-NLS-1$ //$NON-NLS-2$
+                    .put("parameters", parameters).put("text", text).toJson(); //$NON-NLS-1$ //$NON-NLS-2$
+            }
+            return ToolResult.error("Unknown topic: " + asked //$NON-NLS-1$
+                + ru.aiedt.mcp.server.support.FacadeHelpSearch.closestMatches(operation,
+                    OPS.keySet(), java.util.Collections.<String, String> emptyMap())
+                + "\n\nAvailable: " + String.join(", ", OPS.keySet()) //$NON-NLS-1$ //$NON-NLS-2$
+                + ", or operation=help for the catalog.").toJson(); //$NON-NLS-1$
+        }
         StringBuilder sb = new StringBuilder();
         sb.append("external_data_source_workshop - ExternalDataSource content constructor.\n\n"); //$NON-NLS-1$
         sb.append("Create the ExternalDataSource first:\n"); //$NON-NLS-1$
@@ -1109,6 +1152,7 @@ public class ExternalDataSourceWorkshopTool implements IMcpTool
         {
             sb.append("  ").append(e.getKey()).append(" - ").append(e.getValue()).append("\n"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         }
+        sb.append("Pass operation=help topic=<operation> for that operation's contract.\n"); //$NON-NLS-1$
         sb.append("\nFQN scheme: ExternalDataSource.<eds> -> .Table.<t> -> .Table.<t>.Field.<f>; ") //$NON-NLS-1$
             .append(".Function.<fn>.\n"); //$NON-NLS-1$
         sb.append("Persistence: Tables/Functions are separate .mdo top-objects; Fields are ") //$NON-NLS-1$

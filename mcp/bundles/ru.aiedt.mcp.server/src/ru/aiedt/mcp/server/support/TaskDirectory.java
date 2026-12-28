@@ -10,6 +10,8 @@ import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.ConcurrentHashMap;
 
 import com.google.gson.JsonElement;
@@ -98,10 +100,16 @@ public final class TaskDirectory
         // One task per run. Two identical calls coalesce onto ONE entry in the registry, so giving
         // them two tasks made them compete for a single result: whichever polled first took it and
         // the other reported the run had vanished. They are the same run and now they are the same
-        // task.
+        // task. A task that already holds an entry holds THAT run: a new entry under the same key
+        // is another run - a refusal collected by await() drops its entry, and the repeat call
+        // starts a fresh one - and it gets a task of its own, so neither task reports the other's
+        // step or answer.
+        PendingWorkRegistry registry = PendingWorkRegistry.domainOf(runKey);
+        PendingWorkRegistry.PendingEntry current = registry == null ? null : registry.get(runKey);
         for (Task existing : tasks.values())
         {
-            if (!existing.isTerminal() && existing.runKey.equals(runKey))
+            if (!existing.isTerminal() && existing.runKey.equals(runKey)
+                && (existing.watched == null || existing.watched == current))
             {
                 return existing;
             }
@@ -138,6 +146,15 @@ public final class TaskDirectory
      * machinery underneath actually does. Detaching a run stops this server waiting on it and
      * caching its answer; it does not interrupt a 1C Designer process already running. So the task
      * goes to {@code cancelled} and the work may still finish somewhere behind it.
+     * </p>
+     * <p>
+     * One thing is not detached: a run whose write has already started on the EDT UI thread. That
+     * write lands or fails on its own, and the task stays {@code working} until its actual outcome
+     * is the task's answer - a {@code cancelled} here would tell a caller the write was stopped
+     * while it was committing, and the re-issue that follows would double it. The flag is raised
+     * all the same, so what reads it stops at its next checkpoint and a batch stops before its
+     * next write. Whether the write was ahead of the cancel is decided together with the raising
+     * of the flag, in one step with the write's claim of its start.
      * </p>
      *
      * @param taskId the id to cancel
@@ -204,11 +221,13 @@ public final class TaskDirectory
                     }
                     domainsPruned = true;
                 }
-                if (PendingWorkRegistry.domainOf(task.runKey) != null)
+                if (PendingWorkRegistry.domainOf(task.runKey) != null || task.waitsForItsWork())
                 {
                     // Its run is still tracked, so the handle to it stays whatever the clock says.
                     // A task's lifetime counts from when it opened and a run's age counts from
                     // when it began, so a run that waited before starting outlives its handle.
+                    // The same holds for a run whose entry left while its body still executes:
+                    // the answer is still on its way to this task through its subscription.
                     continue;
                 }
             }
@@ -231,6 +250,17 @@ public final class TaskDirectory
 
         /** The pending key this task names. */
         public final String runKey;
+
+        /**
+         * The run this task subscribed to, held by the entry and not by the key.
+         * <p>
+         * A key is reused: a refusal collected by {@code await()} drops its entry, and the repeat
+         * call under the same arguments starts another run under the same key. Holding the entry
+         * is what lets a poll and a settle read the run the task was opened for - its step, its
+         * answer - and no other. {@code null} for a task that found no run to subscribe to.
+         * </p>
+         */
+        volatile PendingWorkRegistry.PendingEntry watched;
 
         /** The operation name, as the pending answer reported it. */
         public final String operation;
@@ -301,6 +331,17 @@ public final class TaskDirectory
             return !WORKING.equals(status);
         }
 
+        /**
+         * Asks for this task's own run to stop, and for nothing else.
+         * <p>
+         * The run is the entry the task subscribed to, not whatever the key holds now. The key is
+         * reused - a refusal collected by {@code await()} drops its entry, and the repeat call
+         * starts another run under the same key - and a cancel that looked the key up found that
+         * other run: raised its flag and took it away. The entry is compared against the key
+         * before anything is done to it, so a run that takes the key in between is left alone as
+         * well. A task that never found a run asks the key, as it always did.
+         * </p>
+         */
         synchronized void cancel()
         {
             if (isTerminal())
@@ -308,14 +349,34 @@ public final class TaskDirectory
                 return;
             }
             catchUpTheLastStep();
-            PendingWorkRegistry registry = PendingWorkRegistry.domainOf(runKey);
+            PendingWorkRegistry registry = watched != null ? watched.owner
+                : PendingWorkRegistry.domainOf(runKey);
+            PendingWorkRegistry.PendingEntry running = watched != null ? watched
+                : (registry != null ? registry.get(runKey) : null);
+            // One step decides it: either the write's claim of its start was ahead, and the flag
+            // now reaches only what comes after it, or the flag is up first and no write of this
+            // run will start. Reading the claim and raising the flag apart left a window between
+            // them for a start, and a task cancelled in it reported a write stopped while it was
+            // landing.
+            if (running != null && running.cancelReportingStartedWrite())
+            {
+                statusMessage = withTheLastStep("working", CANCEL_ASKED_AFTER_THE_WRITE_STARTED); //$NON-NLS-1$
+                lastUpdatedAt = System.currentTimeMillis();
+                return;
+            }
             PendingWorkRegistry.StopOutcome stopping = registry == null
                 ? PendingWorkRegistry.StopOutcome.NOTHING_TO_STOP
-                : registry.cancelAndStop(runKey);
+                : registry.cancelAndStop(runKey, running);
             statusMessage = withTheLastStep("cancelled", cancellationMessage(stopping, registry)); //$NON-NLS-1$
             status = CANCELLED;
             lastUpdatedAt = System.currentTimeMillis();
         }
+
+    /** What a task says while a cancel is asked for and its write is already running. */
+    private static final String CANCEL_ASKED_AFTER_THE_WRITE_STARTED =
+        "Cancellation was asked for after the write had already started on the EDT UI thread. " //$NON-NLS-1$
+            + "The write may still land or stop at its next checkpoint; the task stays working " //$NON-NLS-1$
+            + "until the write's actual outcome, which will be the task's result."; //$NON-NLS-1$
 
         /**
          * What the caller is told, according to what stopping actually came to.
@@ -396,6 +457,7 @@ public final class TaskDirectory
                 // task working forever.
                 return;
             }
+            watched = entry;
             entry.future.whenComplete((produced, thrown) -> settle(produced, thrown));
         }
 
@@ -503,21 +565,46 @@ public final class TaskDirectory
         }
 
         /**
-         * Takes the run's current note as the last step, when the run is still held.
+         * Takes the run's current note as the last step.
          * <p>
          * A poll copies the note as it goes, but a run can publish a step and end - or be
          * cancelled - before anyone polls. The entry still carries its note at both moments, so
          * the outcome is said with the step the run actually reached, not the one a poll saw.
+         * Read off the entry this task subscribed to, never off whatever the key holds now: a
+         * repeat under the same key is another run, and its step is not this task's to report. A
+         * task that never found a run asks the key, as it always did.
          * </p>
          */
         private void catchUpTheLastStep()
         {
-            PendingWorkRegistry registry = PendingWorkRegistry.domainOf(runKey);
-            PendingWorkRegistry.PendingEntry running = registry != null ? registry.get(runKey) : null;
+            PendingWorkRegistry.PendingEntry running = watched != null ? watched : theRunHeldUnder(runKey);
             if (running != null && running.progressNote != null)
             {
                 lastStep = running.progressNote;
             }
+        }
+
+        /** The entry a domain holds under the key now, whichever run it is. */
+        private static PendingWorkRegistry.PendingEntry theRunHeldUnder(String key)
+        {
+            PendingWorkRegistry registry = PendingWorkRegistry.domainOf(key);
+            return registry != null ? registry.get(key) : null;
+        }
+
+        /**
+         * Whether the run this task subscribed to is still executing after its entry left the
+         * registry.
+         * <p>
+         * Read off the future rather than the registry: the entry is the awaiting caller's to
+         * drop, and a refusal it collects drops the entry before the worker's answer is ready.
+         * The answer still comes through the subscription, so the task has to outlive the drop.
+         * </p>
+         *
+         * @return {@code true} while a subscribed run has not completed its future
+         */
+        boolean waitsForItsWork()
+        {
+            return watched != null && watched.future != null && !watched.future.isDone();
         }
 
         /**
@@ -542,6 +629,14 @@ public final class TaskDirectory
 
         /**
          * Reports where the work has got to, without taking anything from it.
+         * <p>
+         * Read off the run the task subscribed to, not off whatever the key holds now. The entry
+         * can leave the registry while its body still executes - a refusal collected by
+         * {@code await()} is dropped before the worker's answer settles the future - and the key's
+         * absence is not the run's: the answer is still on its way to this task. A poll that took
+         * the absence as final failed the task on the generic sentence, and {@link #settle} then
+         * found a terminal task and left the refusal unreadable for good.
+         * </p>
          */
         synchronized void refresh()
         {
@@ -549,16 +644,15 @@ public final class TaskDirectory
             {
                 return;
             }
-            PendingWorkRegistry registry = PendingWorkRegistry.domainOf(runKey);
-            PendingWorkRegistry.PendingEntry running =
-                registry != null ? registry.get(runKey) : null;
-            if (running != null)
+            PendingWorkRegistry.PendingEntry running = theRunHeldUnder(runKey);
+            if (running != null && (watched == null || running == watched))
             {
-                // Work with steps says where it has got to. Carrying that here is what makes a
-                // poll worth issuing: without it every poll of a long run answers the same
-                // sentence, and the caller learns only that time has passed. The note is kept
-                // apart from the message as well: the message is replaced by the outcome, and the
-                // step is what the outcome is then said together with.
+                // The run this task holds - or, for a task that never found one, whatever run is
+                // under the key, as it always was. Work with steps says where it has got to.
+                // Carrying that here is what makes a poll worth issuing: without it every poll of
+                // a long run answers the same sentence, and the caller learns only that time has
+                // passed. The note is kept apart from the message as well: the message is replaced
+                // by the outcome, and the step is what the outcome is then said together with.
                 if (running.progressNote != null)
                 {
                     lastStep = running.progressNote;
@@ -567,16 +661,46 @@ public final class TaskDirectory
                 }
                 return;
             }
-            // The run is in no domain and nothing settled this task. Either the answer was redeemed
-            // by something else - a caller re-issuing the same call with the same arguments produces
-            // the same key - or the run was swept for age. Both are worth saying out loud rather
-            // than reporting as still working forever.
-            failure = "The run behind this task is no longer held by the server. Its result was " //$NON-NLS-1$
-                + "either collected by another call with the same parameters, or the run was " //$NON-NLS-1$
-                + "evicted for age. Start the work again."; //$NON-NLS-1$
-            statusMessage = withTheLastStep("failed", failure); //$NON-NLS-1$
-            status = FAILED;
-            lastUpdatedAt = System.currentTimeMillis();
+            if (watched == null)
+            {
+                // The run is in no domain and nothing subscribed this task. Either the answer was
+                // redeemed by something else - a caller re-issuing the same call with the same
+                // arguments produces the same key - or the run was swept for age. Both are worth
+                // saying out loud rather than reporting as still working forever.
+                failure = "The run behind this task is no longer held by the server. Its result was " //$NON-NLS-1$
+                    + "either collected by another call with the same parameters, or the run was " //$NON-NLS-1$
+                    + "evicted for age. Start the work again."; //$NON-NLS-1$
+                statusMessage = withTheLastStep("failed", failure); //$NON-NLS-1$
+                status = FAILED;
+                lastUpdatedAt = System.currentTimeMillis();
+                return;
+            }
+            CompletableFuture<String> future = watched.future;
+            if (!future.isDone())
+            {
+                // The entry is gone and the work is still executing. settle is subscribed to the
+                // future and will bring the answer; there is nothing to say until it does.
+                return;
+            }
+            // The work is done and settle has run or is running right now. Running it here as well
+            // is one idempotent step on the task's own lock, and it closes the gap between the
+            // future reporting itself done and its callbacks: a poll never answers working over a
+            // run that has finished. Unwrapped the way the callback would hand it over.
+            String produced = null;
+            Throwable thrown = null;
+            try
+            {
+                produced = future.getNow(null);
+            }
+            catch (CompletionException wrapped)
+            {
+                thrown = wrapped.getCause() == null ? wrapped : wrapped.getCause();
+            }
+            catch (RuntimeException problem)
+            {
+                thrown = problem;
+            }
+            settle(produced, thrown);
         }
     }
 }

@@ -102,7 +102,7 @@ public class AFacadeDescribesTheOperationItRoutesToTest
         List<String> expected = Arrays.asList("compare_configurations", "compare_three_way",
             "dependency_graph", "describe_db_tables", "detect_query_anti_patterns",
             "generate_health_snapshot", "impact_analysis", "object_summary", "project_metrics",
-            "semantic_metadata_search");
+            "semantic_metadata_search", "subscription_handlers");
         List<String> offered = new ArrayList<>(catalogued());
         Collections.sort(offered);
 

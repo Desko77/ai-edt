@@ -9,11 +9,11 @@ package ru.aiedt.mcp.server.wire;
 /**
  * A tool argument was supplied with a value the type of that argument cannot take.
  * <p>
- * The numeric extractors in {@link JsonUtils} throw this rather than answer the caller's default, so
- * a call that sent {@code limit: "abc"} is told the argument was refused instead of being shown the
- * answer for the default limit while the caller believes its own value was applied. A missing
- * argument is not invalid and never reaches this class: absent still answers the caller's default,
- * exactly as it did before.
+ * The numeric and boolean extractors in {@link JsonUtils} throw this rather than answer the
+ * caller's default, so a call that sent {@code limit: "abc"} or {@code dryRun: "maybe"} is told the
+ * argument was refused instead of being shown the answer for the default while the caller believes
+ * its own value was applied. A missing argument, or one supplied blank, is not invalid and never
+ * reaches this class: absent still answers the caller's default, exactly as it did before.
  * </p>
  * <p>
  * It is a {@link RuntimeException} rather than an {@link IllegalArgumentException} on purpose. Tools

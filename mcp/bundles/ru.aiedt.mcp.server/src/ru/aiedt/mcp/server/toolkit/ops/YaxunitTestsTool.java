@@ -295,6 +295,10 @@ public class YaxunitTestsTool implements IMcpTool
         // test-run response as 'installYaxunit'.
         boolean installYaxunit = JsonUtils.extractBooleanArgument(params, "installYaxunit", false); //$NON-NLS-1$
         boolean unsafeMode = JsonUtils.extractBooleanArgument(params, "yaxunitUnsafeMode", true); //$NON-NLS-1$
+        // Read both runner flags before the install pre-step writes the infobase: a malformed
+        // value must be refused before the engine has been installed, not after.
+        YaxunitTestRunner.updateBeforeLaunch(params);
+        YaxunitTestRunner.reuseRecent(params);
         String installSummary = null;
         if (installYaxunit)
         {

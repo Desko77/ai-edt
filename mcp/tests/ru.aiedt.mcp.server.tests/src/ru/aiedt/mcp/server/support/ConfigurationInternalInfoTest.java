@@ -18,7 +18,10 @@ import org.junit.Test;
 
 import com._1c.g5.v8.dt.metadata.mdclass.Configuration;
 import com._1c.g5.v8.dt.metadata.mdclass.ContainedObject;
+import com._1c.g5.v8.dt.metadata.mdclass.Language;
 import com._1c.g5.v8.dt.metadata.mdclass.MdClassFactory;
+
+import ru.aiedt.mcp.server.toolkit.ops.EditMetadataTool;
 
 /**
  * Guards the internal information a new configuration must carry.
@@ -104,5 +107,61 @@ public class ConfigurationInternalInfoTest
         // The state the eight projects on this machine are in, pinned so the difference the seeding
         // makes stays visible.
         assertTrue(MdClassFactory.eINSTANCE.createConfiguration().getContainedObjects().isEmpty());
+    }
+
+    /** The new base project's root Configuration is an MdObject and gets its generated synonym. */
+    @Test
+    public void aNewRootConfigurationGetsItsSynonym()
+    {
+        Configuration shell = created();
+        assertEquals("Probe", shell.getSynonym().get("ru")); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    /** An explicit root synonym wins and is kept as given. */
+    @Test
+    public void anExplicitRootSynonymIsKeptAsGiven()
+    {
+        EditMetadataTool.SynonymResult[] outcome = { null };
+        Configuration shell = BmConfigurationProjectHelper.newConfigurationShell("Расш_Проба", //$NON-NLS-1$
+            null, "Свой корень", outcome); //$NON-NLS-1$
+        assertEquals("Свой корень", shell.getSynonym().get("ru")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals(EditMetadataTool.SYNONYM_SOURCE_EXPLICIT, outcome[0].source);
+    }
+
+    /**
+     * The new extension root takes its language from the base configuration and its generated
+     * text from the new extension name without stripping the base or extension prefix.
+     */
+    @Test
+    public void aNewExtensionRootGetsItsSynonymWithoutPrefixStripping()
+    {
+        Configuration base = MdClassFactory.eINSTANCE.createConfiguration();
+        base.setNamePrefix("Расш_"); //$NON-NLS-1$
+        Language english = MdClassFactory.eINSTANCE.createLanguage();
+        english.setName("English"); //$NON-NLS-1$
+        english.setLanguageCode("en"); //$NON-NLS-1$
+        base.setDefaultLanguage(english);
+        Configuration extensionRoot = MdClassFactory.eINSTANCE.createConfiguration();
+        EditMetadataTool.SynonymResult generated = BmExtensionProjectHelper.applyRootSynonym(
+            extensionRoot, base, "Расш_НовыйОтчет", null); //$NON-NLS-1$
+
+        assertTrue(generated.applied);
+        assertEquals("Расш_Новый отчет", extensionRoot.getSynonym().get("en")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals(EditMetadataTool.SYNONYM_SOURCE_GENERATED, generated.source);
+        assertTrue(extensionRoot.getSynonym().get("ru") == null); //$NON-NLS-1$
+    }
+
+    /** An explicit synonym of the extension root wins over generation. */
+    @Test
+    public void anExplicitExtensionRootSynonymIsKeptAsGiven()
+    {
+        Configuration base = MdClassFactory.eINSTANCE.createConfiguration();
+        Configuration extensionRoot = MdClassFactory.eINSTANCE.createConfiguration();
+        EditMetadataTool.SynonymResult explicit = BmExtensionProjectHelper.applyRootSynonym(
+            extensionRoot, base, "Расш_НовыйОтчет", "Мой корень"); //$NON-NLS-1$ //$NON-NLS-2$
+
+        assertTrue(explicit.applied);
+        assertEquals("Мой корень", extensionRoot.getSynonym().get("ru")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals(EditMetadataTool.SYNONYM_SOURCE_EXPLICIT, explicit.source);
     }
 }

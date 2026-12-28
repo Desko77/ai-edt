@@ -6,8 +6,10 @@
 
 package ru.aiedt.mcp.server.settings;
 
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Set;
 
 /**
@@ -152,6 +154,91 @@ public enum ToolProfile
     public Set<String> getUnlistedTools()
     {
         return unlistedTools;
+    }
+
+    /**
+     * Resolves a preset ID as it may be written in the session environment variable: the enum name,
+     * ignoring case and surrounding whitespace.
+     * <p>
+     * {@link #CUSTOM} is deliberately not selectable: it names the absence of a preset, not a set of
+     * tools a process could run under. The accepted IDs and their order are what
+     * {@link #selectableIds()} reports in a warning.
+     * </p>
+     *
+     * @param value the raw ID; may be <code>null</code>, blank or unknown
+     * @return the preset, or <code>null</code> when the value selects none
+     */
+    public static ToolProfile fromId(String value)
+    {
+        if (value == null)
+        {
+            return null;
+        }
+        String id = stripWhitespace(value);
+        if (id.isEmpty())
+        {
+            return null;
+        }
+        for (ToolProfile preset : values())
+        {
+            if (preset != CUSTOM && preset.name().equalsIgnoreCase(id))
+            {
+                return preset;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Strips surrounding whitespace including non-breaking spaces and a byte-order mark.
+     * {@link String#trim()} stops at control characters below U+0021 and {@link String#strip()}
+     * follows {@link Character#isWhitespace}, which is false for U+00A0, so a preset id copied
+     * with a non-breaking space would otherwise be rejected.
+     *
+     * @param value the raw value; may be <code>null</code>
+     * @return the value without surrounding whitespace and non-breaking spaces
+     */
+    static String stripWhitespace(String value)
+    {
+        if (value == null)
+        {
+            return null;
+        }
+        int start = 0;
+        int end = value.length();
+        while (start < end && isSurroundingSpace(value.charAt(start)))
+        {
+            start++;
+        }
+        while (end > start && isSurroundingSpace(value.charAt(end - 1)))
+        {
+            end--;
+        }
+        return value.substring(start, end);
+    }
+
+    private static boolean isSurroundingSpace(char c)
+    {
+        return Character.isWhitespace(c) || Character.isSpaceChar(c) || c == '\uFEFF';
+    }
+
+    /**
+     * The preset IDs a caller may name, in declaration order. {@link #CUSTOM} is excluded because
+     * it has no sets of its own and cannot be selected.
+     *
+     * @return an unmodifiable list of preset IDs, never <code>null</code>
+     */
+    public static List<String> selectableIds()
+    {
+        List<String> ids = new ArrayList<>();
+        for (ToolProfile preset : values())
+        {
+            if (preset != CUSTOM)
+            {
+                ids.add(preset.name());
+            }
+        }
+        return Collections.unmodifiableList(ids);
     }
 
     /**

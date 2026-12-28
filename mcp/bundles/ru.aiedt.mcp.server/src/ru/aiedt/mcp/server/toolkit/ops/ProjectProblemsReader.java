@@ -35,6 +35,7 @@ import ru.aiedt.mcp.server.Activator;
 import ru.aiedt.mcp.server.settings.ToolParamSettings;
 import ru.aiedt.mcp.server.wire.SchemaComposer;
 import ru.aiedt.mcp.server.wire.JsonUtils;
+import ru.aiedt.mcp.server.wire.MarkdownContainment;
 import ru.aiedt.mcp.server.wire.ToolResult;
 import ru.aiedt.mcp.server.session.SessionChangeTracker;
 import ru.aiedt.mcp.server.toolkit.IMcpTool;
@@ -470,13 +471,14 @@ public class ProjectProblemsReader
             }
             catch (IllegalArgumentException e)
             {
-                return "# Request Failed\n\n" + e.getMessage(); //$NON-NLS-1$
+                return "# Request Failed\n\n" + MarkdownContainment.data(e.getMessage()); //$NON-NLS-1$
             }
 
             if (projectName != null && !projectName.isEmpty()
                 && !ResourcesPlugin.getWorkspace().getRoot().getProject(projectName).exists())
             {
-                return "# Request Failed\n\n" + ProjectResolver.describeNotFound(projectName); //$NON-NLS-1$
+                return "# Request Failed\n\n" //$NON-NLS-1$
+                    + MarkdownContainment.data(ProjectResolver.describeNotFound(projectName));
             }
 
             String resolvedScope = scope == null ? "all" : scope.toLowerCase(Locale.ROOT); //$NON-NLS-1$
@@ -560,7 +562,8 @@ public class ProjectProblemsReader
         }
         catch (Exception e)
         {
-            return "# Request Failed\n\nCould not collect project errors: " + failureText(e); //$NON-NLS-1$
+            return "# Request Failed\n\nCould not collect project errors: " //$NON-NLS-1$
+                + MarkdownContainment.data(failureText(e));
         }
     }
 
@@ -674,7 +677,8 @@ public class ProjectProblemsReader
             // Not JSON at all; the refusal below says what was expected.
         }
         return "# Request Failed\n\nobjects must be a JSON array of FQN strings, " //$NON-NLS-1$
-            + "e.g. [\"Catalog.Products\", \"Document.SalesOrder\"] - got: " + raw; //$NON-NLS-1$
+            + "e.g. [\"Catalog.Products\", \"Document.SalesOrder\"] - got: " //$NON-NLS-1$
+            + MarkdownContainment.data(raw);
     }
 
     // --------------------------------------------------------------- baseline comparison
@@ -701,9 +705,10 @@ public class ProjectProblemsReader
      */
     static String baselineAbsentRefusal(String projectName)
     {
-        return "# Request Failed\n\nProject '" + projectName + "' has no recorded baseline. " //$NON-NLS-1$ //$NON-NLS-2$
-            + "Record one first: diagnostics operation=save_baseline projectName=" + projectName //$NON-NLS-1$
-            + "."; //$NON-NLS-1$
+        return "# Request Failed\n\nProject '" + MarkdownContainment.data(projectName) //$NON-NLS-1$ //$NON-NLS-2$
+            + "' has no recorded baseline. " //$NON-NLS-1$
+            + "Record one first: diagnostics operation=save_baseline projectName=" //$NON-NLS-1$
+            + MarkdownContainment.data(projectName) + "."; //$NON-NLS-1$
     }
 
     /**
@@ -719,9 +724,10 @@ public class ProjectProblemsReader
      */
     static String baselineUnreadableRefusal(String projectName, String why)
     {
-        return "# Request Failed\n\nThe baseline of project '" + projectName + "' cannot be read: " //$NON-NLS-1$ //$NON-NLS-2$
-            + why + ". Record it again: diagnostics operation=save_baseline projectName=" //$NON-NLS-1$
-            + projectName + "."; //$NON-NLS-1$
+        return "# Request Failed\n\nThe baseline of project '" + MarkdownContainment.data(projectName) //$NON-NLS-1$ //$NON-NLS-2$
+            + "' cannot be read: " //$NON-NLS-1$
+            + MarkdownContainment.data(why) + ". Record it again: diagnostics operation=save_baseline projectName=" //$NON-NLS-1$
+            + MarkdownContainment.data(projectName) + "."; //$NON-NLS-1$
     }
 
     /**
@@ -810,8 +816,8 @@ public class ProjectProblemsReader
         }
         catch (java.io.IOException failed)
         {
-            return "# Request Failed\n\nCould not read the baseline of project '" + projectName //$NON-NLS-1$
-                + "': " + failureText(failed); //$NON-NLS-1$
+            return "# Request Failed\n\nCould not read the baseline of project '" //$NON-NLS-1$
+                + MarkdownContainment.data(projectName) + "': " + MarkdownContainment.data(failureText(failed));
         }
         if (baseline == null)
         {
@@ -866,7 +872,8 @@ public class ProjectProblemsReader
         if (notCompared > 0)
         {
             builder.append("**Not compared:** the baseline covers only ") //$NON-NLS-1$
-                .append(String.join(", ", baseline.objects)).append("; ").append(notCompared) //$NON-NLS-1$
+                .append(MarkdownContainment.data(String.join(", ", baseline.objects))) //$NON-NLS-1$
+                .append("; ").append(notCompared) //$NON-NLS-1$
                 .append(" finding(s) of other objects stand outside the comparison.\n"); //$NON-NLS-1$
         }
         builder.append("\n"); //$NON-NLS-1$
@@ -1011,7 +1018,7 @@ public class ProjectProblemsReader
             if (!ResourcesPlugin.getWorkspace().getRoot().getProject(projectName).exists())
             {
                 return new BaselineSnapshot("# Request Failed\n\n" //$NON-NLS-1$
-                    + ProjectResolver.describeNotFound(projectName));
+                    + MarkdownContainment.data(ProjectResolver.describeNotFound(projectName)));
             }
             String gate = ProjectStateGuard.checkReadyOrWait(projectName, READY_WAIT_MS);
             if (gate != null)
@@ -1042,7 +1049,7 @@ public class ProjectProblemsReader
         catch (Exception e)
         {
             return new BaselineSnapshot("# Request Failed\n\nCould not collect project errors: " //$NON-NLS-1$
-                + failureText(e));
+                + MarkdownContainment.data(failureText(e)));
         }
     }
 
@@ -1115,7 +1122,7 @@ public class ProjectProblemsReader
             return ""; //$NON-NLS-1$
         }
         return "# Addresses Not In The Model\n\n" //$NON-NLS-1$
-            + "The project holds no object under: " + String.join(", ", missing) //$NON-NLS-1$ //$NON-NLS-2$
+            + "The project holds no object under: " + MarkdownContainment.data(String.join(", ", missing)) //$NON-NLS-1$ //$NON-NLS-2$
             + ".\nNothing below is filtered to " + (missing.size() == 1 ? "that address" : "them") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             + " - check the spelling of the FQN.\n\n"; //$NON-NLS-1$
     }
@@ -1147,11 +1154,11 @@ public class ProjectProblemsReader
         StringBuilder builder = new StringBuilder("# Nothing Found\n\n"); //$NON-NLS-1$
         if (resolvedScope != null && !resolvedScope.isEmpty())
         {
-            builder.append("Scope: **").append(resolvedScope).append("**\n"); //$NON-NLS-1$ //$NON-NLS-2$
+            builder.append("Scope: **").append(MarkdownContainment.data(resolvedScope)).append("**\n"); //$NON-NLS-1$ //$NON-NLS-2$
         }
         if (projectName != null && !projectName.isEmpty())
         {
-            builder.append("Project: **").append(projectName).append("**\n"); //$NON-NLS-1$ //$NON-NLS-2$
+            builder.append("Project: **").append(MarkdownContainment.data(projectName)).append("**\n"); //$NON-NLS-1$ //$NON-NLS-2$
         }
         // Named whether or not it was passed. The severity filter is the one that
         // silently empties an answer: it defaults to the ERROR group, and a check
@@ -1161,11 +1168,12 @@ public class ProjectProblemsReader
         builder.append("Severity: ").append(describeSeverityFilter(severity)).append("\n"); //$NON-NLS-1$ //$NON-NLS-2$
         if (checkId != null && !checkId.isEmpty())
         {
-            builder.append("Check: `").append(checkId).append("`\n"); //$NON-NLS-1$ //$NON-NLS-2$
+            builder.append("Check: ").append(MarkdownContainment.codeSpan(checkId)).append("\n"); //$NON-NLS-1$ //$NON-NLS-2$
         }
         if (objects != null && !objects.isEmpty())
         {
-            builder.append("Objects: ").append(String.join(", ", objects)).append("\n"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            builder.append("Objects: ").append(MarkdownContainment.data(String.join(", ", objects))) //$NON-NLS-1$ //$NON-NLS-2$
+                .append("\n"); //$NON-NLS-1$
         }
         builder.append("\nNothing matches the given criteria."); //$NON-NLS-1$
         if (!isEveryLevel(severity))
@@ -1880,7 +1888,8 @@ public class ProjectProblemsReader
         }
 
         StringBuilder builder = new StringBuilder("# Configuration Issues\n\n"); //$NON-NLS-1$
-        builder.append("**Scope:** ").append(scopeOrAll(resolvedScope)).append("\n"); //$NON-NLS-1$ //$NON-NLS-2$
+        builder.append("**Scope:** ").append(MarkdownContainment.data(scopeOrAll(resolvedScope))) //$NON-NLS-1$
+            .append("\n"); //$NON-NLS-1$
         builder.append("**Found:** ").append(errors.size()); //$NON-NLS-1$
         if (errors.size() >= limit)
         {
@@ -1980,10 +1989,11 @@ public class ProjectProblemsReader
         }
 
         StringBuilder builder = new StringBuilder("# Configuration Issues (compact)\n\n"); //$NON-NLS-1$
-        builder.append("**Scope:** ").append(scopeOrAll(resolvedScope)).append("\n"); //$NON-NLS-1$ //$NON-NLS-2$
+        builder.append("**Scope:** ").append(MarkdownContainment.data(scopeOrAll(resolvedScope))) //$NON-NLS-1$
+            .append("\n"); //$NON-NLS-1$
         if (projectName != null && !projectName.isEmpty())
         {
-            builder.append("**In project:** ").append(projectName).append("\n"); //$NON-NLS-1$ //$NON-NLS-2$
+            builder.append("**In project:** ").append(MarkdownContainment.data(projectName)).append("\n"); //$NON-NLS-1$ //$NON-NLS-2$
         }
         builder.append("**Total markers:** ").append(errors.size()); //$NON-NLS-1$
         if (errors.size() >= scanCap)
@@ -2000,7 +2010,7 @@ public class ProjectProblemsReader
         checkList.sort((left, right) -> Integer.compare(right.getValue(), left.getValue()));
         for (Map.Entry<String, Integer> entry : checkList)
         {
-            builder.append("| `").append(entry.getKey()).append("` | ").append(entry.getValue()) //$NON-NLS-1$ //$NON-NLS-2$
+            builder.append("| `").append(MarkdownTableHelper.escapeForTable(entry.getKey())).append("` | ").append(entry.getValue()) //$NON-NLS-1$ //$NON-NLS-2$
                 .append(" | ").append(MarkdownTableHelper.escapeForTable(truncate(checkExamples.get(entry.getKey())))) //$NON-NLS-1$
                 .append(" |\n"); //$NON-NLS-1$
         }

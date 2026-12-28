@@ -5,7 +5,22 @@ runner). Operation names accept both `snake_case` and `camelCase`.
 
 This file is a map, not a contract. The authoritative catalogue is the server itself: call
 `operation=help` on a facade for its operations, and `operation=help topic=<operation>` for the
-parameters of one. When this file and the server disagree, the server is right.
+contract of one where the facade offers operation topics. When this file and the server disagree,
+the server is right. A facade that uses the shared help renderer answers an operation topic with a
+contract whose text says where it came from (`Source: ...`) and embeds the same contract as a fenced
+JSON document: `contractVersion` 1, `tool`, `operation`, `source`, and `arguments` with `name`,
+`type`, `scope`, `declaredInSchema`, `shapeValid`, `description`, `form`, and `default`,
+`allowedValues`, `conditions` where the schema or the operation declares them; `purpose` is present
+where the facade passes one. `requiredness` says how far requiredness was derived: `"schema"` means
+each argument carries `required` as its schema declares it; `"notDerivedForThisOperation"` (with
+`schemaRequires`) is built from the operation-parameter map and omits `required` from every
+argument; `"unionSchema"` (with `schemaRequires`) is the facade's whole union schema, where only
+the arguments the schema itself requires (the selector) carry `required: true` and the rest carry
+no `required` claim. `requirednessNote` explains why requiredness is open where the contract
+carries one. Parse that block when a program needs the contract; the readable text repeats the
+readable facts. `edit_form`, `launch_debugger`,
+`yaxunit_tests`, `naparnik`, `self_upkeep` and `external_object_workshop` keep their older help
+form, and `ordinary_forms` returns its own `operationHelp` shape.
 
 ## Compact catalogue and full help
 
@@ -24,10 +39,15 @@ The resource does not replace operation help or the call's own checks.
 
 | Facade | Operations |
 |---|---|
-| `code_search` | `text_search`, `object_references`, `method_references`, `resolve_symbol`, `call_hierarchy`, `symbol_info`, `content_assist`, `outgoing_structures`, `help` |
-| `insights` | `project_metrics`, `dependency_graph`, `compare_configurations`, `compare_three_way`, `detect_query_anti_patterns`, `generate_health_snapshot`, `impact_analysis`, `object_summary`, `describe_db_tables`, `semantic_metadata_search`, `help` |
+| `code_search` | `text_search`, `object_references`, `method_references` (text candidates; use `call_hierarchy` when the module and method are known), `resolve_symbol`, `call_hierarchy`, `symbol_info`, `content_assist`, `outgoing_structures`, `help` |
+| `insights` | `project_metrics`, `dependency_graph`, `compare_configurations`, `compare_three_way`, `detect_query_anti_patterns`, `generate_health_snapshot`, `impact_analysis`, `object_summary`, `describe_db_tables`, `semantic_metadata_search`, `subscription_handlers`, `help` |
 | `security_audit` | `audit_role_rights`, `find_rls_violations`, `sensitive_data_scan`, `help` |
 | `support_registry` | `status`, `list_objects`, `object_mode`, `snapshot_modes`, `restore_modes`, `help` |
+
+`code_search operation=text_search` preserves walk order even when reading files in parallel.
+`maxResults` caps the first hits shown, not the total counted. A budget or operator stop keeps
+only the prefix of the scan, and a failed flexible-whitespace retry can report partial hits.
+Do not treat these partial results as a complete search.
 
 `detect_query_anti_patterns` and `find_rls_violations` narrow to a module (`moduleFqn`) and a method
 (`methodName`), `project_metrics` to a subsystem (`subsystemName`, nested ones included),
@@ -84,7 +104,7 @@ message. The name dictionary matches whole identifier words, so `Setting` is not
 The answer carries `statistics.omittedBelowSeverityFilter` for what the severity filter dropped.
 | `docs_lookup` | `get_platform_documentation`, `get_object_help`, `help` |
 | `workspace_marks` | `get_tags`, `get_objects_by_tags`, `get_bookmarks`, `get_tasks`, `help` |
-| `git` | `status`, `branches`, `log`, `commit`, `checkout`, `show_file_changes`, `revert_file`, `create_merge_restore_point`, `restore_merge_point` |
+| `git` | `status`, `branches`, `log`, `commit`, `checkout`, `show_file_changes`, `revert_file`, `create_merge_restore_point`, `restore_merge_point`, `delete_merge_restore_point` |
 | `cluster_admin` | `get_clusters`, `create_cluster`, `update_cluster`, `delete_cluster`, `add_to_cluster`, `remove_from_cluster`, `help` |
 | `tag_admin` | `create_tag`, `update_tag`, `delete_tag`, `assign_tag`, `unassign_tag`, `help` |
 
@@ -253,11 +273,22 @@ Writing operations are refused by Read-only, Debug & Test and Code Review throug
 `edit_metadata_writes` door, before the project is read; a batch carrying a writing operation is
 not started at all and names the blocked entries in `presetBlocked`. The reading operations
 (`help`, `get_template_content`, `get_route_map`, `list_pictures`, `list_form_appearance_rules`)
-and ordinary `dryRun` previews keep working. `sync_export` and `rename_metadata_object` have no
-preview and are refused with `dryRun=true` as well. `remove_object` and `delete_metadata_object`
-honor explicit `dryRun=true` as a preview even with `confirm=true`, but their existing preset gate
-is unchanged and refuses the preview under those presets too. The refusal names the facade and the
-preset.
+and ordinary `dryRun` previews keep working. `sync_export` has no preview and is refused with
+`dryRun=true` as well. `remove_object`, `delete_metadata_object` and `rename_metadata_object`
+honor an explicit `dryRun=true` as a preview even with `confirm=true`, and `rename_metadata_object`
+also previews when `confirm` is omitted; a preview writes nothing. Their existing preset gate is
+unchanged and refuses the preview under those presets too. `rename_metadata_object` accepts
+`Type.Name` and a full child address `Type.Name.ChildType.ChildName` for Attribute, TabularSection,
+Dimension, Resource, Form, Template and Command - for example `Document.Order.Form.OrderForm`. A
+child address never renames the owner. Its dry run gives one number to each change the rename may
+switch off and repeats that number on every place of the change, so `disableIndices` removes all
+places of a number at once and an empty group takes no number; the write numbers the changes the same
+way, so a number read off the preview turns off exactly the change whose places carry it. Text
+mentions of the former name that no change rewrites are listed without a number - the rename leaves
+them as they are - and a text search that could not run is said so in the answer (`exactSearch`
+other than `searched`) instead of reading as a complete list. `delete_metadata_object` takes the same full child address,
+including a nested Form, Template or Command; an address without a child type or name is refused
+before anything is changed and never removes the owner. The refusal names the facade and the preset.
 
 Two things worth knowing before the first call:
 
@@ -284,6 +315,54 @@ Two things worth knowing before the first call:
   the inherited ones alone. `set_object_type` does not work there and does not say so: an adopted
   object keeps its types in the extension block, and setting a type wrote to a property it does not
   have while answering `applied:true`.
+
+### Synonyms on creation
+
+Creating operations take an optional `synonym`. Omitted or blank on a new metadata element with a
+synonym map, it is generated from the element name: `СуммаДокумента` gives `Сумма документа`,
+`АдресЭП` - `Адрес ЭП`, `ФормаСписка` - `Форма списка`. CamelCase words are split; acronyms
+stay whole, following ordinary words start lowercase, and underscores are kept. The configuration's
+own `namePrefix` is removed from the start only when the name starts with it and text remains after
+it: `Расш_ФормаСписка` with that prefix gives `Форма списка`, while the prefix alone, a foreign
+prefix, or an empty, blank or absent prefix removes nothing from the name. The technical name is never
+changed. The generated text is stored under the configuration's default language code (if that code
+is blank, under the language's name); `ru` is the fallback only when the configuration or its
+default language cannot be read. An explicit `synonym` wins over generation: a plain string is
+trimmed and written under that default language, and a JSON object of language codes replaces the
+whole synonym map. An invalid map is refused whole,
+leaving the map unchanged. `synonymApplied` and `synonymSource` (`explicit` or `generated`) report
+the outcome; a write failure answers `synonymApplied=false` with `synonymNotSet.reason`. An omitted
+`synonym` does not overwrite a non-blank synonym of an existing element; a blank synonym may be
+backfilled on an idempotent add. `synonym` is read by `edit_metadata` creation operations
+(`create_object`, `add_object_attribute`, `add_tabular_section`, `add_tabular_section_attribute`,
+`create_object_command`, `add_register_field`, `add_addressing_attribute`, `add_accounting_flag`,
+`add_ext_dimension_accounting_flag`, `add_recalculation`, `add_recalculation_dimension`,
+`add_enum_value`, `add_url_template`, `add_url_template_method`, `create_web_service`,
+`add_web_service_operation`, `add_operation_parameter`, `create_http_service`, `create_form`,
+`add_template`, `create_report_schema`, `add_metadata_attribute`), and by `dcs_workshop create_schema`,
+`mxl_workshop create_template`, `project_admin operation=create_project` (or `create_project`),
+`extension_workshop create_extension_project`, `external_object_workshop create`,
+`external_data_source_workshop` `add_table` / `add_field` / `add_function`, and
+`ordinary_forms create_form`.
+
+Root exceptions:
+
+- `create_project`: the new configuration has no default language yet, so a generated synonym is
+  stored under `ru`; there is no `namePrefix` to strip.
+- `extension_workshop create_extension_project`: the language is the base configuration's default
+  language (or `ru` when it cannot be read); the text is generated from the new extension name with
+  no `namePrefix` stripped, including one the new extension itself is given.
+- `external_object_workshop create`: the language is the default language of the accessible parent
+  configuration named by `parentProjectName`, otherwise `ru`; no `namePrefix` is stripped. An
+  explicit language map is kept as given.
+- `add_predefined_item` has no synonym map: its presentation `description` uses the same generator
+  when not given explicitly.
+- `ordinary_forms create_form` stores the synonym under `language` (configuration default, `ru`
+  fallback), reports `synonymSource`, and defaults `title` to the synonym; its `model.synonym`
+  carries the text. Unlike the metadata routes above, it does not add `synonymApplied`.
+
+When a synonym is written, the metadata routes report `synonym`, `synonymApplied` and
+`synonymSource`; `ordinary_forms create_form` is the exception described above.
 
 ### Localized object presentations
 
@@ -782,6 +861,48 @@ ready to send, with a detail beside it when there is one. A project that is not 
 close to the name given; an owner that is not found in a metadata write hints
 `insights operation=semantic_metadata_search` with the object's name as the query.
 
+Use `insights operation=semantic_metadata_search` to find objects and nested metadata by name,
+localized synonym, or comment. `query` requires all words in any order; use `|` between complete
+alternatives you supply, e.g. `возврат от клиента|возврат покупателя`. Simple Russian inflections
+and `е`/`ё` are matched; short words must be whole words. `*`, `?`, and `\` are literal.
+`metadataType` filters owners (e.g. `Catalog` or `Справочник`), and `limit` caps rows (50 by default,
+100 at most). Read `scope` and `incomplete` before treating an empty answer as absence. An EDT
+fallback covers top-level objects only. Use `fqn` in operations that resolve nested addresses;
+with `get_metadata_details`, pass the whole `fqn`: `Catalog.X.Attribute.Y` answers with the card
+of that attribute, `Catalog.X.TabularSection.T` with the tabular section and its attributes,
+`Document.X.Form.F` with the form. The card opens with the full address and names the kind, the
+synonym, the comment, the type and the notable properties; `full: true` widens it to every
+property, and `outline` / `sections` act on it (`Properties`, `All Properties` with `full`, and
+`Attributes` for a tabular section). A standard attribute the model does not store
+(`Document.X.StandardAttribute.Date`) is shown with the platform defaults and marked as not
+saved; reading writes nothing. A standard attribute is also named in Russian, in any case
+(`Document.X.StandardAttribute.Дата`): the name is translated through the owner's standard
+fields, the card opens with the canonical English address, and a refusal lists both spellings
+of the attributes the platform provides. A part that does not resolve is refused by name with the close
+ones, never answered with the owner's card. The owner's own card is still the two-segment
+address with `sections`, e.g. `Catalog.X` and `Attributes` or `Tabular Sections`. A predefined
+item has an owner `fqn` and `elementName`.
+For common names, `sampleFqns` gives up to three examples from `ownerCount` owners.
+
+`insights operation=subscription_handlers` finds applicable event subscriptions in one selected
+`projectName`. Pass `objectFqn=Catalog.Products` or `Справочник.Products` and optionally
+`event=BeforeWrite` or `ПередЗаписью`. Omit `event` for all events. The operation matches full
+source types (object, manager, record set and similar value kinds), common categories and
+nested defined types. It does not confuse `CatalogRef.Products` with `CatalogObject.Products`.
+The bare `RecalculationRecordSet` refers to nested recalculations, not top-level objects;
+it neither matches nor makes a subscription unresolved or partial on its own.
+
+Read `matches` and `unresolved` together. A match with an unread branch carries `unreadSource`
+and is not repeated in `unresolved`. For `unsupportedSourceType`, the affected row in either
+list gives the exact type names in `unsupportedSourceTypes`. Each match indexes the `handlers` and `reasons` arrays
+starting at zero. Handler names are declarations; `handlerVerification: "notChecked"` does not
+confirm method existence. `limit` caps each list (default 50, maximum 200), not the counts;
+`truncated` flags omitted rows. With `countsComplete: false`, counts are partial because of a
+stop. Only after a full scan, `eventDeclared: false` means no read subscription declares the
+requested event; `declaredEvents` suggests up to 10 event names from the project. `missingEvent`
+on a row describes the subscription's own missing event, not an unread source. With
+`baseConfigurationScanned: false`, the answer covers the extension only.
+
 `tools/list` publishes MCP `annotations`: `readOnlyHint` and `idempotentHint` on the tools that
 change nothing, `openWorldHint=false` on everything that stays on the machine. The class is read off
 the Read-only preset, so it matches what that preset switches off; a facade that gates its writes by
@@ -847,10 +968,11 @@ answer advises `revalidate_objects`: the model still holds the previous state un
 `create_merge_restore_point` records the project files as a restore point and answers `pointId`,
 `kind` (a commit, or a copy of every file) with `commit` or `copyPath`, `files` and `fileCount`. A
 point that cannot be taken answers `mergeStarted: false` and names the storage directory and the
-reason. `restore_merge_point` takes `pointId`, the project's latest point when it is left out, and
-puts those files back, listing `restoredFiles` with `restoredCount`, the files whose bytes already
-matched in `unchangedFiles`, and the files the point does not hold in `removedFiles`, which name
-only the files that were really removed. A file that already matches the point is not rewritten.
+reason. `restore_merge_point` takes a required `pointId`; a missing or blank id is refused before
+any file is written, and the latest point is not selected for you. It puts those files back,
+listing `restoredFiles` with `restoredCount`, the files whose bytes already matched in
+`unchangedFiles`, and the files the point does not hold in `removedFiles`, which name only the
+files that were really removed. A file that already matches the point is not rewritten.
 A restore that stops halfway still names what it did not put back in `unrestoredFiles`, still
 removes the extras and still refreshes the workspace; an extra that could not be deleted is named
 with its reason in `cleanupFailures`, a failed workspace refresh in `refreshFailure`, and either
@@ -859,7 +981,8 @@ outside git is served from a copy of its directory. `delete_merge_restore_point`
 `pointId` and drops that point - the ref or the copy and the index entry; no project file is
 touched, and a point of another project is refused. A ref or a copy directory that could not be
 deleted is an error with the reason, and the index entry is kept so the point can be deleted
-again. See `expected-behavior.md` for what such a point covers.
+again. The point and the restore cover project files only: the infobase is not copied and is not
+rolled back. See `expected-behavior.md` for the way back from a merge.
 
 The writes `commit`, `checkout`, `revert_file`, `restore_merge_point`, `create_merge_restore_point`
 and `delete_merge_restore_point` are switched by presets under the names `git_commit`,
@@ -877,14 +1000,14 @@ Not every tool belongs to a facade. These are called by name.
 | Tool | Use it for |
 |---|---|
 | `get_metadata_objects` | The objects of a configuration, filtered by type and name. Omit `projectName` to search every open project at once - useful when you are looking for where an object lives. The synonym language is resolved from its code and Markdown cells are escaped; against an external project the type filter is not claimed. |
-| `get_metadata_details` | One object in depth: attributes, tabular sections, forms, modules. |
+| `get_metadata_details` | One object in depth: attributes, tabular sections, forms, modules. A nested address opens the element itself. |
 | `get_command_interface` | The command interface of a subsystem: what it shows and in what order. Checks that the project is ready and reads the interface inside a model read transaction. A nested subsystem address is taken in both forms, `Subsystem.A.Subsystem.B` and `Subsystem.A.B`. |
 | `generate_event_handlers` | Handler stubs for the events of an OBJECT module - catalogs, documents, registers. Not for form handlers: those come from the form operations of `edit_metadata`. Read the stub before relying on it; the parameter lists come from a table here, not from the platform. |
 | `copy_object` | Copies an object into another project as its own, not adopted; forms, modules and presentation travel with it. |
 | `find_dead_code` | Exported methods without detected callers. First collects literal-name calls, including forms and modules outside the candidate filters, then checks candidates. Attempted-load limits are independent: 5,000 candidate modules and 20,000 outside-scope modules, including failed loads. Methods called by name do not consume the result limit. A partial, cancelled or unreadable scope is reported explicitly; an empty partial result is not proof that no candidates exist. |
 | `dcs_search` | Finds data composition schemas by what is inside them. |
 | `code_template` | Ready code patterns instead of writing a familiar shape from memory. |
-| `naparnik` | Whether 1C:Naparnik is installed, which version, and whether that version is one of the supported `1.0.7`, `1.0.8`, `1.1.0`. `status` only lists bundles. `probe=true` checks each link and starts the Naparnik UI bundle if it is not already running. `ask` sends one question to 1C:Naparnik 1.0.7, 1.0.8 or 1.1.0 (`projectName`, `question` up to 20000 characters, `conversationId`, `replyTo` only together with `conversationId`, `maxToolRounds` 1..30 default 10 and always sent positive, `timeoutSeconds` 30..1800 default 300, `waitSeconds` 1..120 default 30, `runKey`, `cancel` only with `runKey`). The question, and whatever Naparnik's tools read, goes to the 1C:Naparnik service. The bridge (`mcpNaparnikBridgeEnabled`) is off by default. With it on, `ask` allows only the read tools, including service knowledge-base reads named `mcp__knowledge-hub__` and starting `Search_`, `Fetch_`, `Diff_` or `Get_` (`allowedServiceTools`), unless `mcpNaparnikAllToolsEnabled` is on (off by default): then the request carries no tool filter, and Naparnik may change metadata, write files and execute code in EDT. An answer with no text and no tool call is refused, with `conversationId` and `replyTo` kept for asking again; no text after tool calls is a success with `answerEmpty: true`. Read-only, Debug & Test and Code Review disable `naparnik` in both modes. One question at a time; past `waitSeconds` the answer is Pending with a `runKey`. |
+| `naparnik` | Whether 1C:Naparnik is installed, which version, and whether that version is one of the supported `1.0.7`, `1.0.8`, `1.1.0`, `1.1.1`. `status` only lists bundles. `probe=true` checks each link and starts the Naparnik UI bundle if it is not already running. `ask` sends one question to 1C:Naparnik 1.0.7, 1.0.8, 1.1.0 or 1.1.1 (`projectName`, `question` up to 20000 characters, `conversationId`, `replyTo` only together with `conversationId`, `maxToolRounds` 1..30 default 10 and always sent positive, `timeoutSeconds` 30..1800 default 300, `waitSeconds` 1..120 default 30, `runKey`, `cancel` only with `runKey`). The question, and whatever Naparnik's tools read, goes to the 1C:Naparnik service. The bridge (`mcpNaparnikBridgeEnabled`) is off by default. With it on, `ask` allows only the read tools, including service knowledge-base reads named `mcp__knowledge-hub__` and starting `Search_`, `Fetch_`, `Diff_` or `Get_` (`allowedServiceTools`), unless `mcpNaparnikAllToolsEnabled` is on (off by default): then the request carries no tool filter, and Naparnik may change metadata, write files and execute code in EDT. An answer with no text and no tool call is refused, with `conversationId` and `replyTo` kept for asking again; no text after tool calls is a success with `answerEmpty: true`. Read-only, Debug & Test and Code Review disable `naparnik` in both modes. One question at a time; past `waitSeconds` the answer is Pending with a `runKey`. |
 | `get_mcp_history` | What has been called on this server recently, with arguments and answers. Useful for retracing your own steps; a person reads the same buffer from the status bar. A record carries `arbitratedBy` (`tool` / `signal` - whether the operator answered the agent from the status bar instead of the tool), `deliveryStatus` (`delivered` / `failed`) and, for a signal, `signalType` and `signalNote`; `stats` carries `interrupted` and `undelivered` on top of `success` and `failure`. |
 | `self_status` | Server, EDT services, queue and heap. Ask when the server answers but one operation misbehaves. |
 | `marker_corrections` | Applies the fix the check that raised a finding offers, rather than inventing a repair by hand. Its own `list` and `apply` operations; it is NOT an operation of `diagnostics`. |
@@ -893,7 +1016,8 @@ Not every tool belongs to a facade. These are called by name.
 Three more are reached through a facade rather than by name, because the Canonical preset hides
 them: `extension_workshop operation=list_interceptors`, `project_admin operation=self_upkeep` and
 `project_admin operation=answer_dialog`. `list_interceptors` reads the annotation only where it is
-declared: an annotation commented out (`// &Перед(...)`) is not an interceptor.
+declared: an annotation commented out (`// &Перед(...)`) is not an interceptor. The contract of
+`self_upkeep` is in "Plugin self-update" below.
 
 Debug & Test switches off the destructive members of the applications group by name, so these are
 refused under it both as a direct call and as the facade operation: `update_database`,
@@ -902,6 +1026,119 @@ refused under it both as a direct call and as the facade operation: `update_data
 `uninstall_extension`, `set_infobase_credentials`, `register_infobase`, `branch_infobase`,
 `create_launch_config`, `sync_control`, `resync_to_disk`, `restart_edt`, `answer_dialog`,
 `self_upkeep`.
+
+## Plugin self-update
+
+`project_admin operation=self_upkeep` is the Canonical route to the standalone `self_upkeep` tool;
+the standalone name stays callable with the same arguments. The action argument is `action`, not
+`operation`: `status` (default), `check`, `install`, `check_local`, `install_local` or `help`;
+an unknown action is refused with
+the accepted list. Switching `self_upkeep` off in the tool settings also switches off the facade
+operation: the facade checks the gate and refuses rather than bypassing it.
+
+`status` reports what is already known without touching the network. `check` asks the saved update
+site now, ignoring the daily throttle and the background lookup switch, only when the saved address
+is accepted and the state permits work (`manualRunnable()` and `mayStartWork`). With an accepted
+address and a permitted state the call blocks until the site answers or its 60-second network
+deadline expires. When the saved address is empty or rejected, or the state forbids starting work,
+`check` does not touch the network and immediately returns the current ledger snapshot
+(`ledger.current()`), publishing no new state and not replacing `note`. In `restart_pending` it
+starts nothing and returns the current state as well. Neither `status` nor `check` issues a
+`runKey`. The answer carries `state`, `updateAvailable`, `canInstall`, `managed`, `watcherRunning`
+and `nextStep`, and, when the loaded OSGi bundle has a version, `runningVersion` with that bundle's
+full qualifier. It also carries, when known, `site`, `installedVersion`, `offeredVersion`,
+`checkedAtMillis` and `note`. `runningVersion` is the code answering the call, not a substitute for
+the p2 profile fields. In `restart_pending` the version awaiting the next start is
+`pendingVersion` instead of `offeredVersion`. `check_failed`, `cancelled` and `timed_out` are errors
+(`success: false`), with the reason in `note` when present and the next step in `nextStep`.
+
+`install` requires `confirm` in one of the true spellings the boolean reader accepts: `true`, `1` or
+`yes` (case-insensitive, surrounding spaces ignored), and `version` set to the `offeredVersion` from
+the `status` or `check` answer shown to the user. A missing or blank `confirm`, `false`, `0`, `no`
+or another value is refused before the install. A missing, blank, malformed or mismatching version
+is refused too, as is an install with no offer on the table or while another update operation is
+already running; nothing is queued in any of these cases. It installs the named version, not
+whatever the site holds when the job runs. If the offer changed after the user saw it, the refusal
+names the version shown and the new one, and the newer offer stays on the table.
+`ReleaseSweep.installNow` checks the approved version against the current offer again before
+provisioning starts; a mismatch ends the attempt as `check_failed` with the reason in `note` and
+installs nothing. The saved update site is compared with the site the offer came from as well:
+editing the address does not redirect an approved install to another site.
+
+A successful `install` does not wait for p2 or hold the call: it returns at once with
+`state=installing` and starts the single shared `ReleaseJobs` background job (the same runner the
+settings page and the status bar use). There is no `runKey` to remember or pass: poll
+`action=status`. While the job runs, `status` answers `installing`, and another `install` is refused
+with `Another AI-EDT update operation is already running` without starting a second job. When the
+job settles, `status` reports `restart_pending` on success, or one of the error states
+`check_failed`, `cancelled` and `timed_out`.
+
+`restart` applies to `install` and `install_local`, defaults to `true` and uses the same boolean spellings: a
+missing or blank value means `true`, `false`/`0`/`no` turns it off, and `true`/`1`/`yes` turns it on.
+An invalid value is refused before the install. The site-based `install` runs in the background; when
+it finishes in `restart_pending`, the tool runs `restart_edt action=restart`. The MCP connection drops
+because the server runs inside EDT, so reconnect once `/health` answers again. With `restart=false`
+the profile stays updated and the old code keeps running until the next EDT start. While the common
+update state is `restart_pending` after `install` or `install_local`, no new check or install starts
+until EDT restarts.
+
+`check_local` reads only the separate `mcpUpkeepLocalSource` directory, never the saved update site.
+It requires the category IU marker `org.eclipse.equinox.p2.type.category=true`, snapshots a supported
+local Tycho repository, and returns a one-shot `offerId`, exact normalized
+`source`, installed version and offered version. `install_local` requires `confirm=true` and those
+exact source, `version=<offeredVersion>` and offerId values. Only a new check that starts work
+invalidates the offer; a busy check preserves it. A change to the selected source also invalidates
+the offer. Unlike the site-based background install, `install_local` completes synchronously and
+does not return `state=restart_pending`. On success, `installedVersion` is the version before
+installation and `offeredVersion` is the version applied. After a successful local install, unless
+`restart=false`, the tool immediately runs `restart_edt action=restart`; false leaves the profile
+updated and the old code running until the next start. An unavailable source or repository outside
+the supported local artifact layout is refused before the p2 reader; install uses the local snapshot
+and leaves trust prompts to EDT.
+
+If the client times out or disconnects before receiving the `install_local` response, the outcome is
+unknown. Do not retry `install_local`: p2 may already have applied the update and the one-shot offer
+may have been consumed. Call `status` first. If it reports `state=restart_pending`, `pendingVersion`
+is the version installed in the profile and waiting for the next start; after EDT starts, compare
+`runningVersion` with it. A `dormant` state alone does not prove refusal; it can be a snapshot with no
+check or install in progress.
+
+If available, use `get_mcp_history` to inspect the list row for either `tool=project_admin` with
+`args` containing `operation=self_upkeep` and `action=install_local`, or `tool=self_upkeep` with
+`args` containing `action=install_local`. The row's `success` is the outcome of that install call,
+not of the history query. `deliveryStatus=delivered` means the server wrote the response to the
+connection; it does not guarantee the client received it. `deliveryStatus=failed` means the server
+could not write the response. `arbitratedBy` distinguishes a tool answer from an operator signal.
+Pass the row's `entryId` in a separate `get_mcp_history` call to retrieve saved arguments and answer,
+when present; full text may be unavailable even for a listed entry. History may not remain available
+after an EDT restart. If status and any available history do not establish the outcome, do not repeat
+the install blindly.
+
+Background checks are on by default, with `https://desko77.github.io/ai-edt/` as the update site and
+a 24-hour interval. An explicitly saved off setting stays off. When the watcher starts with the
+default settings, the initial state is `no_data`. Local sites are still disallowed by default.
+Manual `check` ignores the background switch and asks the site when the saved address is accepted
+and the state allows a check.
+
+Limits. A rejected address does not by itself make the manual `check` fail with `check_failed`: when
+the saved address is empty or rejected, or the state forbids starting work, the call only returns the
+current snapshot described above. The starting `check_failed` snapshot with the reason in `note` and
+`checkedAtMillis=0` is created by `Schedule.startingPoint()` only when the background lookup is on
+and the address is set but not accepted; the watcher publishes it at start or on a settings change.
+With the background lookup off the starting snapshot for a rejected address is `dormant`.
+
+The address must be `https`. Plain `http`, a `file:` URL with a host and credentials in the URL are
+refused. `file:` is accepted only with **Accept a local directory (file:) as the update site**
+enabled. Updating from a site requires an installation p2 manages: with `managed=false` (a PDE
+launch, dropins or another profile) there is nothing to update. Until releases are signed, p2 cannot
+verify what it downloads and may show EDT's own trust prompt; only a person at the keyboard can
+answer it. A site-based `install` through the tool runs in the background and may wait on that prompt
+for its 15-minute deadline; expiry ends as `timed_out`, and a user cancel in the Eclipse progress
+view ends as `cancelled`. `install_local` is synchronous and does not return `state=restart_pending`.
+The site is not fetched again during install. Whoever controls the configured
+address decides what code would enter the IDE; the tool neither answers the trust prompt for the
+user nor changes the signature policy. Read-only, Debug & Test and Code Review switch `self_upkeep`
+off.
 
 ### Vanessa observation deadline and ownership
 
@@ -919,13 +1156,15 @@ The owned Windows launch builds its command line with the JDK `ProcessBuilder` s
 
 Use `cancel=true` with the key for cooperative cancellation. Before launch it prevents mutation; after launch the operation remains tracked until its worker actually exits, and the result can name a residual project. Cancellation never deletes a project. `dialogObservationAvailable=false` is explicit when no authoritative creation-owned dialog handle exists; do not infer authentication failure from elapsed time or a building state. A finished result can be collected once; an unknown or collected key is not a request to create again.
 
+`create_extension_project` takes `synonym` for the new extension root Configuration: omitted, it is generated from the extension name in the base configuration's default language (`ru` fallback) with no `namePrefix` stripped; explicit text is kept as given. When written, the answer carries `synonym`, `synonymApplied` and `synonymSource` (`explicit` or `generated`).
+
 ## Will this delivery break the extension
 
 Two questions, and neither answers the other.
 
 | Ask | Operation | What it reads |
 |---|---|---|
-| what new borrowing may involve | `extension_workshop operation=preview_borrow` | read-only; pass `projectName`, `objectFqn`, optionally `baseProjectName` and `includeChildren=true`. Candidates, already attached and unknown are separate. Does not predict objects EDT pulls in during adoption or bypass the facade's availability. An address that names a form also answers `formResources`, the resources the borrow will add, counted the same way |
+| what new borrowing may involve | `extension_workshop operation=preview_borrow` | read-only; pass `projectName`, `objectFqn`, optionally `baseProjectName` and `includeChildren=true`. Candidates, already attached and unknown are separate. Does not predict objects EDT pulls in during adoption or bypass the facade's availability. An address that names a form also answers `formResources`; its counters and the preview difference are below |
 | what a new delivery breaks in an extension | `extension_workshop operation=check_release_fitness` | declarations in the model: a borrowed object gone, a borrowed field gone, a field whose type moved, and a same-named object or attribute that is not the one adopted - a different `uuid` means a replacement, not the same object renamed. An adopted object or attribute with no adoption link (`objectBelonging=Adopted` and no `extendedConfigurationObject`) has no base to compare with: all of them together are ONE summary finding, `kind=adoption link`, carrying the counts of objects and attributes, a few example addresses and the way forward, and it comes after every real finding; `update_borrowed` lists those addresses under `notChecked` and writes no link, `borrow_object` writes it. A `uuid` or a type that cannot be read on a linked object is a finding saying so and on which side, never a silent agreement. Needs `baseProjectName`, the project the new delivery is loaded as |
 | what drifted in the extension and what apply would write | `extension_workshop operation=update_borrowed` | the extension's own record of what it borrowed, against the base: uuid links, controlled types with qualifiers, form items, handler signatures. `apply=true` aligns the controlled types and updates the borrowed forms; the rest it refuses to touch and says so |
 | whether the handlers still fit their targets | `extension_workshop operation=list_interceptors` with `baseProjectName` | the target's signature from the BSL model, and whether a controlled fragment's text drifted |
@@ -947,6 +1186,80 @@ Loading is not applicability: measured, a delivery with the borrowed catalogue d
 answered "Загрузка конфигурации успешно завершена" to the load. The applicability check is a
 separate question the platform only answers when asked.
 
+### Counters of `formResources`
+
+A borrow of a form and `preview_borrow` on a form address both answer the same block shape.
+`resources` lists the plan's fresh candidates (what a borrow would try to place), `added` what an
+executed borrow placed, `alreadyBorrowed` what the plan found attached and, after an executed
+borrow, unproven candidates the attempt found already attached; `notAdded` lists refused attempts
+and is present only after a borrow; `notAdopted` and `unresolved` are counted separately and are not
+part of `counted.resources`. `counted.resources = total(plan.candidates) + total(plan.alreadyAttached)`
+is the sum of fresh candidates and already attached resources the plan saw before the call, not the
+length of `resources`. For an executed borrow,
+`counted.resources = counted.added + counted.alreadyBorrowed +` the number of `notAdded` rows. A
+resource the form's own adoption pulls in during the same call is reported as `added`, never
+`alreadyBorrowed`; a candidate whose attachment could not be read is not proven fresh, and if the
+attempt finds it already attached it goes to `alreadyBorrowed`, not `added`. A `preview_borrow` form
+block is a plan only: `added` is an empty object, `counted.added` is 0,
+`counted.alreadyBorrowed = total(plan.alreadyAttached)`, and `counted.resources` still includes
+every fresh candidate. So a preview's `counted.resources` exceeds
+`counted.added + counted.alreadyBorrowed` while candidates exist, and equals
+`counted.alreadyBorrowed` only when the candidate list is empty. The preview does not promise that
+an apply adds the same resources: an attempt can land in `notAdded`, and objects EDT may pull in
+during adoption are not predicted.
+
+## Cleaning up borrowings that match the base
+
+`extension_workshop operation=preview_cleanup` is the read-only plan for borrowed objects that no
+longer differ from the current base (`projectName`, optional `baseProjectName`). It answers
+`planDigest`, `candidates` with `candidateCount`, `excluded` with `excludedCount`, both project
+states and `warnings` that state what the comparison and the textual reference sweep do not see.
+Only a top-level adopted object whose link points at the same-named base object with the same
+uuid, without overrides, unrelated sources or interceptors, and with only simple borrowed children
+is a candidate. When `update_borrowed` cannot confirm the borrowings or finds drift, no plan is
+built.
+
+`extension_workshop operation=apply_cleanup` takes `projectName`, optional `baseProjectName` and
+the `expectedPlanDigest` from the preview; a missing or stale digest, a busy EDT model, no
+candidates or any failed pre-write check refuses before any deletion (a stale digest with
+`newPreviewRequired`). Before the first deletion it takes a restore point of the project files and
+answers its id as `pointId`. It then deletes candidates one at a time. The first failed deletion
+gives `status=partial`, `reason=deletionFailed`, with `deleted` and `deletedCount`, `failed` and
+`failureReasons`, and `remaining` for what was not attempted. The call's cancellation flag is
+checked before every deletion: an already started deletion is neither interrupted nor undone;
+unattempted candidates go to `remaining`, and the answer is `status=partial`, `reason=cancelled`
+with `pointId`. When the
+result of the started work cannot be received, the answer is `status=outcomeUnknown`,
+`reason=applyOutcomeUnknown`, `mayStillBeRunning=true`; it carries only what was recorded when the
+answer was formed - `pointId` if the id had already been recorded, and non-empty `deleted`,
+`failed`, `remaining`, `failureReasons`. An absent list there is not an empty result. An absent
+`pointId` means only that the id had not yet been recorded in the answer when it was formed: the
+work may still be running and a restore point may be created later. The `note` and `error` texts
+`no restore point was recorded yet` and `No restore point has been created yet` also describe the
+snapshot when the answer was formed, not a guarantee that no point exists: the point id is recorded
+during the work before the log line and before any deletion, while the answer is formed later. Do
+not read them as proof that the point is absent.
+
+The cleanup log is best effort: writing can fail or the plugin can already be stopped, so the
+absence of any of its lines proves nothing about whether a point exists, whether anything was
+deleted, or whether the work has finished. It has three kinds of records:
+`Extension cleanup restore point:` with `pointId`, `Extension cleanup apply interrupted:` with
+`status=outcomeUnknown`, `final=false`, `pointId` and the known lists `deletedKnown`,
+`failedKnown`, `remainingKnown`, and
+`Extension cleanup apply:` with `status`, `pointId`, the final `deleted`, `failed`, `remaining`
+lists and `reason` when present. Check the log and the project state, but do not treat them as
+guaranteed confirmation.
+
+The `outcomeUnknown` answer itself, an empty log and a successful `preview_cleanup` do not confirm
+that already running work has stopped or finished: `preview_cleanup` only builds the current plan,
+and started UI-thread work may still be running. Wait for confirmation that the work has finished
+before calling `preview_cleanup` or `apply_cleanup` again or restoring anything. If completion
+cannot be confirmed, do not repeat the cleanup and do not restore. Restore files only with a
+confirmed explicit `pointId` through `git operation=restore_merge_point`. A finished cleanup
+answers `status=applied` with `deleted`, `deletedCount` and `pointId`. The point covers project
+files only; the infobase is neither copied nor rolled back by the cleanup or the restore. See
+`expected-behavior.md` for the detailed partial and unknown answers.
+
 ## Constructors
 
 | Tool | Builds |
@@ -954,9 +1267,16 @@ separate question the platform only answers when asked.
 | `dcs_workshop` | Data composition schemas. Validates query text and expressions before writing. `repair_schema` (through the facade: `edit_metadata operation=repair_report_schema`) puts the schema a `.dcs` holds back into a model that lost it - the template opens in EDT with the schema unavailable while the file is intact. Arguments `projectName`, `objectName`, `templateName` (by default the owner's main schema, named in the language of the configuration), `overwriteModel`, `dryRun`. The file is never written. `outcome`: `restored` (the model held none), `matched` (the model already serializes to the file, nothing changed), `refused_model_differs` (the model holds another schema - replaced only with `overwriteModel=true`, and then its serialization is written to `backupPath` beside the `.dcs`), `replaced`, `file_changed` (the file changed between the read and the attach - repeat), `no_template`, `no_file`. `success` is true only with `confirmed=true` - the model read back after the commit serializes to the file; otherwise `confirmation` says why. `dryRun=true` decides and answers without changing anything. An Object dataset requires `dataObjectName` on `add_dataset` and on `add_union_item` alike - a non-Object dataset refuses the argument. `add_total` writes `dataPath` from the expression unless `dataPath` is given. `add_appearance` builds a filter from `field` with `conditionValue` (a partial condition is refused with the argument named) and takes `appearance` as `Name=Value;Name=Value` - a JSON object or array is refused, it corrupts the file. The same arguments are on the `edit_metadata operation=add_conditional_appearance` alias. A write to report settings answers `settingsWarnings`: a filter that compares against nothing (`emptyFilterValue`) and a custom period without dates (`emptyPeriod`). Every operation except `help` writes the schema or the settings, and Read-only, Debug & Test and Code Review refuse it by the `dcs_workshop_writes` door before the UI thread is taken; `help` and `dryRun` keep working. |
 | `mxl_workshop` | Spreadsheet templates. Coordinates are 1-based. `check_print_width` answers from the model alone whether the print area fits the sheet by width. The content span is the column set the platform's paginator prints: the document's columns and the sets the rows carry are compared, each counted to its declared size rather than to the last cell, and the widest wins; a columns print area is measured over begin..end with the columns of row 0, not the set stored on the area; a rectangular print area is measured over x..x+width-1, the span the fit-to-width scale uses, and when the platform paginates that rectangle it takes one column more. Column widths follow the platform's inheritance: the column's own format, the format of the set of columns, the document's default format, then the platform's 72 eighths of a character. One character's width is measured in the template font (Arial 8), and `charWidthSource` names where the number came from, because a template near the edge flips its answer with the font the machine has. Page settings the model never set are taken as the platform takes them (A4, portrait, 10 mm margins, 100% scale) and are listed in `assumed`; a paper declared by its own dimensions (code -1 with pageWidth and pageHeight, millimetres) is measured by those, and any other code but A4 is measured as A4 and `assumed` says so. `verdict`: `fits`; `borderline` - over the printable width by no more than 5%, which another font moves back to `fits`; `overflows`; `smallPrint` - with `fitToPage`, the scale the content needs is below `smallScalePercent` (10..100, default 75); `empty` - no cell anywhere in the template. The answer carries `contentWidthMm`, `contentWidthCharUnits`, `printableWidthMm`, `marginMm` and `overflowMm` (one figure and its negation), `orientation`, `paper`, `printScalePercent`, and with `fitToPage` also `requiredScalePercent` and `fontSizeAfterScale`. A print scale stored in the model is reported as `printScalePercent` and is not folded into the width. Nothing is written. Writing operations are refused by Read-only, Debug & Test and Code Review through the `mxl_workshop_writes` door before the project is read; `read_template`, `list_named_areas`, `check_print_width`, `help` and `dryRun` keep working. |
 | `xdto_workshop` | XDTO package schemas. Create the package with `edit_metadata` first. An unavailable API returns a structured hint to `xdto_workshop operation=help`, which reports API availability. Writing operations are refused by Read-only, Debug & Test and Code Review through the `xdto_workshop_writes` door before the project is read; `read`, `help` and `dryRun` keep working. |
-| `extension_workshop` | Extension projects, borrowing objects and members, deployment, comparison, and what a new delivery does to an extension. Borrowing writes the link that makes the extension actually extend, and a borrow that cannot write it fails rather than reporting success; calling borrow again repairs an object left unlinked by an older build. `borrow_module` needs `moduleType` wherever an object has more than one module. `borrow_child` composes the child's FQN from `objectFqn` plus `childKind` and `name` - before that it borrowed the OWNER and answered "borrowed". `borrow_form_item` borrows the FORM that carries the item: a form item has no address of its own, so name the form with `formName` beside the owner or spell it in `objectFqn` (`Catalog.X.Form.ФормаЭлемента`); without a form named the call is refused and nothing is borrowed. A borrowed form brings what it refers to as well: `borrow_form_resources` (`projectName`, `objectFqn` as `CommonForm.X` or `Type.Owner.Form.X`, optional `baseProjectName`) borrows that composition alone, and the same composition rides with every form borrow. Each resource is one object - a common picture, a style item, a palette colour, a settings storage, a command of the command interface, a document journal - and never a cascade: a journal's registered documents are a reference of the journal and are not borrowed. The answer carries `formResources` with `resources`, `added`, `alreadyBorrowed`, `notAdopted` (the platform's refusal, or a palette colour on an 8.3 project, where the model has the kind only from 8.5.1) and `unresolved` (a reference no address follows from, named rather than dropped); `counted` says how both lists were counted. `update_borrowed` (arguments `projectName`, optional `baseProjectName`, optional `objectFqn`, `apply` default false) reviews everything the extension borrowed against the updated base - attributes and tabular-section attributes by uuid and by the controlled type composition (Checked entries, qualifiers included), forms by item names, interceptors by handler signature - and answers one status per row: `inSync`, `baseWider` (base wider, qualifiers unchanged), `typeConflict`, `sourceGone`, `renamedInBase`, `formOutOfDate`, `handlerSignatureChanged`. `apply=true` writes only the type conflicts (the base's exact type with qualifiers, or one `AnyRef` without qualifiers when the base went composite with reference types) and updates borrowed forms through the adopt service after its `isUpdatable`; everything else lands in `notApplied` with the reason, and `stillOutOfSync` is a re-read after the writes. Read-only, Debug & Test and Code Review refuse `apply=true`. `install_extension` loads a `.cfe` into an infobase and, with `updateDatabase` (default true), applies it there (`/UpdateDBCfg -Extension`): `databaseUpdated` is set only when the Designer log confirms the update, `databaseUpdateNote` explains an update that is not confirmed, and errors in that log refuse the call with `databaseUpdateFailed`. |
+| `extension_workshop` | Extension projects, borrowing objects and members, deployment, comparison, and what a new delivery does to an extension. Borrowing writes the link that makes the extension actually extend, and a borrow that cannot write it fails rather than reporting success; calling borrow again repairs an object left unlinked by an older build. `borrow_module` needs `moduleType` wherever an object has more than one module. `borrow_child` composes the child's FQN from `objectFqn` plus `childKind` and `name` - before that it borrowed the OWNER and answered "borrowed". `borrow_form_item` borrows the FORM that carries the item: a form item has no address of its own, so name the form with `formName` beside the owner or spell it in `objectFqn` (`Catalog.X.Form.ФормаЭлемента`); without a form named the call is refused and nothing is borrowed. A borrowed form brings what it refers to as well: `borrow_form_resources` (`projectName`, `objectFqn` as `CommonForm.X` or `Type.Owner.Form.X`, optional `baseProjectName`) borrows that composition alone, and the same composition rides with every form borrow. Each resource is one object - a common picture, a style item, a palette colour, a settings storage, a command of the command interface, a document journal - and never a cascade: a journal's registered documents are a reference of the journal and are not borrowed. The answer carries `formResources` with `resources`, `added`, `alreadyBorrowed`, `notAdopted` (the platform's refusal, or a palette colour on an 8.3 project, where the model has the kind only from 8.5.1) and `unresolved` (a reference no address follows from, named rather than dropped); `formResources.counted` and the preview difference are described below. `update_borrowed` (arguments `projectName`, optional `baseProjectName`, optional `objectFqn`, `apply` default false) reviews everything the extension borrowed against the updated base - attributes and tabular-section attributes by uuid and by the controlled type composition (Checked entries, qualifiers included), forms by item names, interceptors by handler signature - and answers one status per row: `inSync`, `baseWider` (base wider, qualifiers unchanged), `typeConflict`, `sourceGone`, `renamedInBase`, `formOutOfDate`, `handlerSignatureChanged`. `apply=true` writes only the type conflicts (the base's exact type with qualifiers, or one `AnyRef` without qualifiers when the base went composite with reference types) and updates borrowed forms through the adopt service after its `isUpdatable`; everything else lands in `notApplied` with the reason, and `stillOutOfSync` is a re-read after the writes. Read-only, Debug & Test and Code Review refuse `apply=true`. `install_extension` loads a `.cfe` into an infobase and, with `updateDatabase` (default true), applies it there (`/UpdateDBCfg -Extension`): `databaseUpdated` is set only when the Designer log confirms the update, `databaseUpdateNote` explains an update that is not confirmed, and errors in that log refuse the call with `databaseUpdateFailed`. |
 | `external_object_workshop` | External data processor and report projects, which are standalone DT projects rather than configuration objects. `import_external_object` adds an `.epf` / `.erf` to an existing container: `targetProjectName`, `inputPath`, `baseProjectName` (the configuration; the container's parent by default), `applicationId` (when the configuration has several applications - see `get_applications`). The binary is converted through the Designer of that application's infobase, the way `unpack_external_binary` does it: EDT releases the infobase and takes it back; a release that fails refuses the import (`infobaseNotReleased`), a reconnection that fails is named in `reconnectError` whatever the import's own outcome. The answer carries `hostProject` and `infobaseName`. Both operations write the workspace, and Read-only, Debug & Test and Code Review refuse them by the `external_object_workshop_writes` door before the workspace is read; `help` keeps working. |
 | `external_data_source_workshop` | Tables, fields and functions of an external data source. Writing operations are refused by Read-only, Debug & Test and Code Review through the `external_data_source_workshop_writes` door before the project is read; `list`, `help` and `dryRun` keep working. |
+
+`dcs_workshop create_schema`, `mxl_workshop create_template`, `external_object_workshop create` and
+`external_data_source_workshop` `add_table` / `add_field` / `add_function` accept `synonym`;
+omitted, the new object gets the generated synonym described under "Synonyms on creation". The
+external object root takes the parent configuration's default language and strips no prefix. A
+successful creation reports `synonym`, `synonymApplied` and `synonymSource`; an idempotent repeat
+that changes nothing reports no synonym outcome.
 
 `create_object_command` takes `group`: a standard token or friendly alias, or `CommandGroup.<name>`.
 The default is `FormCommandBarImportant`. A command with `commandParameterType` accepts a form

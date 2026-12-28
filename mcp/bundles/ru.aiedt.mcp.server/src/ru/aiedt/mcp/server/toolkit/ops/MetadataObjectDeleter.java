@@ -207,6 +207,11 @@ public class MetadataObjectDeleter implements IMcpTool
         }
 
         objectFqn = MetadataTypeCatalog.normalizeFqn(objectFqn);
+        String addressRefusal = addressRefusal(objectFqn);
+        if (addressRefusal != null)
+        {
+            return ToolResult.error(addressRefusal).toJson();
+        }
         MdObject target = resolveObject(config, objectFqn);
         if (target == null)
         {
@@ -219,13 +224,115 @@ public class MetadataObjectDeleter implements IMcpTool
                 + "URLTemplate, Method (nested paths are supported).").toJson(); //$NON-NLS-1$
         }
 
-        IRefactoring refactoring = refactoringService.createMdObjectDeleteRefactoring(Collections.singletonList(target));
+        IRefactoring refactoring;
+        try
+        {
+            refactoring = refactoringService.createMdObjectDeleteRefactoring(Collections.singletonList(target));
+        }
+        catch (RuntimeException | LinkageError failure)
+        {
+            if (hasItsOwnResource(objectFqn))
+            {
+                Activator.logError("Could not build the delete refactoring for " + objectFqn, failure); //$NON-NLS-1$
+                return ToolResult.error(deleteRefactoringFailure(objectFqn, failure)).toJson();
+            }
+            throw failure;
+        }
         if (refactoring == null)
         {
+            if (hasItsOwnResource(objectFqn))
+            {
+                return ToolResult.error(unsupportedDeleteRefusal(objectFqn,
+                    "the EDT refactoring service returned no delete refactoring for it")).toJson(); //$NON-NLS-1$
+            }
             return ToolResult.error("Could not build the delete refactoring for: " + objectFqn).toJson(); //$NON-NLS-1$
         }
 
         return applyDeletion ? apply(project, objectFqn, refactoring) : preview(objectFqn, refactoring);
+    }
+
+    /**
+     * Refuses an address that does not pair every child-type token with a child name.
+     * <p>
+     * The delete walk used to return the deepest object it had reached when the address stopped
+     * after a child type: {@code Document.Order.Form} resolved to the document, so an apply would
+     * remove the owner instead of a form. Every accepted nested address is written as
+     * {@code Type.Name.ChildType.ChildName}; an odd number of segments after the two-segment owner
+     * and any empty segment are refused before the refactoring is built.
+     * </p>
+     *
+     * @param fqn the normalized address
+     * @return the refusal, or {@code null} when the address has a valid shape
+     */
+    static String addressRefusal(String fqn)
+    {
+        if (fqn == null || fqn.isEmpty())
+        {
+            return "Incomplete address: objectFqn must be supplied. Nothing was deleted."; //$NON-NLS-1$
+        }
+        String[] segments = fqn.split("\\.", -1); //$NON-NLS-1$
+        for (String segment : segments)
+        {
+            if (segment.isEmpty())
+            {
+                return "Incomplete address '" + fqn + "': every segment must be filled in. A child " //$NON-NLS-1$ //$NON-NLS-2$
+                    + "address is Type.Name.ChildType.ChildName (for example " //$NON-NLS-1$
+                    + "'Document.Order.Form.OrderForm'). Nothing was deleted."; //$NON-NLS-1$
+            }
+        }
+        if (segments.length < 2)
+        {
+            return "Incomplete address '" + fqn + "': use Type.Name for an object (for example " //$NON-NLS-1$ //$NON-NLS-2$
+                + "'Catalog.Products') or Type.Name.ChildType.ChildName for a child (for example " //$NON-NLS-1$
+                + "'Document.Order.Form.OrderForm'). Nothing was deleted."; //$NON-NLS-1$
+        }
+        if (segments.length > 2 && (segments.length % 2) != 0)
+        {
+            return "Incomplete address '" + fqn + "': a child is written as Type.Name.ChildType.ChildName " //$NON-NLS-1$ //$NON-NLS-2$
+                + "with the owner, the child type and the child name (for example " //$NON-NLS-1$
+                + "'Document.Order.Form.OrderForm'). The owner object is removed only by its " //$NON-NLS-1$
+                + "two-segment address 'Type.Name' and is not removed through a child address. " //$NON-NLS-1$
+                + "Nothing was deleted."; //$NON-NLS-1$
+        }
+        return null;
+    }
+
+    /**
+     * Reports a failed refactoring build for a child with a resource of its own without calling
+     * every failure unsupported: only a missing EDT class or method is an unsupported child type.
+     * <p>
+     * A LinkageError is treated as that missing API - it covers NoSuchMethodError,
+     * NoClassDefFoundError and AbstractMethodError. The family is broader than a missing method:
+     * ExceptionInInitializerError, UnsatisfiedLinkError and ClassCircularityError also extend it,
+     * and those rare failures are accepted under this label.
+     * </p>
+     *
+     * @param fqn the child address
+     * @param failure what the service threw
+     * @return the message without a leading error envelope
+     */
+    static String deleteRefactoringFailure(String fqn, Throwable failure)
+    {
+        String reason = TextSuggest.safeMessage(failure);
+        if (failure instanceof LinkageError)
+        {
+            return unsupportedDeleteRefusal(fqn, reason);
+        }
+        return "The EDT refactoring service failed to build the delete for '" + fqn + "': " + reason //$NON-NLS-1$ //$NON-NLS-2$
+            + ". Nothing was changed."; //$NON-NLS-1$
+    }
+
+    /**
+     * The refusal for a child kind whose delete refactoring the installed EDT does not provide.
+     *
+     * @param fqn the child address
+     * @param reason what the service answered
+     * @return the message without a leading error envelope
+     */
+    static String unsupportedDeleteRefusal(String fqn, String reason)
+    {
+        return "Unsupported delete for '" + fqn + "': the installed EDT refactoring service did not " //$NON-NLS-1$ //$NON-NLS-2$
+            + "provide a delete refactoring for this child type (" + reason + "). Nothing was changed."; //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     /**
@@ -450,20 +557,6 @@ public class MetadataObjectDeleter implements IMcpTool
     }
 
     /**
-     * Kinds of child that live in a file of their own, as opposed to inside the owner's {@code .mdo}.
-     * <p>
-     * The split decides what "gone" can be asked about. A form, a template, a command and a
-     * scheduled-job-like child each have a folder or a file under the owner; an attribute, a tabular
-     * section or a dimension is a few lines inside the owner's own file, and asking the disk about
-     * those would answer "the owner is still there" - which is true and says nothing about the
-     * child. Those are confirmed by reading the owner back, not by looking at the disk.
-     * </p>
-     */
-    private static final java.util.Set<String> OWN_RESOURCE_KINDS =
-        java.util.Collections.unmodifiableSet(new java.util.HashSet<>(java.util.Arrays.asList(
-            "Form", "Template", "Command", "Форма", "Макет", "Команда"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$
-
-    /**
      * Whether the address names a child that has a resource of its own on disk.
      * <p>
      * A form, a template and a command each own a folder under the owner; an attribute, a tabular
@@ -482,7 +575,28 @@ public class MetadataObjectDeleter implements IMcpTool
             return false;
         }
         String[] parts = objectFqn.split("\\."); //$NON-NLS-1$
-        return parts.length == 4 && OWN_RESOURCE_KINDS.contains(parts[2]);
+        return parts.length == 4 && ownResourceCollection(parts[2]) != null;
+    }
+
+    /**
+     * The collection getter of a child kind that lives in a file of its own, or {@code null}.
+     * <p>
+     * Uses the same kind table as {@link #findChild}, so a spelling or alias the resolver accepts
+     * (forms, формы, ФОРМА, templates, commands) is classified here too. Comparing the raw segment
+     * with a fixed set would send an alias to the generic path and lose the precise refusal.
+     * </p>
+     *
+     * @param childType the child-type token from the address
+     * @return getForms, getTemplates, getCommands, or {@code null}
+     */
+    private static String ownResourceCollection(String childType)
+    {
+        String getter = childCollectionGetter(childType);
+        if ("getForms".equals(getter) || "getTemplates".equals(getter) || "getCommands".equals(getter)) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        {
+            return getter;
+        }
+        return null;
     }
 
     /**
@@ -522,22 +636,21 @@ public class MetadataObjectDeleter implements IMcpTool
     /**
      * The folder a kind of child sits in, in the spelling the export uses.
      *
-     * @param kind the kind as the caller wrote it, in either language
+     * @param kind the kind as the caller wrote it, in either language or number
      * @return the English plural folder name
      */
     static String englishKindFolder(String kind)
     {
-        switch (kind)
+        String getter = ownResourceCollection(kind);
+        if ("getForms".equals(getter)) //$NON-NLS-1$
         {
-        case "Форма": //$NON-NLS-1$
-        case "Form": //$NON-NLS-1$
             return "Forms"; //$NON-NLS-1$
-        case "Макет": //$NON-NLS-1$
-        case "Template": //$NON-NLS-1$
-            return "Templates"; //$NON-NLS-1$
-        default:
-            return "Commands"; //$NON-NLS-1$
         }
+        if ("getTemplates".equals(getter)) //$NON-NLS-1$
+        {
+            return "Templates"; //$NON-NLS-1$
+        }
+        return "Commands"; //$NON-NLS-1$
     }
 
     /**
@@ -768,16 +881,25 @@ public class MetadataObjectDeleter implements IMcpTool
      * @param fqn the FQN
      * @return the object, or {@code null} when the path does not resolve
      */
-    private MdObject resolveObject(Configuration config, String fqn)
+    static MdObject resolveObject(Configuration config, String fqn)
     {
         if (fqn == null || fqn.isEmpty())
         {
             return null;
         }
-        String[] segments = fqn.split("\\."); //$NON-NLS-1$
-        if (segments.length < 2)
+        String[] segments = fqn.split("\\.", -1); //$NON-NLS-1$
+        // An address with an odd count beyond the owner - or with an empty segment - does not pair
+        // every child type with a child name; it must not fall back to the owner or an ancestor.
+        if (segments.length < 2 || (segments.length > 2 && (segments.length % 2) != 0))
         {
             return null;
+        }
+        for (String segment : segments)
+        {
+            if (segment.isEmpty())
+            {
+                return null;
+            }
         }
 
         MdObject current = MetadataTypeCatalog.findObject(config, segments[0], segments[1]);
@@ -807,7 +929,7 @@ public class MetadataObjectDeleter implements IMcpTool
      * @return the child, or {@code null} when the type is unknown or no child matches
      */
     @SuppressWarnings("unchecked")
-    private MdObject findChild(MdObject parent, String childType, String childName)
+    private static MdObject findChild(MdObject parent, String childType, String childName)
     {
         String getter = childCollectionGetter(childType);
         if (getter == null)

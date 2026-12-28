@@ -241,8 +241,6 @@ public class McpHttpEndpoint
 
     private static final String METHOD_POST = "POST"; //$NON-NLS-1$
 
-    private static final String METHOD_DELETE = "DELETE"; //$NON-NLS-1$
-
     private static final String METHOD_OPTIONS = "OPTIONS"; //$NON-NLS-1$
 
     private static final String HEADER_ORIGIN = "Origin"; //$NON-NLS-1$
@@ -261,6 +259,8 @@ public class McpHttpEndpoint
 
     private static final String HEADER_WWW_AUTHENTICATE = "WWW-Authenticate"; //$NON-NLS-1$
 
+    private static final String HEADER_ALLOW = "Allow"; //$NON-NLS-1$
+
     private static final String HEADER_ALLOW_ORIGIN = "Access-Control-Allow-Origin"; //$NON-NLS-1$
 
     private static final String HEADER_ALLOW_METHODS = "Access-Control-Allow-Methods"; //$NON-NLS-1$
@@ -271,7 +271,7 @@ public class McpHttpEndpoint
      * nothing to send back on the next request. */
     private static final String HEADER_EXPOSE_HEADERS = "Access-Control-Expose-Headers"; //$NON-NLS-1$
 
-    private static final String ALLOWED_METHODS = "GET, POST, DELETE, OPTIONS"; //$NON-NLS-1$
+    private static final String ALLOWED_METHODS = "GET, POST, OPTIONS"; //$NON-NLS-1$
 
     /** MCP-Session-Id is in here because a browser cannot send a header it is not allowed,
      * and without it every call from a web origin reports no client at all. */
@@ -1870,13 +1870,8 @@ public class McpHttpEndpoint
                 handlePost(exchange);
                 return;
             }
-            if (METHOD_DELETE.equals(method))
-            {
-                // MCP ends a session with this. There is no session here to end, so it is accepted and
-                // forgotten.
-                sendNoBody(exchange, HTTP_OK);
-                return;
-            }
+            // Explicit MCP session termination (DELETE) is not supported.
+            exchange.getResponseHeaders().set(HEADER_ALLOW, ALLOWED_METHODS);
             sendBody(exchange, HTTP_METHOD_NOT_ALLOWED, JsonUtils.buildSimpleError(MSG_METHOD_NOT_ALLOWED));
         }
 
@@ -2014,6 +2009,23 @@ public class McpHttpEndpoint
             // heavy call, and one permit per heavy caller. The refusal texts are the road's, so an
             // agent and a bundle that called the same tool are told the same thing.
             ToolRoad.Admission admission = toolRoad.admit(toolName, readToolArguments(header));
+            if (admission.argumentRefusal() != null)
+            {
+                // A routing read refused a supplied argument before the tool was dispatched.
+                // Answer it through the normal protocol layer, so the caller receives the same
+                // tools/call result with isError that the router would have shaped for the tool.
+                String document = protocolHandler.processRequest(body,
+                    exchange.getRequestHeaders().getFirst(McpServerMeta.HEADER_SESSION_ID));
+                if (document == null)
+                {
+                    sendNoBody(exchange, HTTP_ACCEPTED);
+                }
+                else
+                {
+                    deliver(exchange, document, false);
+                }
+                return;
+            }
             if (admission.refusal() != null)
             {
                 exchange.getResponseHeaders().add(HEADER_RETRY_AFTER, RETRY_AFTER_SECONDS);

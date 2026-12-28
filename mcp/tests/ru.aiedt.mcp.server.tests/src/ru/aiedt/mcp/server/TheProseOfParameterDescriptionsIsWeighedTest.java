@@ -239,7 +239,11 @@ public class TheProseOfParameterDescriptionsIsWeighedTest
         // Raised from 13730 for the route map and task addressing operations, and for
         // reportAffectedSettings: the facade names the removal operations, workshop and its own,
         // that list settings still pointing at what was removed (measured 29.09: 14772).
-        PROSE.put("edit_metadata", Integer.valueOf(14772));
+        // Remeasured on 3a26dfc9: 11618 bytes (was 11386, +232) for the rename preview and nested
+        // child address descriptions (objectFqn, confirm). Remeasured on the merged tree
+        // 7956ec3a: 11738 bytes, +120 for auto_borrow's sentence. After compacting the catalogue
+        // prose on 0a0e48b1: 11559 bytes (-179).
+        PROSE.put("edit_metadata", Integer.valueOf(11559));
         // git: operation, projectName and the log's limit are the whole surface a client builds
         // the call from - the repository answers the rest. Grown to 875 for the commit's five
         // arguments (paths by name - there is no add-all - the message, and the author pair a
@@ -251,15 +255,16 @@ public class TheProseOfParameterDescriptionsIsWeighedTest
         // 1854 for the line endings revert_file names, the editor note on dryRun and the file limit
         // of show_file_changes, and 143 more for pointId of restore_merge_point.
         // 2085 measured 06.10: pointId names delete_merge_restore_point beside the restore.
-        PROSE.put("git", Integer.valueOf(2085));
+        // Remeasured on the merged sprint/1.5 tree at 763b2775: 1809 bytes (was 1804).
+        PROSE.put("git", Integer.valueOf(1809));
         // cluster_admin: one sentence per argument of six operations - the tree the read answers,
         // the two places a create hangs a cluster, the move's model check and collection rule, and
         // the dry run that still passes the write door (measured 30.09: 1590).
-        PROSE.put("cluster_admin", Integer.valueOf(1590));
+        PROSE.put("cluster_admin", Integer.valueOf(1442));
         // tag_admin: one sentence per argument of five operations - the create, update and delete
         // of a tag, the assignment batch and its removal, the dry run that still passes the write
         // door (measured 08.10: 1587).
-        PROSE.put("tag_admin", Integer.valueOf(1587));
+        PROSE.put("tag_admin", Integer.valueOf(1462));
         // Grown to 3747: the intent sentence says a changing run records a restore point first.
         // Cut from 3747 by the tools/list prose pass: the rules behind the modes stay in
         // help=parameters, and the merge conditions stay in the intent sentence. Measured 31.10: 3552.
@@ -278,7 +283,7 @@ public class TheProseOfParameterDescriptionsIsWeighedTest
         // Raised from 4249 to 4761 for the value type qualifiers of a schema parameter and for its
         // use, valueListAllowed and denyIncompleteValues: add_parameter and set_parameter write
         // them, and a client that builds its call from the schema has to see them there.
-        PROSE.put("dcs_workshop", Integer.valueOf(4986));
+        PROSE.put("dcs_workshop", Integer.valueOf(4484));
         // Cut from 4985 (measured 5108) by the same pass: the mode list, the source rules and the
         // protection sentence lost their repetition, not their conditions. Measured 31.10: 4288.
         // Raised from 4288 to 4884 for the copy mode and the snapshot guard: one sentence each for
@@ -287,8 +292,8 @@ public class TheProseOfParameterDescriptionsIsWeighedTest
         // and in the tool's own answer. Measured 11.12: 4884.
         // Raised to 4887 by the rename of that argument: the sentence naming the snapshot guard is
         // three bytes longer, and nothing else in the list changed.
-        PROSE.put("write_module_source", Integer.valueOf(4887));
-        PROSE.put("code_search", Integer.valueOf(3357));
+        PROSE.put("write_module_source", Integer.valueOf(4895));
+        PROSE.put("code_search", Integer.valueOf(2394));
         // Raised by 463 for connectionString, makeDefault and name: registering an existing server
         // infobase is named by the string, and the flag says whether it becomes the default. And
         // for the dump-info work: the syncOperation value rebuild_dump_info, the rebuild's wait
@@ -309,7 +314,9 @@ public class TheProseOfParameterDescriptionsIsWeighedTest
         // 8538. Raised to 8923 for bypassedCheckIds and skipValidation: the first names the check
         // ids a call lets through, the second says it skips the whole scan and stays the last
         // resort; the two sentences add 385 bytes as written.
-        PROSE.put("infobase_admin", Integer.valueOf(8923));
+        // Remeasured on 3a26dfc9: 6817 bytes (was 6473, +344) for extensionOnly and the update
+        // scope sentences.
+        PROSE.put("infobase_admin", Integer.valueOf(6817));
         // Raised from 3064 for the objects argument of export_infobase_objects - the three
         // address shapes a caller cannot guess - and the sentences outputPath, timeoutSeconds and
         // runKey gained naming that operation (measured 24.09: 3810). And by 924 for
@@ -321,15 +328,16 @@ public class TheProseOfParameterDescriptionsIsWeighedTest
         // Raised from 4155 to 4179: export_object's outputPath names the auto-detected kind
         // branch again - the extension decides, or the kind is auto-detected. Measured 01.11:
         // 4179.
-        PROSE.put("config_io", Integer.valueOf(4179));
+        PROSE.put("config_io", Integer.valueOf(3922));
         // Raised from 3607 by 993 for the ten list-action arguments, one sentence each: listKind,
         // listName, tableName, column, columnValue, whenSeveral, buttonTitle, buttonName,
         // windowTitle and windowWaitSeconds. The combination rules live in the catalogue, not in
         // the schema. And by 42 for the formToOpen sentence rewritten once the frame became the
         // test client's top window drawn into the file by the add-in, not the whole screen with
         // that window in front.
-        PROSE.put("vanessa", Integer.valueOf(4642));
-        PROSE.put("extension_workshop", Integer.valueOf(3269));
+        PROSE.put("vanessa", Integer.valueOf(3846));
+        // Remeasured on the merged sprint/1.5 tree at 763b2775: 2853 bytes (was 2636).
+        PROSE.put("extension_workshop", Integer.valueOf(2853));
         // Raised from 2710 for three arguments the debugger gained in 0.2.49, each of which a
         // caller cannot reach without being told it exists: the debug server port (on a
         // machine with several environments the default one is taken and the launch is
@@ -343,33 +351,35 @@ public class TheProseOfParameterDescriptionsIsWeighedTest
         // add_breakpoint (measured 29.09: 4720).
         // Raised by 249 for updateBeforeLaunch naming the preset that launches an omitted update
         // without updating and refuses an explicit one (measured 07.10: 4969).
-        PROSE.put("launch_debugger", Integer.valueOf(4969));
+        PROSE.put("launch_debugger", Integer.valueOf(4511));
         // Each argument is one sentence naming the unit the call takes, and the row and column
         // operations share the sentences of count, formatFrom and the coordinate pairs. Measured
         // 05.10: 4820.
-        PROSE.put("mxl_workshop", Integer.valueOf(4820));
-        PROSE.put("diagnostics", Integer.valueOf(2058));
-        PROSE.put("edit_form", Integer.valueOf(2024));
-        PROSE.put("project_admin", Integer.valueOf(1767));
-        PROSE.put("docs_lookup", Integer.valueOf(1500));
-        PROSE.put("support_registry", Integer.valueOf(1435));
-        PROSE.put("external_object_workshop", Integer.valueOf(1429));
-        PROSE.put("validate_query", Integer.valueOf(1319));
+        PROSE.put("mxl_workshop", Integer.valueOf(3771));
+        PROSE.put("diagnostics", Integer.valueOf(2174));
+        PROSE.put("edit_form", Integer.valueOf(2146));
+        PROSE.put("project_admin", Integer.valueOf(1813));
+        PROSE.put("docs_lookup", Integer.valueOf(1556));
+        PROSE.put("support_registry", Integer.valueOf(1574));
+        // Remeasured on 5473aa94 (2026-12-20) after the synonym description began naming the
+        // parent configuration language: 1708 bytes (-8).
+        PROSE.put("external_object_workshop", Integer.valueOf(1708));
+        PROSE.put("validate_query", Integer.valueOf(1122));
         // Measured 24.11: the module query scanner joined BSL_CODE.
         PROSE.put("validate_module_queries", Integer.valueOf(510));
         // Measured 24.11: guarded method removal joined BSL_CODE.
         PROSE.put("remove_method", Integer.valueOf(762));
-        PROSE.put("external_data_source_workshop", Integer.valueOf(1265));
+        PROSE.put("external_data_source_workshop", Integer.valueOf(1509));
         // Raised from 1170 by 235: find_rls_violations and sensitive_data_scan advertise scope,
         // moduleFqn, methodName and subsystemName, one sentence each. The sentences that say
         // which combination is a walk and which is a refusal moved to operation help.
         // Raised from 1405 to 1792 for the complete orphan mode contract: role, apply behavior,
         // and every object type accepted by the standalone audit.
-        PROSE.put("security_audit", Integer.valueOf(1792));
-        PROSE.put("xdto_workshop", Integer.valueOf(1155));
+        PROSE.put("security_audit", Integer.valueOf(1722));
+        PROSE.put("xdto_workshop", Integer.valueOf(1149));
         // Raised from 1154 to 1184 for renderMode and renderModeDetail in the savePath sentence:
         // the confirmation JSON names the render mode of the picture beside the file it wrote.
-        PROSE.put("get_form_screenshot", Integer.valueOf(1184));
+        PROSE.put("get_form_screenshot", Integer.valueOf(1069));
         PROSE.put("code_review", Integer.valueOf(1129));
         PROSE.put("get_metadata_objects", Integer.valueOf(1090));
         // Raised from 1077 to 1123 for reuseRecent on the facade: the flag that takes a report of a
@@ -380,10 +390,10 @@ public class TheProseOfParameterDescriptionsIsWeighedTest
         // answer of the run names the drop in databaseUpdate (measured 07.10: 1298).
         // Raised to 1701 for the sentence on tests that a name in tests or modules the report of
         // the run lacks is a discrepancy, not a pass (measured 14.10: 1701).
-        PROSE.put("yaxunit_tests", Integer.valueOf(1701));
+        PROSE.put("yaxunit_tests", Integer.valueOf(1694));
         PROSE.put("diff_module", Integer.valueOf(960));
         PROSE.put("find_dead_code", Integer.valueOf(942));
-        PROSE.put("workspace_marks", Integer.valueOf(880));
+        PROSE.put("workspace_marks", Integer.valueOf(943));
         PROSE.put("get_metadata_details", Integer.valueOf(867));
         // Raised from 633 to 806 for excludeEvents on read_event_log: the sentence tells a caller
         // that a whole event name or the start of one may be left out, and that the exclusion
@@ -395,7 +405,7 @@ public class TheProseOfParameterDescriptionsIsWeighedTest
         PROSE.put("copy_object", Integer.valueOf(545));
         PROSE.put("marker_corrections", Integer.valueOf(434));
         PROSE.put("read_module_source", Integer.valueOf(374));
-        PROSE.put("read_method_source", Integer.valueOf(359));
+        PROSE.put("read_method_source", Integer.valueOf(580));
         PROSE.put("get_module_structure", Integer.valueOf(308));
         PROSE.put("dcs_search", Integer.valueOf(305));
         PROSE.put("generate_event_handlers", Integer.valueOf(299));
@@ -404,7 +414,7 @@ public class TheProseOfParameterDescriptionsIsWeighedTest
         // project, the conversation, the round limit, the timeout and the pending key. The
         // knowledge-base sentence is the tool description, which this budget does not count.
         PROSE.put("naparnik", Integer.valueOf(783));
-        PROSE.put("get_mcp_history", Integer.valueOf(145));
+        PROSE.put("get_mcp_history", Integer.valueOf(377));
         PROSE.put("get_command_interface", Integer.valueOf(98));
         PROSE.put("get_edt_version", Integer.valueOf(0));
         PROSE.put("self_status", Integer.valueOf(0));
@@ -765,5 +775,31 @@ public class TheProseOfParameterDescriptionsIsWeighedTest
     // Raised to 108244 by the rename of write_module_source's snapshot-guard argument: three bytes
     // in the one sentence that names it. The whole document was not weighed again, so this is the
     // entry's growth and not a measurement of the document.
-    private static final int DOCUMENT_PROSE = 108244;
+    // Raised to 108795 for the synonym argument of mxl_workshop, dcs_workshop and
+    // external_object_workshop and the rewritten synonym sentence of external_data_source_workshop:
+    // their parameter prose grew by 132 + 130 + 106 + 183 = 551 bytes, counted off the edited text.
+    // Raised to 109381 for the root Configuration synonym of project_admin and extension_workshop
+    // (+177 and +228) and the language sentence of external_object_workshop (+181): +586 bytes.
+    // Raised to 109493 for the topic help argument declared by xdto_workshop and
+    // external_data_source_workshop: the measured schema descriptions grew by 56 + 56 = 112 bytes.
+    // First measurement on HEAD 253e6b40 before the F32 diet: the parameter descriptions weighed
+    // 97096 UTF-8 bytes. After the diet on the F32 branch (same runtime, 2026-12-19): 95724 bytes.
+    // Per-tool prose budgets below were the after measurements on that branch, lowered from the
+    // recorded values above. Remeasured on the merged sprint/1.5 tree at 763b2775 after F1 and
+    // F7 joined (2026-12-19): 95946 UTF-8 bytes; the per-tool budgets are those measurements.
+    // Remeasured on the exact sprint/1.5 base 3a26dfc9 (2026-12-20): 96522 UTF-8 bytes;
+    // structure 79469. Only edit_metadata and infobase_admin grew: edit_metadata's parameter prose
+    // by 232 bytes for the rename preview and nested child addresses (objectFqn, confirm), and
+    // infobase_admin's by 344 for extensionOnly and the update scope sentences.
+    // 95946 + 232 + 344 = 96522.
+    // Remeasured on the merged tree 7956ec3a (2026-12-20): 96642 UTF-8 bytes. Only edit_metadata
+    // grew over 3a26dfc9: its parameter prose by 120 bytes for auto_borrow's sentence
+    // (11618 + 120 = 11738); 96522 + 120 = 96642.
+    // Remeasured on 0a0e48b1 (2026-12-20) after compacting edit_metadata catalogue prose without
+    // losing facts: 96463 UTF-8 bytes. edit_metadata prose shrank by 179 bytes
+    // (11738 - 179 = 11559); 96642 - 179 = 96463.
+    // Remeasured on 5473aa94 (2026-12-20): 96455 UTF-8 bytes. Only external_object_workshop
+    // changed: its synonym argument description is 8 bytes shorter (1716 - 8 = 1708);
+    // 96463 - 8 = 96455.
+    private static final int DOCUMENT_PROSE = 96455;
 }

@@ -69,6 +69,16 @@ BACKGROUND_BUDGETS = {
     ("ru.aiedt.mcp.server", "toolkit/ops/SyncControlTool.java", "RETRIEVE_MAX_TIMEOUT_MS"): (
         3600, "the pull's own work budget; the call wait is cut to the ceiling and answers "
               "Pending with the runKey"),
+    # ReleaseSweep.installNow is the one install implementation. Every route to it - the Updates
+    # page, the status bar and self_upkeep action=install - goes through ReleaseJobs.install,
+    # which runs it in a background Job (Job.schedule from ReleaseJobs.launch) so no request or
+    # UI thread waits on p2; the 15 minutes cover the artifact install and waiting for the user
+    # to answer p2's trust prompt, as the owner decided.
+    ("ru.aiedt.mcp.server", "upkeep/ReleaseSweep.java", "INSTALL_TIMEOUT_MILLIS"): (
+        900, "install runs in the ReleaseJobs background Job (ReleaseJobs.install -> "
+             "ReleaseSweep.installNow), which does not hold the protocol call; self_upkeep "
+             "action=install starts that same job and returns at once; 15 minutes include "
+             "waiting for the user to answer p2's trust prompt (owner decision)"),
 }
 
 # Files that read a caller's timeout argument themselves. The shared reader is the only door that

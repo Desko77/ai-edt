@@ -13,6 +13,7 @@ import org.eclipse.core.resources.IProject;
 
 import ru.aiedt.mcp.server.Activator;
 import ru.aiedt.mcp.server.wire.SchemaComposer;
+import ru.aiedt.mcp.server.wire.MarkdownContainment;
 import ru.aiedt.mcp.server.wire.JsonUtils;
 import ru.aiedt.mcp.server.wire.ToolResult;
 import ru.aiedt.mcp.server.labels.MarkerManager;
@@ -21,6 +22,7 @@ import ru.aiedt.mcp.server.labels.model.MarkerStore;
 import ru.aiedt.mcp.server.toolkit.IMcpTool;
 import ru.aiedt.mcp.server.support.ProjectResolver;
 import ru.aiedt.mcp.server.support.ProjectStateGuard;
+import ru.aiedt.mcp.server.support.MarkdownTableHelper;
 
 /**
  * Lists every marker defined in a project: name, color, description and how many objects carry it.
@@ -124,7 +126,8 @@ public final class TagsReader implements IMcpTool
         }
 
         StringBuilder sb = new StringBuilder();
-        sb.append("# Project Markers: " + project.getName() + "\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
+        sb.append("# Project Markers: ") //$NON-NLS-1$
+            .append(MarkdownContainment.data(project.getName())).append("\n\n"); //$NON-NLS-1$
         sb.append("| # | Name | Color | Description | Used By |\n"); //$NON-NLS-1$
         sb.append("|---|------|-------|-------------|--------|\n"); //$NON-NLS-1$
         int index = 1;
@@ -140,8 +143,11 @@ public final class TagsReader implements IMcpTool
             {
                 description = description.replace("|", "\\|"); //$NON-NLS-1$ //$NON-NLS-2$
             }
-            sb.append("| " + (index++) + " | " + marker.getName() + " | " + marker.getColor() + " | " + description //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
-                + " | " + objectCount + " |\n"); //$NON-NLS-1$ //$NON-NLS-2$
+            sb.append("| ").append(index++).append(" | ") //$NON-NLS-1$ //$NON-NLS-2$
+                .append(MarkdownTableHelper.escapeForTable(marker.getName())).append(" | ") //$NON-NLS-1$ //$NON-NLS-2$
+                .append(MarkdownTableHelper.escapeForTable(marker.getColor())).append(" | ") //$NON-NLS-1$ //$NON-NLS-2$
+                .append(MarkdownTableHelper.escapeForTable(description)) //$NON-NLS-1$
+                .append(" | ").append(objectCount).append(" |\n"); //$NON-NLS-1$ //$NON-NLS-2$
         }
         sb.append("\n**Marker count:** " + markers.size()); //$NON-NLS-1$
         return sb.toString();

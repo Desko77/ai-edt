@@ -52,9 +52,15 @@ public class NaparnikStatusTest
 
     private static final String LATEST = "1.1.0.v202611201536"; //$NON-NLS-1$
 
-    private static final String SUPPORTED_TEXT = "1.0.7, 1.0.8, 1.1.0"; //$NON-NLS-1$
+    /** The patch the stand carried on 2026-12-27: the profile copy of 1.1.1. */
+    private static final String PATCH = "1.1.1.v202612241433"; //$NON-NLS-1$
+
+    private static final String SUPPORTED_TEXT = "1.0.7, 1.0.8, 1.1.0, 1.1.1"; //$NON-NLS-1$
 
     private static final String OLDER = "1.0.5.v202601010000"; //$NON-NLS-1$
+
+    /** The stale context copy the stand carried beside 1.1.1: the installation's own 1.0.7. */
+    private static final String STALE_CONTEXT = "1.0.7.v202609241153"; //$NON-NLS-1$
 
     @Test
     public void onlyTheSupportedVersionIsInPolicy()
@@ -113,6 +119,90 @@ public class NaparnikStatusTest
     }
 
     @Test
+    public void theSupportedVersionsAreTheThreeMeasuredOnesAndThePatch()
+    {
+        // 1.0.7 and 1.0.8 were measured on the stand. 1.1.1.v202612241433 was compared with
+        // javap against the installed 1.0.7 and 1.0.8: every class, constructor, method and
+        // field OsgiNaparnikHost reflects has the same signature.
+        assertEquals(List.of("1.0.7", "1.0.8", "1.1.0", "1.1.1"), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            NaparnikTool.SUPPORTED_VERSIONS);
+        assertEquals(SUPPORTED_TEXT, NaparnikTool.SUPPORTED_VERSIONS_TEXT);
+    }
+
+    @Test
+    public void theFourthSupportedVersionIsInPolicyAndTheProbeRuns()
+    {
+        FakeHost host = installation(PATCH, "ACTIVE"); //$NON-NLS-1$
+
+        JsonObject passive = status(host, false);
+        JsonObject probed = status(host, true);
+
+        assertTrue(passive.get("inPolicy").getAsBoolean()); //$NON-NLS-1$
+        assertFalse(passive.has("refusal")); //$NON-NLS-1$
+        assertEquals(SUPPORTED_TEXT, passive.get("supportedVersion").getAsString()); //$NON-NLS-1$
+        assertEquals(4, passive.getAsJsonArray("bundles").size()); //$NON-NLS-1$
+        for (JsonElement element : passive.getAsJsonArray("bundles")) //$NON-NLS-1$
+        {
+            assertEquals(PATCH, element.getAsJsonObject().get("version").getAsString()); //$NON-NLS-1$
+        }
+        assertTrue(probed.get("inPolicy").getAsBoolean()); //$NON-NLS-1$
+        assertFalse(probed.has("refusal")); //$NON-NLS-1$
+        JsonObject facade = linkNamed(probed, "facade"); //$NON-NLS-1$
+        assertTrue(facade != null && facade.get("ok").getAsBoolean()); //$NON-NLS-1$
+        assertEquals(1, host.injectors);
+        assertEquals(1, host.facades);
+    }
+
+    @Test
+    public void aBarePatchVersionIsInPolicy()
+    {
+        // A qualifier after the micro is accepted, so the bare 1.1.1 is the same version.
+        JsonObject doc = status(installation("1.1.1", "RESOLVED"), false); //$NON-NLS-1$ //$NON-NLS-2$
+
+        assertTrue(doc.get("inPolicy").getAsBoolean()); //$NON-NLS-1$
+        assertFalse(doc.has("refusal")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void theStandShapeWithAStaleStartingContextIsInPolicy()
+    {
+        // What status answered on SSL Demo on 2026-12-27: the three singletons and context
+        // ACTIVE at 1.1.1, and the installation's own 1.0.7 context still STARTING beside it.
+        // Context is not a singleton and nothing is loaded from it, so the stale copy is neither
+        // a refusal nor versioned.
+        FakeHost host = installation(PATCH, "ACTIVE"); //$NON-NLS-1$
+        host.add(new BundleCopy("com.e1c.edt.ai.context", STALE_CONTEXT, "STARTING", new Object())); //$NON-NLS-1$ //$NON-NLS-2$
+
+        JsonObject probed = status(host, true);
+
+        assertTrue(probed.get("inPolicy").getAsBoolean()); //$NON-NLS-1$
+        assertFalse(probed.has("refusal")); //$NON-NLS-1$
+        assertEquals(5, probed.getAsJsonArray("bundles").size()); //$NON-NLS-1$
+        Map<String, String> contexts = new LinkedHashMap<>();
+        for (JsonElement element : probed.getAsJsonArray("bundles")) //$NON-NLS-1$
+        {
+            JsonObject row = element.getAsJsonObject();
+            assertTrue(row.get("chosen").getAsBoolean()); //$NON-NLS-1$
+            if ("com.e1c.edt.ai.context".equals(row.get("name").getAsString())) //$NON-NLS-1$ //$NON-NLS-2$
+            {
+                contexts.put(row.get("version").getAsString(), row.get("state").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
+            }
+            else
+            {
+                assertEquals(PATCH, row.get("version").getAsString()); //$NON-NLS-1$
+                assertEquals("ACTIVE", row.get("state").getAsString()); //$NON-NLS-1$
+            }
+        }
+        assertEquals(2, contexts.size());
+        assertEquals("ACTIVE", contexts.get(PATCH)); //$NON-NLS-1$
+        assertEquals("STARTING", contexts.get(STALE_CONTEXT)); //$NON-NLS-1$
+        JsonObject facade = linkNamed(probed, "facade"); //$NON-NLS-1$
+        assertTrue(facade != null && facade.get("ok").getAsBoolean()); //$NON-NLS-1$
+        assertEquals(1, host.injectors);
+        assertEquals(1, host.facades);
+    }
+
+    @Test
     public void aFutureVersionIsRefusedByName()
     {
         JsonObject doc = status(installation("1.0.9.v202612312359", "RESOLVED"), false); //$NON-NLS-1$ //$NON-NLS-2$
@@ -123,6 +213,7 @@ public class NaparnikStatusTest
         assertTrue(refusal, refusal.contains("1.0.7")); //$NON-NLS-1$
         assertTrue(refusal, refusal.contains("1.0.8")); //$NON-NLS-1$
         assertTrue(refusal, refusal.contains("1.1.0")); //$NON-NLS-1$
+        assertTrue(refusal, refusal.contains("1.1.1")); //$NON-NLS-1$
     }
 
     @Test
@@ -142,12 +233,25 @@ public class NaparnikStatusTest
     @Test
     public void aPatchAfterTheNewestIsNotAdmittedByItsPrefix()
     {
-        // 1.1.0 admits 1.1.0.<qualifier>. A version that only starts with 1.1 is still outside.
-        JsonObject doc = status(installation("1.1.1.v202612312359", "RESOLVED"), false); //$NON-NLS-1$ //$NON-NLS-2$
+        // 1.1.1 admits 1.1.1.<qualifier>. A version that only starts with 1.1 is still outside.
+        JsonObject doc = status(installation("1.1.2.v202612312359", "RESOLVED"), false); //$NON-NLS-1$ //$NON-NLS-2$
 
         assertFalse(doc.get("inPolicy").getAsBoolean()); //$NON-NLS-1$
         String refusal = doc.get("refusal").getAsString(); //$NON-NLS-1$
-        assertTrue(refusal, refusal.contains("com.e1c.edt.ai 1.1.1.v202612312359")); //$NON-NLS-1$
+        assertTrue(refusal, refusal.contains("com.e1c.edt.ai 1.1.2.v202612312359")); //$NON-NLS-1$
+        assertTrue(refusal, refusal.contains("outside the supported versions " + SUPPORTED_TEXT //$NON-NLS-1$ //$NON-NLS-2$
+            + ": ")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void aTenAfterThePatchIsNotAdmittedByItsPrefix()
+    {
+        // 1.1.1 admits 1.1.1.<qualifier>. 1.1.10 starts with 1.1.1 but not with 1.1.1.
+        JsonObject doc = status(installation("1.1.10.v202701010000", "RESOLVED"), false); //$NON-NLS-1$ //$NON-NLS-2$
+
+        assertFalse(doc.get("inPolicy").getAsBoolean()); //$NON-NLS-1$
+        String refusal = doc.get("refusal").getAsString(); //$NON-NLS-1$
+        assertTrue(refusal, refusal.contains("com.e1c.edt.ai 1.1.10.v202701010000")); //$NON-NLS-1$
         assertTrue(refusal, refusal.contains("outside the supported versions " + SUPPORTED_TEXT //$NON-NLS-1$ //$NON-NLS-2$
             + ": ")); //$NON-NLS-1$
     }
@@ -163,6 +267,7 @@ public class NaparnikStatusTest
         assertTrue(refusal, refusal.contains("1.0.7")); //$NON-NLS-1$
         assertTrue(refusal, refusal.contains("1.0.8")); //$NON-NLS-1$
         assertTrue(refusal, refusal.contains("1.1.0")); //$NON-NLS-1$
+        assertTrue(refusal, refusal.contains("1.1.1")); //$NON-NLS-1$
         assertFalse(refusal, refusal.contains("not installed")); //$NON-NLS-1$
     }
 
@@ -508,6 +613,54 @@ public class NaparnikStatusTest
         String text = doc.get("text").getAsString(); //$NON-NLS-1$
         assertTrue(text, text.contains("status")); //$NON-NLS-1$
         assertTrue(text, text.contains("probe")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void theDescriptionAndHelpNameEverySupportedVersion()
+    {
+        // The description is a literal in the tool and the help joins the list. Both name every
+        // supported version, so one added to the list cannot stay unsaid in tools/list.
+        NaparnikTool tool = new NaparnikTool(new FakeHost());
+        String description = tool.getDescription();
+        String help = parse(tool.execute(Map.of("operation", "help"))).get("text").getAsString(); //$NON-NLS-1$ //$NON-NLS-2$
+
+        for (String version : NaparnikTool.SUPPORTED_VERSIONS)
+        {
+            assertTrue(description, description.contains(version));
+            assertTrue(help, help.contains(version));
+        }
+        String lead = "1C:Naparnik "; //$NON-NLS-1$
+        int from = description.indexOf(lead) + lead.length();
+        int to = description.indexOf(" a question", from); //$NON-NLS-1$
+        assertEquals(SUPPORTED_TEXT, description.substring(from, to).replace(" or ", ", ")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void theReadSetStaysTheThirteenMeasuredNamesAndTheFourPrefixes()
+    {
+        // Admitting a version changes which installation may be asked, never what it may call.
+        // The tools new in 1.1.1 (Debug, Fetch, GetCallHierarchy, ZipRead, ZipList, ZipExtract,
+        // ZipCreate, Skills, ImportProjects, GetProfilingHistory) are in neither list and stay
+        // outside the read set.
+        assertEquals(List.of(
+            "GetProjects", //$NON-NLS-1$
+            "GetCommandCategories", //$NON-NLS-1$
+            "GetCommands", //$NON-NLS-1$
+            "Read", //$NON-NLS-1$
+            "SearchText", //$NON-NLS-1$
+            "Glob", //$NON-NLS-1$
+            "List", //$NON-NLS-1$
+            "LocalHistory", //$NON-NLS-1$
+            "LocalChanges", //$NON-NLS-1$
+            "NavigationHistory", //$NON-NLS-1$
+            "GetMarkers", //$NON-NLS-1$
+            "1C_Find", //$NON-NLS-1$
+            "1C_GetObject"), NaparnikTool.ALLOWED_TOOLS); //$NON-NLS-1$
+        assertEquals(List.of(
+            "mcp__knowledge-hub__Search_", //$NON-NLS-1$
+            "mcp__knowledge-hub__Fetch_", //$NON-NLS-1$
+            "mcp__knowledge-hub__Diff_", //$NON-NLS-1$
+            "mcp__knowledge-hub__Get_"), NaparnikTool.ALLOWED_SERVICE_TOOLS); //$NON-NLS-1$
     }
 
     @Test

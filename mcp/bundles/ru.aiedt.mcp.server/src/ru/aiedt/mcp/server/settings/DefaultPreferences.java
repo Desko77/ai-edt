@@ -84,6 +84,7 @@ public class DefaultPreferences
             PrefKeys.DEFAULT_MARKERS_DECORATION_STYLE);
         store.setDefault(PrefKeys.PREF_UPKEEP_ENABLED, PrefKeys.DEFAULT_UPKEEP_ENABLED);
         store.setDefault(PrefKeys.PREF_UPKEEP_SITE_URL, PrefKeys.DEFAULT_UPKEEP_SITE_URL);
+        store.setDefault(PrefKeys.PREF_UPKEEP_LOCAL_SOURCE, ""); //$NON-NLS-1$
         store.setDefault(PrefKeys.PREF_UPKEEP_INTERVAL_HOURS,
             PrefKeys.DEFAULT_UPKEEP_INTERVAL_HOURS);
         store.setDefault(PrefKeys.PREF_UPKEEP_STARTUP_DELAY_MINUTES,

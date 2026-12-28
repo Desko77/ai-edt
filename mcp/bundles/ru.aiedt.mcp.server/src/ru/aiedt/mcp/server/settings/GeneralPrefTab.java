@@ -13,7 +13,9 @@ import java.util.List;
 import org.eclipse.jface.preference.IPreferenceStore;
 import org.eclipse.jface.resource.ImageDescriptor;
 import org.eclipse.jface.dialogs.MessageDialog;
+import org.eclipse.equinox.p2.metadata.Version;
 import org.eclipse.swt.SWT;
+import org.eclipse.swt.SWTException;
 import org.eclipse.swt.events.SelectionListener;
 import org.eclipse.swt.graphics.Color;
 import org.eclipse.swt.graphics.Font;
@@ -25,6 +27,7 @@ import org.eclipse.swt.widgets.Button;
 import org.eclipse.swt.widgets.Combo;
 import org.eclipse.swt.widgets.Composite;
 import org.eclipse.swt.widgets.DirectoryDialog;
+import org.eclipse.swt.widgets.Display;
 import org.eclipse.swt.widgets.FileDialog;
 import org.eclipse.swt.widgets.Label;
 import org.eclipse.swt.widgets.Spinner;
@@ -33,7 +36,12 @@ import org.eclipse.ui.plugin.AbstractUIPlugin;
 
 import ru.aiedt.mcp.server.Activator;
 import ru.aiedt.mcp.server.McpHttpEndpoint;
+import ru.aiedt.mcp.server.upkeep.ReleaseJobs;
+import ru.aiedt.mcp.server.upkeep.ReleaseOffer;
+import ru.aiedt.mcp.server.upkeep.ReleaseSweep;
+import ru.aiedt.mcp.server.upkeep.UpdateStatus;
 import ru.aiedt.mcp.server.upkeep.UpkeepPolicy;
+import ru.aiedt.mcp.server.workbench.UpdateRestart;
 
 /**
  * The General tab: the port, what starts the server, where the auxiliary tools live, who may reach
@@ -64,6 +72,9 @@ public class GeneralPrefTab
      */
     private static final int MAX_PORT_SPAN = 50;
 
+    /** How often the Updates section rereads the shared state while its page is open. */
+    private static final int UPKEEP_REFRESH_MILLIS = 500;
+
     private static final String[] MARKER_STYLE_LABELS =
         {"All (suffix)", "First only", "Count"}; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
 
@@ -71,6 +82,9 @@ public class GeneralPrefTab
         PrefKeys.MARKERS_STYLE_FIRST_MARKER, PrefKeys.MARKERS_STYLE_COUNT};
 
     private final IPreferenceStore store;
+
+    /** The display this tab was built on, kept for marshalling background results back to it. */
+    private final Display display;
 
     /** Told when a button of this tab starts (true) or stops (false) the server. */
     private java.util.function.Consumer<Boolean> serverActedOnByHand = started -> { };
@@ -146,11 +160,21 @@ public class GeneralPrefTab
 
     private Text upkeepSiteText;
 
+    private Text upkeepLocalSourceText;
+
     private Spinner upkeepIntervalSpinner;
 
     private Button upkeepNotifyCheck;
 
     private Button upkeepAllowLocalCheck;
+
+    private Label upkeepStatusLabel;
+
+    private Label upkeepSiteNoticeLabel;
+
+    private Button checkUpdatesButton;
+
+    private Button updateNowButton;
 
     private Runnable validationListener;
 
@@ -176,6 +200,7 @@ public class GeneralPrefTab
     public GeneralPrefTab(Composite parent)
     {
         this.store = Activator.getDefault().getPreferenceStore();
+        this.display = parent.getDisplay();
 
         GridLayout layout = new GridLayout(1, false);
         layout.marginWidth = 5;
@@ -204,6 +229,8 @@ public class GeneralPrefTab
         createUpdatesSection(controlWorkbench);
 
         refreshServerStatus();
+        refreshUpkeepStatus();
+        scheduleUpkeepRefresh();
     }
 
     /**
@@ -261,7 +288,8 @@ public class GeneralPrefTab
      * Checks the update site as it is currently typed, so a mistake is caught while the page is
      * open rather than at the next background check, where nobody is watching.
      * <p>
-     * An empty address is not a mistake: it is the shipped value and it puts the feature to sleep.
+     * An empty address is not a mistake: it means no site is configured, which puts checking to
+     * sleep.
      * </p>
      *
      * @return the message to show, or <code>null</code> when the address is usable
@@ -344,6 +372,7 @@ public class GeneralPrefTab
             MarkerSettingsMigration.mirrorToLegacyKey(PrefKeys.PREF_MARKERS_DECORATION_STYLE,
                 MARKER_STYLE_VALUES[styleIndex]);
         }
+        refreshUpkeepStatus();
         return null;
     }
 
@@ -366,6 +395,7 @@ public class GeneralPrefTab
     {
         store.setValue(PrefKeys.PREF_UPKEEP_ENABLED, upkeepEnabledCheck.getSelection());
         store.setValue(PrefKeys.PREF_UPKEEP_SITE_URL, upkeepSiteText.getText().trim());
+        store.setValue(PrefKeys.PREF_UPKEEP_LOCAL_SOURCE, upkeepLocalSourceText.getText().trim());
         store.setValue(PrefKeys.PREF_UPKEEP_INTERVAL_HOURS, upkeepIntervalSpinner.getSelection());
         store.setValue(PrefKeys.PREF_UPKEEP_NOTIFY_POPUP, upkeepNotifyCheck.getSelection());
         store.setValue(PrefKeys.PREF_UPKEEP_ALLOW_LOCAL_SITE, upkeepAllowLocalCheck.getSelection());
@@ -400,6 +430,7 @@ public class GeneralPrefTab
         requireTokenCheck.setSelection(store.getDefaultBoolean(PrefKeys.PREF_AUTH_ENABLED));
         upkeepEnabledCheck.setSelection(store.getDefaultBoolean(PrefKeys.PREF_UPKEEP_ENABLED));
         upkeepSiteText.setText(store.getDefaultString(PrefKeys.PREF_UPKEEP_SITE_URL));
+        upkeepLocalSourceText.setText(store.getDefaultString(PrefKeys.PREF_UPKEEP_LOCAL_SOURCE));
         upkeepIntervalSpinner.setSelection(
             store.getDefaultInt(PrefKeys.PREF_UPKEEP_INTERVAL_HOURS));
         upkeepNotifyCheck.setSelection(store.getDefaultBoolean(PrefKeys.PREF_UPKEEP_NOTIFY_POPUP));
@@ -417,6 +448,7 @@ public class GeneralPrefTab
         showMarkersCheck.setSelection(
             store.getDefaultBoolean(PrefKeys.PREF_MARKERS_SHOW_IN_NAVIGATOR));
         selectMarkerStyle(store.getDefaultString(PrefKeys.PREF_MARKERS_DECORATION_STYLE));
+        refreshUpkeepStatus();
     }
 
     /**
@@ -654,8 +686,8 @@ public class GeneralPrefTab
         upkeepEnabledCheck = new Button(section, SWT.CHECK);
         upkeepEnabledCheck.setText("Look for a newer AI-EDT on the update site"); //$NON-NLS-1$
         upkeepEnabledCheck.setLayoutData(span(section, 3));
-        upkeepEnabledCheck.setToolTipText("Checks shortly after EDT starts and then on the interval " //$NON-NLS-1$
-            + "below. Nothing is ever installed without you asking for it."); //$NON-NLS-1$
+        upkeepEnabledCheck.setToolTipText("On by default. Checks for new versions using the interval below. " //$NON-NLS-1$
+            + "Turning this off does not disable manual checks. Installation requires confirmation."); //$NON-NLS-1$
         upkeepEnabledCheck.setSelection(store.getBoolean(PrefKeys.PREF_UPKEEP_ENABLED));
 
         // The two inputs that can be wrong together tell the page to recheck as they change: an
@@ -663,10 +695,19 @@ public class GeneralPrefTab
         // to re-run the same verdict.
         upkeepSiteText = pathRow(section, "Update site:", //$NON-NLS-1$
             "A p2 update site, the same kind of address you would paste into Help > Install New " //$NON-NLS-1$
-                + "Software. Empty = the whole feature is off. Whoever controls this address runs " //$NON-NLS-1$
-                + "code in your IDE, so only https is accepted.", //$NON-NLS-1$
+                + "Software. Empty = no checks can run. Whoever controls this address runs code " //$NON-NLS-1$
+                + "in your IDE, so https is required; a local file: directory is accepted only " //$NON-NLS-1$
+                + "with the option below.", //$NON-NLS-1$
             PrefKeys.PREF_UPKEEP_SITE_URL);
-        upkeepSiteText.addModifyListener(e -> fireValidation());
+        upkeepSiteText.addModifyListener(e -> {
+            fireValidation();
+            refreshUpkeepStatus();
+        });
+        spacer(section);
+        upkeepLocalSourceText = pathRow(section, "Local update source:", //$NON-NLS-1$
+            "One absolute local p2 repository directory used only by action=check_local and " //$NON-NLS-1$
+                + "action=install_local. Empty disables this route. This is separate from the saved site.", //$NON-NLS-1$
+            PrefKeys.PREF_UPKEEP_LOCAL_SOURCE);
         spacer(section);
 
         Label intervalLabel = new Label(section, SWT.NONE);
@@ -691,8 +732,181 @@ public class GeneralPrefTab
         upkeepAllowLocalCheck.setToolTipText("For testing against a locally built repository. A file " //$NON-NLS-1$
             + "URL naming a host is a network share, not a local directory, and stays refused."); //$NON-NLS-1$
         upkeepAllowLocalCheck.setSelection(store.getBoolean(PrefKeys.PREF_UPKEEP_ALLOW_LOCAL_SITE));
-        upkeepAllowLocalCheck.addSelectionListener(
-            SelectionListener.widgetSelectedAdapter(e -> fireValidation()));
+        upkeepAllowLocalCheck.addSelectionListener(SelectionListener.widgetSelectedAdapter(e -> {
+            fireValidation();
+            refreshUpkeepStatus();
+        }));
+
+        upkeepSiteNoticeLabel = new Label(section, SWT.WRAP);
+        upkeepSiteNoticeLabel.setLayoutData(span(section, 3));
+        upkeepSiteNoticeLabel.setText(""); //$NON-NLS-1$
+
+        upkeepStatusLabel = new Label(section, SWT.WRAP);
+        upkeepStatusLabel.setLayoutData(span(section, 3));
+        upkeepStatusLabel.setText(""); //$NON-NLS-1$
+
+        Composite upkeepButtons = new Composite(section, SWT.NONE);
+        GridLayout upkeepButtonsLayout = new GridLayout(2, false);
+        upkeepButtonsLayout.marginWidth = 0;
+        upkeepButtonsLayout.marginHeight = 0;
+        upkeepButtons.setLayout(upkeepButtonsLayout);
+        upkeepButtons.setLayoutData(span(section, 3));
+
+        checkUpdatesButton = new Button(upkeepButtons, SWT.PUSH);
+        checkUpdatesButton.setText("Check for Updates"); //$NON-NLS-1$
+        checkUpdatesButton.setToolTipText("Ask the saved update site now, when its saved address " //$NON-NLS-1$
+            + "is accepted and no restart is pending. This works whether or not the background " //$NON-NLS-1$
+            + "lookup above is on. Uses the saved address, not text typed in the field until Apply."); //$NON-NLS-1$
+        checkUpdatesButton.addSelectionListener(
+            SelectionListener.widgetSelectedAdapter(e -> checkForUpdates()));
+
+        updateNowButton = new Button(upkeepButtons, SWT.PUSH);
+        updateNowButton.setText("Update Now"); //$NON-NLS-1$
+        updateNowButton.setToolTipText("Install the version the last check found, after you " //$NON-NLS-1$
+            + "confirm its exact version. Uses the saved update site."); //$NON-NLS-1$
+        updateNowButton.addSelectionListener(SelectionListener.widgetSelectedAdapter(e -> updateNow()));
+    }
+
+    /**
+     * Starts a manual check as a background job. The saved address is used, never the possibly
+     * unsaved text in the field; the notice line says so when they differ.
+     */
+    private void checkForUpdates()
+    {
+        ReleaseJobs.Launch launch = ReleaseJobs.get().check(this::afterCheck);
+        refreshUpkeepStatus();
+        reportLaunchRefusal("Check for Updates", launch); //$NON-NLS-1$
+    }
+
+    private void afterCheck(ReleaseOffer result)
+    {
+        runOnUi(this::refreshUpkeepStatus);
+    }
+
+    /**
+     * Confirms the exact version with the user, then installs it as a background job.
+     */
+    private void updateNow()
+    {
+        ReleaseOffer offer = ReleaseSweep.get().ledger().current();
+        if (offer == null || !offer.hasUpdate() || offer.offered() == null)
+        {
+            refreshUpkeepStatus();
+            return;
+        }
+        final Version approved = offer.offered();
+        String savedSite = store.getString(PrefKeys.PREF_UPKEEP_SITE_URL);
+        String site = offer.site() != null ? offer.site().toString() : savedSite;
+        String message = "Install AI-EDT " + approved + " from " + site + "?\n\n" //$NON-NLS-1$ //$NON-NLS-2$
+            + "This replaces the plugin code in the current EDT profile. EDT may ask you to " //$NON-NLS-1$
+            + "trust the update. You will be offered a restart afterwards."; //$NON-NLS-1$
+        String notice = UpdateStatus.unsavedSiteNotice(upkeepSiteText.getText(), savedSite);
+        if (notice != null)
+        {
+            message += "\n\n" + notice; //$NON-NLS-1$
+        }
+        boolean confirmed = MessageDialog.openConfirm(controlWorkbench.getShell(),
+            "Install AI-EDT " + approved, message); //$NON-NLS-1$
+        if (!confirmed)
+        {
+            // Nothing was started and nothing changes; the offer stays on the table.
+            refreshUpkeepStatus();
+            return;
+        }
+        ReleaseJobs.Launch launch = ReleaseJobs.get().install(approved, this::afterInstall);
+        refreshUpkeepStatus();
+        reportLaunchRefusal("AI-EDT update not started", launch); //$NON-NLS-1$
+    }
+
+    private void reportLaunchRefusal(String title, ReleaseJobs.Launch launch)
+    {
+        String reason = UpdateStatus.launchProblem(launch);
+        if (reason == null)
+        {
+            return;
+        }
+        if (display != null && !display.isDisposed())
+        {
+            MessageDialog.openWarning(controlWorkbench.getShell(), title, reason);
+        }
+    }
+
+    private void afterInstall(ReleaseOffer result)
+    {
+        runOnUi(() -> {
+            refreshUpkeepStatus();
+            if (result != null && result.state() == ReleaseOffer.State.RESTART_PENDING)
+            {
+                UpdateRestart.offerRestart(controlWorkbench.getShell(), result);
+            }
+        });
+    }
+
+    private void runOnUi(Runnable action)
+    {
+        if (display == null)
+        {
+            return;
+        }
+        try
+        {
+            display.asyncExec(() -> {
+                if (controlWorkbench != null && !controlWorkbench.isDisposed())
+                {
+                    action.run();
+                }
+            });
+        }
+        catch (SWTException e)
+        {
+            // The page's display went away between the job finishing and this dispatch.
+            Activator.logDebug("upkeep: result could not be delivered because the display is gone"); //$NON-NLS-1$
+        }
+    }
+
+    /**
+     * Repaints the Updates status line, unsaved-address notice and button enablement from the
+     * shared ledger.
+     */
+    private void refreshUpkeepStatus()
+    {
+        if (upkeepStatusLabel == null || upkeepStatusLabel.isDisposed()
+            || upkeepSiteNoticeLabel == null || upkeepSiteNoticeLabel.isDisposed()
+            || checkUpdatesButton == null || checkUpdatesButton.isDisposed()
+            || updateNowButton == null || updateNowButton.isDisposed())
+        {
+            return;
+        }
+        String savedSite = store.getString(PrefKeys.PREF_UPKEEP_SITE_URL);
+        boolean allowLocal = store.getBoolean(PrefKeys.PREF_UPKEEP_ALLOW_LOCAL_SITE);
+        ReleaseOffer offer = ReleaseSweep.get().ledger().current();
+        boolean busy = ReleaseJobs.get().isBusy() || ReleaseSweep.get().ledger().busy();
+        upkeepStatusLabel.setText(UpdateStatus.describe(offer, savedSite, allowLocal,
+            ReleaseJobs.get().activeKind()));
+        String notice = UpdateStatus.unsavedSiteNotice(upkeepSiteText.getText(), savedSite);
+        upkeepSiteNoticeLabel.setText(notice == null ? "" : notice); //$NON-NLS-1$
+        upkeepSiteNoticeLabel.setVisible(notice != null);
+        checkUpdatesButton.setEnabled(
+            UpdateStatus.canCheck(offer, savedSite, allowLocal, busy));
+        updateNowButton.setEnabled(
+            UpdateStatus.canInstall(offer, savedSite, allowLocal, busy));
+    }
+
+    private void scheduleUpkeepRefresh()
+    {
+        if (controlWorkbench == null || controlWorkbench.isDisposed() || display == null
+            || display.isDisposed())
+        {
+            return;
+        }
+        display.timerExec(UPKEEP_REFRESH_MILLIS, () -> {
+            if (controlWorkbench == null || controlWorkbench.isDisposed())
+            {
+                return;
+            }
+            refreshUpkeepStatus();
+            scheduleUpkeepRefresh();
+        });
     }
 
     private void fireValidation()

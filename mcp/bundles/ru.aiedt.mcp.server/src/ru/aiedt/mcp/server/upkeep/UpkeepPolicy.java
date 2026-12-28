@@ -54,8 +54,8 @@ public final class UpkeepPolicy
      * The outcome of examining a configured site string: an accepted URI, a refusal with a reason,
      * or the neutral answer that nothing is configured at all.
      * <p>
-     * "Not configured" is deliberately not a refusal. It is the shipped default and puts the
-     * feature to sleep; reporting it as an error would make every fresh installation look broken.
+     * "Not configured" is deliberately not a refusal. An empty address puts checking to sleep;
+     * reporting it as an error would make a deliberately cleared field look broken.
      * </p>
      */
     public static final class SiteVerdict

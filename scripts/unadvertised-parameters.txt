@@ -49,8 +49,6 @@ InsightsFacadeTool:help
 InsightsFacadeTool:includeStandard
 LaunchDebuggerTool:kind
 LaunchDebuggerTool:timeoutMs
-ProjectAdminFacadeTool:confirm
-ProjectAdminFacadeTool:restart
 SecurityAuditFacadeTool:apply
 SecurityAuditFacadeTool:objectFqn
 

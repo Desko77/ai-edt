@@ -245,7 +245,8 @@ public class CanonicalSurfaceContractTest
         m.put("insights", Set.of(
             "project_metrics", "dependency_graph", "compare_configurations",
             "detect_query_anti_patterns", "generate_health_snapshot", "impact_analysis",
-            "object_summary", "describe_db_tables", "semantic_metadata_search", "help"));
+            "object_summary", "describe_db_tables", "semantic_metadata_search",
+            "subscription_handlers", "help"));
 
         // security_audit (SecurityAuditFacadeTool.execute + its OPS catalog): three operations,
         // all literally the standalone names they replace, plus help.

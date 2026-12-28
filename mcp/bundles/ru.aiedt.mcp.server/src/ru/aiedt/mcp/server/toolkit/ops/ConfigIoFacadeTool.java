@@ -20,8 +20,11 @@ import org.eclipse.core.resources.IProject;
 
 import ru.aiedt.mcp.server.wire.SchemaComposer;
 import ru.aiedt.mcp.server.wire.JsonUtils;
+import ru.aiedt.mcp.server.wire.MarkdownContainment;
 import ru.aiedt.mcp.server.wire.ToolResult;
+import ru.aiedt.mcp.server.support.MarkdownTableHelper;
 import ru.aiedt.mcp.server.support.PendingWorkRegistry;
+import ru.aiedt.mcp.server.support.ErrorTags;
 import ru.aiedt.mcp.server.support.GateCheck;
 import ru.aiedt.mcp.server.support.ToolGate;
 import ru.aiedt.mcp.server.toolkit.IMcpTool;
@@ -561,7 +564,7 @@ public class ConfigIoFacadeTool implements IMcpTool
         // (XDTO/XML defects that pass get_project_errors but crash the platform dump). Read-only scan;
         // opt out with skipValidation=true for a configuration already checked.
         boolean skipValidation =
-            "true".equalsIgnoreCase(JsonUtils.extractStringArgument(params, "skipValidation")); //$NON-NLS-1$ //$NON-NLS-2$
+            JsonUtils.extractBooleanArgument(params, "skipValidation", false); //$NON-NLS-1$
         if (!skipValidation)
         {
             IProject project = ProjectResolver.resolve(projectName);
@@ -575,11 +578,7 @@ public class ConfigIoFacadeTool implements IMcpTool
                     // dump the .cf on the strength of a check that never happened, and the dump is
                     // exactly what these defects crash - so refuse and make the caller say
                     // skipValidation=true if they mean to export unchecked.
-                    return "# export_configuration_to_cf - blocked\n\n" //$NON-NLS-1$
-                        + "The pre-export scan could not complete, so nothing vouches for this " //$NON-NLS-1$
-                        + "configuration:\n\n**" + scan.error + "**\n\n" //$NON-NLS-1$ //$NON-NLS-2$
-                        + "Run `validate_for_export` to see the failure in full, or pass " //$NON-NLS-1$
-                        + "**skipValidation=true** to dump without the check.\n"; //$NON-NLS-1$
+                    return preExportScanRefusal(scan.error);
                 }
                 if (scan.findingsCount > 0)
                 {
@@ -597,9 +596,11 @@ public class ConfigIoFacadeTool implements IMcpTool
                     for (Map<String, Object> finding : scan.findings)
                     {
                         String msg = String.valueOf(finding.get("message")).replace("|", "\\|"); //$NON-NLS-1$ //$NON-NLS-2$
-                        block.append("| ").append(finding.get("file")).append(" | ").append(finding.get("check")) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-                            .append(" | ").append(finding.get("severity")).append(" | ").append(finding.get("line")) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-                            .append(" | ").append(msg).append(" |\n"); //$NON-NLS-1$ //$NON-NLS-2$
+                        block.append("| ").append(MarkdownTableHelper.escapeForTable(String.valueOf(finding.get("file")))) //$NON-NLS-1$ //$NON-NLS-2$
+                            .append(" | ").append(MarkdownTableHelper.escapeForTable(String.valueOf(finding.get("check")))) //$NON-NLS-1$ //$NON-NLS-2$
+                            .append(" | ").append(MarkdownTableHelper.escapeForTable(String.valueOf(finding.get("severity")))) //$NON-NLS-1$ //$NON-NLS-2$
+                            .append(" | ").append(finding.get("line")) //$NON-NLS-1$ //$NON-NLS-2$
+                            .append(" | ").append(MarkdownTableHelper.escapeForTable(msg)).append(" |\n"); //$NON-NLS-1$ //$NON-NLS-2$
                     }
                     block.append("\nFix the findings (or run `validate_for_export` for the full list), " //$NON-NLS-1$
                         + "then retry. Pass **skipValidation=true** to dump anyway.\n"); //$NON-NLS-1$
@@ -611,14 +612,24 @@ public class ConfigIoFacadeTool implements IMcpTool
         BmInfobaseExtensionHelper.ExportResult res =
             BmInfobaseExtensionHelper.exportConfigurationCf(projectName, applicationId, outputPath);
         StringBuilder out = new StringBuilder();
+        if (!res.ok && res.outputNotProven)
+        {
+            appendUnverifiedExport(out, "export_configuration_to_cf", res); //$NON-NLS-1$
+            return out.toString();
+        }
+        if (isInvalidOutputPathFailure(res))
+        {
+            return invalidOutputPathReport("export_configuration_to_cf", res); //$NON-NLS-1$
+        }
         out.append("# export_configuration_to_cf\n\n"); //$NON-NLS-1$
         if (res.ok)
         {
-            out.append("**Exported:** ").append(res.outputPath).append("\n"); //$NON-NLS-1$ //$NON-NLS-2$
+            out.append("**Exported:** ").append(MarkdownContainment.data(res.outputPath)).append("\n"); //$NON-NLS-1$ //$NON-NLS-2$
             out.append("- size: ").append(res.sizeBytes).append(" bytes\n"); //$NON-NLS-1$ //$NON-NLS-2$
+            appendExportProof(out, res);
             if (res.infobaseName != null && !res.infobaseName.isEmpty())
             {
-                out.append("- infobase: ").append(res.infobaseName).append("\n"); //$NON-NLS-1$ //$NON-NLS-2$
+                out.append("- infobase: ").append(MarkdownContainment.data(res.infobaseName)).append("\n"); //$NON-NLS-1$ //$NON-NLS-2$
             }
             out.append("\nThe .cf holds the infobase's CURRENT configuration. Run `update_database` " //$NON-NLS-1$
                 + "first to capture the EDT project's latest changes, and `validate_for_export` to " //$NON-NLS-1$
@@ -626,17 +637,39 @@ public class ConfigIoFacadeTool implements IMcpTool
         }
         else
         {
-            out.append("**Failed:** ").append(res.error).append("\n"); //$NON-NLS-1$
+            out.append("**Failed:** ").append(MarkdownContainment.data(res.error)).append("\n"); //$NON-NLS-1$
             if (res.failureKind != null)
             {
                 out.append("- failureKind: ").append(res.failureKind).append("\n"); //$NON-NLS-1$ //$NON-NLS-2$
             }
             if (res.infobaseName != null && !res.infobaseName.isEmpty())
             {
-                out.append("- infobase: ").append(res.infobaseName).append("\n"); //$NON-NLS-1$ //$NON-NLS-2$
+                out.append("- infobase: ").append(MarkdownContainment.data(res.infobaseName)).append("\n"); //$NON-NLS-1$ //$NON-NLS-2$
             }
         }
         return out.toString();
+    }
+
+    /**
+     * Renders the refusal for a pre-export scan that did not complete.
+     * <p>
+     * The scan diagnostic is data and passes through {@link MarkdownContainment#data(String)}.
+     * The report opens with the Markdown error shape so the wire marks it as {@code isError}; on
+     * that path the wire contains the whole answer too, so the report itself uses no heading,
+     * fence or quote line start for that pass to escape.
+     * </p>
+     *
+     * @param scanError the scan diagnostic, never {@code null} on the refusal path
+     * @return the MARKDOWN refusal
+     */
+    public static String preExportScanRefusal(String scanError)
+    {
+        return "**Error:** export_configuration_to_cf - the pre-export scan could not complete, " //$NON-NLS-1$
+            + "so the .cf was not exported.\n\n" //$NON-NLS-1$
+            + "The configuration has not been checked, so nothing vouches for it:\n\n" //$NON-NLS-1$
+            + MarkdownContainment.data(scanError) + "\n\n" //$NON-NLS-1$
+            + "Run `validate_for_export` to see the failure in full, or pass " //$NON-NLS-1$
+            + "**skipValidation=true** to dump without the check.\n"; //$NON-NLS-1$
     }
 
     /**
@@ -720,18 +753,28 @@ public class ConfigIoFacadeTool implements IMcpTool
         BmInfobaseExtensionHelper.ExportResult res)
     {
         StringBuilder out = new StringBuilder();
+        if (!res.ok && res.outputNotProven)
+        {
+            appendUnverifiedExport(out, operation, res);
+            return out.toString();
+        }
+        if (isInvalidOutputPathFailure(res))
+        {
+            return invalidOutputPathReport(operation, res);
+        }
         out.append("# ").append(operation).append("\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
         if (res.ok)
         {
-            out.append("**Exported:** ").append(res.outputPath).append("\n"); //$NON-NLS-1$ //$NON-NLS-2$
+            out.append("**Exported:** ").append(MarkdownContainment.data(res.outputPath)).append("\n"); //$NON-NLS-1$ //$NON-NLS-2$
             out.append("- size: ").append(res.sizeBytes).append(" bytes\n"); //$NON-NLS-1$ //$NON-NLS-2$
+            appendExportProof(out, res);
             if (res.extensionName != null && !res.extensionName.isEmpty())
             {
-                out.append("- extension: ").append(res.extensionName).append("\n"); //$NON-NLS-1$ //$NON-NLS-2$
+                out.append("- extension: ").append(MarkdownContainment.data(res.extensionName)).append("\n"); //$NON-NLS-1$ //$NON-NLS-2$
             }
             if (res.infobaseName != null && !res.infobaseName.isEmpty())
             {
-                out.append("- infobase: ").append(res.infobaseName).append("\n"); //$NON-NLS-1$ //$NON-NLS-2$
+                out.append("- infobase: ").append(MarkdownContainment.data(res.infobaseName)).append("\n"); //$NON-NLS-1$ //$NON-NLS-2$
             }
             out.append("\nThe file was written by this call and verified before it reached " //$NON-NLS-1$
                 + "outputPath: an occupied destination is refused unless overwrite=true, and " //$NON-NLS-1$
@@ -740,16 +783,112 @@ public class ConfigIoFacadeTool implements IMcpTool
         }
         else
         {
-            out.append("**Failed:** ").append(res.error).append("\n"); //$NON-NLS-1$
+            out.append("**Failed:** ").append(MarkdownContainment.data(res.error)).append("\n"); //$NON-NLS-1$
             if (res.failureKind != null)
             {
                 out.append("- failureKind: ").append(res.failureKind).append("\n"); //$NON-NLS-1$ //$NON-NLS-2$
             }
             if (res.infobaseName != null && !res.infobaseName.isEmpty())
             {
-                out.append("- infobase: ").append(res.infobaseName).append("\n"); //$NON-NLS-1$ //$NON-NLS-2$
+                out.append("- infobase: ").append(MarkdownContainment.data(res.infobaseName)).append("\n"); //$NON-NLS-1$ //$NON-NLS-2$
             }
         }
         return out.toString();
+    }
+
+    /**
+     * Whether the export refused its output path before asking the platform to export.
+     *
+     * @param res the export result
+     * @return whether it is the early invalidOutputPath refusal
+     */
+    private static boolean isInvalidOutputPathFailure(BmInfobaseExtensionHelper.ExportResult res)
+    {
+        return !res.ok && ErrorTags.INVALID_OUTPUT_PATH.wire().equals(res.failureKind);
+    }
+
+    /**
+     * Renders the early output-path refusal of a .cf/.cfe export in the wire error shape.
+     * <p>
+     * The report opens with {@code **Error:**} so the router's failure reading marks the answer as
+     * {@code isError} and keeps it as a text block. The operation, the reason and the failure kind
+     * stay in it. It carries no heading, fence or quote line start, so the wire containment pass
+     * leaves the refusal as written.
+     * </p>
+     *
+     * @param operation the operation the report is headed with
+     * @param res the refused export result
+     * @return the MARKDOWN refusal
+     */
+    private static String invalidOutputPathReport(String operation,
+        BmInfobaseExtensionHelper.ExportResult res)
+    {
+        StringBuilder out = new StringBuilder();
+        out.append("**Error:** ").append(operation).append(" - ") //$NON-NLS-1$ //$NON-NLS-2$
+            .append(MarkdownContainment.data(res.error)).append("\n"); //$NON-NLS-1$
+        if (res.failureKind != null)
+        {
+            out.append("- failureKind: ").append(res.failureKind).append("\n"); //$NON-NLS-1$ //$NON-NLS-2$
+        }
+        if (res.infobaseName != null && !res.infobaseName.isEmpty())
+        {
+            out.append("- infobase: ").append(MarkdownContainment.data(res.infobaseName)).append("\n"); //$NON-NLS-1$ //$NON-NLS-2$
+        }
+        return out.toString();
+    }
+
+    /**
+     * Adds the proof fields a successful export has to carry: whether this call's write was
+     * verified, whether it created or replaced the file, and the file's modification time.
+     *
+     * @param out the report being built
+     * @param res the verified export result
+     */
+    private static void appendExportProof(StringBuilder out,
+        BmInfobaseExtensionHelper.ExportResult res)
+    {
+        out.append("- exportVerified: ").append(res.exportVerified).append("\n"); //$NON-NLS-1$ //$NON-NLS-1$
+        out.append("- exportDisposition: ").append(res.exportDisposition).append("\n"); //$NON-NLS-1$ //$NON-NLS-1$
+        if (res.modifiedAt != null)
+        {
+            out.append("- modifiedAt: ").append(res.modifiedAt).append("\n"); //$NON-NLS-1$ //$NON-NLS-1$
+        }
+    }
+
+    /**
+     * Reports an export whose platform call returned but whose write this call cannot prove.
+     * <p>
+     * The heading starts with the refusal marker so the wire marks the answer as an error, and
+     * the report carries {@code exportVerified: false} with the path, size and modification time
+     * it observed. It never says the export succeeded, and it does not run another export.
+     * </p>
+     *
+     * @param out the report being built
+     * @param operation the operation name
+     * @param res the unverified result
+     */
+    private static void appendUnverifiedExport(StringBuilder out, String operation,
+        BmInfobaseExtensionHelper.ExportResult res)
+    {
+        out.append("**Error:** ").append(operation) //$NON-NLS-1$
+            .append(" returned success, but this call's write to the output was not confirmed.\n\n"); //$NON-NLS-1$
+        out.append(MarkdownContainment.data(res.error)).append("\n\n"); //$NON-NLS-1$
+        out.append("- exportVerified: false\n"); //$NON-NLS-1$
+        out.append("- exportDisposition: ").append(res.exportDisposition).append("\n"); //$NON-NLS-1$
+        out.append("- path: ").append(MarkdownContainment.data(res.outputPath)).append("\n"); //$NON-NLS-1$
+        if (res.sizeBytes > 0)
+        {
+            out.append("- sizeBytes: ").append(res.sizeBytes).append("\n"); //$NON-NLS-1$
+        }
+        if (res.modifiedAt != null)
+        {
+            out.append("- modifiedAt: ").append(res.modifiedAt).append("\n"); //$NON-NLS-1$
+        }
+        if (res.failureKind != null)
+        {
+            out.append("- failureKind: ").append(res.failureKind).append("\n"); //$NON-NLS-1$
+        }
+        out.append("\nThe file could be what an earlier call left; a new export was not started to " //$NON-NLS-1$
+            + "replace it. Check the path and remove or replace the file before exporting again.\n"); //$NON-NLS-1$
     }
 }

@@ -23,11 +23,15 @@ import com._1c.g5.v8.dt.xdto.model.ValueType;
 
 import ru.aiedt.mcp.server.Activator;
 import ru.aiedt.mcp.server.wire.SchemaComposer;
+import ru.aiedt.mcp.server.wire.MarkdownContainment;
 import ru.aiedt.mcp.server.wire.JsonUtils;
 import ru.aiedt.mcp.server.wire.ToolResult;
 import ru.aiedt.mcp.server.toolkit.IMcpTool;
 import ru.aiedt.mcp.server.support.BmObjectHelper;
 import ru.aiedt.mcp.server.support.BmXdtoHelper;
+import ru.aiedt.mcp.server.support.FacadeHelpSearch;
+import ru.aiedt.mcp.server.support.OperationParameters;
+import ru.aiedt.mcp.server.support.ParameterHelp;
 import ru.aiedt.mcp.server.support.ProjectResolver;
 import ru.aiedt.mcp.server.support.ToolGate;
 
@@ -90,13 +94,11 @@ public class XdtoWorkshopTool implements IMcpTool
     @Override
     public String getDescription()
     {
-        return "XDTO package content constructor. Authors the " //$NON-NLS-1$
-            + "Package.xdto schema beside an XDTOPackage. Create the XDTOPackage " //$NON-NLS-1$
-            + "first via edit_metadata create_object objectType=XDTOPackage, then " //$NON-NLS-1$
-            + "use add_object_type / add_value_type / add_property (+ remove_*, " //$NON-NLS-1$
-            + "set_namespace, read). Pass ownerFqn=XDTOPackage.<name> (or " //$NON-NLS-1$
-            + "packageName). Property type is a QName: type=<localName> + " //$NON-NLS-1$
-            + "typeNamespace (default XSD); upperBound=-1 means unbounded."; //$NON-NLS-1$
+        return "XDTO package content constructor. Authors the Package.xdto schema beside an " //$NON-NLS-1$
+            + "XDTOPackage. Create the XDTOPackage first via edit_metadata create_object " //$NON-NLS-1$
+            + "objectType=XDTOPackage. Pass ownerFqn=XDTOPackage.<name> (or packageName). " //$NON-NLS-1$
+            + "Property type is a QName: type=<localName> + typeNamespace (default XSD); " //$NON-NLS-1$
+            + "upperBound=-1 means unbounded. Call operation=help for the operations."; //$NON-NLS-1$
     }
 
     @Override
@@ -110,9 +112,10 @@ public class XdtoWorkshopTool implements IMcpTool
     {
         return SchemaComposer.object()
             .stringProperty("operation", //$NON-NLS-1$
-                "add_object_type / add_value_type / add_property / remove_object_type / " //$NON-NLS-1$
-                    + "remove_value_type / remove_property / set_namespace / read / help",
+                "Operation name. Call operation=help for the catalog; topic=<operation> for its " //$NON-NLS-1$
+                    + "contract.",
                 true)
+            .stringProperty("topic", "Help topic; an operation name answers with its contract.") //$NON-NLS-1$ //$NON-NLS-2$
             .stringProperty("projectName", "Name of the EDT project to work in") //$NON-NLS-1$ //$NON-NLS-2$
             .stringProperty("ownerFqn", //$NON-NLS-1$
                 "XDTOPackage.<name> or \u041f\u0430\u043a\u0435\u0442XDTO.<name> (or use packageName)") //$NON-NLS-1$
@@ -158,7 +161,7 @@ public class XdtoWorkshopTool implements IMcpTool
         }
         if ("help".equalsIgnoreCase(op)) //$NON-NLS-1$
         {
-            return handleHelp();
+            return handleHelp(params);
         }
         if (!OPS.containsKey(op))
         {
@@ -458,14 +461,14 @@ public class XdtoWorkshopTool implements IMcpTool
         sb.append("objectTypes (").append(pkg.getObjects().size()).append("):\n"); //$NON-NLS-1$ //$NON-NLS-2$
         for (ObjectType ot : pkg.getObjects())
         {
-            sb.append("  - ").append(ot.getName()); //$NON-NLS-1$
+            sb.append("  - ").append(MarkdownContainment.data(ot.getName())); //$NON-NLS-1$
             if (!ot.getProperties().isEmpty())
             {
                 sb.append(" {"); //$NON-NLS-1$
                 boolean first = true;
                 for (Property p : ot.getProperties())
                 {
-                    sb.append(first ? "" : ", ").append(p.getName()) //$NON-NLS-1$ //$NON-NLS-2$
+                    sb.append(first ? "" : ", ").append(MarkdownContainment.data(p.getName())) //$NON-NLS-1$ //$NON-NLS-2$
                         .append(": ").append(qnameStr(p.getType())); //$NON-NLS-1$
                     first = false;
                 }
@@ -476,14 +479,14 @@ public class XdtoWorkshopTool implements IMcpTool
         sb.append("valueTypes (").append(pkg.getTypes().size()).append("):\n"); //$NON-NLS-1$ //$NON-NLS-2$
         for (ValueType vt : pkg.getTypes())
         {
-            sb.append("  - ").append(vt.getName()).append("\n"); //$NON-NLS-1$ //$NON-NLS-2$
+            sb.append("  - ").append(MarkdownContainment.data(vt.getName())).append("\n"); //$NON-NLS-1$ //$NON-NLS-2$
         }
         if (!pkg.getProperties().isEmpty())
         {
             sb.append("package properties (").append(pkg.getProperties().size()).append("):\n"); //$NON-NLS-1$ //$NON-NLS-2$
             for (Property p : pkg.getProperties())
             {
-                sb.append("  - ").append(p.getName()).append(": ").append(qnameStr(p.getType())) //$NON-NLS-1$ //$NON-NLS-2$
+                sb.append("  - ").append(MarkdownContainment.data(p.getName())).append(": ").append(qnameStr(p.getType())) //$NON-NLS-1$ //$NON-NLS-2$
                     .append("\n"); //$NON-NLS-1$
             }
         }
@@ -723,8 +726,35 @@ public class XdtoWorkshopTool implements IMcpTool
             : q.getName() + "@" + q.getNsUri(); //$NON-NLS-1$
     }
 
-    private String handleHelp()
+    private String handleHelp(Map<String, String> params)
     {
+        String asked = JsonUtils.extractStringArgument(params, "topic"); //$NON-NLS-1$
+        if (asked != null && !asked.isBlank())
+        {
+            String operation = JsonUtils.normalizeOperationToken(asked);
+            if (OPS.containsKey(operation))
+            {
+                java.util.List<String> parameters =
+                    OperationParameters.of("XdtoWorkshopTool", operation); //$NON-NLS-1$
+                java.util.Set<String> own = new java.util.LinkedHashSet<>();
+                for (String entry : OperationParameters.establishedFor("XdtoWorkshopTool", operation)) //$NON-NLS-1$
+                {
+                    own.add(OperationParameters.nameOf(entry));
+                }
+                java.util.Set<String> shared = new java.util.LinkedHashSet<>(parameters);
+                shared.removeAll(own);
+                String text = ParameterHelp.renderNamed(NAME, operation, getInputSchema(), own,
+                    shared, java.util.Collections.emptyMap(),
+                    "schema/operation-parameters.tsv#XdtoWorkshopTool:" + operation, null); //$NON-NLS-1$
+                return ToolResult.success().put("topic", asked).put("operation", operation) //$NON-NLS-1$ //$NON-NLS-2$
+                    .put("parameters", parameters).put("text", text).toJson(); //$NON-NLS-1$ //$NON-NLS-2$
+            }
+            return ToolResult.error("Unknown topic: " + asked //$NON-NLS-1$
+                + FacadeHelpSearch.closestMatches(operation, OPS.keySet(),
+                    java.util.Collections.<String, String> emptyMap())
+                + "\n\nAvailable: " + String.join(", ", OPS.keySet()) //$NON-NLS-1$ //$NON-NLS-2$
+                + ", or operation=help for the catalog.").toJson(); //$NON-NLS-1$
+        }
         StringBuilder sb = new StringBuilder("# xdto_workshop\n\n"); //$NON-NLS-1$
         sb.append("Authors the Package.xdto schema of an XDTOPackage.\n\n"); //$NON-NLS-1$
         sb.append("**Workflow:**\n"); //$NON-NLS-1$
@@ -735,6 +765,7 @@ public class XdtoWorkshopTool implements IMcpTool
         sb.append("5. xdto_workshop add_property ... objectType=tOrder name=Items type=tItem typeNamespace=http://my/ns upperBound=-1\n\n"); //$NON-NLS-1$
         sb.append("**Operations:** add_object_type, add_value_type, add_property, " //$NON-NLS-1$
             + "remove_object_type, remove_value_type, remove_property, set_namespace, read.\n"); //$NON-NLS-1$
+        sb.append("Pass operation=help topic=<operation> for that operation's contract.\n"); //$NON-NLS-1$
         sb.append("Property type is a QName (type local name + typeNamespace, default XSD). " //$NON-NLS-1$
             + "upperBound=-1 = unbounded; lowerBound=0 = optional. Omit objectType for a " //$NON-NLS-1$
             + "package-level (global) property.\n"); //$NON-NLS-1$

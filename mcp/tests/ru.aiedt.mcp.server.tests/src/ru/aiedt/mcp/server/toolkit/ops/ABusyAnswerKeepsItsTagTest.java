@@ -48,19 +48,23 @@ public class ABusyAnswerKeepsItsTagTest
 
     /**
      * A write whose wait broke after the work had started answers {@code outcomeUnknown}, not the
-     * retryable {@code uiBusy}, and sends the caller to read the form before any retry.
+     * retryable {@code uiBusy}, names the form it was writing, and sends the caller to read that
+     * form before any retry.
      */
     @Test
     public void aStartedWriteInterruptedAnswersOutcomeUnknown()
     {
         String answer = EditFormTool.outcomeUnknownAnswer(new UiSync.UiOutcomeUnknownException(
-            "Interrupted while the work was already running on the EDT UI thread; it may still apply")); //$NON-NLS-1$
+            "Interrupted while the work was already running on the EDT UI thread; it may still apply", //$NON-NLS-1$
+            FORM_FQN));
 
         assertTrue(answer, answer.contains("status: error")); //$NON-NLS-1$
         assertTrue(answer, answer.contains("tag: outcomeUnknown")); //$NON-NLS-1$
         assertFalse("a retryable tag here would invite a second write racing the first", //$NON-NLS-1$
             answer.contains("tag: uiBusy")); //$NON-NLS-1$
-        assertTrue(answer, answer.contains("get_form_structure")); //$NON-NLS-1$
+        assertTrue("the answer names what to read: " + answer, answer.contains(FORM_FQN)); //$NON-NLS-1$
+        assertTrue(answer, answer.contains("Re-read " + FORM_FQN)); //$NON-NLS-1$
+        assertTrue(answer, answer.contains("do not repeat the write blindly")); //$NON-NLS-1$
     }
 
     /**

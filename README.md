@@ -5,7 +5,7 @@
 <img src="docs/assets/readme/ai-edt-hero-agentic.svg" alt="AI-EDT - агентная разработка для 1C:EDT: AI-агент получает доступ к проекту и конфигурации через MCP-сервер" width="100%">
 
 [![Сборка](https://img.shields.io/github/actions/workflow/status/Desko77/ai-edt/build.yml?branch=main&style=flat-square&label=%D1%81%D0%B1%D0%BE%D1%80%D0%BA%D0%B0)](https://github.com/Desko77/ai-edt/actions/workflows/build.yml)
-[![Релиз](https://img.shields.io/github/v/release/Desko77/ai-edt?style=flat-square&label=%D1%80%D0%B5%D0%BB%D0%B8%D0%B7&color=58a6ff)](https://github.com/Desko77/ai-edt/releases/latest)
+[![Релиз](https://img.shields.io/badge/release-v1.5.0-58a6ff?style=flat-square&label=%D1%80%D0%B5%D0%BB%D0%B8%D0%B7)](https://github.com/Desko77/ai-edt/releases/tag/v1.5.0)
 [![Update site](https://img.shields.io/website?url=https%3A%2F%2Fdesko77.github.io%2Fai-edt%2F&style=flat-square&label=update%20site&up_message=online&down_message=offline)](https://desko77.github.io/ai-edt/)
 [![Telegram](https://img.shields.io/badge/Telegram-%D1%87%D0%B0%D1%82-26a5e4?style=flat-square&logo=telegram&logoColor=white)](https://t.me/AI_EDT_1c)
 
@@ -26,6 +26,25 @@ AI-EDT - MCP-сервер в виде плагина, работающего **�
 
 Вместо того чтобы воспринимать рабочее пространство EDT как каталог XML- и BSL-файлов, ассистент использует семантическую модель, индексы, валидаторы и службы отладки самой EDT.
 
+### Новое в 1.5.0 (2026-12-29)
+
+**Обновление плагина из EDT и через MCP.** На странице **EDT Preferences > AI-EDT > Workbench > Updates** нажмите **Check for Updates** для проверки и **Update Now** для установки. По умолчанию фоновая проверка включена: AI-EDT обращается к `https://desko77.github.io/ai-edt/` с интервалом 24 часа. Если вы отключили проверку в настройках, она останется выключенной. Плагин устанавливает предложенную версию только после подтверждения.
+
+Канонический маршрут MCP - `project_admin operation=self_upkeep`. `action=status` возвращает последнее известное состояние без сети. `action=check` запускает ручную проверку сохраненного сайта, если адрес допустим и состояние разрешает проверку. Вызов не зависит от фонового переключателя и ждет ответа до 60 секунд.
+
+`action=install` требует `confirm=true` и точный `version=<offeredVersion>`. Вызов запускает установку в фоне. Итог доступен через `action=status`.
+
+Для локального репозитория Tycho `check_local` выдает одноразовое предложение. Синхронный `install_local` требует `confirm=true` и точные `source`, `version` и `offerId`. После установки через MCP EDT по умолчанию перезапускается. С `restart=false` новая версия остается в профиле, а запущенный код работает до следующего запуска EDT.
+
+- **Поиск и чтение метаданных.** `semantic_metadata_search` ищет объекты и вложенные элементы по именам и синонимам. Порядок слов произвольный, варианты разделяются `|`. `get_metadata_details` показывает полную карточку вложенного элемента. Для вложенных адресов `ai_context` и `insights operation=object_summary` возвращают отказ и указывают `get_metadata_details`.
+- **Запись и длительные вызовы.** `write_module_source` сравнивает проблемы BSL до и после записи только в измененном файле (`validateAfterWrite=true` по умолчанию, область `isolatedModuleBsl`). `operationId` защищает поддерживаемые записи от повторного выполнения. Длительную операцию со статусом `Pending` можно опросить по `runKey`. `edit_form` и `edit_metadata` ждут начала записи в UI-потоке до 60 секунд и возвращают `uiBusy`, если она не началась.
+- **Очистка расширений.** `extension_workshop operation=preview_cleanup` показывает план без записи. `apply_cleanup` требует совпадающий `expectedPlanDigest`. Перед первым удалением операция создает точку восстановления и возвращает `pointId`. Точка сохраняет только файлы проекта, без информационной базы.
+- **Переименование и удаление вложенных элементов.** `rename_metadata_object` принимает адреса `Attribute`, `TabularSection`, `Dimension`, `Resource`, `Form`, `Template` и `Command`. `delete_metadata_object` принимает вложенные адреса `Form`, `Template` и `Command`. С `dryRun=true` обе операции возвращают предпросмотр даже при `confirm=true`. Переименование без `confirm=true` также оставляет проект без изменений.
+- **Подписки, методы и пресеты.** `subscription_handlers` находит обработчики подписок на события. `read_method_source` с `methodBatch` возвращает аннотации и комментарии методов. `AIEDT_TOOL_PRESET=<id>` задает пресет на один запуск EDT без записи настроек. Допустимые значения: `ALL_TOOLS`, `CANONICAL`, `READ_ONLY`, `EDITING`, `DEBUG_AND_TEST` и `CODE_REVIEW`.
+- **Исправления.** Сервер отклоняет нераспознанные значения логических аргументов. Экспорт проверяет результат записи и прекращается до запуска, если исходное состояние назначения нельзя прочитать. В ответах затронутых инструментов данные конфигурации не формируют Markdown-разметку.
+
+**Навык обновлен.** [Навык AI-EDT](skills/ai-edt) описывает обновление плагина, вложенные адреса метаданных, очистку расширений и опрос длительных записей. [Полный список изменений 1.5.0](CHANGELOG.md#150---2026-12-29).
+
 ### Новое в 1.4.0
 
 **Заимствование ресурсов формы.** Форма расширения ссылается на общие картинки, элементы стиля, цвета палитры, хранилища настроек, команды и журналы документов. Новая операция `extension_workshop operation=borrow_form_resources` заимствует каждый из них отдельным объектом, без каскада, а `preview_borrow` показывает состав до записи.
@@ -43,7 +62,7 @@ AI-EDT - MCP-сервер в виде плагина, работающего **�
 > [!IMPORTANT]
 > Текущая версия работает на **1C:EDT 2026.2** и **2026.1**. Сборка идет против 2026.1, поэтому один артефакт ставится на обе. Плагин работает везде, где работает EDT; на Windows рассчитаны только описанные ниже скрипты сборки и установки.
 >
-> Установка: в EDT **Установить новое ПО** в меню **Справка**, адрес `https://desko77.github.io/ai-edt/`, либо кнопка **Архив...** и файл `AI-EDT-update-site.zip` со [страницы релиза](https://github.com/Desko77/ai-edt/releases/latest). Пошагово - в разделе [3. Установка в EDT](#-3-установка-в-edt).
+> Для первой установки откройте **Справка > Установить новое ПО**. Укажите сайт `https://desko77.github.io/ai-edt/` или выберите **Архив...** и файл `AI-EDT-update-site.zip` со [страницы v1.5.0](https://github.com/Desko77/ai-edt/releases/tag/v1.5.0). Подробности - в разделе [3. Установка в EDT](#-3-установка-в-edt).
 
 ## 🎯 Зачем нужен AI-EDT
 
@@ -220,6 +239,8 @@ mcp/repositories/ru.aiedt.mcp.server.repository/target/repository
 
 ### 📦 3. Установка в EDT
 
+Если на вкладке **Workbench** в настройках AI-EDT есть кнопки **Check for Updates** и **Update Now**, нажмите их по порядку. Подтвердите предложенную версию. После установки EDT предложит перезапуск. Для первой установки или обновления версии без этих кнопок используйте один из способов ниже.
+
 #### 🤖 Просто попросите агента установить плагин
 
 **Установка сводится к одному сообщению агенту: он поставит плагин сам, без единого щелчка мышью.** Нужен AI-агент с доступом к оболочке на той машине, где стоит EDT.
@@ -276,13 +297,14 @@ https://desko77.github.io/ai-edt/
 **Шаг 3.** В диалоге **Добавить репозиторий** укажите, откуда ставить. Подходит любой из вариантов:
 
 - поле **Расположение** и адрес update site `https://desko77.github.io/ai-edt/`;
-- в том же поле укажите ссылку на архив последнего выпуска. Установщик p2 читает репозиторий внутри ZIP по HTTP:
+- в том же поле укажите ссылку на репозиторий p2 в архиве выпуска v1.5.0:
 
   ```text
-  jar:https://github.com/Desko77/ai-edt/releases/latest/download/AI-EDT-update-site.zip!/
+  jar:https://github.com/Desko77/ai-edt/releases/download/v1.5.0/AI-EDT-update-site.zip!/
   ```
 
-  Этот вариант всегда указывает на свежий выпуск и не зависит от публикации страницы, поэтому отстать от релиза не может. Обратите внимание на префикс `jar:` и завершающие символы `!/` - без них адрес не работает.
+  Укажите адрес вместе с префиксом `jar:` и окончанием `!/`.
+- **Архив...** и скачанный [AI-EDT-update-site.zip](https://github.com/Desko77/ai-edt/releases/download/v1.5.0/AI-EDT-update-site.zip).
 - **Архив...** и файл `mcp/repositories/ru.aiedt.mcp.server.repository/target/AI-EDT-<версия>.zip` из локальной сборки.
 - **Расположение...** и каталог `mcp/repositories/ru.aiedt.mcp.server.repository/target/repository`.
 
@@ -503,7 +525,7 @@ curl.exe http://localhost:12250/health
 | `yaxunit_tests` | Запуск или отладка выбранных тестов YAxUnit и чтение отчетов. |
 | `support_registry` | Состояние поддержки поставщика: конфигурации-поставщики и их релизы, режимы объектов, запись и восстановление режимов. |
 
-Прежние отдельные имена инструментов сохранены как алиасы для обратной совместимости. Пресет **Canonical** скрывает их из `tools/list`, уменьшая расход контекста без потери возможностей.
+Встроенный каталог содержит 156 вызываемых имен. Пресет **Canonical** публикует 53 имени в `tools/list`. Остальные встроенные имена остаются вызываемыми алиасами для обратной совместимости.
 
 Справка фасада - `operation=help`, с `topic` - по одной операции или доводу; `find=<слова>` ищет по справке и называет тему, по которой открыть раздел целиком. Каталог содержит краткие описания; полные условия и параметры раскрываются справкой операции, а у конструкторов также темой `parameters`. У `launch_debugger` справка вызывается через `action=help`.
 
@@ -529,7 +551,7 @@ curl.exe http://localhost:12250/health
 
 Клиент отзывает отправленный вызов уведомлением `notifications/cancelled` с его `requestId`. Отзыв действует в пределах своего клиента: сервер сопоставляет идентификатор среди вызовов с тем же `MCP-Session-Id`, который выдает при рукопожатии. Отзыв, обогнавший свой вызов, срабатывает, когда тот появляется.
 
-Восемь обходов останавливаются на границе, за которой собранное остается целым: `find_dead_code`, `detect_query_anti_patterns`, `sensitive_data_scan`, `find_rls_violations`, `project_metrics`, `dependency_graph`, `semantic_metadata_search`, `find_references`. Ответ приходит с тем, что было найдено, и несет `cancelled` с числом пройденных единиц. Пустой результат остановленного обхода говорит, что обход остановлен, а не что находок нет.
+Восемь обходов при отмене возвращают то, что успели найти: `find_dead_code`, `detect_query_anti_patterns`, `sensitive_data_scan`, `find_rls_violations`, `project_metrics`, `dependency_graph`, `semantic_metadata_search`, `find_references`. Поле `cancelled` сообщает об отмене. Поиск метаданных дополнительно возвращает `incomplete` и `stopReason`, но штатный поиск EDT не сообщает число просмотренных объектов. Пустой результат остановленного обхода не означает, что находок нет.
 
 `project_metrics` при остановке отвечает `partial=true` и списком `unscannedModules`; разделы, шаг которых не выполнялся, в ответе отсутствуют, а не равны нулю.
 
@@ -639,7 +661,7 @@ curl.exe http://localhost:12250/health
 
 Начните с документов:
 
-- [CHANGELOG.md](CHANGELOG.md) - что изменилось в каждом выпуске, одной строкой со ссылкой на подробности.
+- [CHANGELOG.md](CHANGELOG.md) - история выпусков и ссылки.
 - [CONTRIBUTING.md](CONTRIBUTING.md) - сборка, стиль кода и правила участия.
 - [SECURITY.md](SECURITY.md) - закрытая передача уязвимостей и модель угроз.
 - [docs/PROVENANCE.md](docs/PROVENANCE.md) - происхождение исходников и история переимплементации.

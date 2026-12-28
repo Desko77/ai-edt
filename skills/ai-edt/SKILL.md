@@ -20,6 +20,7 @@ than all of them.
 - `start_client` without an application id selects only the named project's registered default or sole application; never guess another project or silently replace an invalid explicit id.
 - Treat MXL `outcome_unknown` and `committed_unconfirmed` as inspect-before-recovery, not as permission to replay. A refresh warning after a successful write does not justify repeating the mutation.
 - A write refused as busy (`uiBusy`) did not change anything, but a blind retry can wait behind the same holder again. Run `diagnostics operation=model_availability` first: it names the thread holding a write transaction, how long it has been held, and whether the wait queue or the counters are available at all. Stop the holder or wait on that reading instead of retrying on a hunch.
+- For supported synchronous writes, `operationId` identifies a repeat of the same call, including `edit_form` and single `edit_metadata` operations. A concurrent repeat waits at most 60 seconds, then may return `in_progress`; success and `outcomeUnknown` are replayed for five minutes after completion, while a known failure is not retained. `outcomeUnknown` means the write may have landed: re-read the named target; replaying that response is not a safe retry. For a long-running `edit_metadata` operation that returned `Pending`, use its `runKey` to collect the run; a poll with no `operationId` still collects under the original key, and a different key is refused. `Pending` is not cached as a result. A concurrent repeat is not guaranteed to receive the finished result: it may time out as `in_progress`, and a poll after the run entry is removed may return `runKey not found`. The run registry retains an uncollected result five minutes (two when it exceeds 4 194 304 characters); its default thirty-minute abandoned-entry TTL applies only before the work body starts, not while it is executing. These in-memory records are cleared by an EDT restart. After expiry or restart, the same key no longer guarantees protection from a second write: inspect the target before deciding whether to submit again.
 - For Vanessa file/text scenarios, `testManager` now defaults to true and `testClient` remains opt-in. Use `vanessaExt`, not reserved JSON keys, to control the add-in. The observation deadline returns `Pending` without stopping the owned client: poll its `runKey`; only explicit cancel requests termination, and bundle shutdown closes the owned job (the owned client is terminated, owner-approved). `progressAvailable=false` is not a current-step feed. `cleanupRequired=true` with `retryable=true` is a containment release the same key retries; `retryable=false` is the legacy global hold/claim failure that needs investigation, not another launch. If `cleanupRequired=true` without `retryable`, inspect the existing `runKey` and retained resources; do not replay the mutation or start another run. Pending and unresolved-cleanup replies expose `containmentProof`; an ordinary terminal result does not necessarily include it. It is recorded proof, not a live probe: `notYetProven` while alive or when a close was not backed by an observed zero; `windowsJobObject`/`jobObjectActiveProcessesZero` only after an observed root exit and a zero job count; `unassignedSuspended`/`rootHandleExit` for a retained unassigned root. On the tested Windows setup, the Vanessa manager and its TestClient were observed in the same job, cancellation brought the job count to zero, and a separately launched TestClient survived normal completion and cancellation.
 - An argument the tool does not accept is reported, never dropped: a writing tool refuses before
   executing and names the nearest declared argument; a reading tool still answers, leading with a
@@ -108,12 +109,22 @@ See `references/expected-behavior.md` and `references/facades.md` for the exact 
   `borrow_object`), and alone by `borrow_form_resources` (`projectName`, `objectFqn` - a
   `CommonForm.X` or `Type.Owner.Form.X` address, optional `baseProjectName`). A journal is borrowed
   as itself; the documents it registers are a reference of the journal, not a part of it, so they
-  are not borrowed. The answer carries `formResources` with `resources` (what a borrow would add),
-  `added`, `alreadyBorrowed`, `notAdopted` (the platform's refusal - a settings storage is one,
-  extension-available on neither platform flavour - or a palette colour on 8.3, where
-  the model has the kind only from 8.5.1) and `unresolved` (a reference no address follows from -
-  never dropped silently). `preview_borrow` on a form address shows the same fields before
-  anything is written, counted the same way.
+  are not borrowed. The answer carries `formResources`: `resources` (the fresh candidates the plan
+  saw before the call), `added` (what this call placed), `alreadyBorrowed` (what the extension
+  already held and, after a call, unproven candidates the attempt found there), `notAdopted` (the
+  platform's refusal - a settings storage is one, extension-available on neither platform flavour -
+  or a palette colour on 8.3, where the model has the kind only from 8.5.1), `notAdded` (a refused
+  attempt after an executed borrow) and `unresolved` (a reference no address follows from - never
+  dropped silently). `counted.resources` is the sum of the plan's candidates and already attached
+  resources, not the length of `resources`. An executed borrow's count equals
+  `counted.added + counted.alreadyBorrowed +` the rows in `notAdded`; resources the form's own
+  adoption pulls in are `added`, not `alreadyBorrowed`. `preview_borrow` on a form address shows
+  the same block before anything is written, but as a plan only: `added` is empty, `counted.added`
+  is 0, `counted.alreadyBorrowed` is the plan's already attached count, and `counted.resources`
+  still includes every candidate. So for a preview `counted.resources` is not
+  `counted.added + counted.alreadyBorrowed` while candidates exist. The preview does not promise
+  that an apply adds exactly those resources, and does not predict what EDT pulls in during
+  adoption.
 
   To widen the type of something the extension has adopted, use
   `edit_metadata operation=extend_object_type` - **not** `set_object_type`. Setting a type
@@ -220,6 +231,21 @@ replacement. Look in this order: `tools/list` for the current session, then `ope
 the relevant facade, then `edit_metadata operation=help topic=availability` for what the current
 EDT runtime supports.
 
+The preset in force for the current session is either the saved selection from the **Tools** tab
+or a preset named for this EDT run by `AIEDT_TOOL_PRESET=<ID>`. The variable is read once at
+startup and is not an MCP argument. Accepted IDs, ignoring case and surrounding whitespace:
+`ALL_TOOLS`, `CANONICAL`, `READ_ONLY`, `EDITING`, `DEBUG_AND_TEST`, `CODE_REVIEW`; `CUSTOM` is
+the hand-picked fallback and is not selectable. A valid session preset supplies the disabled and
+unlisted sets behind `tools/list` and the call gate for the whole run and never rewrites the saved
+selection. The Tools tab announces the preset in effect and labels the editable control
+`Saved preset:`; edits saved there apply at the next EDT start, not to the running session. A
+blank value is the same as no variable: the saved choice applies. An unknown non-blank value,
+including `CUSTOM`, is ignored: the saved choice stays in force, and the tab announces the ignored
+value. One warning names the rejected value and separately lists the allowed IDs: `ALL_TOOLS`,
+`CANONICAL`, `READ_ONLY`, `EDITING`, `DEBUG_AND_TEST`, `CODE_REVIEW`; `CUSTOM` is not in that
+list. Read `aiedt://guidance` or the refusal instead of guessing why a tool is missing; the
+effective preset can differ from the saved one.
+
 ## Rules that are not optional
 
 1. **Write BSL through `write_module_source`**, never by editing `.bsl` files directly. A direct
@@ -239,10 +265,19 @@ EDT runtime supports.
    as `expectedRevisionDigest` on the next edit instead of reading the module again; a module that no
    longer hashes to it refuses the edit before anything is written, naming both hashes. A dry run
    writes nothing, so it answers `wouldBeRevisionDigest` instead. To move methods from another module, use `mode=copyMethods` with `sourceModulePath`, `sourceProjectName` when the source is in another open project, and `methodNames` - a JSON array of up to 20 names. The text never passes through you: the copy reads the source inside EDT and appends the methods, description comments and `&` directives included. The answer lists `copiedMethods` and `missingMethods`; a name the target already declares refuses the whole call, and a copy that finds nothing is a refusal, not an empty success. To delete a whole method, call
-   `remove_method` in preview first, then apply with the
-   returned `token`: the preview shows the exact span (the method with its attached description
-   and `&` directives), and any edit between preview and apply is a refusal, so nothing is
-   deleted on a stale view.
+    `remove_method` in preview first, then apply with the
+    returned `token`: the preview shows the exact span (the method with its attached description
+    and `&` directives), and any edit between preview and apply is a refusal, so nothing is
+    deleted on a stale view.
+    After a successful file-backed write, `write_module_source` also validates the before/after BSL
+    text in isolated resources and reports module-level old and new findings separately. Every
+    response names `validationDiffScope: isolatedModuleBsl`, including `checked` with zero new
+    findings. This check excludes background project checks and may miss project-level
+    `undefined-variable` findings. For project findings, run
+    `diagnostics operation=revalidate_objects` on the object, then
+    `diagnostics operation=get_project_errors`. `validationDiffStatus: notChecked` names a timeout,
+    busy validator, failure or changed text. A validation problem never reverses or re-labels a write
+    that already succeeded.
 2. **Edit managed forms through `edit_metadata` form operations**, not by hand-writing `.form` XML.
 3. **Validate every query you write or change** with `validate_query`, immediately, not in a batch
    at the end. For data composition queries pass `dcsMode=true`. Add `describeResult=true` before
@@ -282,6 +317,10 @@ In DeepSeek Harness (DSH) the tools of an AI-EDT server do not enter the context
   Measured on five common modules: default `depth=standard` replies were 5,173-5,945 characters;
   `read_module_source` replies were 64,706-225,721 characters, with up to 5,000 source lines per call.
   `standard` lists at most 30 methods per module by default (`maxMethods`).
+  It accepts top-level object FQNs and module paths, not nested metadata addresses. For a nested
+  address it names the owner and preserves the full FQN, but does not claim that the child is absent
+  or describe the owner as that child; use `get_metadata_details` with the full address. The same
+  limitation and routing guidance apply to `insights operation=object_summary`.
 - `get_module_structure`, then `read_method_source` for the one method you need. This works on
   modules of tens of thousands of lines and gives exact method boundaries cheaply. Do not fall
   back to reading whole files because a module is large. `read_module_source` takes inclusive,

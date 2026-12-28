@@ -110,6 +110,7 @@ final class TemplateOps
             templateName = JsonUtils.extractStringArgument(params, "templateName"); //$NON-NLS-1$
         }
         String templateTypeAlias = JsonUtils.extractStringArgument(params, "templateType"); //$NON-NLS-1$
+        final String synonym = JsonUtils.extractStringArgument(params, "synonym"); //$NON-NLS-1$
         boolean dryRun = JsonUtils.extractBooleanArgument(params, "dryRun", false); //$NON-NLS-1$
 
         String err = EditMetadataTool.requireNonEmpty(projectName, "projectName") //$NON-NLS-1$
@@ -142,6 +143,7 @@ final class TemplateOps
         final String resolvedTemplateName = templateName;
         final String resolvedTemplateType = canonicalType;
         final String[] installedType = new String[1];
+        final EditMetadataTool.SynonymResult[] synonymOut = { null };
         BmObjectHelper.Result r = BmObjectHelper.executeWriteOnObject(project, ownerFqn, dryRun,
             (tx, owner) -> {
                 @SuppressWarnings("unchecked")
@@ -163,6 +165,8 @@ final class TemplateOps
                         + "lookup both unavailable on this EDT runtime.");
                 }
                 template.setName(resolvedTemplateName);
+                synonymOut[0] = EditMetadataTool.applyMdObjectSynonym(template, synonym,
+                    resolvedTemplateName, project);
                 String setErr = BmObjectHelper.setProperty(template, "templateType", //$NON-NLS-1$
                     resolvedTemplateType);
                 if (setErr != null)
@@ -235,6 +239,7 @@ final class TemplateOps
         {
             tool.put("message", r.message);
         }
+        EditMetadataTool.addSynonymTags(r, synonymOut[0]);
         EditMetadataTool.applyTags(tool, r.tags);
         return tool.toJson();
     }

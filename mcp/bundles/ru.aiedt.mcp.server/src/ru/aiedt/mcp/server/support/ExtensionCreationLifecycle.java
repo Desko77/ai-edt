@@ -13,7 +13,14 @@ import com.google.gson.Gson;
 /** Bounded, operation-owned coordination; never deletes or detaches a native creation. */
 public final class ExtensionCreationLifecycle
 {
-    public record Scope(String projectName, String baseProjectName, String namePrefix) {}
+    public record Scope(String projectName, String baseProjectName, String namePrefix, String synonym)
+    {
+        /** The three-field scope older callers construct; no explicit synonym. */
+        public Scope(String projectName, String baseProjectName, String namePrefix)
+        {
+            this(projectName, baseProjectName, namePrefix, "");
+        }
+    }
     public interface Port
     {
         String preflight(Scope scope);
@@ -60,7 +67,7 @@ public final class ExtensionCreationLifecycle
             }
             else
             {
-                Scope scope = new Scope(trim(args.get("projectName")), trim(args.get("baseProjectName")), trim(args.get("namePrefix")));
+                Scope scope = new Scope(trim(args.get("projectName")), trim(args.get("baseProjectName")), trim(args.get("namePrefix")), trim(args.get("synonym")));
                 if (scope.projectName.isEmpty() || scope.baseProjectName.isEmpty()) return refused("projectName and baseProjectName are required");
                 // Canonical scope deduplicates only locally owned runs. A new generation must not
                 // collide with a registry result whose independent completion TTL has not elapsed.
@@ -76,7 +83,7 @@ public final class ExtensionCreationLifecycle
                     }
                 }
                 if (key == null) key = PendingWorkRegistry.computeRunKey("create_extension_project",
-                    scope.projectName, scope.baseProjectName, scope.namePrefix, java.util.UUID.randomUUID().toString());
+                    scope.projectName, scope.baseProjectName, scope.namePrefix, scope.synonym, java.util.UUID.randomUUID().toString());
                 if (run != null && run.finished.getCount() == 0)
                     return refused("Creation already finished; poll its runKey to collect the result");
                 if (run == null)
@@ -183,7 +190,8 @@ public final class ExtensionCreationLifecycle
     {
         return (!args.containsKey("projectName") || trim(args.get("projectName")).equals(scope.projectName))
             && (!args.containsKey("baseProjectName") || trim(args.get("baseProjectName")).equals(scope.baseProjectName))
-            && (!args.containsKey("namePrefix") || trim(args.get("namePrefix")).equals(scope.namePrefix));
+            && (!args.containsKey("namePrefix") || trim(args.get("namePrefix")).equals(scope.namePrefix))
+            && (!args.containsKey("synonym") || trim(args.get("synonym")).equals(scope.synonym));
     }
     public int trackedCount() { return runs.size(); }
 }

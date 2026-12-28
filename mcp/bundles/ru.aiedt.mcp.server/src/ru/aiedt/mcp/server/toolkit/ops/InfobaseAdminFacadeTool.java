@@ -326,6 +326,15 @@ public class InfobaseAdminFacadeTool implements IMcpTool
         rules.put("infobaseName", "get_applications and list_registered_infobases show the " //$NON-NLS-1$
             + "names."); //$NON-NLS-1$
         rules.put("fullUpdate", "Falls back to an incremental update otherwise."); //$NON-NLS-1$
+        rules.put("extensionOnly", "update_database only. Request an update of only the named extension " //$NON-NLS-1$
+            + "project's extension, leaving the base configuration and other extensions unchanged. On " //$NON-NLS-1$
+            + "an extension project this build refuses before anything is started: no confirmed " //$NON-NLS-1$
+            + "extension-only path in EDT's orchestration exists, and the ordinary call runs the base " //$NON-NLS-1$
+            + "project's application first and then updates every extension project in " //$NON-NLS-1$
+            + "this workspace depending on that base (named in scopeWarning). The refusal names what " //$NON-NLS-1$
+            + "to do instead. A project that is missing, is not an extension, or has an unavailable " //$NON-NLS-1$
+            + "base configuration project gets its own reason and next step. A dry run with " //$NON-NLS-1$
+            + "extensionOnly=true gets the same refusal."); //$NON-NLS-1$
         rules.put("autoRestructure", "Applied only when the platform requires restructuring."); //$NON-NLS-1$
         return Collections.unmodifiableMap(rules);
     }
@@ -334,8 +343,8 @@ public class InfobaseAdminFacadeTool implements IMcpTool
     public String getInputSchema()
     {
         return SchemaComposer.object()
-            .stringProperty("operation", "get_applications / list_registered_infobases / read_event_log / create_infobase / register_infobase / delete_infobase / set_infobase_credentials / create_launch_config / start_client / branch_infobase / update_database / inspect_database_sync / export_database_snapshot / restore_database_snapshot / sync_control / help (snake_case canonical; camelCase like getApplications accepted). help lists them; topic=<operation> answers its parameters.", true) //$NON-NLS-1$
-            .stringProperty("topic", "Help topic for operation=help (without topic: the catalog).") //$NON-NLS-1$
+            .stringProperty("operation", "Operation name (snake_case canonical; camelCase like getApplications accepted). Call operation=help for the catalog; topic=<operation> for its contract.", true) //$NON-NLS-1$
+            .stringProperty("topic", "Help topic for operation=help; omit for the catalog.") //$NON-NLS-1$
             .stringProperty("find", FacadeHelpSearch.FIND_DESCRIPTION)
             .stringProperty("action", //$NON-NLS-1$
                 "branch_infobase: current (default) / list / bind / unbind.") //$NON-NLS-1$
@@ -350,8 +359,7 @@ public class InfobaseAdminFacadeTool implements IMcpTool
                     + "project is on.") //$NON-NLS-1$
             .stringProperty("projectName", //$NON-NLS-1$
                 "EDT project name.") //$NON-NLS-1$
-            .stringProperty("applicationId", //$NON-NLS-1$
-                "Application (infobase) id from get_applications. start_client: an explicit id must belong to the named project; invalid ids never fall back. If omitted, use its registered default, otherwise its sole application; stale defaults and ambiguity refuse.") //$NON-NLS-1$
+            .stringProperty("applicationId", "Application (infobase) id from get_applications. start_client: an explicit id must belong to the named project; invalid ids never fall back. If omitted, use the registered default, otherwise the sole application; stale defaults and ambiguity refuse.") //$NON-NLS-1$
             .stringArrayProperty("excludeEvents", "read_event_log: omit events by whole name or prefix (ending *, e.g. _$Transaction$_*), case-insensitive, before limit.") //$NON-NLS-1$
             .stringProperty("name", "create_infobase / delete_infobase / server register_infobase: infobase name; sync_control release_support_snapshot: snapshot file name from list_support_snapshots.") //$NON-NLS-1$
             .stringProperty("path", "create_infobase: new/empty infobase directory. register_infobase: existing directory. snapshots: required .dt path; export_database_snapshot: an existing one is refused; restore_database_snapshot requires an existing input.") //$NON-NLS-1$
@@ -374,7 +382,7 @@ public class InfobaseAdminFacadeTool implements IMcpTool
             .stringProperty("password", //$NON-NLS-1$
                 "set_infobase_credentials / register_infobase: infobase password (for INFOBASE " //$NON-NLS-1$
                     + "access). Stored encrypted; never logged or returned.") //$NON-NLS-1$
-            .stringProperty("launchConfigurationName", "update_database / start_client: existing launch configuration name (preferred over projectName + applicationId). start_client: an explicit name never falls back; supplied projectName/applicationId must match its binding.") //$NON-NLS-1$
+            .stringProperty("launchConfigurationName", "Existing launch configuration name (preferred over projectName + applicationId; list_configurations shows them). start_client: an explicit name never falls back; a supplied projectName/applicationId must match its binding.") //$NON-NLS-1$
             .booleanProperty("updateBeforeLaunch", "start_client: update first (default false). Explicit true is refused when update_database is preset-disabled; a running client with no startupOption, waitForEndpoint, clientType or runMode answers alreadyRunning (started=false) before that gate.") //$NON-NLS-1$
             .booleanProperty("allowSecondSession", "start_client: start even when a client is already running (default false; the running one is reported).") //$NON-NLS-1$
             .stringProperty("startupOption", "start_client: /C only; applies to this launch's copy - the saved configuration is not changed. /Execute and the external-object binding come from that configuration. Refused while its client runs.") //$NON-NLS-1$
@@ -383,15 +391,16 @@ public class InfobaseAdminFacadeTool implements IMcpTool
             .stringProperty("waitForEndpoint", "start_client: wait for this URL to answer (<500, at most five redirects); a client that never answers is not stopped.") //$NON-NLS-1$
             .integerProperty("endpointTimeoutSeconds", "start_client: wait in seconds for waitForEndpoint (default 20, max 50); refused without waitForEndpoint.") //$NON-NLS-1$
             .booleanProperty("fullUpdate", "update_database: full reload instead of incremental (default false).") //$NON-NLS-1$
+            .booleanProperty("extensionOnly", //$NON-NLS-1$
+                "update_database: request an update of ONLY this extension project's extension, leaving " //$NON-NLS-1$
+                    + "the base configuration and other extensions unchanged. Refused before anything " //$NON-NLS-1$
+                    + "is started: no confirmed extension-only path in EDT's orchestration exists. Omit " //$NON-NLS-1$
+                    + "it for the ordinary update, which warns in scopeWarning what it covered through the base project.") //$NON-NLS-1$
             .booleanProperty("verifyInfobaseContent", "update_database: refuse an incremental update whose infobase ConfigDumpInfo differs (default false).") //$NON-NLS-1$
             .booleanProperty("autoRestructure", "update_database: apply restructuring automatically (default true).")
             .booleanProperty("protectData", "update_database: compare baseline and model before starting; a data-loss difference stops the call with confirmationRequired and dataLossTables (default true).")
             .booleanProperty("acceptDataLoss", "update_database: carry through the deletion protectData found (default false: refused).") //$NON-NLS-1$
-            .stringArrayProperty("bypassedCheckIds", //$NON-NLS-1$
-                "update_database: validate_for_export check ids this call knowingly lets through. " //$NON-NLS-1$
-                    + "Only the named ids are bypassed; an unknown id is refused before the scan. " //$NON-NLS-1$
-                    + "A finding your task did not cause is not yours to fix: name its check id " //$NON-NLS-1$
-                    + "and report it; the answer lists them.") //$NON-NLS-1$
+            .stringArrayProperty("bypassedCheckIds", "update_database: validate_for_export check ids this call knowingly lets through. Only the named ids are bypassed; every other finding still stops the update. An unknown id is refused before the scan; the answer lists what was bypassed.") //$NON-NLS-1$
             .booleanProperty("skipValidation", //$NON-NLS-1$
                 "update_database: skip the pre-update scan (last resort; bypassedCheckIds lets " //$NON-NLS-1$
                     + "only named ids through and reports them).") //$NON-NLS-1$
@@ -399,7 +408,7 @@ public class InfobaseAdminFacadeTool implements IMcpTool
             .stringProperty("timeoutSeconds", "update_database: wait before Pending (5-120, default 30). Snapshots: the same wait (alias waitSeconds). rebuild_dump_info: per Designer run (60-570, default 570; a longer ask is cut and the answer says so). retrieve_database_changes: 30-3600, default 300, also the BuildTaskHelper.waitForBuildAndDerivedData budget; the build-job wait is unbounded, and the call's own wait is capped to one request, then answers Pending with a runKey.") //$NON-NLS-1$
             .stringProperty("runKey", "update_database / snapshots: resume a Pending run; other params are ignored with runKey. retrieve_database_changes: resumes that pull.") //$NON-NLS-1$
             .booleanProperty("cancel", "update_database / snapshots / sync_control retrieve_database_changes with runKey: detach and stop tracking (best-effort). A load already begun is not undone and the platform call keeps running.") //$NON-NLS-1$
-            .booleanProperty("statusOnly", "update_database: list tracked updates and start nothing; any other run-shaping parameter beside runKey or cancel is refused. Snapshot runs are polled by their own runKey.") //$NON-NLS-1$
+            .booleanProperty("statusOnly", "update_database: list tracked updates and start nothing (default false); any other run-shaping parameter beside runKey or cancel is refused. Snapshot runs are polled by their own runKey.") //$NON-NLS-1$
             .booleanProperty("refreshWorkspace", "update_database: refresh the project (and an extension's parent) from disk first (default true).") //$NON-NLS-1$
             .stringProperty("syncOperation", //$NON-NLS-1$
                 "sync_control's OWN action - status / diagnose / diagnose_delta / suppress " //$NON-NLS-1$
@@ -647,7 +656,11 @@ public class InfobaseAdminFacadeTool implements IMcpTool
                 + "acceptDataLoss=true carries it through. The platform's active-flow flag is " //$NON-NLS-1$
                 + "read for the infobase under the claim: an active synchronization flow of this EDT refuses " //$NON-NLS-1$
                 + "with busy naming the infobase, and a flow begun after that read does not " //$NON-NLS-1$
-                + "stop the update.\n"); //$NON-NLS-1$
+                + "stop the update. For an extension project the ordinary update runs the base " //$NON-NLS-1$
+                + "project's application first and then updates every extension project " //$NON-NLS-1$
+                + "in this workspace depending on that base; the answer names that in scopeWarning. " //$NON-NLS-1$
+                + "extensionOnly=true requests an update of only the extension and is refused before " //$NON-NLS-1$
+                + "anything is started - no confirmed extension-only path in EDT's orchestration exists.\n"); //$NON-NLS-1$
             sb.append("- **inspect_database_sync** - read what stands between a project and its " //$NON-NLS-1$
                 + "infobase: the update state, the restructure-confirmation preference, and the " //$NON-NLS-1$
                 + "data an update now would delete (pendingDataLoss). Read-only - starts " //$NON-NLS-1$

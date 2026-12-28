@@ -7,20 +7,28 @@
 package ru.aiedt.mcp.server.support;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.fail;
 
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
 
+import org.eclipse.core.runtime.ILogListener;
 import org.junit.After;
 import org.junit.Test;
 
+import ru.aiedt.mcp.server.Activator;
 import ru.aiedt.mcp.server.support.PendingWorkRegistry.PendingEntry;
+import ru.aiedt.mcp.server.wire.ArgumentValueRefusedException;
 
 /**
  * A repeat call that races the drop of the same key never becomes a second copy of the work.
@@ -98,6 +106,30 @@ public class ARepeatDuringADropTest
         {
             Thread.currentThread().interrupt();
         }
+    }
+
+    /** Parks a thread on a latch, for a while bounded so a failed test cannot hang anything. */
+    private static void hold(CountDownLatch latch)
+    {
+        try
+        {
+            latch.await(10, TimeUnit.SECONDS);
+        }
+        catch (InterruptedException e)
+        {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    /** Waits for a run's body to leave, by its own record rather than by a fixed time. */
+    private static void awaitTheBodyLeft(PendingEntry entry)
+    {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+        while (!entry.workHasLeft() && System.nanoTime() < deadline)
+        {
+            Thread.yield();
+        }
+        assertTrue("the old body never left", entry.workHasLeft()); //$NON-NLS-1$
     }
 
     /**
@@ -231,6 +263,128 @@ public class ARepeatDuringADropTest
             release.countDown();
             PendingWorkRegistry.beforeCoalesceMapping = null;
             repeat.join(15_000L);
+            domain.remove(key);
+        }
+    }
+
+    /**
+     * A repeat after a drop that lost its removal is refused until the old body leaves; the
+     * declared stopping still goes ahead, and a new run starts once the body has left.
+     * <p>
+     * The drop is the one-place one, by key. Its removal loses when a repeat collects the refusal
+     * in between and takes the entry away first. The hold the drop laid under the key is the
+     * body's until the body leaves, whether or not the removal won: taking it back on the lost
+     * removal let a repeat start a second copy of work whose first body was still executing.
+     * </p>
+     * <p>
+     * Both holds are forced, not raced, and nothing of the product is replaced. The old body is
+     * held after its refusal is published and before it leaves - the registry logs the refusal
+     * there, and a log listener parks the worker. The cancel is held inside its drop by a dependent
+     * on the entry's own future, which the drop completes first; by then the drop has read the key.
+     * </p>
+     *
+     * @throws Exception when the latches cannot be awaited
+     */
+    @Test
+    public void aRepeatAfterALostRemovalIsRefusedUntilTheBodyLeaves() throws Exception
+    {
+        PendingWorkRegistry domain = PendingWorkRegistry.UPDATE;
+        String key = "lost-removal-" + UUID.randomUUID(); //$NON-NLS-1$
+        CountDownLatch letItRefuse = new CountDownLatch(1);
+        CountDownLatch letTheBodyLeave = new CountDownLatch(1);
+        CountDownLatch atTheLog = new CountDownLatch(1);
+        CountDownLatch letTheCancelGoOn = new CountDownLatch(1);
+        CountDownLatch secondBegan = new CountDownLatch(1);
+        CountDownLatch secondRelease = new CountDownLatch(1);
+        AtomicInteger runs = new AtomicInteger();
+        AtomicInteger stopperAsked = new AtomicInteger();
+        ArgumentValueRefusedException refusal = new ArgumentValueRefusedException("dryRun", "perhaps", //$NON-NLS-1$ //$NON-NLS-2$
+            "is not a boolean", "true or false"); //$NON-NLS-1$ //$NON-NLS-2$
+        ILogListener holdTheBody = (status, plugin) -> {
+            if (String.valueOf(status.getMessage()).contains("runKey=" + key)) //$NON-NLS-1$
+            {
+                atTheLog.countDown();
+                hold(letTheBodyLeave);
+            }
+        };
+        Function<String, PendingWorkRegistry.StopOutcome> declared = domain.stopper();
+        domain.stopsWith(asked -> {
+            stopperAsked.incrementAndGet();
+            return PendingWorkRegistry.StopOutcome.STOPPED;
+        });
+        Activator.getDefault().getLog().addLogListener(holdTheBody);
+        try
+        {
+            PendingEntry entry = startInACall(domain, key, counted -> {
+                runs.incrementAndGet();
+                hold(letItRefuse);
+                throw refusal;
+            });
+            letItRefuse.countDown();
+            assertTrue("the worker never logged its refusal", atTheLog.await(10, TimeUnit.SECONDS)); //$NON-NLS-1$
+            // Order: the refusal is published and the body still counts as executing.
+            assertTrue("the body must still count as executing after its refusal was logged", //$NON-NLS-1$
+                entry.workIsRunning());
+
+            // The hold inside the drop: by key, the drop completes the tracking future before it
+            // writes stopping or removes the entry, and a dependent registered last runs first
+            // inside that completion.
+            CountDownLatch cancelAtTheCancel = new CountDownLatch(1);
+            entry.future.whenComplete((produced, thrown) -> {
+                cancelAtTheCancel.countDown();
+                hold(letTheCancelGoOn);
+            });
+            AtomicBoolean cancelled = new AtomicBoolean();
+            Thread canceller = new Thread(() -> cancelled.set(domain.cancel(key)),
+                "cancel-with-a-lost-removal"); //$NON-NLS-1$
+            canceller.setDaemon(true);
+            canceller.start();
+            assertTrue("the cancel never reached its drop", cancelAtTheCancel.await(10, TimeUnit.SECONDS)); //$NON-NLS-1$
+
+            // The repeat collects the refusal and takes the entry away before the drop's removal.
+            try
+            {
+                PendingExecutor.resume(domain, "update_database", key, 1_000L, null); //$NON-NLS-1$
+                fail("the repeat must collect the refusal, not an answer"); //$NON-NLS-1$
+            }
+            catch (ArgumentValueRefusedException collected)
+            {
+                assertSame(refusal, collected);
+            }
+            assertNull("await() took the entry away before the drop's removal", domain.get(key)); //$NON-NLS-1$
+
+            letTheCancelGoOn.countDown();
+            canceller.join(10_000L);
+            assertFalse("the cancel never returned", canceller.isAlive()); //$NON-NLS-1$
+            assertTrue("the key was known to the cancel", cancelled.get()); //$NON-NLS-1$
+
+            // The old body still executes. The removal was lost, but the key stays held from
+            // repeats until the body leaves.
+            PendingEntry repeat = domain.getOrStart(key, countingBody(secondBegan, secondRelease, runs));
+            assertTrue("a repeat must be refused while the old body executes: " + repeat.cachedResult, //$NON-NLS-1$
+                repeat.cachedResult != null && repeat.cachedResult.contains("stillStopping")); //$NON-NLS-1$
+            assertEquals("no second copy may start while the first body executes", 1, runs.get()); //$NON-NLS-1$
+            // The declared stopping went ahead as for any cancel by key.
+            assertEquals("the stopper is asked for the cancelled key as usual", 1, stopperAsked.get()); //$NON-NLS-1$
+
+            // The body leaves: the key is free, and a new run starts.
+            letTheBodyLeave.countDown();
+            awaitTheBodyLeft(entry);
+            PendingEntry fresh = startInACall(domain, key, countingBody(secondBegan, secondRelease, runs));
+            assertTrue("the new run never began", secondBegan.await(10, TimeUnit.SECONDS)); //$NON-NLS-1$
+            assertEquals("a call after the body left starts a run", 2, runs.get()); //$NON-NLS-1$
+            assertSame("the new run is the one tracked under the key", fresh, domain.get(key)); //$NON-NLS-1$
+            secondRelease.countDown();
+            assertNotNull(fresh.await(10_000L));
+        }
+        finally
+        {
+            letItRefuse.countDown();
+            letTheBodyLeave.countDown();
+            letTheCancelGoOn.countDown();
+            secondRelease.countDown();
+            Activator.getDefault().getLog().removeLogListener(holdTheBody);
+            domain.stopsWith(declared);
             domain.remove(key);
         }
     }

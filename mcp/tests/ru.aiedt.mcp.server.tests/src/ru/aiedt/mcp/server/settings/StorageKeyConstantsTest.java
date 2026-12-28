@@ -92,7 +92,8 @@ public class StorageKeyConstantsTest
             PrefKeys.PREF_UPKEEP_ENABLED, PrefKeys.PREF_UPKEEP_SITE_URL,
             PrefKeys.PREF_UPKEEP_INTERVAL_HOURS, PrefKeys.PREF_UPKEEP_STARTUP_DELAY_MINUTES,
             PrefKeys.PREF_UPKEEP_LAST_CHECK_MILLIS, PrefKeys.PREF_UPKEEP_LAST_CHECK_SITE,
-            PrefKeys.PREF_UPKEEP_ALLOW_LOCAL_SITE, PrefKeys.PREF_UPKEEP_NOTIFY_POPUP,
+            PrefKeys.PREF_UPKEEP_ALLOW_LOCAL_SITE, PrefKeys.PREF_UPKEEP_LOCAL_SOURCE,
+            PrefKeys.PREF_UPKEEP_NOTIFY_POPUP,
             PrefKeys.PREF_UPKEEP_NOTIFIED_VERSION})
         {
             assertNotNull(key);
@@ -111,21 +112,18 @@ public class StorageKeyConstantsTest
         assertEquals("mcpUpkeepLastCheckMillis", PrefKeys.PREF_UPKEEP_LAST_CHECK_MILLIS); //$NON-NLS-1$
         assertEquals("mcpUpkeepLastCheckSite", PrefKeys.PREF_UPKEEP_LAST_CHECK_SITE); //$NON-NLS-1$
         assertEquals("mcpUpkeepAllowLocalSite", PrefKeys.PREF_UPKEEP_ALLOW_LOCAL_SITE); //$NON-NLS-1$
+        assertEquals("mcpUpkeepLocalSource", PrefKeys.PREF_UPKEEP_LOCAL_SOURCE); //$NON-NLS-1$
         assertEquals("mcpUpkeepNotifyPopup", PrefKeys.PREF_UPKEEP_NOTIFY_POPUP); //$NON-NLS-1$
         assertEquals("mcpUpkeepNotifiedVersion", PrefKeys.PREF_UPKEEP_NOTIFIED_VERSION); //$NON-NLS-1$
     }
 
     @Test
-    public void aFreshInstallLooksForNothing()
+    public void aFreshInstallChecksThePublishedSiteByDefault()
     {
-        // The switch is the lock. ReleaseSweep gates every schedule, request and indicator on
-        // "enabled && site.accepted()", so a shipped address starts nothing by itself. The address
-        // used to be empty as a second lock; it now carries this plugin's own update site, because
-        // the person turning the check on should not have to know that URL by heart. The check
-        // itself stays off: reaching out on a fresh install is the user's decision, not ours.
-        assertFalse("updates are not checked until asked for", PrefKeys.DEFAULT_UPKEEP_ENABLED); //$NON-NLS-1$
+        assertTrue("background update checks default to on", PrefKeys.DEFAULT_UPKEEP_ENABLED); //$NON-NLS-1$
         assertEquals("the shipped address is this plugin's own update site", //$NON-NLS-1$
             "https://desko77.github.io/ai-edt/", PrefKeys.DEFAULT_UPKEEP_SITE_URL); //$NON-NLS-1$
+        assertEquals(24, PrefKeys.DEFAULT_UPKEEP_INTERVAL_HOURS);
         assertFalse("a local directory is a testing concession, not a default", //$NON-NLS-1$
             PrefKeys.DEFAULT_UPKEEP_ALLOW_LOCAL_SITE);
     }

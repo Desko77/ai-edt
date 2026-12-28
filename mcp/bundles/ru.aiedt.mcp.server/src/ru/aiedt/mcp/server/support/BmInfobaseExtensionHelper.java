@@ -88,6 +88,14 @@ public final class BmInfobaseExtensionHelper
         public String extensionName;
         public String outputPath;
         public long sizeBytes;
+        /** Whether this call's write to {@link #outputPath} was proven by comparing before and after. */
+        public boolean exportVerified;
+        /** {@link ExportVerification#CREATED} or {@link ExportVerification#OVERWRITTEN} when verified. */
+        public String exportDisposition;
+        /** Modification time of the file after the write, ISO-8601, or <code>null</code>. */
+        public String modifiedAt;
+        /** True when the platform call returned but this call's write to {@link #outputPath} was not proven. */
+        public boolean outputNotProven;
         /** Why the infobase is still disconnected after the run, when it is; <code>null</code> otherwise. */
         public String reconnectError;
     }
@@ -1019,6 +1027,19 @@ public final class BmInfobaseExtensionHelper
             r.failureKind = ErrorTags.INVALID_OUTPUT_PATH.wire();
             return r;
         }
+        // What stood at the destination before this call: the only honest baseline for proving
+        // that the call, rather than an earlier one, produced the file found there afterwards.
+        ExportVerification.Before before = ExportVerification.captureFile(dest);
+        if (!before.isReadable())
+        {
+            // Without a baseline there is nothing this call's write could be proven against. The
+            // refusal comes before the launcher is resolved and before the platform is called, so
+            // an unreadable state starts neither a write nor a long export.
+            r.error = "The export was not started: " + before.getReadError(); //$NON-NLS-1$
+            r.failureKind = ErrorTags.INVALID_OUTPUT_PATH.wire();
+            return r;
+        }
+
         ThickClientLaunch.LauncherContext ctx = ThickClientLaunch.resolveLauncher(projectName, applicationId);
         if (ctx.error != null)
         {
@@ -1142,15 +1163,22 @@ public final class BmInfobaseExtensionHelper
             deleteQuietly(temp);
             return r;
         }
+        ExportVerification.Result verified = ExportVerification.verifyFile(dest, before);
+        r.sizeBytes = verified.sizeBytes;
+        r.modifiedAt = verified.modifiedAt;
+        r.exportDisposition = verified.disposition;
+        if (!verified.verified)
+        {
+            r.ok = false;
+            r.outputNotProven = true;
+            r.exportVerified = false;
+            r.error = "The export reported success, but this call's write could not be confirmed at "
+                + dest + ": " + verified.reason + "."; //$NON-NLS-1$ //$NON-NLS-2$
+            r.failureKind = ErrorTags.OUTPUT_MISSING.wire();
+            return r;
+        }
         r.ok = true;
-        try
-        {
-            r.sizeBytes = java.nio.file.Files.size(dest);
-        }
-        catch (java.io.IOException | RuntimeException e)
-        {
-            r.sizeBytes = dest.toFile().length();
-        }
+        r.exportVerified = true;
         return r;
     }
 

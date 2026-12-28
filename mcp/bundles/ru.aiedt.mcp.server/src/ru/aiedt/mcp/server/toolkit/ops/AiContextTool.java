@@ -30,6 +30,7 @@ import com._1c.g5.v8.dt.metadata.mdclass.MdObject;
 import ru.aiedt.mcp.server.Activator;
 import ru.aiedt.mcp.server.wire.SchemaComposer;
 import ru.aiedt.mcp.server.wire.JsonUtils;
+import ru.aiedt.mcp.server.wire.MarkdownContainment;
 import ru.aiedt.mcp.server.toolkit.IMcpTool;
 import ru.aiedt.mcp.server.toolkit.mdreport.MetadataFormatterHub;
 import ru.aiedt.mcp.server.support.BmDcsHelper;
@@ -57,14 +58,16 @@ public class AiContextTool implements IMcpTool
     /**
      * Classification of the target parameter.
      */
-    private enum TargetType
+    enum TargetType
     {
         /** FQN like "Catalog.Products" or "Document.SalesOrder" */
         METADATA_OBJECT,
         /** FQN like "CommonModule.MyModule" */
         COMMON_MODULE,
         /** Path like "CommonModules/MyModule/Module.bsl" */
-        MODULE_PATH
+        MODULE_PATH,
+        /** Nested metadata address which this tool cannot resolve. */
+        NESTED_METADATA_ADDRESS
     }
 
     /**
@@ -183,6 +186,10 @@ public class AiContextTool implements IMcpTool
 
         // Classify target
         TargetType targetType = classifyTarget(target);
+        if (targetType == TargetType.NESTED_METADATA_ADDRESS)
+        {
+            return unsupportedNestedTarget(target);
+        }
 
         final String depthFinal = depth;
         final boolean includeSourceFinal = includeSource;
@@ -206,7 +213,7 @@ public class AiContextTool implements IMcpTool
     /**
      * Classifies the target string into one of the three target types.
      */
-    private TargetType classifyTarget(String target)
+    TargetType classifyTarget(String target)
     {
         // Path-based target
         if (target.contains("/") || target.endsWith(".bsl")) //$NON-NLS-1$ //$NON-NLS-2$
@@ -224,10 +231,31 @@ public class AiContextTool implements IMcpTool
             {
                 return TargetType.COMMON_MODULE;
             }
+            if (normalized != null && target.indexOf('.', dotIdx + 1) >= 0)
+            {
+                return TargetType.NESTED_METADATA_ADDRESS;
+            }
         }
 
         // Default: metadata object (Type.Name)
         return TargetType.METADATA_OBJECT;
+    }
+
+    /**
+     * Explains the unsupported nested-address route without implying that the named child is absent
+     * or describing the owner as though it were the child.
+     *
+     * @param target the complete address supplied by the caller
+     * @return a refusal that preserves the owner and full address and names the supported reader
+     */
+    static String unsupportedNestedTarget(String target)
+    {
+        int firstDot = target.indexOf('.');
+        int ownerEnd = target.indexOf('.', firstDot + 1);
+        String owner = ownerEnd < 0 ? target : target.substring(0, ownerEnd);
+        return "Error: ai_context does not support nested metadata address '" + target //$NON-NLS-1$
+            + "' under owner '" + owner + "'. Use get_metadata_details with the full address: " //$NON-NLS-1$ //$NON-NLS-2$
+            + target;
     }
 
     // -- Main execution --
@@ -274,7 +302,7 @@ public class AiContextTool implements IMcpTool
             directoryName = MetadataTypeCatalog.getDirectoryName(mdTypeName);
         }
 
-        md.append("# Context: ").append(target).append("\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
+        md.append("# Context: ").append(MarkdownContainment.data(target)).append("\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
 
         // ---- METADATA section ----
         if (targetType != TargetType.MODULE_PATH)
@@ -343,7 +371,8 @@ public class AiContextTool implements IMcpTool
         if (mdObject == null)
         {
             md.append("## Metadata\n\n"); //$NON-NLS-1$
-            md.append("*Object not found: ").append(mdType).append(".").append(mdName).append("*\n\n"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            md.append("*Object not found: ").append(MarkdownContainment.data(mdType)).append(".") //$NON-NLS-1$ //$NON-NLS-2$
+                .append(MarkdownContainment.data(mdName)).append("*\n\n"); //$NON-NLS-1$
 
             // Suggest similar names
             List<String> similar = MetadataTypeCatalog.findSimilarObjects(config, mdType, mdName, 5);
@@ -442,7 +471,7 @@ public class AiContextTool implements IMcpTool
         {
             return;
         }
-        md.append("- ").append(label).append(": "); //$NON-NLS-1$ //$NON-NLS-2$
+        md.append("- ").append(MarkdownContainment.data(label)).append(": "); //$NON-NLS-1$ //$NON-NLS-2$
         List<?> list = (List<?>)listObj;
         for (int i = 0; i < list.size(); i++)
         {
@@ -775,7 +804,7 @@ public class AiContextTool implements IMcpTool
             md.append("### Region map\n\n"); //$NON-NLS-1$
             for (RegionInfo region : regions)
             {
-                md.append("- ").append(region.name); //$NON-NLS-1$
+                md.append("- ").append(MarkdownContainment.data(region.name)); //$NON-NLS-1$
                 md.append(" (line ").append(region.startLine); //$NON-NLS-1$
                 md.append("-").append(region.endLine).append(")\n"); //$NON-NLS-1$ //$NON-NLS-2$
             }
@@ -945,13 +974,14 @@ public class AiContextTool implements IMcpTool
             }
             else
             {
-                md.append("## Source: ").append(module.moduleType).append("\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
-                md.append("```bsl\n"); //$NON-NLS-1$
+                md.append("## Source: ").append(MarkdownContainment.data(module.moduleType)) //$NON-NLS-1$ //$NON-NLS-2$
+                    .append("\n\n"); //$NON-NLS-1$
+                StringBuilder code = new StringBuilder();
                 for (String line : lines)
                 {
-                    md.append(line).append("\n"); //$NON-NLS-1$
+                    code.append(line).append('\n');
                 }
-                md.append("```\n\n"); //$NON-NLS-1$
+                md.append(MarkdownContainment.fence("bsl", code.toString())).append('\n'); //$NON-NLS-1$
             }
         }
     }
@@ -987,7 +1017,7 @@ public class AiContextTool implements IMcpTool
         if (methodStart < 0)
         {
             md.append("## Source: ").append(module.moduleType); //$NON-NLS-1$
-            md.append(" (method '").append(focusMethod).append("' not found)\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
+            md.append(" (method '").append(MarkdownContainment.data(focusMethod)).append("' not found)\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
             return;
         }
 
@@ -1015,16 +1045,16 @@ public class AiContextTool implements IMcpTool
             }
         }
 
-        md.append("## Source: ").append(module.moduleType); //$NON-NLS-1$
-        md.append(" - ").append(focusMethod); //$NON-NLS-1$
+        md.append("## Source: ").append(MarkdownContainment.data(module.moduleType)); //$NON-NLS-1$
+        md.append(" - ").append(MarkdownContainment.data(focusMethod)); //$NON-NLS-1$
         md.append(" (lines ").append(docStart + 1).append("-").append(methodEnd + 1).append(")\n\n"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
 
-        md.append("```bsl\n"); //$NON-NLS-1$
+        StringBuilder code = new StringBuilder();
         for (int i = docStart; i <= methodEnd; i++)
         {
-            md.append(lines.get(i)).append("\n"); //$NON-NLS-1$
+            code.append(lines.get(i)).append('\n');
         }
-        md.append("```\n\n"); //$NON-NLS-1$
+        md.append(MarkdownContainment.fence("bsl", code.toString())).append('\n'); //$NON-NLS-1$
     }
 
     // -- EMF data collection --

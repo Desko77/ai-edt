@@ -20,6 +20,7 @@ import com.google.gson.JsonParser;
 
 import ru.aiedt.mcp.server.Activator;
 import ru.aiedt.mcp.server.wire.SchemaComposer;
+import ru.aiedt.mcp.server.wire.MarkdownContainment;
 import ru.aiedt.mcp.server.wire.JsonUtils;
 import ru.aiedt.mcp.server.wire.ToolResult;
 import ru.aiedt.mcp.server.labels.MarkerManager;
@@ -196,7 +197,8 @@ public final class TaggedObjectsReader implements IMcpTool
         }
         MarkerStore storage = read.storage();
         StringBuilder sb = new StringBuilder();
-        sb.append("# Metadata Objects Marked in Project: " + project.getName() + "\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
+        sb.append("# Metadata Objects Marked in Project: ") //$NON-NLS-1$
+            .append(MarkdownContainment.data(project.getName())).append("\n\n"); //$NON-NLS-1$
 
         int totalObjects = 0;
         List<String> notFoundMarkers = new ArrayList<>();
@@ -209,12 +211,14 @@ public final class TaggedObjectsReader implements IMcpTool
                 continue;
             }
             Set<String> objects = storage.getObjectsByMarker(markerName);
-            sb.append("## Marker - " + marker.getName() + "\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
+            sb.append("## Marker - ") //$NON-NLS-1$
+                .append(MarkdownContainment.data(marker.getName())).append("\n\n"); //$NON-NLS-1$
             sb.append("- **Swatch:** " + marker.getColor() + "\n"); //$NON-NLS-1$ //$NON-NLS-2$
             String description = marker.getDescription();
             if (description != null && !description.isEmpty())
             {
-                sb.append("- **What it means:** " + description + "\n"); //$NON-NLS-1$ //$NON-NLS-2$
+                sb.append("- **What it means:** ") //$NON-NLS-1$
+                    .append(MarkdownContainment.data(description)).append("\n"); //$NON-NLS-1$
             }
             sb.append("- **Tagged objects:** " + objects.size() + "\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
             if (objects.isEmpty())
@@ -233,7 +237,8 @@ public final class TaggedObjectsReader implements IMcpTool
                         sb.append("| ... | *" + (objects.size() - limit) + " more objects (limit reached)* |\n"); //$NON-NLS-1$ //$NON-NLS-2$
                         break;
                     }
-                    sb.append("| " + (++count) + " | " + fqn + " |\n"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                    sb.append("| ").append(++count).append(" | ") //$NON-NLS-1$ //$NON-NLS-2$
+                        .append(MarkdownContainment.data(fqn)).append(" |\n"); //$NON-NLS-1$ //$NON-NLS-2$
                 }
                 sb.append("\n"); //$NON-NLS-1$
                 totalObjects += Math.min(objects.size(), limit);
@@ -244,7 +249,7 @@ public final class TaggedObjectsReader implements IMcpTool
             sb.append("## ⚠️ Unmatched marker names\n\n"); //$NON-NLS-1$
             for (String markerName : notFoundMarkers)
             {
-                sb.append("- " + markerName + "\n"); //$NON-NLS-1$ //$NON-NLS-2$
+                sb.append("- ").append(MarkdownContainment.data(markerName)).append("\n"); //$NON-NLS-1$ //$NON-NLS-2$
             }
             sb.append("\n"); //$NON-NLS-1$
         }

@@ -992,6 +992,9 @@ final class FormItemsOps
             return ToolResult.error("EDT form model unavailable in this runtime").toJson(); //$NON-NLS-1$
         }
         final boolean formDryRun = JsonUtils.extractBooleanArgument(params, "dryRun", false); //$NON-NLS-1$
+        // Read before the command is added: a value the argument cannot take must be refused
+        // before the form has been changed, not after.
+        final boolean writeStub = JsonUtils.extractBooleanArgument(params, "writeStub", true); //$NON-NLS-1$
         String result = helper.executeFormOperation(project, formFqn, formDryRun, (tx, form) -> {
             // #6: bind the handler to an EXISTING command when one already
             // carries this name (e.g. a command auto-created by add_button)
@@ -1023,7 +1026,7 @@ final class FormItemsOps
             .put("commandName", commandName) //$NON-NLS-1$
             .put("handler", handler) //$NON-NLS-1$
             .put("message", result != null ? result : "ok"); //$NON-NLS-1$ //$NON-NLS-2$
-        if (JsonUtils.extractBooleanArgument(params, "writeStub", true)) //$NON-NLS-1$
+        if (writeStub)
         {
             FormModuleStubs.append(project, formFqn, handler, FormModuleStubs.commandHandlerStub(handler),
                 FormModuleStubs.COMMANDS, formDryRun).putInto(ok);

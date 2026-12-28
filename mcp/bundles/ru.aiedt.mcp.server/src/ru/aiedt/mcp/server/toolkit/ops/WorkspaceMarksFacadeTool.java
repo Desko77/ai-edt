@@ -100,13 +100,9 @@ public class WorkspaceMarksFacadeTool implements IMcpTool
     @Override
     public String getDescription()
     {
-        return "Workspace marks - project tags, objects by tag, bookmarks, and " //$NON-NLS-1$
-            + "TODO/FIXME task markers. Operations: get_tags, get_objects_by_tags, " //$NON-NLS-1$
-            + "get_bookmarks, get_tasks, help. Pass operation=<name> (snake_case " //$NON-NLS-1$
-            + "canonical; camelCase like getTags is also accepted); remaining parameters " //$NON-NLS-1$
-            + "follow the per-operation contracts (call operation=help for the catalog). " //$NON-NLS-1$
-            + "All four operations are read-only. The standalone tools remain available " //$NON-NLS-1$
-            + "for back-compat."; //$NON-NLS-1$
+        return "Workspace marks - project tags, objects by tag, bookmarks, and TODO/FIXME task " //$NON-NLS-1$
+            + "markers. Call operation=help for the catalog and per-operation contracts. All four " //$NON-NLS-1$
+            + "operations are read-only. The standalone tools remain available for back-compat."; //$NON-NLS-1$
     }
 
     @Override
@@ -114,18 +110,13 @@ public class WorkspaceMarksFacadeTool implements IMcpTool
     {
         return SchemaComposer.object()
             .stringProperty("operation", //$NON-NLS-1$
-                "get_tags / get_objects_by_tags / get_bookmarks / get_tasks / help " //$NON-NLS-1$
-                    + "(snake_case canonical; camelCase like getTags is also accepted). " //$NON-NLS-1$
-                    + "Pass operation=help without other params for the operation " //$NON-NLS-1$
-                    + "catalog.", true) //$NON-NLS-1$
+                "Operation name (snake_case canonical; camelCase like getTags is also " //$NON-NLS-1$
+                    + "accepted). Call operation=help for the catalog; topic=<operation> for its " //$NON-NLS-1$
+                    + "contract.", true) //$NON-NLS-1$
             .stringProperty("topic", //$NON-NLS-1$
-                "Help topic when operation=help. Without topic - lists all operations with " //$NON-NLS-1$
-                    + "one-line summaries.") //$NON-NLS-1$
+                "Help topic for operation=help; omit for the catalog.") //$NON-NLS-1$
             .stringProperty("find", FacadeHelpSearch.FIND_DESCRIPTION)
-            .stringProperty("projectName", //$NON-NLS-1$
-                "EDT project name. Required for get_tags and get_objects_by_tags; optional " //$NON-NLS-1$
-                    + "filter for get_bookmarks and get_tasks (omitted searches every " //$NON-NLS-1$
-                    + "project).") //$NON-NLS-1$
+            .stringProperty("projectName", "EDT project name. Required for get_tags and get_objects_by_tags; optional filter for get_bookmarks and get_tasks (omitted searches every project).") //$NON-NLS-1$
             .stringArrayProperty("tags", //$NON-NLS-1$
                 "get_objects_by_tags: tag names to filter on, e.g. ['Important', " //$NON-NLS-1$
                     + "'NeedsReview']. Objects matching at least one listed tag are " //$NON-NLS-1$

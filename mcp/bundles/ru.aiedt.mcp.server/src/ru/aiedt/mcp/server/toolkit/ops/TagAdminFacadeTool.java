@@ -141,11 +141,8 @@ public class TagAdminFacadeTool
     public String getDescription()
     {
         return "Tags - named, colored labels a user attaches to metadata objects, stored per project " //$NON-NLS-1$
-            + "in .settings/aiedt-markers.yaml; reads stay in workspace_marks. Operations: " //$NON-NLS-1$
-            + "create_tag (tag, optional color #RRGGBB and description), update_tag (newName, " //$NON-NLS-1$
-            + "color, description; a rename keeps the assignments), delete_tag (takes the tag off " //$NON-NLS-1$
-            + "every object), assign_tag (objectFqn, tags array; one write for the list), " //$NON-NLS-1$
-            + "unassign_tag (tags array; answers removed and skipped). dryRun=true previews any " //$NON-NLS-1$
+            + "in .settings/aiedt-markers.yaml; reads stay in workspace_marks. Call " //$NON-NLS-1$
+            + "operation=help for the operations and their contracts. dryRun=true previews any " //$NON-NLS-1$
             + "write and changes nothing, and passes a write-blocking preset when the call goes " //$NON-NLS-1$
             + "through operation=; the standalone write names stay refused there either way."; //$NON-NLS-1$
     }
@@ -167,8 +164,9 @@ public class TagAdminFacadeTool
     {
         return SchemaComposer.object()
             .stringProperty("operation",
-                KNOWN + " (required; snake_case canonical, camelCase like createTag accepted). " //$NON-NLS-1$
-                    + "Pass operation=help alone for the operation catalog.") //$NON-NLS-1$
+                "Operation name (required; snake_case canonical, camelCase like createTag " //$NON-NLS-1$
+                    + "accepted). Call operation=help for the catalog; topic=<operation> for " //$NON-NLS-1$
+                    + "its contract.") //$NON-NLS-1$
             .stringProperty("projectName",
                 "Name of the EDT project (required for every operation but help).") //$NON-NLS-1$
             .stringProperty("tag",
@@ -197,8 +195,7 @@ public class TagAdminFacadeTool
                     + "the whole call; a tag the object already - or does not - carries is " //$NON-NLS-1$
                     + "reported in skipped.") //$NON-NLS-1$
             .stringProperty("topic",
-                "Help topic when operation=help. Without topic - lists all operations with " //$NON-NLS-1$
-                    + "one-line summaries.") //$NON-NLS-1$
+                "Help topic for operation=help; omit for the catalog.") //$NON-NLS-1$
             .stringProperty("find", FacadeHelpSearch.FIND_DESCRIPTION)
             .build();
     }

@@ -53,6 +53,7 @@ import ru.aiedt.mcp.server.folders.IClusterManager;
 import ru.aiedt.mcp.server.folders.internal.ClusterManagerImpl;
 import ru.aiedt.mcp.server.session.SessionChangeTracker;
 import ru.aiedt.mcp.server.settings.MarkerSettingsMigration;
+import ru.aiedt.mcp.server.settings.ToolSettingsStore;
 import ru.aiedt.mcp.server.labels.MarkerManager;
 import ru.aiedt.mcp.server.labels.ui.MarkerFilterController;
 import ru.aiedt.mcp.server.workbench.NavigatorToolbarTweaker;
@@ -218,6 +219,9 @@ public class Activator
     {
         super.start(context);
         plugin = this;
+        // Resolve the session preset once at startup so an unknown AIEDT_TOOL_PRESET is reported
+        // in the platform log even before the first tool request or the Tools page reads the store.
+        ToolSettingsStore.getInstance();
 
         // The launcher may be updated while EDT is running. Keep the block that produced this
         // process so restart_edt can separate it from arguments the user supplied, while letting

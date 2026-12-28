@@ -23,6 +23,7 @@ import org.eclipse.core.runtime.CoreException;
 
 import ru.aiedt.mcp.server.Activator;
 import ru.aiedt.mcp.server.wire.SchemaComposer;
+import ru.aiedt.mcp.server.wire.MarkdownContainment;
 import ru.aiedt.mcp.server.wire.JsonUtils;
 import ru.aiedt.mcp.server.toolkit.IMcpTool;
 import ru.aiedt.mcp.server.support.MetadataTypeCatalog;
@@ -96,6 +97,19 @@ public class DcsSearchTool implements IMcpTool
     @Override
     public String execute(Map<String, String> params)
     {
+        return execute(params, Pattern::compile);
+    }
+
+    /**
+     * Runs a search with the supplied pattern compiler. Production uses {@link Pattern#compile};
+     * the test seam throws a stack overflow during compilation without a hostile pattern.
+     *
+     * @param params the tool arguments
+     * @param patternCompiler builds the search pattern
+     * @return the answer
+     */
+    String execute(Map<String, String> params, RegexStackGuard.PatternCompiler patternCompiler)
+    {
         String projectName = JsonUtils.extractStringArgument(params, "projectName"); //$NON-NLS-1$
         String query = JsonUtils.extractStringArgument(params, "query"); //$NON-NLS-1$
         boolean caseSensitive = JsonUtils.extractBooleanArgument(params, "caseSensitive", false); //$NON-NLS-1$
@@ -119,29 +133,53 @@ public class DcsSearchTool implements IMcpTool
             return "Error: " + ProjectResolver.describeNotFound(projectName); //$NON-NLS-1$
         }
 
-        Pattern pattern;
-        try
+        // Compilation can recurse in the pattern parser too, so it runs on the guarded worker like
+        // schema matching. A stack overflow becomes the same refusal; a syntax error keeps its
+        // message. This guard covers compilation only: DCS still has no time budget or cancel.
+        RegexStackGuard.Outcome<Pattern> compiled = RegexStackGuard.run("aiedt-dcs-compile", //$NON-NLS-1$
+            () -> compile(query, isRegex, caseSensitive, patternCompiler));
+        if (compiled.failure instanceof StackOverflowError)
         {
-            pattern = compile(query, isRegex, caseSensitive);
+            return RegexStackGuard.stackOverflowRefusal("query", null, "projectName or pathFilter"); //$NON-NLS-1$ //$NON-NLS-2$
         }
-        catch (PatternSyntaxException e)
+        if (compiled.failure instanceof PatternSyntaxException)
         {
+            PatternSyntaxException e = (PatternSyntaxException)compiled.failure;
             return "Error: Invalid regex pattern '" + query + "': " + TextSuggest.safeMessage(e); //$NON-NLS-1$ //$NON-NLS-2$
         }
+        if (compiled.failure != null)
+        {
+            throw RegexStackGuard.unchecked(compiled.failure);
+        }
+        Pattern pattern = compiled.value;
 
         Collector collector = new Collector(pattern, pathFilter, maxResults);
-        try
+        IResource srcFolder = project.findMember("src"); //$NON-NLS-1$
+        if (srcFolder == null)
         {
-            IResource srcFolder = project.findMember("src"); //$NON-NLS-1$
-            if (srcFolder == null)
-            {
-                return "Error: no src/ folder found in project " + projectName; //$NON-NLS-1$
-            }
-            srcFolder.accept(collector);
+            return "Error: no src/ folder found in project " + projectName; //$NON-NLS-1$
         }
-        catch (CoreException e)
+        // The caller's regex runs on a worker thread with an explicit 1 MB stack: a repeated group
+        // recurses once per character, and a long schema line can exhaust the stack before any
+        // other limit is reached. The worker catches the overflow at its boundary and the call
+        // answers with its ordinary refusal instead of letting a StackOverflowError escape.
+        RegexStackGuard.Outcome<Void> walked = RegexStackGuard.run("aiedt-dcs-search", () -> //$NON-NLS-1$
         {
-            return "Error searching project: " + TextSuggest.safeMessage(e); //$NON-NLS-1$
+            srcFolder.accept(collector);
+            return null;
+        });
+        if (walked.failure instanceof StackOverflowError)
+        {
+            return RegexStackGuard.stackOverflowRefusal("query", collector.scanningModule, //$NON-NLS-1$
+                "projectName or pathFilter"); //$NON-NLS-1$
+        }
+        if (walked.failure instanceof CoreException)
+        {
+            return "Error searching project: " + TextSuggest.safeMessage(walked.failure); //$NON-NLS-1$
+        }
+        if (walked.failure != null)
+        {
+            throw RegexStackGuard.unchecked(walked.failure);
         }
 
         return format(query, collector);
@@ -162,12 +200,28 @@ public class DcsSearchTool implements IMcpTool
      */
     static Pattern compile(String query, boolean isRegex, boolean caseSensitive)
     {
+        return compile(query, isRegex, caseSensitive, Pattern::compile);
+    }
+
+    /**
+     * Compiles the query through the supplied compiler, with the same flags as the ordinary entry.
+     *
+     * @param query the text or regular expression
+     * @param isRegex whether the query is a regular expression
+     * @param caseSensitive whether case must match
+     * @param patternCompiler builds the pattern
+     * @return the pattern
+     * @throws PatternSyntaxException when a regular expression does not compile
+     */
+    static Pattern compile(String query, boolean isRegex, boolean caseSensitive,
+        RegexStackGuard.PatternCompiler patternCompiler)
+    {
         int flags = Pattern.UNICODE_CHARACTER_CLASS | Pattern.MULTILINE;
         if (!caseSensitive)
         {
             flags |= Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE;
         }
-        return Pattern.compile(isRegex ? query : Pattern.quote(query), flags);
+        return patternCompiler.compile(isRegex ? query : Pattern.quote(query), flags);
     }
 
     /**
@@ -180,7 +234,7 @@ public class DcsSearchTool implements IMcpTool
     String format(String query, Collector c)
     {
         StringBuilder sb = new StringBuilder();
-        sb.append("## DCS Search for \"").append(query).append("\"\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
+        sb.append("## DCS Search for \"").append(MarkdownContainment.data(query)).append("\"\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
         sb.append("**Total:** ").append(c.totalMatches).append(" hits in ") //$NON-NLS-1$ //$NON-NLS-2$
             .append(c.matchesByFile.size()).append(" schema(s) (scanned ") //$NON-NLS-1$
             .append(c.scannedFiles).append(" .dcs/.dcss files)"); //$NON-NLS-1$
@@ -214,8 +268,8 @@ public class DcsSearchTool implements IMcpTool
         for (Map.Entry<String, List<Hit>> entry : c.matchesByFile.entrySet())
         {
             String path = entry.getKey();
-            sb.append("### ").append(deriveOwner(path)).append("\n"); //$NON-NLS-1$ //$NON-NLS-2$
-            sb.append("`").append(path).append("`\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
+            sb.append("### ").append(MarkdownContainment.data(deriveOwner(path))).append("\n"); //$NON-NLS-1$ //$NON-NLS-2$
+            sb.append(MarkdownContainment.codeSpan(path)).append("\n\n"); //$NON-NLS-1$
             for (Hit hit : entry.getValue())
             {
                 sb.append("- **").append(hit.line); //$NON-NLS-1$
@@ -223,8 +277,7 @@ public class DcsSearchTool implements IMcpTool
                 {
                     sb.append('-').append(hit.endLine);
                 }
-                sb.append(":** `") //$NON-NLS-1$
-                    .append(hit.text.replace("`", "'")).append("`\n"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                sb.append(":** ").append(MarkdownContainment.codeSpan(hit.text)).append("\n"); //$NON-NLS-1$ //$NON-NLS-2$
             }
             sb.append("\n"); //$NON-NLS-1$
         }
@@ -285,6 +338,9 @@ public class DcsSearchTool implements IMcpTool
         private final String pathFilter;
         private final int maxResults;
 
+        /** The schema whose text the matcher is working on, or the last one it worked on. */
+        String scanningModule;
+
         final Map<String, List<Hit>> matchesByFile = new LinkedHashMap<>();
         int totalMatches = 0;
         int shownMatches = 0;
@@ -336,14 +392,17 @@ public class DcsSearchTool implements IMcpTool
                 unreadable(displayPath, e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName());
                 return false;
             }
+            scanningModule = displayPath;
             try
             {
                 search(content, displayPath);
                 scannedFiles++;
             }
-            catch (RuntimeException | StackOverflowError e)
+            catch (RuntimeException e)
             {
                 // A pattern that recurses per character can run out of stack over a whole schema.
+                // A StackOverflowError is not caught here: it unwinds to the guarded worker, which
+                // reports the whole call as a refusal instead of one unreadable schema.
                 unreadable(displayPath, "search failed: " + e.getClass().getSimpleName()); //$NON-NLS-1$
             }
             return false;

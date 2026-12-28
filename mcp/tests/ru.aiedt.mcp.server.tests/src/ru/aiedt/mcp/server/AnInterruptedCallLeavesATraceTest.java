@@ -40,6 +40,175 @@ public class AnInterruptedCallLeavesATraceTest
         McpHistory.clear();
     }
 
+    @Test
+    public void aRetryDuringAStartedWriteDoesNotTakeTheResult() throws Exception
+    {
+        org.eclipse.swt.widgets.Display display = org.eclipse.swt.widgets.Display.getDefault();
+        org.junit.Assume.assumeTrue(display.getThread() == Thread.currentThread());
+        FakeExchange exchange = FakeExchange.open();
+        RunningToolCall call = new RunningToolCall(exchange, "edit_form", 7); //$NON-NLS-1$
+        CountDownLatch started = new CountDownLatch(1);
+        CountDownLatch signalTried = new CountDownLatch(1);
+        java.util.concurrent.atomic.AtomicReference<RunningToolCall.Delivery> signal =
+            new java.util.concurrent.atomic.AtomicReference<>();
+        Thread operator = new Thread(() -> {
+            try
+            {
+                if (started.await(10, TimeUnit.SECONDS))
+                {
+                    signal.set(call.sendSignalResponse(new OperatorSignal(OperatorSignal.SignalType.RETRY,
+                        OperatorSignal.getDefaultMessage(OperatorSignal.SignalType.RETRY))));
+                }
+            }
+            catch (InterruptedException interrupted)
+            {
+                Thread.currentThread().interrupt();
+            }
+            finally
+            {
+                signalTried.countDown();
+            }
+        });
+        operator.setDaemon(true);
+        operator.start();
+        java.util.concurrent.atomic.AtomicReference<String> result = new java.util.concurrent.atomic.AtomicReference<>();
+        java.util.concurrent.atomic.AtomicReference<Throwable> failure = new java.util.concurrent.atomic.AtomicReference<>();
+        Thread writer = new Thread(() -> {
+            ru.aiedt.mcp.server.support.ToolCallScope.enter(
+                ru.aiedt.mcp.server.support.ToolCallScope.create(call));
+            try
+            {
+                result.set(ru.aiedt.mcp.server.support.UiSync.write("Catalog.Products.Form.ItemForm.Form", () -> { //$NON-NLS-1$
+                    started.countDown();
+                    // On the UI thread, held until the operator has tried the signal against it.
+                    try
+                    {
+                        assertTrue(signalTried.await(10, TimeUnit.SECONDS));
+                    }
+                    catch (InterruptedException interrupted)
+                    {
+                        throw new AssertionError(interrupted);
+                    }
+                    return "actual write result"; //$NON-NLS-1$
+                }));
+            }
+            catch (Throwable problem)
+            {
+                failure.set(problem);
+            }
+            finally
+            {
+                ru.aiedt.mcp.server.support.ToolCallScope.exit();
+            }
+        }, "uisync-write-under-signal"); //$NON-NLS-1$
+        writer.setDaemon(true);
+        writer.start();
+        // The write runs inside the first dispatch that finds it; it holds the display until the
+        // operator's signal has been tried, so the answer to that attempt is decided in here.
+        long deadline = System.currentTimeMillis() + 10_000L;
+        while (!started.await(20L, TimeUnit.MILLISECONDS))
+        {
+            assertTrue("the write has to start once the queue is pumped", System.currentTimeMillis() < deadline); //$NON-NLS-1$
+            display.readAndDispatch();
+        }
+        writer.join(10_000L);
+        operator.join(10_000L);
+        assertFalse("the writer has to finish within the join", writer.isAlive()); //$NON-NLS-1$
+        assertEquals("a signal against a started write is not the answer", RunningToolCall.Delivery.NOT_ARBITRATED,
+            signal.get());
+        assertNull("the write's own outcome reaches the tool: " + failure.get(), failure.get()); //$NON-NLS-1$
+        assertEquals("actual write result", result.get()); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals(RunningToolCall.Delivery.DELIVERED, call.answerWithResult(() ->
+            exchange.getResponseBody().write(result.get().getBytes(java.nio.charset.StandardCharsets.UTF_8))));
+        assertEquals("actual write result", exchange.body()); //$NON-NLS-1$
+    }
+
+    /**
+     * The write has left the UI thread and its result is on the way to the connection. That is
+     * still the write's call: a signal in this window used to win the connection and discard the
+     * result, and the agent retried a write that had landed.
+     */
+    @Test
+    public void aRetryAfterTheWriteEndedButBeforeItsResultWasSentDoesNotTakeIt() throws Exception
+    {
+        FakeExchange exchange = FakeExchange.open();
+        RunningToolCall call = new RunningToolCall(exchange, "edit_form", 8); //$NON-NLS-1$
+        assertTrue(call.beginUiWrite());
+        assertEquals(RunningToolCall.Delivery.NOT_ARBITRATED,
+            call.sendSignalResponse(new OperatorSignal(OperatorSignal.SignalType.RETRY,
+                OperatorSignal.getDefaultMessage(OperatorSignal.SignalType.RETRY))));
+        // The claim is the call's, not one write's: a later write under the same call is free to
+        // start, and the signal stays refused.
+        assertTrue(call.beginUiWrite());
+        assertEquals(RunningToolCall.Delivery.NOT_ARBITRATED,
+            call.sendSignalResponse(new OperatorSignal(OperatorSignal.SignalType.CANCEL, null)));
+        assertEquals(RunningToolCall.Delivery.DELIVERED, call.answerWithResult(() ->
+            exchange.getResponseBody().write("actual write result".getBytes(java.nio.charset.StandardCharsets.UTF_8)))); //$NON-NLS-1$
+        assertEquals("actual write result", exchange.body()); //$NON-NLS-1$
+    }
+
+    /**
+     * A signal that lands before the write claims its start is the answer, and the write the
+     * caller read as interrupted must not run when the queue is pumped afterwards.
+     */
+    @Test
+    public void aSignalBeforeTheWriteClaimsKeepsTheWriteFromRunning() throws Exception
+    {
+        org.eclipse.swt.widgets.Display display = org.eclipse.swt.widgets.Display.getDefault();
+        org.junit.Assume.assumeTrue(display.getThread() == Thread.currentThread());
+        FakeExchange exchange = FakeExchange.open();
+        RunningToolCall call = new RunningToolCall(exchange, "edit_form", 9); //$NON-NLS-1$
+        java.util.concurrent.atomic.AtomicBoolean ran = new java.util.concurrent.atomic.AtomicBoolean();
+        java.util.concurrent.atomic.AtomicReference<Throwable> failure = new java.util.concurrent.atomic.AtomicReference<>();
+        Thread writer = new Thread(() -> {
+            ru.aiedt.mcp.server.support.ToolCallScope.enter(
+                ru.aiedt.mcp.server.support.ToolCallScope.create(call));
+            try
+            {
+                ru.aiedt.mcp.server.support.UiSync.write("Catalog.Products.Form.ItemForm.Form", () -> { //$NON-NLS-1$
+                    ran.set(true);
+                    return "written"; //$NON-NLS-1$
+                });
+            }
+            catch (Throwable problem)
+            {
+                failure.set(problem);
+            }
+            finally
+            {
+                ru.aiedt.mcp.server.support.ToolCallScope.exit();
+            }
+        }, "uisync-write-after-signal"); //$NON-NLS-1$
+        writer.setDaemon(true);
+        writer.start();
+        // This thread owns the display and pumps nothing yet: the write is queued, not claimed.
+        writer.join(200L);
+        try
+        {
+            assertEquals(RunningToolCall.Delivery.DELIVERED,
+                call.sendSignalResponse(new OperatorSignal(OperatorSignal.SignalType.RETRY,
+                    OperatorSignal.getDefaultMessage(OperatorSignal.SignalType.RETRY))));
+        }
+        finally
+        {
+            while (writer.isAlive())
+            {
+                if (!display.readAndDispatch())
+                {
+                    writer.join(20L);
+                }
+            }
+        }
+        assertTrue("a write the signal beat to the start is refused as busy, not " + failure.get(), //$NON-NLS-1$
+            failure.get() instanceof ru.aiedt.mcp.server.support.UiSync.UiBusyException);
+        assertFalse("nothing ran before the refusal", ran.get()); //$NON-NLS-1$
+        while (display.readAndDispatch())
+        {
+            // the queue drains; the refused write must still run nothing
+        }
+        assertFalse("the refused write must not land when pumped later", ran.get()); //$NON-NLS-1$
+    }
+
     // ---- 1, 2: the signal is in the record, the tool's outcome stays ------------------------
 
     @Test

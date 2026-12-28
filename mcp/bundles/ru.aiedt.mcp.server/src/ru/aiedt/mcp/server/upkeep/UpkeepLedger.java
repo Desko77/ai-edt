@@ -94,11 +94,44 @@ public final class UpkeepLedger
         }
     }
 
+    /** A taken lease together with the snapshot visible immediately before it was taken. */
+    static final class Begin
+    {
+        private final Lease lease;
+
+        private final ReleaseOffer previous;
+
+        private Begin(Lease lease, ReleaseOffer previous)
+        {
+            this.lease = lease;
+            this.previous = previous;
+        }
+
+        /**
+         * @return the lease
+         */
+        Lease lease()
+        {
+            return lease;
+        }
+
+        /**
+         * @return the snapshot visible before the lease was taken
+         */
+        ReleaseOffer previous()
+        {
+            return previous;
+        }
+    }
+
     private final Object monitor = new Object();
 
     private ReleaseOffer current = ReleaseOffer.dormant();
     private Lease active;
     private int generation;
+
+    private long localGeneration;
+
     private long nextLeaseId = 1L;
 
     /**
@@ -153,6 +186,13 @@ public final class UpkeepLedger
      */
     public Optional<Lease> begin(Work work)
     {
+        Optional<Begin> begun = beginWithPrevious(work);
+        return begun.isPresent() ? Optional.of(begun.get().lease()) : Optional.empty();
+    }
+
+    /** Takes the shared work slot for local upkeep without replacing the saved-site offer. */
+    Optional<Lease> beginLocal(Work work)
+    {
         if (work == null)
         {
             return Optional.empty();
@@ -165,8 +205,60 @@ public final class UpkeepLedger
             }
             Lease lease = new Lease(nextLeaseId++, generation, work);
             active = lease;
-            current = work == Work.CHECK ? current.checking() : current.installing();
             return Optional.of(lease);
+        }
+    }
+
+    long localGeneration()
+    {
+        synchronized (monitor)
+        {
+            return localGeneration;
+        }
+    }
+
+    void localSourceChanged()
+    {
+        synchronized (monitor)
+        {
+            localGeneration++;
+        }
+    }
+
+    boolean localLeaseCurrent(Lease lease, long expectedLocalGeneration)
+    {
+        synchronized (monitor)
+        {
+            return active == lease && lease.generation == generation
+                && localGeneration == expectedLocalGeneration;
+        }
+    }
+
+    /**
+     * Takes the work slot and returns the snapshot visible before it was taken, under one
+     * monitor acquisition. A caller that has to restore the previous snapshot on cancellation
+     * therefore cannot miss a concurrent publication between its read and its claim.
+     *
+     * @param work what the caller intends to do
+     * @return the lease and the previous snapshot, or empty when the slot could not be taken
+     */
+    Optional<Begin> beginWithPrevious(Work work)
+    {
+        if (work == null)
+        {
+            return Optional.empty();
+        }
+        synchronized (monitor)
+        {
+            if (active != null || !UpkeepPolicy.mayStartWork(current.state()))
+            {
+                return Optional.empty();
+            }
+            ReleaseOffer previous = current;
+            Lease lease = new Lease(nextLeaseId++, generation, work);
+            active = lease;
+            current = work == Work.CHECK ? current.checking() : current.installing();
+            return Optional.of(new Begin(lease, previous));
         }
     }
 
@@ -210,6 +302,31 @@ public final class UpkeepLedger
         }
     }
 
+    /** Completes local work without publishing a local check offer into the saved-site state. */
+    boolean completeLocal(Lease lease, ReleaseOffer result)
+    {
+        if (lease == null || result == null)
+        {
+            return false;
+        }
+        synchronized (monitor)
+        {
+            if (active != lease)
+            {
+                return false;
+            }
+            active = null;
+            if (result.state() == ReleaseOffer.State.RESTART_PENDING)
+            {
+                // A successfully applied install is a profile fact and survives any intervening
+                // source-selection reconfiguration, just like the normal install path.
+                current = result;
+                return true;
+            }
+            return lease.generation == generation;
+        }
+    }
+
     /**
      * Gives the slot back without publishing anything, for a cancelled task or a bundle stopping
      * mid-operation.
@@ -234,6 +351,41 @@ public final class UpkeepLedger
             {
                 active = null;
             }
+        }
+    }
+
+    /**
+     * Gives the slot back and restores the snapshot that was visible before the work began, for an
+     * operation cancelled only so the watcher can be rescheduled. Nothing was learned and nothing
+     * failed, so the previous offer has to stand.
+     * <p>
+     * A configuration change that overtook the operation keeps its newer snapshot: the generation
+     * differs and nothing is restored. The lease is still spent either way.
+     * </p>
+     *
+     * @param lease the lease to give back
+     * @param previous the snapshot captured before {@link #begin(Work)}
+     * @return <code>true</code> when the previous snapshot was restored
+     */
+    public boolean restore(Lease lease, ReleaseOffer previous)
+    {
+        if (lease == null || previous == null)
+        {
+            return false;
+        }
+        synchronized (monitor)
+        {
+            if (active != lease)
+            {
+                return false;
+            }
+            active = null;
+            if (lease.generation != generation)
+            {
+                return false;
+            }
+            current = previous;
+            return true;
         }
     }
 

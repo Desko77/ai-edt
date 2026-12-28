@@ -29,6 +29,8 @@ import ru.aiedt.mcp.server.toolkit.IMcpTool;
 import ru.aiedt.mcp.server.toolkit.IToolRoad;
 import ru.aiedt.mcp.server.toolkit.McpToolCatalog;
 import ru.aiedt.mcp.server.toolkit.ToolRoadOutcome;
+import ru.aiedt.mcp.server.wire.ArgumentValueRefusedException;
+import ru.aiedt.mcp.server.wire.JsonUtils;
 
 /**
  * The one road a tool call takes: what runs, whether it may run now, and for how long its heavy
@@ -125,9 +127,34 @@ public final class ToolRoad
      *
      * @param toolName the name the call arrived under
      * @param arguments the call arguments, as far as a decision before the call needs them
-     * @return the admission: a ticket when the call may run, a refusal when it may not
+     * @return the admission: a ticket when the call may run, a plain refusal when it may not,
+     *         or {@link Admission#argumentRefusal()} carrying a typed refusal thrown by a routing
+     *         read ({@code routesTo}/{@code resumes}) so the caller can answer it as the call's
+     *         own {@code isError} result
      */
     public Admission admit(String toolName, Map<String, String> arguments)
+    {
+        try
+        {
+            return admitOrRefuse(toolName, arguments);
+        }
+        catch (ArgumentValueRefusedException refused)
+        {
+            // A routing read (routesTo/resumes) can refuse a supplied boolean before the tool is
+            // dispatched. Do not let that become an internal error; carry the typed refusal so
+            // the caller can answer it as the call's own isError result.
+            return Admission.argumentRefused(refused);
+        }
+    }
+
+    /**
+     * The decision {@link #admit(String, Map)} makes when no routing read refuses an argument.
+     *
+     * @param toolName the name the call arrived under
+     * @param arguments the call arguments
+     * @return the admission
+     */
+    private Admission admitOrRefuse(String toolName, Map<String, String> arguments)
     {
         String polled = arguments == null ? null : arguments.get(ARG_RUN_KEY);
         IMcpTool named = toolName == null || toolName.isEmpty() ? null
@@ -316,19 +343,42 @@ public final class ToolRoad
     static String runBody(IMcpTool tool, Map<String, String> arguments, Ticket ticket,
         long softTimeoutMs)
     {
+        // The body runs under a scope carrying the call's own operationId - the key the store
+        // keys this call by, which a facade reads to tell a keyed repeat from a fresh call. Bound
+        // here, on the path the router and call both take: an HTTP request's scope carries no key
+        // of its own, and a caller's scope keeps its own once the body is done.
+        ToolCallScope caller = ToolCallScope.current();
+        ToolCallScope body = caller == null || arguments == null ? null
+            : caller.withOperationId(arguments.get(ARG_OPERATION_ID));
+        if (body != null)
+        {
+            ToolCallScope.enter(body);
+        }
         try
         {
             return runBodyAndSpend(tool, arguments, ticket, softTimeoutMs);
         }
         finally
         {
-            // A throw never reaches spend. The hand-off lives here, on the path the router and
-            // call both take, so the HTTP worker's later release finds the ticket already given
-            // to work that is still inside. No live work leaves the ticket for that caller: an
-            // internal call releases from its own finally, and the worker releases directly.
-            if (ticket != null && !ticket.alreadySpent())
+            try
             {
-                handOffToLiveWork(ticket, ToolCallScope.current());
+                // A throw never reaches spend. The hand-off lives here, on the path the router
+                // and call both take, so the HTTP worker's later release finds the ticket already
+                // given to work that is still inside. No live work leaves the ticket for that
+                // caller: an internal call releases from its own finally, and the worker releases
+                // directly. Read while the body's scope is still the current one: the runs the
+                // body dispatched are noted there.
+                if (ticket != null && !ticket.alreadySpent())
+                {
+                    handOffToLiveWork(ticket, ToolCallScope.current());
+                }
+            }
+            finally
+            {
+                if (body != null)
+                {
+                    ToolCallScope.enter(caller);
+                }
             }
         }
     }
@@ -365,6 +415,11 @@ public final class ToolRoad
             spend(ticket, result);
             return result;
         }
+        // The generic flow runs the whole tool body on the worker pool, so an argument refused by
+        // the shared extractor there would surface as a failure of the job instead of the call's
+        // own refusal. Check the booleans the schema declares before dispatching; their absence or
+        // blank value is not an error, and values of other argument types are left to the tool.
+        JsonUtils.validateDeclaredBooleanArguments(tool.getInputSchema(), arguments);
         // Keyed and reported under the subject, not the called name: the entry a facade's call
         // starts is the entry a direct call to the tool underneath polls, and the name the work is
         // stamped with is the one both doors resume by.
@@ -493,6 +548,10 @@ public final class ToolRoad
             return ToolRoadOutcome.refused(ToolGate.disabledMessage(tool));
         }
         Admission admission = admit(tool, flat);
+        if (admission.argumentRefusal() != null)
+        {
+            return ToolRoadOutcome.refused(admission.argumentRefusal().getMessage());
+        }
         if (admission.refusal() != null)
         {
             return ToolRoadOutcome.refused(admission.refusal());
@@ -630,6 +689,12 @@ public final class ToolRoad
             result = runBody(tool, arguments, ticket);
             return outcomeOf(result);
         }
+        catch (ArgumentValueRefusedException refused)
+        {
+            success = false;
+            error = refused.getMessage();
+            return ToolRoadOutcome.refused(error);
+        }
         catch (RuntimeException re)
         {
             success = false;
@@ -712,7 +777,16 @@ public final class ToolRoad
         {
             return ToolRoadOutcome.refused("Not a registry entry: " + runKey); //$NON-NLS-1$
         }
-        String result = entry.await(Math.max(1L, waitMillis));
+        String result;
+        try
+        {
+            result = entry.await(Math.max(1L, waitMillis));
+        }
+        catch (ArgumentValueRefusedException refused)
+        {
+            // await() already dropped this entry before throwing the typed refusal.
+            return ToolRoadOutcome.refused(refused.getMessage());
+        }
         if (result == null)
         {
             return ToolRoadOutcome.pending(null, runKey, domain.domain());
@@ -789,20 +863,28 @@ public final class ToolRoad
 
         private final String refusal;
 
-        private Admission(Ticket ticket, String refusal)
+        private final ArgumentValueRefusedException argumentRefusal;
+
+        private Admission(Ticket ticket, String refusal, ArgumentValueRefusedException argumentRefusal)
         {
             this.ticket = ticket;
             this.refusal = refusal;
+            this.argumentRefusal = argumentRefusal;
         }
 
         static Admission admitted(Ticket ticket)
         {
-            return new Admission(ticket, null);
+            return new Admission(ticket, null, null);
         }
 
         static Admission turnedAway(String refusal)
         {
-            return new Admission(null, refusal);
+            return new Admission(null, refusal, null);
+        }
+
+        static Admission argumentRefused(ArgumentValueRefusedException refused)
+        {
+            return new Admission(null, null, refused);
         }
 
         /**
@@ -819,6 +901,14 @@ public final class ToolRoad
         public String refusal()
         {
             return refusal;
+        }
+
+        /**
+         * @return the typed argument refusal a routing read threw, or {@code null} when none did
+         */
+        public ArgumentValueRefusedException argumentRefusal()
+        {
+            return argumentRefusal;
         }
     }
 

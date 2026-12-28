@@ -49,6 +49,22 @@ public final class FailureShape
         java.util.regex.Pattern.compile("^status:\\s*error\\s*$", java.util.regex.Pattern.MULTILINE);
 
     /**
+     * The {@code tag} line of the same yaml header when it says the write's outcome is unknown.
+     * Anchored like the status line, and for the same reason.
+     */
+    private static final java.util.regex.Pattern OUTCOME_UNKNOWN_TAG_LINE =
+        java.util.regex.Pattern.compile("^tag:\\s*outcomeUnknown\\s*$", java.util.regex.Pattern.MULTILINE);
+
+    /** The member the JSON tools tag an unknown outcome with, beside the error. */
+    private static final String TAG = "tag"; //$NON-NLS-1$
+
+    /** The member {@code extension_workshop}'s cleanup reports it as, instead of a tag. */
+    private static final String STATUS = "status"; //$NON-NLS-1$
+
+    /** What both of them say. */
+    private static final String OUTCOME_UNKNOWN = "outcomeUnknown"; //$NON-NLS-1$
+
+    /**
      * How the markdown tools open a refusal: the word as a bold heading, not as the plain
      * {@code Error:} the text tools use.
      * <p>
@@ -96,6 +112,42 @@ public final class FailureShape
     }
 
     /**
+     * Whether a tool's answer says its write may have landed and the caller must read the target
+     * before deciding anything.
+     * <p>
+     * Read apart from {@link #looksFailed}, which counts it as a failure: the unknown outcome is
+     * answered in the failure shapes - {@code status: error} in yaml, {@code success:false} in JSON
+     * - because it is not a success. What differs is what a holder of the key may do with it. A
+     * known failure left nothing behind and a retry may run; an unknown one may be a write that
+     * landed, and a retry would double it. So the idempotency store evicts the one and keeps the
+     * other, and this is how it tells them apart.
+     * </p>
+     * <p>
+     * Three shapes say it, each in the place that shape keeps its verdict: a {@code tag} line of
+     * the yaml header, a top-level {@code tag} member of a JSON answer, and a top-level
+     * {@code status} member. The word inside a refusal's prose, or inside a nested per-item
+     * result, does not count - for the same reason a nested {@code success:false} is not the
+     * answer's verdict.
+     * </p>
+     *
+     * @param result what the tool returned; may be <code>null</code>
+     * @return whether the answer reports an unknown outcome
+     */
+    public static boolean isOutcomeUnknown(String result)
+    {
+        if (result == null)
+        {
+            return false;
+        }
+        if (OUTCOME_UNKNOWN_TAG_LINE.matcher(result).find())
+        {
+            return true;
+        }
+        return OUTCOME_UNKNOWN.equals(topLevelText(result, TAG))
+            || OUTCOME_UNKNOWN.equals(topLevelText(result, STATUS));
+    }
+
+    /**
      * The answer's own {@code success}, read as the key of the outermost object.
      * <p>
      * An answer carries other answers: a call history listing embeds the recorded result of every
@@ -118,6 +170,48 @@ public final class FailureShape
      */
     static Boolean topLevelSuccess(String result)
     {
+        String stated = topLevelScalar(result, "success"); //$NON-NLS-1$
+        if (stated == null || stated.startsWith("\"")) //$NON-NLS-1$
+        {
+            // Not stated, or stated as a string: a verdict is a boolean.
+            return null;
+        }
+        if ("false".equals(stated)) //$NON-NLS-1$
+        {
+            return Boolean.FALSE;
+        }
+        return "true".equals(stated) ? Boolean.TRUE : null; //$NON-NLS-1$
+    }
+
+    /**
+     * The value of a top-level string member of a JSON object, or <code>null</code> when the
+     * answer is not a JSON object or does not state that member as a string at depth one.
+     *
+     * @param result the answer.
+     * @param name the member to read
+     * @return the member's text, unquoted, or <code>null</code>
+     */
+    private static String topLevelText(String result, String name)
+    {
+        String scalar = topLevelScalar(result, name);
+        if (scalar == null || !scalar.startsWith("\"")) //$NON-NLS-1$
+        {
+            return null;
+        }
+        return scalar.substring(1, scalar.length() - 1);
+    }
+
+    /**
+     * The scalar after a top-level key of a JSON object, as the text it was written as: a
+     * quoted string with its quotes, or a literal such as {@code true}.
+     *
+     * @param result the answer.
+     * @param name the member to read
+     * @return the scalar's text, or <code>null</code> when the answer is not a JSON object or
+     *         states no such member at depth one
+     */
+    private static String topLevelScalar(String result, String name)
+    {
         int length = result.length();
         int at = 0;
         while (at < length && Character.isWhitespace(result.charAt(at)))
@@ -128,6 +222,7 @@ public final class FailureShape
         {
             return null;
         }
+        name = "\"" + name + "\""; //$NON-NLS-1$ //$NON-NLS-2$
         at++;
         int depth = 1;
         while (at < length)
@@ -142,10 +237,11 @@ public final class FailureShape
                 }
                 if (depth == 1)
                 {
-                    Boolean stated = successAfterKey(result, at + 1, end);
-                    if (stated != null)
+                    int colon = skipSpace(result, end + 1);
+                    if (colon < length && result.charAt(colon) == ':'
+                        && name.regionMatches(0, result, at, name.length()))
                     {
-                        return stated;
+                        return scalarAfterColon(result, colon);
                     }
                 }
                 at = end + 1;
@@ -169,36 +265,31 @@ public final class FailureShape
     }
 
     /**
-     * The value of the key that spans the given text, when that key is {@code success}.
+     * The scalar that follows a top-level colon: a quoted string whole, or a bare literal up to
+     * the next delimiter.
      *
      * @param result the answer.
-     * @param from the first character of the key, past its opening quote.
-     * @param quote the closing quote of the key.
-     * @return the stated value, or <code>null</code> when this is a different key, not a key at
-     *         all, or not one of the two literals
+     * @param colon the index of the colon
+     * @return the scalar's text, or <code>null</code> when none follows
      */
-    private static Boolean successAfterKey(String result, int from, int quote)
+    private static String scalarAfterColon(String result, int colon)
     {
-        if (!result.regionMatches(from, "success", 0, quote - from) //$NON-NLS-1$
-            || quote - from != "success".length()) //$NON-NLS-1$
+        int at = skipSpace(result, colon + 1);
+        if (at >= result.length())
         {
             return null;
         }
-        int at = skipSpace(result, quote + 1);
-        if (at >= result.length() || result.charAt(at) != ':')
+        if (result.charAt(at) == '"')
         {
-            return null;
+            int end = endOfString(result, at);
+            return end < 0 ? null : result.substring(at, end + 1);
         }
-        at = skipSpace(result, at + 1);
-        if (result.startsWith("false", at)) //$NON-NLS-1$
+        int end = at;
+        while (end < result.length() && ",}] \t\r\n".indexOf(result.charAt(end)) < 0) //$NON-NLS-1$
         {
-            return Boolean.FALSE;
+            end++;
         }
-        if (result.startsWith("true", at)) //$NON-NLS-1$
-        {
-            return Boolean.TRUE;
-        }
-        return null;
+        return result.substring(at, end);
     }
 
     private static int skipSpace(String text, int from)

@@ -8,6 +8,7 @@ package ru.aiedt.mcp.server.toolkit.ops;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 
 import java.lang.reflect.Method;
@@ -21,11 +22,13 @@ import org.junit.Before;
 import org.junit.Test;
 
 import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 
 import ru.aiedt.mcp.server.Activator;
 import ru.aiedt.mcp.server.settings.PrefKeys;
 import ru.aiedt.mcp.server.support.BmObjectHelper;
+import ru.aiedt.mcp.server.support.ModelEditabilityGuard;
 import ru.aiedt.mcp.server.settings.ToolSettingsStore;
 
 /**
@@ -154,6 +157,60 @@ public class EditMetadataToolTest
             "set_object_property")); //$NON-NLS-1$
         assertTrue(json.getAsJsonObject().get("dryRun").getAsBoolean()); //$NON-NLS-1$
         assertEquals("set_object_property", json.getAsJsonObject().get("operation").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    /**
+     * A rename refusal that carries the text supportLock line reaches the facade caller with the
+     * same fields as a structured field, while the readable error text stays intact.
+     */
+    @Test
+    public void renameRefusalKeepsSupportLockAsAFieldInTheFacadeAnswer() throws Exception
+    {
+        ModelEditabilityGuard.Editability editability = new ModelEditabilityGuard.Editability();
+        editability.answered = true;
+        editability.canEdit = false;
+        editability.userMode = "ChangesNotAllowed"; //$NON-NLS-1$
+        editability.route = "test"; //$NON-NLS-1$
+        String line = ModelEditabilityGuard.supportLockLine(
+            ModelEditabilityGuard.decide("Document.Order", editability)); //$NON-NLS-1$
+        assertNotNull("fixture must produce a supportLock line", line); //$NON-NLS-1$
+        String markdown = "Error: Object 'Document.Order' is on vendor support and changes to it " //$NON-NLS-1$
+            + "are not allowed (mode ChangesNotAllowed). Nothing was changed.\n" + line; //$NON-NLS-1$
+
+        Method convert = EditMetadataTool.class.getDeclaredMethod("convertRenamerMarkdownToJson", //$NON-NLS-1$
+            String.class, String.class);
+        convert.setAccessible(true);
+        JsonObject answer = JsonParser.parseString(
+            (String)convert.invoke(null, markdown, "rename_metadata_object")).getAsJsonObject(); //$NON-NLS-1$
+
+        assertFalse(answer.get("success").getAsBoolean()); //$NON-NLS-1$
+        assertEquals("rename_metadata_object", answer.get("operation").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(answer.get("error").getAsString().contains("is on vendor support")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(answer.get("error").getAsString().contains(line)); //$NON-NLS-1$
+        JsonObject supportLock = answer.getAsJsonObject("supportLock"); //$NON-NLS-1$
+        assertNotNull("supportLock must be a field of the facade answer", supportLock); //$NON-NLS-1$
+        assertEquals("Document.Order", supportLock.get("object").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("ChangesNotAllowed", supportLock.get("userSupportMode").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("false", supportLock.get("canEdit").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals(ModelEditabilityGuard.NAME, supportLock.get("guard").getAsString()); //$NON-NLS-1$
+        assertTrue(supportLock.get("hint").getAsString().contains("configuration extension")); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    /**
+     * An ordinary rename refusal carries no supportLock field when its text has no tag line.
+     */
+    @Test
+    public void aRenameRefusalWithoutTheTagCarriesNoSupportLockField() throws Exception
+    {
+        Method convert = EditMetadataTool.class.getDeclaredMethod("convertRenamerMarkdownToJson", //$NON-NLS-1$
+            String.class, String.class);
+        convert.setAccessible(true);
+        JsonObject answer = JsonParser.parseString(
+            (String)convert.invoke(null, "Error: No such object: Document.Missing", //$NON-NLS-1$
+                "rename_metadata_object")).getAsJsonObject(); //$NON-NLS-1$
+
+        assertFalse(answer.get("success").getAsBoolean()); //$NON-NLS-1$
+        assertFalse(answer.toString(), answer.has("supportLock")); //$NON-NLS-1$
     }
 
     /**

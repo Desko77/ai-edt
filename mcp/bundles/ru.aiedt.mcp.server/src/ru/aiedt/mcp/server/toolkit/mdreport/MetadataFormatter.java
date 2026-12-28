@@ -230,11 +230,15 @@ final class MetadataFormatter
      * exactly like an object that IS empty. The names that do exist are listed, because the caller
      * clearly does not know them.
      * </p>
+     * <p>
+     * Package-private: the card of a nested element is written through the same writer and owes
+     * the caller the same note.
+     * </p>
      *
      * @param out the writer that did the formatting, not <code>null</code>
      * @return the note, or an empty string when every asked-for section was found
      */
-    private static String unknownSectionNote(MarkdownWriter out)
+    static String unknownSectionNote(MarkdownWriter out)
     {
         Set<String> missing = out.unmatchedSelectors();
         if (missing.isEmpty())
@@ -289,7 +293,28 @@ final class MetadataFormatter
     {
         out.sectionHeader("All Properties"); //$NON-NLS-1$
         out.tableHeader(PROPERTY_TABLE_HEADER, VALUE_TABLE_HEADER);
+        for (String[] row : allPropertyRows(object, language))
+        {
+            out.row(row);
+        }
+    }
 
+    /**
+     * Every property the model stores for an object, as the rows of the property table.
+     * <p>
+     * The same selection as the full dump of a top-level object: children and computed features
+     * left out, defaults read whether or not they were ever set. Package-private so that the card
+     * of a nested element widens to exactly these rows and not to a second idea of what "every
+     * property" is.
+     * </p>
+     *
+     * @param object the object, not <code>null</code>
+     * @param language the preferred language
+     * @return the rows, each a title and a value; never <code>null</code>
+     */
+    static List<String[]> allPropertyRows(EObject object, String language)
+    {
+        List<String[]> rows = new ArrayList<>();
         for (EStructuralFeature feature : object.eClass().getEAllStructuralFeatures())
         {
             if (feature.isDerived() || feature.isTransient() || feature.isVolatile())
@@ -320,8 +345,9 @@ final class MetadataFormatter
                 }
                 // Anything else that came out as a dash keeps it - a type with no types in it, say.
             }
-            out.row(formatFeatureName(feature.getName()), rendered);
+            rows.add(new String[] { formatFeatureName(feature.getName()), rendered });
         }
+        return rows;
     }
 
     /**
@@ -394,16 +420,53 @@ final class MetadataFormatter
             {
                 continue;
             }
-            StandardAttribute attribute = (StandardAttribute)item;
-            rows.add(new String[] { attribute.getName(),
-                // A dash here, an empty cell in the basic properties. Both are on the wire.
-                dashIfEmpty(getSynonym(attribute.getSynonym(), language)),
-                formatEnum(attribute.getFillChecking()), formatEnum(attribute.getFullTextSearch()),
-                formatBoolean(attribute.isPasswordMode()), formatBoolean(attribute.isMultiLine()),
-                formatEnum(attribute.getQuickChoice()), formatEnum(attribute.getCreateOnInput()),
-                formatEnum(attribute.getDataHistory()) });
+            rows.add(values(standardAttributeProperties((StandardAttribute)item, language)));
         }
         return rows;
+    }
+
+    /**
+     * One standard attribute as the cells of its table row, each with its column title.
+     * <p>
+     * Package-private so that the card of a nested standard attribute shows the same properties
+     * under the same names as the table of its owner.
+     * </p>
+     *
+     * @param attribute the standard attribute, not <code>null</code>
+     * @param language the preferred language
+     * @return the title and value of every column, in {@link #STANDARD_ATTRIBUTE_COLUMNS} order
+     */
+    static List<String[]> standardAttributeProperties(StandardAttribute attribute, String language)
+    {
+        List<String[]> properties = new ArrayList<>();
+        properties.add(new String[] { STANDARD_ATTRIBUTE_COLUMNS[0], attribute.getName() });
+        // A dash here, an empty cell in the basic properties. Both are on the wire.
+        properties.add(new String[] { STANDARD_ATTRIBUTE_COLUMNS[1],
+            dashIfEmpty(getSynonym(attribute.getSynonym(), language)) });
+        properties.add(new String[] { STANDARD_ATTRIBUTE_COLUMNS[2], formatEnum(attribute.getFillChecking()) });
+        properties.add(new String[] { STANDARD_ATTRIBUTE_COLUMNS[3], formatEnum(attribute.getFullTextSearch()) });
+        properties.add(new String[] { STANDARD_ATTRIBUTE_COLUMNS[4], formatBoolean(attribute.isPasswordMode()) });
+        properties.add(new String[] { STANDARD_ATTRIBUTE_COLUMNS[5], formatBoolean(attribute.isMultiLine()) });
+        properties.add(new String[] { STANDARD_ATTRIBUTE_COLUMNS[6], formatEnum(attribute.getQuickChoice()) });
+        properties.add(new String[] { STANDARD_ATTRIBUTE_COLUMNS[7], formatEnum(attribute.getCreateOnInput()) });
+        properties.add(new String[] { STANDARD_ATTRIBUTE_COLUMNS[8], formatEnum(attribute.getDataHistory()) });
+        return properties;
+    }
+
+    /**
+     * The value cells of a list of title-and-value pairs.
+     *
+     * @param properties the pairs
+     * @return the values, in the same order
+     */
+    private static String[] values(List<String[]> properties)
+    {
+        String[] values = new String[properties.size()];
+        for (int i = 0; i < values.length; i++)
+        {
+            values[i] = properties.get(i)[1];
+        }
+        return values;
     }
 
     /**
@@ -647,37 +710,58 @@ final class MetadataFormatter
 
             out.subsectionHeader(section.getName());
             out.tableHeader(PROPERTY_TABLE_HEADER, VALUE_TABLE_HEADER);
-            out.row("Name", section.getName()); //$NON-NLS-1$
-            out.row("Synonym", getSynonym(section.getSynonym(), language)); //$NON-NLS-1$
-            String comment = section.getComment();
-            if (comment != null && !comment.isEmpty())
+            for (String[] property : tabularSectionProperties(section, language))
             {
-                out.row("Comment", comment); //$NON-NLS-1$
-            }
-            String toolTip = getSynonym(section.getToolTip(), language);
-            if (!toolTip.isEmpty())
-            {
-                out.row("Tool Tip", toolTip); //$NON-NLS-1$
-            }
-            out.row("Fill Checking", formatEnum(section.getFillChecking())); //$NON-NLS-1$
-
-            // Neither getter is on the common interface - only some kinds of tabular section have them -
-            // so they are asked for by name and simply left out when they are not there.
-            Object use = invokeNoArg(section, "getUse"); //$NON-NLS-1$
-            if (use != null)
-            {
-                out.row("Use", formatEnum(use)); //$NON-NLS-1$
-            }
-            // This one returns a primitive, so reflection boxes it and it is never null: where the getter
-            // exists the row is always written, a length of zero included.
-            Object lineNumberLength = invokeNoArg(section, "getLineNumberLength"); //$NON-NLS-1$
-            if (lineNumberLength != null)
-            {
-                out.row("Line Number Length", lineNumberLength.toString()); //$NON-NLS-1$
+                out.row(property);
             }
 
             appendTabularSectionAttributes(out, section, full, language);
         }
+    }
+
+    /**
+     * One tabular section as the rows of its own property table, each with its title.
+     * <p>
+     * Package-private so that the card of a nested tabular section is these very rows - not a
+     * copy that would drift from what the owner's table says about the same section.
+     * </p>
+     *
+     * @param section the tabular section, not <code>null</code>
+     * @param language the preferred language
+     * @return the title and value of each property, in the order the owner's table writes them
+     */
+    static List<String[]> tabularSectionProperties(BasicTabularSection section, String language)
+    {
+        List<String[]> properties = new ArrayList<>();
+        properties.add(new String[] { "Name", section.getName() }); //$NON-NLS-1$
+        properties.add(new String[] { "Synonym", getSynonym(section.getSynonym(), language) }); //$NON-NLS-1$
+        String comment = section.getComment();
+        if (comment != null && !comment.isEmpty())
+        {
+            properties.add(new String[] { "Comment", comment }); //$NON-NLS-1$
+        }
+        String toolTip = getSynonym(section.getToolTip(), language);
+        if (!toolTip.isEmpty())
+        {
+            properties.add(new String[] { "Tool Tip", toolTip }); //$NON-NLS-1$
+        }
+        properties.add(new String[] { "Fill Checking", formatEnum(section.getFillChecking()) }); //$NON-NLS-1$
+
+        // Neither getter is on the common interface - only some kinds of tabular section have them -
+        // so they are asked for by name and simply left out when they are not there.
+        Object use = invokeNoArg(section, "getUse"); //$NON-NLS-1$
+        if (use != null)
+        {
+            properties.add(new String[] { "Use", formatEnum(use) }); //$NON-NLS-1$
+        }
+        // This one returns a primitive, so reflection boxes it and it is never null: where the getter
+        // exists the row is always written, a length of zero included.
+        Object lineNumberLength = invokeNoArg(section, "getLineNumberLength"); //$NON-NLS-1$
+        if (lineNumberLength != null)
+        {
+            properties.add(new String[] { "Line Number Length", lineNumberLength.toString() }); //$NON-NLS-1$
+        }
+        return properties;
     }
 
     /**
@@ -695,24 +779,9 @@ final class MetadataFormatter
     private static void appendTabularSectionAttributes(MarkdownWriter out, BasicTabularSection section,
         boolean full, String language)
     {
-        List<String[]> rows;
-        try
+        List<String[]> rows = tabularSectionAttributeRows(section, full, language);
+        if (rows.isEmpty())
         {
-            EStructuralFeature feature = section.eClass().getEStructuralFeature(ATTRIBUTES_FEATURE);
-            if (feature == null)
-            {
-                return;
-            }
-            Object value = section.eGet(feature);
-            if (!(value instanceof Collection) || ((Collection<?>)value).isEmpty())
-            {
-                return;
-            }
-            rows = attributeRows((Collection<?>)value, full, language);
-        }
-        catch (Exception e)
-        {
-            Activator.logError("Could not read the attributes of tabular section " + section.getName(), e); //$NON-NLS-1$
             return;
         }
 
@@ -721,6 +790,44 @@ final class MetadataFormatter
         for (String[] row : rows)
         {
             out.row(row);
+        }
+    }
+
+    /**
+     * The attributes of one tabular section as the rows of the attribute table, read the way the
+     * owner's table reads them.
+     * <p>
+     * Nothing is produced unless all of it can be: a failure here is logged and answers an empty
+     * list rather than trailing off into half a table. Package-private for the card of a nested
+     * tabular section, which lists the same attributes.
+     * </p>
+     *
+     * @param section the tabular section, not <code>null</code>
+     * @param full whether the wide table was asked for
+     * @param language the preferred language
+     * @return the rows, or an empty list when the section has none or they could not be read
+     */
+    static List<String[]> tabularSectionAttributeRows(BasicTabularSection section, boolean full,
+        String language)
+    {
+        try
+        {
+            EStructuralFeature feature = section.eClass().getEStructuralFeature(ATTRIBUTES_FEATURE);
+            if (feature == null)
+            {
+                return new ArrayList<>();
+            }
+            Object value = section.eGet(feature);
+            if (!(value instanceof Collection) || ((Collection<?>)value).isEmpty())
+            {
+                return new ArrayList<>();
+            }
+            return attributeRows((Collection<?>)value, full, language);
+        }
+        catch (Exception e)
+        {
+            Activator.logError("Could not read the attributes of tabular section " + section.getName(), e); //$NON-NLS-1$
+            return new ArrayList<>();
         }
     }
 
@@ -751,13 +858,17 @@ final class MetadataFormatter
 
     /**
      * Turns attributes into rows.
+     * <p>
+     * Package-private for the card of a nested tabular section, which lists its attributes with
+     * the same table.
+     * </p>
      *
      * @param items the attributes
      * @param full whether the wide tables were asked for
      * @param language the preferred language
      * @return the rows, never <code>null</code>
      */
-    private static List<String[]> attributeRows(Collection<?> items, boolean full, String language)
+    static List<String[]> attributeRows(Collection<?> items, boolean full, String language)
     {
         List<String[]> rows = new ArrayList<>();
         for (Object item : items)
@@ -766,40 +877,59 @@ final class MetadataFormatter
             {
                 continue;
             }
-            BasicFeature attribute = (BasicFeature)item;
-            String synonym = getSynonym(attribute.getSynonym(), language);
-            String type = formatType(attribute.getType());
-
-            if (!full)
-            {
-                rows.add(new String[] { attribute.getName(), synonym, type });
-                continue;
-            }
-
-            // Indexing and full text search belong to whatever lives in the database. The rest -
-            // a tabular section's attribute, say - have neither, and say so with a dash.
-            String indexing = enumFeature(attribute, "indexing"); //$NON-NLS-1$
-            String fullTextSearch = enumFeature(attribute, "fullTextSearch"); //$NON-NLS-1$
-            // These two are asked for by name, and an attribute kind that does not answer is reported as
-            // No rather than as unknown - which is what it behaves as.
-            String passwordMode = formatBoolean(booleanByReflection(attribute, "isPasswordMode")); //$NON-NLS-1$
-            String multiLine = formatBoolean(booleanByReflection(attribute, "isMultiLine")); //$NON-NLS-1$
-
-            rows.add(new String[] { attribute.getName(), synonym, type, indexing,
-                formatEnum(attribute.getFillChecking()), fullTextSearch, passwordMode, multiLine,
-                formatEnum(attribute.getQuickChoice()), formatEnum(attribute.getCreateOnInput()),
-                fillValueFeature(attribute) });
+            rows.add(values(attributeProperties((BasicFeature)item, full, language)));
         }
         return rows;
     }
 
     /**
+     * One attribute as the cells of its table row, each with its column title.
+     * <p>
+     * Package-private so that the card of a nested attribute shows the same properties under the
+     * same names as the table of its owner - the compact three, or all eleven with {@code full}.
+     * </p>
+     *
+     * @param attribute the attribute, not <code>null</code>
+     * @param full whether the wide columns were asked for
+     * @param language the preferred language
+     * @return the title and value of every column, in {@link #attributeColumns(boolean)} order
+     */
+    static List<String[]> attributeProperties(BasicFeature attribute, boolean full, String language)
+    {
+        List<String[]> properties = new ArrayList<>();
+        properties.add(new String[] { COMPACT_ATTRIBUTE_COLUMNS[0], attribute.getName() });
+        properties.add(new String[] { COMPACT_ATTRIBUTE_COLUMNS[1], getSynonym(attribute.getSynonym(), language) });
+        properties.add(new String[] { COMPACT_ATTRIBUTE_COLUMNS[2], formatType(attribute.getType()) });
+        if (!full)
+        {
+            return properties;
+        }
+
+        // Indexing and full text search belong to whatever lives in the database. The rest -
+        // a tabular section's attribute, say - have neither, and say so with a dash.
+        properties.add(new String[] { "Indexing", enumFeature(attribute, "indexing") }); //$NON-NLS-1$ //$NON-NLS-2$
+        properties.add(new String[] { "Fill Checking", formatEnum(attribute.getFillChecking()) }); //$NON-NLS-1$
+        properties.add(new String[] { "Full Text Search", enumFeature(attribute, "fullTextSearch") }); //$NON-NLS-1$ //$NON-NLS-2$
+        // These two are asked for by name, and an attribute kind that does not answer is reported as
+        // No rather than as unknown - which is what it behaves as.
+        properties.add(new String[] { "Password Mode", formatBoolean(booleanByReflection(attribute, "isPasswordMode")) }); //$NON-NLS-1$ //$NON-NLS-2$
+        properties.add(new String[] { "Multi Line", formatBoolean(booleanByReflection(attribute, "isMultiLine")) }); //$NON-NLS-1$ //$NON-NLS-2$
+        properties.add(new String[] { "Quick Choice", formatEnum(attribute.getQuickChoice()) }); //$NON-NLS-1$
+        properties.add(new String[] { "Create On Input", formatEnum(attribute.getCreateOnInput()) }); //$NON-NLS-1$
+        properties.add(new String[] { "Fill Value", fillValueFeature(attribute) }); //$NON-NLS-1$
+        return properties;
+    }
+
+    /**
      * Returns the columns of an attribute table.
+     * <p>
+     * Package-private for the card of a nested tabular section.
+     * </p>
      *
      * @param full whether the wide table was asked for
      * @return the column titles
      */
-    private static String[] attributeColumns(boolean full)
+    static String[] attributeColumns(boolean full)
     {
         return full ? FULL_ATTRIBUTE_COLUMNS : COMPACT_ATTRIBUTE_COLUMNS;
     }
@@ -1137,11 +1267,14 @@ final class MetadataFormatter
     /**
      * Renders a type - which in 1C may be several types at once, each with the length or the precision
      * the description gives it.
+     * <p>
+     * Package-private for the card of a nested element.
+     * </p>
      *
      * @param typeDescription the description; may be <code>null</code>
      * @return the type, never <code>null</code>; a dash when there is none
      */
-    private static String formatType(TypeDescription typeDescription)
+    static String formatType(TypeDescription typeDescription)
     {
         if (typeDescription == null)
         {
@@ -1383,6 +1516,10 @@ final class MetadataFormatter
 
     /**
      * Reads the text of a localized map in the language asked for.
+     * <p>
+     * Package-private for the card of a nested element, which shows a synonym and a tooltip
+     * through the same rule.
+     * </p>
      *
      * @param map the map; may be <code>null</code> or empty
      * @param language the language wanted; may be <code>null</code> or unknown, in which case the first
@@ -1390,7 +1527,7 @@ final class MetadataFormatter
      *            asking in another
      * @return the text, never <code>null</code>; the empty string when the map holds none
      */
-    private static String getSynonym(EMap<?, ?> map, String language)
+    static String getSynonym(EMap<?, ?> map, String language)
     {
         if (map == null || map.isEmpty())
         {
@@ -1412,12 +1549,34 @@ final class MetadataFormatter
     }
 
     /**
+     * The text of one localized-map feature of an object, in the language asked for.
+     *
+     * @param object the object, not <code>null</code>
+     * @param featureName the feature holding the map, for example {@code toolTip}
+     * @param language the preferred language
+     * @return the text; empty when the object has no such feature or the map holds nothing
+     */
+    static String localizedText(EObject object, String featureName, String language)
+    {
+        EStructuralFeature feature = object.eClass().getEStructuralFeature(featureName);
+        if (feature == null)
+        {
+            return EMPTY;
+        }
+        Object value = object.eGet(feature);
+        return value instanceof EMap ? getSynonym((EMap<?, ?>)value, language) : EMPTY;
+    }
+
+    /**
      * Renders the group a command sits in.
+     * <p>
+     * Package-private for the card of a nested command.
+     * </p>
      *
      * @param group the group; may be <code>null</code>
      * @return the group, never <code>null</code>; a dash when the command is in none
      */
-    private static String formatCommandGroup(Object group)
+    static String formatCommandGroup(Object group)
     {
         if (group == null)
         {
@@ -1446,11 +1605,14 @@ final class MetadataFormatter
 
     /**
      * Renders an enum of the model.
+     * <p>
+     * Package-private for the card of a nested element.
+     * </p>
      *
      * @param value the enum; may be <code>null</code>
      * @return the literal the model declares - {@code ShowError}, not {@code SHOW_ERROR} - or a dash
      */
-    private static String formatEnum(Object value)
+    static String formatEnum(Object value)
     {
         return value == null ? DASH : value.toString();
     }

@@ -33,8 +33,15 @@ public class ExportExtensionTool implements IMcpTool
     public String getDescription()
     {
         return "Back-compat alias of `extension_workshop` `operation=export_extension`; prefer the facade for new prompts. " //$NON-NLS-1$
-            + "Export a named configuration extension from a project's infobase to a " //$NON-NLS-1$
-            + ".cfe file (read-only on the infobase). Pass projectName, extensionName " //$NON-NLS-1$
+            + "Export a named configuration extension FROM THE PROJECT'S INFOBASE - not from the EDT " //$NON-NLS-1$
+            + "project model - to a .cfe file (read-only on the infobase). The file holds what the " //$NON-NLS-1$
+            + "infobase holds now: changes that exist only in the project model are not exported. " //$NON-NLS-1$
+            + "Bring the extension into the infobase before exporting (update_database for the " //$NON-NLS-1$
+            + "extension project is the update call; its answer warns that the ordinary update also " //$NON-NLS-1$
+            + "applies the base configuration through the base project and updates the dependent " //$NON-NLS-1$
+            + "extension projects), or export when the infobase already holds the current extension. " //$NON-NLS-1$
+            + "This tool does not update the infobase and does not check that the " //$NON-NLS-1$
+            + "project and the infobase agree. Pass projectName, extensionName " //$NON-NLS-1$
             + "(exact, from list_extension), and outputPath (the .cfe to write); " //$NON-NLS-1$
             + "applicationId is optional when the project has one infobase application. " //$NON-NLS-1$
             + "Runs the 1C:Enterprise thick client - requires a resolvable platform runtime, " //$NON-NLS-1$
@@ -46,9 +53,15 @@ public class ExportExtensionTool implements IMcpTool
     public String getInputSchema()
     {
         return SchemaComposer.object()
-            .stringProperty("projectName", "Name of the EDT project to work in", true) //$NON-NLS-1$ //$NON-NLS-2$
+            .stringProperty("projectName", //$NON-NLS-1$
+                "Name of the EDT project whose infobase is read; the extension is exported from that " //$NON-NLS-1$
+                    + "infobase, not from the project model. Name the base configuration project the " //$NON-NLS-1$
+                    + "extension depends on, not the extension project: an extension project has no " //$NON-NLS-1$
+                    + "infobase application of its own.", true) //$NON-NLS-1$
             .stringProperty("extensionName", //$NON-NLS-1$
-                "Exact name of the extension to export (required; from list_extension).", true) //$NON-NLS-1$
+                "Exact name of the extension to export from the infobase (required; from list_extension). " //$NON-NLS-1$
+                    + "The file contains what the infobase holds; update_database is the update call for " //$NON-NLS-1$
+                    + "the extension project.", true) //$NON-NLS-1$
             .stringProperty("outputPath", //$NON-NLS-1$
                 "Absolute path to the .cfe file to write (required).", true) //$NON-NLS-1$
             .stringProperty("applicationId", //$NON-NLS-1$
@@ -103,6 +116,20 @@ public class ExportExtensionTool implements IMcpTool
             {
                 err.put(r.failureKind, Boolean.TRUE);
             }
+            if (r.outputNotProven)
+            {
+                err.put("exportVerified", Boolean.FALSE) //$NON-NLS-1$
+                    .put("exportDisposition", r.exportDisposition) //$NON-NLS-1$
+                    .put("outputPath", outputPath); //$NON-NLS-1$
+                if (r.sizeBytes > 0)
+                {
+                    err.put("sizeBytes", r.sizeBytes); //$NON-NLS-1$
+                }
+                if (r.modifiedAt != null)
+                {
+                    err.put("modifiedAt", r.modifiedAt); //$NON-NLS-1$
+                }
+            }
             return err.toJson();
         }
 
@@ -113,6 +140,9 @@ public class ExportExtensionTool implements IMcpTool
             .put("extensionName", extensionName) //$NON-NLS-1$
             .put("outputPath", outputPath) //$NON-NLS-1$
             .put("sizeBytes", r.sizeBytes) //$NON-NLS-1$
+            .put("exportVerified", r.exportVerified) //$NON-NLS-1$
+            .put("exportDisposition", r.exportDisposition) //$NON-NLS-1$
+            .put("modifiedAt", r.modifiedAt) //$NON-NLS-1$
             .toJson();
     }
 }

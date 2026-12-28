@@ -6,6 +6,7 @@
 
 package ru.aiedt.mcp.server.toolkit.ops;
 
+import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
@@ -14,21 +15,29 @@ import java.util.Set;
 import java.util.function.Function;
 
 import org.eclipse.core.resources.IProject;
+import org.eclipse.emf.ecore.EObject;
 
 import com._1c.g5.v8.dt.core.platform.IConfigurationProvider;
+import com._1c.g5.v8.dt.core.platform.IV8Project;
+import com._1c.g5.v8.dt.core.platform.IV8ProjectManager;
 import com._1c.g5.v8.dt.metadata.mdclass.Configuration;
 import com._1c.g5.v8.dt.metadata.mdclass.MdObject;
+import com._1c.g5.v8.dt.platform.version.Version;
 
 import ru.aiedt.mcp.server.Activator;
+import ru.aiedt.mcp.server.wire.MarkdownContainment;
 import ru.aiedt.mcp.server.wire.SchemaComposer;
 import ru.aiedt.mcp.server.wire.JsonUtils;
 import ru.aiedt.mcp.server.toolkit.IMcpTool;
 import ru.aiedt.mcp.server.toolkit.mdreport.MetadataFormatterHub;
+import ru.aiedt.mcp.server.support.BmObjectHelper;
+import ru.aiedt.mcp.server.support.BmObjectHelper.ChildResolution;
 import ru.aiedt.mcp.server.support.BmSupportRegistryHelper;
 import ru.aiedt.mcp.server.support.DefaultLanguage;
 import ru.aiedt.mcp.server.support.ExternalProjectResolver;
 import ru.aiedt.mcp.server.support.MetadataTypeCatalog;
 import ru.aiedt.mcp.server.support.ProjectResolver;
+import ru.aiedt.mcp.server.support.StockPictures;
 import ru.aiedt.mcp.server.support.TextSuggest;
 import ru.aiedt.mcp.server.support.UiSync;
 
@@ -40,6 +49,13 @@ import ru.aiedt.mcp.server.support.UiSync;
  * choosing the synonym language. An external-object project has no configuration, so its objects are
  * resolved straight from the project model instead.
  * </p>
+ * <p>
+ * An FQN may go on past the object - {@code Catalog.X.Attribute.Y}, {@code
+ * Catalog.X.TabularSection.T.Attribute.Y} - and then it is the element at the end that is
+ * described, never the owner. The address is walked by the same kind list and the same walk the
+ * write paths use ({@link BmObjectHelper#resolveChildReadOnly(EObject, String[], int, Version)}),
+ * read-only, so a standard attribute the model does not store is answered and not created.
+ * </p>
  */
 public class MetadataDetailsReader
     implements IMcpTool
@@ -47,6 +63,9 @@ public class MetadataDetailsReader
     private static final String DEFAULT_LANGUAGE = "ru"; //$NON-NLS-1$
 
     private static final String SECTION_SEPARATOR = "\n---\n\n"; //$NON-NLS-1$
+
+    /** The most names a refusal lists before it says how many more there are. */
+    private static final int NAMES_IN_A_REFUSAL = 40;
 
     @Override
     public String getName()
@@ -114,7 +133,7 @@ public class MetadataDetailsReader
             return "Error: objectFqns is required - an array of FQNs like 'Catalog.Products'"; //$NON-NLS-1$
         }
 
-        boolean full = "true".equalsIgnoreCase(JsonUtils.extractStringArgument(params, "full")); //$NON-NLS-1$ //$NON-NLS-2$
+        boolean full = JsonUtils.extractBooleanArgument(params, "full", false); //$NON-NLS-1$
         String language = JsonUtils.extractStringArgument(params, "language"); //$NON-NLS-1$
         List<String> requested = JsonUtils.extractArrayArgument(params, "sections"); //$NON-NLS-1$
         Set<String> sections = requested == null || requested.isEmpty() ? null
@@ -171,16 +190,48 @@ public class MetadataDetailsReader
         }
         String effectiveLanguage = effectiveLanguage(language, configuration);
         Function<MdObject, String> supportMode = BmSupportRegistryHelper.userModes(project);
+        Version version = platformVersion(project);
 
         StringBuilder builder = new StringBuilder();
         builder.append("# Metadata Object Details: ").append(projectName).append("\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
         for (String fqn : objectFqns)
         {
-            builder.append(formatObjectDetails(configuration, fqn, full, effectiveLanguage, view,
-                supportMode));
+            builder.append(objectSection(configuration, fqn, full, effectiveLanguage, view, supportMode,
+                version));
             builder.append(SECTION_SEPARATOR);
         }
         return builder.toString();
+    }
+
+    /**
+     * The platform version the project targets, for the defaults of a standard attribute the model
+     * does not store.
+     *
+     * @param project the project
+     * @return the project's version, or the latest one the environment knows when it cannot be read
+     */
+    private static Version platformVersion(IProject project)
+    {
+        try
+        {
+            Activator activator = Activator.getDefault();
+            IV8ProjectManager manager = activator == null ? null : activator.getV8ProjectManager();
+            IV8Project v8Project = manager == null ? null : manager.getProject(project);
+            Version version = v8Project == null ? null : v8Project.getVersion();
+            if (version != null)
+            {
+                return version;
+            }
+        }
+        catch (RuntimeException e)
+        {
+            // A project closing or mid-import: fall back to the runtime-version support the way
+            // the stock pictures do, and a missing version degrades to the latest one - which is
+            // all a reader of platform defaults needs.
+            Activator.logWarning("Reading the platform version of " + project.getName() //$NON-NLS-1$
+                + " failed: " + e.getMessage()); //$NON-NLS-1$
+        }
+        return StockPictures.versionOf(project.getName());
     }
 
     /**
@@ -221,6 +272,7 @@ public class MetadataDetailsReader
         boolean full, String language, View view)
     {
         String effectiveLanguage = language != null && !language.isEmpty() ? language : DEFAULT_LANGUAGE;
+        Version version = platformVersion(project);
 
         StringBuilder builder = new StringBuilder();
         builder.append("# Metadata Object Details: ").append(projectName).append(" (external)\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
@@ -228,7 +280,7 @@ public class MetadataDetailsReader
         {
             builder.append(externalObjectSection(
                 normalized -> ExternalProjectResolver.resolveByFqn(project, normalized),
-                fqn, full, effectiveLanguage, view.sections, view.outline));
+                fqn, full, effectiveLanguage, view.sections, view.outline, version));
             builder.append(SECTION_SEPARATOR);
         }
         return builder.toString();
@@ -244,7 +296,9 @@ public class MetadataDetailsReader
      * </p>
      * <p>
      * Package-private with the resolver handed in so the refusal is testable without a live
-     * external-project model.
+     * external-project model. Without a platform version, which is this overload, the defaults of
+     * a standard attribute the model does not store are read for the latest version the
+     * environment knows.
      * </p>
      *
      * @param resolve resolves a normalized FQN to the project's object, or <code>null</code>
@@ -258,17 +312,70 @@ public class MetadataDetailsReader
     static String externalObjectSection(Function<String, MdObject> resolve, String fqn, boolean full,
         String language, Set<String> sections, boolean outline)
     {
+        return externalObjectSection(resolve, fqn, full, language, sections, outline, null);
+    }
+
+    /**
+     * Answers one requested FQN of an external-object project, a nested address included.
+     * <p>
+     * The root is resolved by its first two segments and the rest of the address is walked by the
+     * same read-only walk a configuration object gets, so an attribute of an external data
+     * processor opens the way an attribute of a catalog does.
+     * </p>
+     *
+     * @param resolve resolves a normalized FQN to the project's object, or <code>null</code>
+     * @param fqn the requested FQN, as the caller wrote it
+     * @param full whether to dump every property
+     * @param language the synonym language
+     * @param sections which sections to write, or <code>null</code> for all of them
+     * @param outline whether to write only the section map
+     * @param version the project's platform version; may be <code>null</code>
+     * @return the object's markdown, or a {@code **Error:**} line
+     */
+    static String externalObjectSection(Function<String, MdObject> resolve, String fqn, boolean full,
+        String language, Set<String> sections, boolean outline, Version version)
+    {
         String normalized = MetadataTypeCatalog.normalizeFqn(fqn);
-        MdObject object = resolve.apply(normalized);
+        String[] parts = normalized.split("\\."); //$NON-NLS-1$
+        String rootFqn = parts.length >= 2 ? parts[0] + "." + parts[1] : normalized; //$NON-NLS-1$ //$NON-NLS-2$
+        MdObject object = resolve.apply(rootFqn);
         if (object == null)
         {
             return "**Error:** no such object: " + fqn + "\n"; //$NON-NLS-1$ //$NON-NLS-2$
+        }
+        if (parts.length > 2)
+        {
+            return nestedSection(parts[0], object, parts, fqn, full, language, sections, outline, version);
         }
         return MetadataFormatterHub.format(object, full, language, sections, outline);
     }
 
     /**
-     * Describes one object of a configuration.
+     * Describes one object of a configuration, or the nested element an address names under it.
+     * <p>
+     * Package-private for the nested-address test: the project's platform version is handed in
+     * rather than read from a workspace.
+     * </p>
+     *
+     * @param configuration the configuration
+     * @param fqn the fully qualified name
+     * @param full whether to dump every property
+     * @param language the synonym language
+     * @param sections which sections to write, or <code>null</code> for all of them
+     * @param outline whether to write only the section map
+     * @param version the project's platform version, for a standard attribute the model does not
+     *            store; may be <code>null</code>
+     * @return the object's markdown, or a {@code **Error:**} line
+     */
+    static String objectSection(Configuration configuration, String fqn, boolean full, String language,
+        Set<String> sections, boolean outline, Version version)
+    {
+        return objectSection(configuration, fqn, full, language, new View(sections, outline), null,
+            version);
+    }
+
+    /**
+     * Describes one object of a configuration, or the nested element an address names under it.
      *
      * @param configuration the configuration
      * @param fqn the fully qualified name
@@ -277,10 +384,11 @@ public class MetadataDetailsReader
      * @param view which sections to write, and whether to write only their names and sizes
      * @param supportMode the support mode of an object, or <code>null</code> when the project is not
      *            on support
+     * @param version the project's platform version; may be <code>null</code>
      * @return the object's markdown, or a {@code **Error:**} line
      */
-    private static String formatObjectDetails(Configuration configuration, String fqn, boolean full,
-        String language, View view, Function<MdObject, String> supportMode)
+    private static String objectSection(Configuration configuration, String fqn, boolean full,
+        String language, View view, Function<MdObject, String> supportMode, Version version)
     {
         // The configuration root is an MdObject like any other, but it lives in no
         // collection, so the Type.Name lookup below could never find it and the answer
@@ -310,8 +418,215 @@ public class MetadataDetailsReader
         {
             return "**Error:** no such object: " + fqn + "\n"; //$NON-NLS-1$ //$NON-NLS-2$
         }
+        if (parts.length > 2)
+        {
+            return nestedSection(type, object, parts, fqn, full, language, view.sections, view.outline,
+                version);
+        }
         return MetadataFormatterHub.format(object, full, language, view.sections, view.outline,
             supportMode);
+    }
+
+    /**
+     * Answers the nested part of an address with the element it names, or a refusal naming the part
+     * that did not resolve.
+     * <p>
+     * The address used to be cut at its second segment and the owner described instead, with
+     * nothing in the answer to say so. An agent that had searched for an attribute and opened the
+     * hit read a different object than the one it had found.
+     * </p>
+     *
+     * @param type the canonical type segment, for the address on the heading
+     * @param owner the object the first two segments name
+     * @param parts the FQN split on dots
+     * @param fqn the FQN as the caller wrote it, for the refusal
+     * @param full whether to dump every property
+     * @param language the synonym language
+     * @param sections which sections to write, or <code>null</code> for all of them
+     * @param outline whether to write only the section map
+     * @param version the project's platform version; may be <code>null</code>
+     * @return the element's card, or a {@code **Error:**} line
+     */
+    private static String nestedSection(String type, MdObject owner, String[] parts, String fqn,
+        boolean full, String language, Set<String> sections, boolean outline, Version version)
+    {
+        ChildResolution resolution = BmObjectHelper.resolveChildReadOnly(owner, parts, 2, version);
+        if (resolution.resolved())
+        {
+            String kind = BmObjectHelper.canonicalChildKind(parts[parts.length - 2]);
+            return MetadataFormatterHub.formatNested(resolution.object,
+                address(type, owner, parts, resolution.path), kind,
+                resolution.status == ChildResolution.Status.DEFAULTS, full, language, sections, outline);
+        }
+        return nestedRefusal(resolution, type, owner, parts, fqn);
+    }
+
+    /**
+     * The address an answer opens with: the canonical type, the owner's own name, and then each
+     * resolved pair as the English kind and the name the model spells.
+     * <p>
+     * The caller's spelling of the kinds may be Russian and of the names another case; the address
+     * handed back is the one the search prints and every tool takes.
+     * </p>
+     *
+     * @param type the canonical type segment
+     * @param owner the object the first two segments name
+     * @param parts the FQN split on dots
+     * @param path the children the walk resolved, the last one the addressed element
+     * @return the address
+     */
+    private static String address(String type, MdObject owner, String[] parts, List<EObject> path)
+    {
+        StringBuilder address = new StringBuilder(type).append('.').append(owner.getName()); //$NON-NLS-1$
+        for (int step = 0; step < path.size(); step++)
+        {
+            String written = parts[2 + 2 * step];
+            String kind = BmObjectHelper.canonicalChildKind(written);
+            address.append('.').append(kind == null ? written : kind).append('.').append(nameOf(path.get(step))); //$NON-NLS-1$ //$NON-NLS-2$
+        }
+        return address.toString();
+    }
+
+    /**
+     * Says which part of a nested address did not resolve, and what the owner has instead.
+     * <p>
+     * Each failure is its own sentence. An unknown kind, a collection the owner does not have, a
+     * misspelled name and a standard attribute the model cannot vouch for are different mistakes,
+     * and a refusal that named none of them would send the agent back to guess. The names are
+     * listed where they are cheap - the walk already holds them, a standard attribute by both of
+     * its spellings - and a close one is pointed out.
+     * </p>
+     *
+     * @param resolution how the walk stopped
+     * @param type the canonical type segment
+     * @param owner the object the first two segments name
+     * @param parts the FQN split on dots
+     * @param fqn the FQN as the caller wrote it
+     * @return the refusal, a {@code **Error:**} line
+     */
+    private static String nestedRefusal(ChildResolution resolution, String type, MdObject owner,
+        String[] parts, String fqn)
+    {
+        // Everything the caller or the model spelled goes into the line contained: an address is
+        // data, and a value that opens with a hash must not open a heading in an error line.
+        String asked = MarkdownContainment.data(fqn);
+        if (resolution.status == ChildResolution.Status.MALFORMED)
+        {
+            return "**Error:** invalid nested address: " + asked //$NON-NLS-1$
+                + ". After the owner, a nested address continues with kind and name pairs, for example " //$NON-NLS-1$
+                + MarkdownContainment.data(parts[0]) + "." + MarkdownContainment.data(parts[1]) //$NON-NLS-1$ //$NON-NLS-2$
+                + ".Attribute.Name\n"; //$NON-NLS-1$
+        }
+        String where = MarkdownContainment.data(address(type, owner, parts, resolution.path));
+        String kind = MarkdownContainment.data(resolution.kind);
+        if (resolution.status == ChildResolution.Status.NO_COLLECTION)
+        {
+            if (BmObjectHelper.childKindGetter(resolution.kind) == null)
+            {
+                return "**Error:** unknown child kind '" + kind + "' in " + asked + ". " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                    + whatItHas(where, resolution.available) + "\n"; //$NON-NLS-1$
+            }
+            return "**Error:** " + where + " has no " + kind + " collection, so " + asked + " cannot be read. " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+                + whatItHas(where, resolution.available) + "\n"; //$NON-NLS-1$
+        }
+        if (resolution.status == ChildResolution.Status.UNVERIFIED)
+        {
+            // Not a missing element: the name may well be one the platform provides, and only the
+            // model's standard fields could tell - and could not be read.
+            return "**Error:** " + asked + " is not stored in the model, and the standard fields of " //$NON-NLS-1$ //$NON-NLS-2$
+                + where + " could not be read to tell whether the platform provides a standard attribute " //$NON-NLS-1$
+                + "with this name. This is not a missing element. Ask for " + where + " to read what it holds.\n"; //$NON-NLS-1$ //$NON-NLS-2$
+        }
+        boolean standard = "StandardAttribute".equals(BmObjectHelper.canonicalChildKind(resolution.kind)); //$NON-NLS-1$
+        String what = standard ? "standard attribute" : kind; //$NON-NLS-1$
+        String name = MarkdownContainment.data(resolution.name);
+        StringBuilder refusal = new StringBuilder("**Error:** no such element: ").append(asked) //$NON-NLS-1$
+            .append(". ").append(where).append(" has no ").append(what).append(" named '") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            .append(name).append("'."); //$NON-NLS-1$
+        String close = TextSuggest.closest(resolution.name, spellings(resolution.available));
+        if (close != null)
+        {
+            refusal.append(" Did you mean '").append(MarkdownContainment.data(close)).append("'?"); //$NON-NLS-1$ //$NON-NLS-2$
+        }
+        if (!resolution.available.isEmpty())
+        {
+            // A sentence of its own, so it opens with a capital like the one before it.
+            refusal.append(' ').append(Character.toUpperCase(what.charAt(0))).append(what.substring(1)) //$NON-NLS-1$
+                .append(" names in ").append(where).append(": ") //$NON-NLS-1$ //$NON-NLS-2$
+                .append(MarkdownContainment.data(names(resolution.available)));
+        }
+        return refusal.append('\n').toString();
+    }
+
+    /**
+     * Every spelling the names of a refusal carry: {@code Date (Дата)} names two, and a caller who
+     * misspelled either should be offered the one they meant.
+     *
+     * @param listed the names as the walk listed them
+     * @return each English name and each Russian one beside it, in order
+     */
+    private static List<String> spellings(List<String> listed)
+    {
+        List<String> spellings = new ArrayList<>();
+        for (String name : listed)
+        {
+            int open = name.lastIndexOf(" ("); //$NON-NLS-1$
+            if (open > 0 && name.endsWith(")")) //$NON-NLS-1$
+            {
+                spellings.add(name.substring(0, open));
+                spellings.add(name.substring(open + 2, name.length() - 1));
+            }
+            else
+            {
+                spellings.add(name);
+            }
+        }
+        return spellings;
+    }
+
+    /**
+     * The sentence about what an object does have, for a refusal that names what it has not.
+     *
+     * @param where the object's address
+     * @param kinds the kinds of child collection it holds, in walk order
+     * @return the sentence
+     */
+    private static String whatItHas(String where, List<String> kinds)
+    {
+        if (kinds.isEmpty())
+        {
+            return where + " holds no child collection this tool reads."; //$NON-NLS-1$
+        }
+        return where + " has: " + String.join(", ", kinds); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    /**
+     * Lists names for a refusal, cut after {@link #NAMES_IN_A_REFUSAL} with the rest counted.
+     *
+     * @param names the names, in the model's order
+     * @return the list
+     */
+    private static String names(List<String> names)
+    {
+        if (names.size() <= NAMES_IN_A_REFUSAL)
+        {
+            return String.join(", ", names); //$NON-NLS-1$
+        }
+        return String.join(", ", names.subList(0, NAMES_IN_A_REFUSAL)) + ", ... (+" //$NON-NLS-1$ //$NON-NLS-2$
+            + (names.size() - NAMES_IN_A_REFUSAL) + " more)"; //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    /**
+     * The name an object spells, or its model class when it has none.
+     *
+     * @param object the object, not <code>null</code>
+     * @return the name, never <code>null</code>
+     */
+    private static String nameOf(EObject object)
+    {
+        org.eclipse.emf.ecore.EStructuralFeature feature = object.eClass().getEStructuralFeature("name"); //$NON-NLS-1$
+        Object name = feature == null ? null : object.eGet(feature);
+        return name == null || name.toString().isEmpty() ? object.eClass().getName() : name.toString();
     }
 
     /**

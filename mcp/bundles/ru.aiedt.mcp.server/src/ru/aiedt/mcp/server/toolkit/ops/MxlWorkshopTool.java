@@ -32,7 +32,10 @@ import ru.aiedt.mcp.server.toolkit.IMcpTool;
 import ru.aiedt.mcp.server.support.BmObjectHelper;
 import ru.aiedt.mcp.server.support.BmTemplateHelper;
 import ru.aiedt.mcp.server.support.ErrorTags;
+import ru.aiedt.mcp.server.support.FacadeHelpSearch;
 import ru.aiedt.mcp.server.support.MetadataTypeCatalog;
+import ru.aiedt.mcp.server.support.OperationParameters;
+import ru.aiedt.mcp.server.support.ParameterHelp;
 import ru.aiedt.mcp.server.support.ProjectResolver;
 import ru.aiedt.mcp.server.support.ProjectStateGuard;
 import ru.aiedt.mcp.server.support.TemplatePrintWidth;
@@ -99,12 +102,13 @@ public class MxlWorkshopTool implements IMcpTool
     {
         return SchemaComposer.object()
             .stringProperty("operation", //$NON-NLS-1$
-                "create_template / apply_changes / set_cell / format_cells / merge_cells / draw / add_drawing / remove_drawing / read_template / add_named_area / list_named_areas / remove_named_area / insert_rows / delete_rows / copy_rows / insert_columns / delete_columns / copy_columns / check_print_width / help", //$NON-NLS-1$
+                "Operation name. Call operation=help for the catalog; topic=<operation> for its contract.", //$NON-NLS-1$
                 true)
             .stringProperty("projectName", "EDT project name.") //$NON-NLS-1$ //$NON-NLS-2$
             .stringProperty("ownerFqn", "Template owner FQN (Catalog.X / Document.X) or CommonTemplate.X.") //$NON-NLS-1$
             .stringProperty("templateName", "Template name.") //$NON-NLS-1$ //$NON-NLS-2$
             .stringProperty("templateType", "create_template: type (default SpreadsheetDocument); the other types are in help topic=workflow.") //$NON-NLS-1$
+            .stringProperty("synonym", "create_template: synonym of the new Template. Omitted - generated from the name like the EDT wizard; explicit text is kept as given.") //$NON-NLS-1$ //$NON-NLS-2$
             .integerProperty("row", "Cell row (1-based) for set_cell / format_cells; draw uses row in layout. insert_rows puts new rows before it; delete_rows removes from it.") //$NON-NLS-1$
             .integerProperty("col", "Cell column (1-based) for set_cell / format_cells; draw uses col in layout. insert_columns puts new columns before it; delete_columns removes from it.") //$NON-NLS-1$
             .stringProperty("text", "Cell text.") //$NON-NLS-1$ //$NON-NLS-2$
@@ -167,7 +171,7 @@ public class MxlWorkshopTool implements IMcpTool
             .numberProperty("rightMargin", "format_cells: right margin in mm (whole template).") //$NON-NLS-1$
             .integerProperty("smallScalePercent", "check_print_width: warn below this print scale (10..100, default 75).") //$NON-NLS-1$
             .booleanProperty("dryRun", "Preview without applying (default false).") //$NON-NLS-1$ //$NON-NLS-2$
-            .stringProperty("topic", "Help topic (with operation=help).") //$NON-NLS-1$
+            .stringProperty("topic", "Help topic for operation=help.") //$NON-NLS-1$
             .build();
     }
 
@@ -827,6 +831,7 @@ public class MxlWorkshopTool implements IMcpTool
         String ownerFqn = JsonUtils.extractStringArgument(params, "ownerFqn"); //$NON-NLS-1$
         String templateName = JsonUtils.extractStringArgument(params, "templateName"); //$NON-NLS-1$
         String templateType = JsonUtils.extractStringArgument(params, "templateType"); //$NON-NLS-1$
+        final String synonym = JsonUtils.extractStringArgument(params, "synonym"); //$NON-NLS-1$
         boolean dryRun = JsonUtils.extractBooleanArgument(params, "dryRun", false); //$NON-NLS-1$
 
         if (projectName == null || ownerFqn == null || templateName == null)
@@ -857,9 +862,10 @@ public class MxlWorkshopTool implements IMcpTool
         if (commonTemplateAddress(ownerFqn, templateName) != null)
         {
             return createCommonTemplate(projectName, project, ownerFqn, templateName,
-                canonicalType, dryRun);
+                canonicalType, synonym, dryRun);
         }
         final String[] modelOwnerRef = { null };
+        final EditMetadataTool.SynonymResult[] synonymOut = { null };
         BmObjectHelper.Result r = executeTemplateWrite(project, ownerFqn, dryRun,
             (tx, owner) -> {
                 // The empty Template.mxlx is written after the commit, where the resolved owner is
@@ -886,6 +892,8 @@ public class MxlWorkshopTool implements IMcpTool
                         + "lookup both unavailable on this EDT runtime."); //$NON-NLS-1$
                 }
                 template.setName(templateName);
+                synonymOut[0] = EditMetadataTool.applyMdObjectSynonym(template, synonym,
+                    templateName, project);
                 String setErr = BmObjectHelper.setProperty(template, "templateType", //$NON-NLS-1$
                     canonicalType);
                 if (setErr != null)
@@ -919,6 +927,7 @@ public class MxlWorkshopTool implements IMcpTool
                 r.tags.put("templateContentInitWarning", mxlxErr); //$NON-NLS-1$
             }
         }
+        EditMetadataTool.addSynonymTags(r, synonymOut[0]);
         return formatResult(r, "create_template"); //$NON-NLS-1$
     }
 
@@ -936,11 +945,12 @@ public class MxlWorkshopTool implements IMcpTool
      * @param ownerFqn {@code CommonTemplate.<Name>}
      * @param templateName the same name
      * @param canonicalType the template type to set
+     * @param synonym the explicit synonym the caller gave, or <code>null</code> to generate one
      * @param dryRun whether the create is rolled back
      * @return the {@code create_template} answer
      */
     private String createCommonTemplate(String projectName, IProject project, String ownerFqn,
-        String templateName, String canonicalType, boolean dryRun)
+        String templateName, String canonicalType, String synonym, boolean dryRun)
     {
         String refusal = BmTemplateHelper.templateDirRefusal(ownerFqn, templateName);
         if (refusal != null)
@@ -962,6 +972,10 @@ public class MxlWorkshopTool implements IMcpTool
         create.put("projectName", projectName); //$NON-NLS-1$
         create.put("objectType", "CommonTemplate"); //$NON-NLS-1$ //$NON-NLS-2$
         create.put("name", templateName); //$NON-NLS-1$
+        if (synonym != null && !synonym.trim().isEmpty())
+        {
+            create.put("synonym", synonym); //$NON-NLS-1$
+        }
         create.put("dryRun", Boolean.toString(dryRun)); //$NON-NLS-1$
         JsonObject properties = new JsonObject();
         properties.addProperty("templateType", canonicalType); //$NON-NLS-1$
@@ -3215,6 +3229,8 @@ public class MxlWorkshopTool implements IMcpTool
                 ? "available (moxel)" : "unavailable - mxlApiNotFound tag will be returned") //$NON-NLS-1$ //$NON-NLS-2$
                 .append("\n\n"); //$NON-NLS-1$
             sb.append("Topics: workflow, errorTags, printWidth\n"); //$NON-NLS-1$
+            sb.append("\nAll operations (from the dispatch catalog): ") //$NON-NLS-1$
+                .append(String.join(", ", OPS.keySet())).append('\n'); //$NON-NLS-1$
             return ToolResult.success().put("help", sb.toString()).toJson(); //$NON-NLS-1$
         }
         switch (topic.toLowerCase())
@@ -3294,7 +3310,34 @@ public class MxlWorkshopTool implements IMcpTool
                         + "cell-level operation requested but EDT layout service not reachable.\n") //$NON-NLS-1$
                     .toJson();
             default:
-                return ToolResult.error("Unknown topic: " + topic).toJson(); //$NON-NLS-1$
+                String operation = JsonUtils.normalizeOperationToken(topic);
+                if (OPS.containsKey(operation))
+                {
+                    java.util.List<String> parameters =
+                        OperationParameters.of("MxlWorkshopTool", operation); //$NON-NLS-1$
+                    java.util.Set<String> own = new java.util.LinkedHashSet<>();
+                    for (String entry : OperationParameters.establishedFor("MxlWorkshopTool", operation)) //$NON-NLS-1$
+                    {
+                        own.add(OperationParameters.nameOf(entry));
+                    }
+                    java.util.Set<String> shared = new java.util.LinkedHashSet<>(parameters);
+                    shared.removeAll(own);
+                    String text = ParameterHelp.renderNamed(NAME, operation, getInputSchema(), own,
+                        shared, java.util.Collections.emptyMap(),
+                        "schema/operation-parameters.tsv#MxlWorkshopTool:" + operation, null); //$NON-NLS-1$
+                    return ToolResult.success().put("topic", topic) //$NON-NLS-1$
+                        .put("operation", operation) //$NON-NLS-1$
+                        .put("parameters", parameters) //$NON-NLS-1$
+                        .put("text", text).toJson(); //$NON-NLS-1$
+                }
+                java.util.Set<String> known = new java.util.LinkedHashSet<>(OPS.keySet());
+                java.util.Collections.addAll(known, "workflow", "errorTags", "printWidth"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                return ToolResult.error("Unknown topic: " + topic //$NON-NLS-1$
+                    + FacadeHelpSearch.closestMatches(operation, known,
+                        java.util.Collections.<String, String> emptyMap())
+                    + "\n\nAvailable: workflow, errorTags, printWidth, or the name of any " //$NON-NLS-1$
+                    + "operation for its contract.") //$NON-NLS-1$
+                    .toJson();
         }
     }
 

@@ -23,6 +23,7 @@ import com._1c.g5.v8.dt.metadata.mdclass.Subsystem;
 
 import ru.aiedt.mcp.server.Activator;
 import ru.aiedt.mcp.server.wire.SchemaComposer;
+import ru.aiedt.mcp.server.wire.MarkdownContainment;
 import ru.aiedt.mcp.server.wire.JsonUtils;
 import ru.aiedt.mcp.server.toolkit.IMcpTool;
 import ru.aiedt.mcp.server.support.ProjectResolver;
@@ -182,7 +183,7 @@ public class GetSubsystemsTool implements IMcpTool
         header.append("Top-level: ").append(shownTop).append(" shown"); //$NON-NLS-1$ //$NON-NLS-2$
         if (nameFilter != null && !nameFilter.isEmpty())
         {
-            header.append(" (filter '").append(nameFilter).append("')"); //$NON-NLS-1$ //$NON-NLS-2$
+            header.append(" (filter '").append(MarkdownContainment.data(nameFilter)).append("')"); //$NON-NLS-1$ //$NON-NLS-2$
         }
         header.append(" / ").append(top.size()).append(" total; ") //$NON-NLS-1$ //$NON-NLS-2$
             .append(rendered[0]).append(" subsystems in the rendered tree.\n\n"); //$NON-NLS-1$
@@ -228,11 +229,11 @@ public class GetSubsystemsTool implements IMcpTool
         int contentCount = content == null ? 0 : content.size();
         int childCount = children == null ? 0 : children.size();
 
-        out.append(indent).append("- **").append(name).append("**"); //$NON-NLS-1$ //$NON-NLS-2$
+        out.append(indent).append("- **").append(MarkdownContainment.data(name)).append("**"); //$NON-NLS-1$ //$NON-NLS-2$
         String synonym = synonymOf(ss, language);
         if (synonym != null && !synonym.isEmpty() && !synonym.equals(name))
         {
-            out.append(" (").append(synonym).append(")"); //$NON-NLS-1$ //$NON-NLS-2$
+            out.append(" (").append(MarkdownContainment.data(synonym)).append(")"); //$NON-NLS-1$ //$NON-NLS-2$
         }
         out.append(" [CI ").append(ss.isIncludeInCommandInterface() ? "on" : "off").append("]") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
             .append(" [cmi ").append(cmiFileExists(project, folderRel) ? "yes" : "no").append("]") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$

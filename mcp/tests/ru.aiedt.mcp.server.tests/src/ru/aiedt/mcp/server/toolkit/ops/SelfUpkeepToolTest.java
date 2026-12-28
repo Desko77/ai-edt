@@ -10,6 +10,7 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.fail;
 
 import java.util.HashMap;
 import java.util.Map;
@@ -17,21 +18,27 @@ import java.util.Set;
 
 import org.eclipse.jface.preference.IPreferenceStore;
 import org.junit.Test;
+import org.osgi.framework.Bundle;
+import org.osgi.framework.FrameworkUtil;
+
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 
 import ru.aiedt.mcp.server.Activator;
 import ru.aiedt.mcp.server.settings.PrefKeys;
 import ru.aiedt.mcp.server.settings.ToolSettingsStore;
 import ru.aiedt.mcp.server.toolkit.IMcpTool;
 import ru.aiedt.mcp.server.upkeep.ReleaseOffer;
+import ru.aiedt.mcp.server.upkeep.ReleaseSweep;
+import ru.aiedt.mcp.server.wire.ArgumentValueRefusedException;
 
 /**
- * Covers what this tool answers when nothing is configured - which is every fresh installation -
- * and the two refusals that have to be told apart.
+ * Covers what this tool answers through status, check, install and help, and the two refusals that
+ * have to be told apart.
  * <p>
  * A withheld action and a misspelt one are different problems with different fixes, and answering
  * both with "unknown action" would send a caller looking for a typo that is not there. The other
- * thing pinned here is that a dormant installation is answered without a single network request:
- * the feature ships off, and a tool that reached for a site anyway would make that promise false.
+ * thing pinned here is that status reads the existing snapshot without checking the site itself.
  * </p>
  */
 public class SelfUpkeepToolTest
@@ -47,13 +54,12 @@ public class SelfUpkeepToolTest
     }
 
     @Test
-    public void aFreshInstallationIsReportedAsDormantWithoutAskingAnyone()
+    public void statusReportsTheSnapshotWithoutCheckingTheSite()
     {
-        // No site is configured in a test runtime, so this must settle locally. If it ever did
-        // reach for the network, this test would be the one that hangs.
+        ReleaseOffer before = ReleaseSweep.get().ledger().current();
         String json = new SelfUpkeepTool().execute(params("status")); //$NON-NLS-1$
-        assertTrue(json, json.contains("\"state\": \"dormant\"") //$NON-NLS-1$
-            || json.contains("\"state\":\"dormant\"")); //$NON-NLS-1$
+        assertEquals(before.state().name().toLowerCase(java.util.Locale.ROOT),
+            JsonParser.parseString(json).getAsJsonObject().get("state").getAsString()); //$NON-NLS-1$
         assertTrue(json, json.contains("nextStep")); //$NON-NLS-1$
     }
 
@@ -65,13 +71,49 @@ public class SelfUpkeepToolTest
         assertEquals(explicit, implied);
     }
 
+    /**
+     * {@code runningVersion} is the version of the bundle this class was loaded from, as the bundle
+     * states it. It is not read from the p2 profile, though the two may be equal.
+     */
     @Test
-    public void checkingADormantInstallationStillTouchesNothing()
+    public void statusNamesTheLoadedBundleVersionWithoutReplacingTheProfileFields()
     {
-        // The manual check bypasses the throttle, not the switch: with the feature off there is
-        // nothing to ask and no address to ask it of.
-        String json = new SelfUpkeepTool().execute(params("check")); //$NON-NLS-1$
-        assertTrue(json, json.contains("dormant")); //$NON-NLS-1$
+        Bundle bundle = FrameworkUtil.getBundle(SelfUpkeepTool.class);
+        assertNotNull("the OSGi test runtime must expose the loaded plugin bundle", bundle); //$NON-NLS-1$
+        String loaded = bundle.getVersion().toString();
+        assertTrue("the loaded bundle version must keep its qualifier: " + loaded, //$NON-NLS-1$
+            loaded.indexOf('.') != loaded.lastIndexOf('.') && loaded.lastIndexOf('.') < loaded.length() - 1);
+
+        String json = new SelfUpkeepTool().execute(params("status")); //$NON-NLS-1$
+        JsonObject answer = JsonParser.parseString(json).getAsJsonObject();
+
+        assertTrue("status must name the loaded bundle as runningVersion: " + json, //$NON-NLS-1$
+            answer.has("runningVersion")); //$NON-NLS-1$
+        assertEquals(loaded, answer.get("runningVersion").getAsString()); //$NON-NLS-1$
+        // A fresh status is not restart_pending, so the profile's pending name must stay absent.
+        // installedVersion may equal the loaded version when the profile and the process match;
+        // that equality is not a substitution.
+        assertFalse("status outside restart_pending must not publish pendingVersion", //$NON-NLS-1$
+            answer.has("pendingVersion")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void checkingWithoutASavedSiteTouchesNothing()
+    {
+        // A manual check does not depend on the background switch, but with no saved address there
+        // is still nothing to ask and no address to ask it of.
+        IPreferenceStore store = Activator.getDefault().getPreferenceStore();
+        String before = store.getString(PrefKeys.PREF_UPKEEP_SITE_URL);
+        store.setValue(PrefKeys.PREF_UPKEEP_SITE_URL, ""); //$NON-NLS-1$
+        try
+        {
+            String json = new SelfUpkeepTool().execute(params("check")); //$NON-NLS-1$
+            assertTrue(json, json.contains("dormant")); //$NON-NLS-1$
+        }
+        finally
+        {
+            store.setValue(PrefKeys.PREF_UPKEEP_SITE_URL, before);
+        }
     }
 
     @Test
@@ -87,7 +129,7 @@ public class SelfUpkeepToolTest
     {
         // Missing, false, and a string that is not a boolean at all must all refuse. Treating any
         // non-empty value as consent is how a caller ends up replacing the IDE's code by accident.
-        for (String value : new String[] {"false", "banana", "", "0"}) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        for (String value : new String[] {"false", "", "0"}) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         {
             Map<String, String> params = params("install"); //$NON-NLS-1$
             params.put("confirm", value); //$NON-NLS-1$
@@ -95,6 +137,43 @@ public class SelfUpkeepToolTest
             assertTrue(value + " was accepted as confirmation: " + json, //$NON-NLS-1$
                 json.contains("needs confirm")); //$NON-NLS-1$
         }
+        Map<String, String> params = params("install"); //$NON-NLS-1$
+        params.put("confirm", "banana"); //$NON-NLS-1$ //$NON-NLS-2$
+        try
+        {
+            new SelfUpkeepTool().execute(params);
+            fail("a confirm value outside the boolean spellings must be refused");
+        }
+        catch (ArgumentValueRefusedException refused)
+        {
+            assertTrue(refused.getMessage(), refused.getMessage().contains("confirm")); //$NON-NLS-1$
+            assertTrue(refused.getMessage(), refused.getMessage().contains("Allowed form:")); //$NON-NLS-1$
+        }
+    }
+
+    /**
+     * A malformed restart is refused with confirm, before the install can change the profile.
+     */
+    @Test
+    public void anUnreadableRestartIsRefusedBeforeTheInstall()
+    {
+        ReleaseOffer.State before = ReleaseSweep.get().ledger().current().state();
+        Map<String, String> params = params("install"); //$NON-NLS-1$
+        params.put("confirm", "true"); //$NON-NLS-1$ //$NON-NLS-2$
+        params.put("restart", "banana"); //$NON-NLS-1$ //$NON-NLS-2$
+
+        try
+        {
+            new SelfUpkeepTool().execute(params);
+            fail("a restart value outside the boolean spellings must be refused before installNow");
+        }
+        catch (ArgumentValueRefusedException refused)
+        {
+            assertTrue(refused.getMessage(), refused.getMessage().contains("restart")); //$NON-NLS-1$
+            assertTrue(refused.getMessage(), refused.getMessage().contains("Allowed form:")); //$NON-NLS-1$
+        }
+        assertEquals("the refusal must leave the ledger where it was", //$NON-NLS-1$
+            before, ReleaseSweep.get().ledger().current().state());
     }
 
     @Test
@@ -110,14 +189,12 @@ public class SelfUpkeepToolTest
     @Test
     public void aConfirmedInstallWithNothingToInstallStillDoesNothing()
     {
-        // Confirmation is not a licence to act on a state that offers nothing. In this runtime the
-        // ledger is dormant, so the refusal must come before anything is provisioned.
+        // The headless test runtime offers no update, regardless of the watcher's initial state.
         Map<String, String> params = params("install"); //$NON-NLS-1$
         params.put("confirm", "true"); //$NON-NLS-1$ //$NON-NLS-2$
 
         String json = new SelfUpkeepTool().execute(params);
         assertTrue(json, json.contains("nothing to install")); //$NON-NLS-1$
-        assertTrue(json, json.contains("dormant")); //$NON-NLS-1$
     }
 
     @Test
@@ -150,6 +227,82 @@ public class SelfUpkeepToolTest
         // The one thing that must never be dropped from this text: the address is the whole
         // security boundary, and whoever controls it decides what the IDE would install.
         assertTrue(json, json.contains("Trust")); //$NON-NLS-1$
+        assertTrue("the page's install button is named", json.contains("Update Now")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void theDescriptionHelpAndDormantAdviceNameTheWorkbenchTabOfTheUpdatesSection()
+    {
+        SelfUpkeepTool tool = new SelfUpkeepTool();
+        String help = com.google.gson.JsonParser.parseString(tool.execute(params("help"))) //$NON-NLS-1$
+            .getAsJsonObject().get("help").getAsString(); //$NON-NLS-1$
+        String advice = SelfUpkeepTool.nextStep(ReleaseOffer.State.DORMANT, true);
+        for (String text : new String[] {tool.getDescription(), help, advice})
+        {
+            assertTrue("the Updates section is named on the Workbench tab: " + text, //$NON-NLS-1$
+                text.contains("AI-EDT > Workbench > Updates")); //$NON-NLS-1$
+            assertFalse("General is not the tab holding Updates: " + text, //$NON-NLS-1$
+                text.contains("General > Updates")); //$NON-NLS-1$
+        }
+    }
+
+    @Test
+    public void theDescriptionNamesTheDeadlinesAndTheTimedOutState()
+    {
+        String description = new SelfUpkeepTool().getDescription();
+        assertTrue(description, description.contains("60")); //$NON-NLS-1$
+        assertTrue(description, description.contains("15")); //$NON-NLS-1$
+        assertTrue(description, description.contains("timed_out")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void theDescriptionAndHelpNameTheEnabledDefaultAndShippedSite()
+    {
+        SelfUpkeepTool tool = new SelfUpkeepTool();
+        String description = tool.getDescription();
+        String help = tool.execute(params("help")); //$NON-NLS-1$
+        for (String text : new String[] {description, help})
+        {
+            assertTrue("the shipped update site is named: " + text, //$NON-NLS-1$
+                text.contains(PrefKeys.DEFAULT_UPKEEP_SITE_URL));
+            assertTrue(text, text.contains("on by default")); //$NON-NLS-1$
+            assertFalse("the shipped site is not empty: " + text, //$NON-NLS-1$
+                text.contains("empty when shipped")); //$NON-NLS-1$
+            assertFalse("the shipped state sets a site: " + text, //$NON-NLS-1$
+                text.contains("no site set")); //$NON-NLS-1$
+        }
+    }
+
+    @Test
+    public void theDescriptionHelpAndSchemaStateWhenAManualCheckAsksTheSite()
+    {
+        SelfUpkeepTool tool = new SelfUpkeepTool();
+        for (String text : new String[] {tool.getDescription(), //$NON-NLS-1$
+            tool.execute(params("help")), tool.getInputSchema()}) //$NON-NLS-1$
+        {
+            String lower = text.toLowerCase(java.util.Locale.ROOT);
+            assertTrue("a manual check needs an accepted saved address: " + text, //$NON-NLS-1$
+                lower.contains("accepted")); //$NON-NLS-1$
+            assertTrue("a manual check needs no pending restart: " + text, //$NON-NLS-1$
+                lower.contains("restart")); //$NON-NLS-1$
+            assertTrue("a manual check ignores the background switch: " + text, //$NON-NLS-1$
+                lower.contains("background")); //$NON-NLS-1$
+        }
+    }
+
+    @Test
+    public void theHelpNamesTheLocalSiteOptionByItsLabel()
+    {
+        String help = new SelfUpkeepTool().execute(params("help")); //$NON-NLS-1$
+        assertTrue(help, help.contains("Accept a local directory (file:) as the update site")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void theDormantAdviceKnowsTheShippedSiteAndBackgroundSwitch()
+    {
+        String advice = SelfUpkeepTool.nextStep(ReleaseOffer.State.DORMANT, true);
+        assertTrue(advice, advice.contains(PrefKeys.DEFAULT_UPKEEP_SITE_URL));
+        assertTrue(advice, advice.contains("background")); //$NON-NLS-1$
     }
 
     @Test
@@ -163,6 +316,79 @@ public class SelfUpkeepToolTest
             assertFalse("state " + state + " fell through to the fallback text", //$NON-NLS-1$ //$NON-NLS-2$
                 FALLBACK.equals(advice));
         }
+    }
+
+    @Test
+    public void afterCancelOrTimeoutTheNextStepChecksBeforeInstalling()
+    {
+        for (ReleaseOffer.State state : new ReleaseOffer.State[] {ReleaseOffer.State.CANCELLED,
+            ReleaseOffer.State.TIMED_OUT})
+        {
+            String advice = SelfUpkeepTool.nextStep(state, true);
+            assertTrue(state + ": " + advice, advice.contains("action=check")); //$NON-NLS-1$
+            assertTrue(state + ": " + advice, advice.contains("first")); //$NON-NLS-1$
+            assertTrue(state + ": " + advice, advice.contains("action=install")); //$NON-NLS-1$
+            assertTrue(state + ": " + advice, advice.contains("confirm=true")); //$NON-NLS-1$
+            assertTrue(state + ": " + advice, advice.contains("exact version")); //$NON-NLS-1$
+            assertTrue(state + ": " + advice, advice.contains("version=<that exact version>")); //$NON-NLS-1$
+            assertFalse(state + ": " + advice, //$NON-NLS-1$
+                advice.contains("action=check or action=install again"));
+        }
+    }
+
+    @Test
+    public void aCancelledOrTimedOutAttemptIsAnErrorWithItsOwnRecoveryStep()
+    {
+        ReleaseOffer cancelled = ReleaseOffer.cancelled(null, null, null,
+            "The update check was cancelled; nothing was changed.", 1L); //$NON-NLS-1$
+        String cancelledJson = SelfUpkeepTool.report("status", cancelled); //$NON-NLS-1$
+        assertTrue(cancelledJson, cancelledJson.contains("\"success\":false")); //$NON-NLS-1$
+        assertTrue(cancelledJson, cancelledJson.contains("cancelled")); //$NON-NLS-1$
+        com.google.gson.JsonObject cancelledResult = com.google.gson.JsonParser
+            .parseString(cancelledJson).getAsJsonObject();
+        assertTrue(cancelledResult.get("nextStep").getAsString(), //$NON-NLS-1$
+            cancelledResult.get("nextStep").getAsString().contains("action=check")); //$NON-NLS-1$
+
+        ReleaseOffer timedOut = ReleaseOffer.timedOut(null, null, null,
+            "The update check timed out; nothing was changed.", 1L); //$NON-NLS-1$
+        String timedOutJson = SelfUpkeepTool.report("status", timedOut); //$NON-NLS-1$
+        assertTrue(timedOutJson, timedOutJson.contains("\"success\":false")); //$NON-NLS-1$
+        assertTrue(timedOutJson, timedOutJson.contains("timed_out")); //$NON-NLS-1$
+        com.google.gson.JsonObject timedOutResult = com.google.gson.JsonParser
+            .parseString(timedOutJson).getAsJsonObject();
+        assertTrue(timedOutResult.get("nextStep").getAsString(), //$NON-NLS-1$
+            timedOutResult.get("nextStep").getAsString().contains("action=check")); //$NON-NLS-1$
+    }
+
+    /**
+     * The named version is a declared argument, and it reaches the facade operation map too so
+     * the argument vocabulary gateway accepts the same call through both doors.
+     */
+    @Test
+    public void theExactVersionArgumentPassesTheArgumentGateway()
+    {
+        Map<String, String> direct = new HashMap<>();
+        direct.put("action", "install"); //$NON-NLS-1$ //$NON-NLS-2$
+        direct.put("confirm", "true"); //$NON-NLS-1$ //$NON-NLS-2$
+        direct.put("version", "3.2.0.202609011200"); //$NON-NLS-1$ //$NON-NLS-2$
+        ru.aiedt.mcp.server.support.ArgumentVocabulary.Reading reading =
+            ru.aiedt.mcp.server.support.ArgumentVocabulary.read("self_upkeep", //$NON-NLS-1$
+                new SelfUpkeepTool(), direct);
+        assertTrue(reading.established());
+        assertTrue("version must be accepted on the direct run: " + reading.unknown(), //$NON-NLS-1$
+            reading.unknown().isEmpty());
+
+        Map<String, String> facade = new HashMap<>(direct);
+        facade.put("operation", "self_upkeep"); //$NON-NLS-1$ //$NON-NLS-2$
+        ru.aiedt.mcp.server.support.ArgumentVocabulary.Reading throughFacade =
+            ru.aiedt.mcp.server.support.ArgumentVocabulary.read("project_admin", //$NON-NLS-1$
+                new ProjectAdminFacadeTool(), facade);
+        assertTrue(throughFacade.established());
+        assertTrue("the facade operation map must accept version: " + throughFacade.unknown(), //$NON-NLS-1$
+            throughFacade.unknown().isEmpty());
+        assertTrue("the facade operation map must record version", //$NON-NLS-1$
+            ru.aiedt.mcp.server.support.OperationParameters
+                .of("ProjectAdminFacadeTool", "self_upkeep").contains("version")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
     }
 
     @Test

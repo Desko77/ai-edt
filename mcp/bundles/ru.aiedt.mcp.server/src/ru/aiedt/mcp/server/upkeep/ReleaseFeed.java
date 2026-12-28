@@ -94,6 +94,10 @@ public final class ReleaseFeed
             return ReleaseOffer.unmanaged(site,
                 "this installation is not managed by p2, so it cannot be updated from a site"); //$NON-NLS-1$
         }
+        if (monitor != null && monitor.isCanceled())
+        {
+            throw new OperationCanceledException();
+        }
         IProvisioningAgent agent = createPrivateAgent();
         if (agent == null)
         {
@@ -103,6 +107,12 @@ public final class ReleaseFeed
         try
         {
             Version offered = offeredVersionVia(agent, site, monitor);
+            if (monitor != null && monitor.isCanceled())
+            {
+                // The deadline or a cancel arrived while the repository was being read; the answer
+                // describes work that is no longer wanted.
+                throw new OperationCanceledException();
+            }
             if (offered == null)
             {
                 return ReleaseOffer.failed(site, installed,

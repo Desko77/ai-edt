@@ -6,13 +6,13 @@ other than the server are named with the bundle in front (`oform:ops`).
 
 | Bucket | Classes | Meaning |
 |---|---:|---|
-| direct | 195 | a test class named after it |
-| exercised | 336 | reached by some other test |
-| tool-sweep | 25 | declaration checked by the registry-wide contract sweep |
-| ui-bound | 39 | needs a display or an extension point |
+| direct | 213 | a test class named after it |
+| exercised | 342 | reached by some other test |
+| tool-sweep | 21 | declaration checked by the registry-wide contract sweep |
+| ui-bound | 40 | needs a display or an extension point |
 | workspace-bound | 20 | drives a live EDT project or debug session |
 | untested | 0 | plain logic nothing touches |
-| **total** | **615** | across 1049 test classes |
+| **total** | **636** | across 1128 test classes |
 
 ## untested (0)
 
@@ -36,12 +36,12 @@ _none_
 - BmCommonFormPostCreate
 - BmCommonModuleGuards
 - BmEventSubscriptionHelper
-- BmExtensionProjectHelper
 - BmObjectCopyHelper
 - BmRegisterHelper
 - BslSignatureReader
 - BuildTaskHelper
 - ExternalProjectResolver
+- MetadataSynonym
 - ModelHoldProbe
 - ProjectReadinessGate
 
@@ -54,7 +54,7 @@ _none_
 - FormEventOps
 - ModuleTextSelection
 
-## ui-bound (39)
+## ui-bound (40)
 
 **(root)**
 - McpAutoStart
@@ -116,20 +116,18 @@ _none_
 - NavigatorToolbarTweaker
 - OperatorSignalDialog
 - UpdateNoticePopup
+- UpdateRestart
 
-## tool-sweep (25)
+## tool-sweep (21)
 
 **toolkit/ops**
 - AttributeAdder
 - BreakpointsLister
 - ConfigurationInfoReader
-- ConfigurationXmlExporter
 - DebugStateReader
-- DefinitionNavigator
 - DialogAnswerer
 - DiskResynchronizer
 - EdtVersionReader
-- ExportExtensionTool
 - ExportObjectTool
 - GenerateHealthSnapshotTool
 - GetObjectHelpTool
@@ -140,13 +138,12 @@ _none_
 - ListExtensionsTool
 - OutgoingStructuresReader
 - ProfilingStarter
-- ProjectCreator
 - ProjectRemover
 - ProjectsLister
 - SelfStatusTool
 - UninstallExtensionTool
 
-## exercised (336)
+## exercised (342)
 
 **(root)**
 - Activator
@@ -216,7 +213,6 @@ _none_
 - OrdinaryFormDelivery
 - OrdinaryFormFile
 - OrdinaryFormImport
-- OrdinaryFormLocator
 - OrdinaryFormModule
 - OrdinaryFormModuleProvider
 - OrdinaryFormsTool
@@ -290,6 +286,7 @@ _none_
 - BmDcsHelper
 - BmExportHelper
 - BmExtensionHelper
+- BmExtensionProjectHelper
 - BmExtensionTypeHelper
 - BmExternalObjectDumpHelper
 - BmExternalObjectProjectHelper
@@ -365,6 +362,7 @@ _none_
 - RoleRightsAnalyzer
 - RunNameReconciliation
 - RunReceipts
+- SubscriptionSourceMatch
 - SubsystemMembership
 - SupportSnapshotStore
 - SyncBaseline
@@ -417,6 +415,7 @@ _none_
 - CommonPictureExporter
 - CompareConfigurationsTool
 - ConfigIoFacadeTool
+- ConfigurationXmlExporter
 - ContentAssistReader
 - ContentOps
 - DatabaseSyncInspector
@@ -431,11 +430,13 @@ _none_
 - DebugThreadOwnership
 - DebugVariableWriter
 - DebugVariablesReader
+- DefinitionNavigator
 - DependencyGraphTool
 - DetectQueryAntiPatternsTool
 - DiagnosticsFacadeTool
 - DocsLookupFacadeTool
 - EventLogTool
+- ExportExtensionTool
 - ExpressionEvaluator
 - ExtensionDiffTool
 - ExtensionLifecycleTool
@@ -488,6 +489,7 @@ _none_
 - ProfilingResultsReader
 - ProjectAdminFacadeTool
 - ProjectCleaner
+- ProjectCreator
 - ProjectMetricsTool
 - ProjectProblemsReader
 - ReferenceLocator
@@ -496,11 +498,11 @@ _none_
 - RouteMapOps
 - RunToLineTool
 - SecurityAuditFacadeTool
-- SemanticMetadataSearchTool
 - SensitiveDataScanTool
 - ServiceOps
 - SetExceptionBreakpointTool
 - SpecializedOps
+- SubscriptionHandlersTool
 - SuspendWaiter
 - SymbolInfoReader
 - SyncControlTool
@@ -521,6 +523,9 @@ _none_
 - YaxunitDebugRunner
 - YaxunitTestsTool
 
+**upkeep**
+- LocalP2Snapshot
+
 **wire**
 - ToolAnnotations
 
@@ -534,7 +539,7 @@ _none_
 **workbench**
 - McpStatusBarItem
 
-## direct (195)
+## direct (213)
 
 **(root)**
 - BrowserOrigin
@@ -560,6 +565,9 @@ _none_
 
 **labels/ui**
 - Messages
+
+**oform:(root)**
+- OrdinaryFormLocator
 
 **oform:session**
 - FormEditorCommands
@@ -609,6 +617,8 @@ _none_
 - EventLogFormat
 - EventLogReader
 - EventStubGenerator
+- ExportVerification
+- ExtensionCleanup
 - ExtensionFitness
 - FacadeHelpSearch
 - FailureScreenshots
@@ -651,6 +661,7 @@ _none_
 - MonopolyLock
 - MutatorIdempotency
 - MutatorIdempotencyStore
+- OperationContract
 - OperationParameters
 - OriginCheck
 - OwnedLoopbackRelay
@@ -680,6 +691,7 @@ _none_
 - SystemEnumValues
 - TaskDirectory
 - TemplateMutationLock
+- TextSearcherCompatibility
 - TextSuggest
 - TimeoutArgs
 - ToolCallScope
@@ -704,6 +716,7 @@ _none_
 
 **toolkit/mdreport**
 - MarkdownWriter
+- NestedMetadataFormatter
 
 **toolkit/ops**
 - AiContextTool
@@ -718,13 +731,18 @@ _none_
 - DiffModuleTool
 - EditFormTool
 - EditMetadataTool
+- EdtMetadataSearch
 - ExtensionWorkshopTool
 - ExternalBinaryUnpacker
 - FormExcludedCommandsOps
 - FormModuleStubs
 - InfobaseRegistrar
+- LiteralSearchPrefilter
 - MarkerCorrectionTool
+- MetadataSearchQuery
+- MetadataSearchResults
 - MethodRemovalPlans
+- ModuleProblemDiff
 - ModuleQueryValidator
 - ModuleSourceWriter
 - NamedProfileCommandPreparation
@@ -733,17 +751,23 @@ _none_
 - ObjectCopier
 - OwnedVanessaRun
 - QueryValidator
+- RegexStackGuard
 - RegisteredInfobasesReader
 - SelfUpkeepTool
+- SemanticMetadataSearchTool
 - SupportRegistryTool
 - ThreeWayComparisonTool
 - YaxunitTestRunner
 
 **upkeep**
+- LocalUpkeepService
 - ReleaseAdoption
 - ReleaseFeed
+- ReleaseJobs
 - ReleaseOffer
 - ReleaseSweep
+- UpdateDeadline
+- UpdateStatus
 - UpkeepLedger
 - UpkeepPolicy
 
@@ -752,6 +776,7 @@ _none_
 - CacheableResult
 - GsonHolder
 - JsonUtils
+- MarkdownContainment
 - McpRequestRouter
 - McpServerMeta
 - PayloadSummary
@@ -777,19 +802,21 @@ closes.
 | Test methods | Classes |
 |---:|---:|
 | 1 | 0 |
-| 2 | 3 |
-| 3-4 | 25 |
-| 5-8 | 53 |
-| 9-16 | 71 |
-| 17+ | 43 |
+| 2 | 5 |
+| 3-4 | 28 |
+| 5-8 | 58 |
+| 9-16 | 75 |
+| 17+ | 47 |
 
-7629 test methods across 1049 test classes; 195 classes have a test of their own, median 10 methods each.
+8195 test methods across 1128 test classes; 213 classes have a test of their own, median 10 methods each.
 
-Read the total against the width table, not on its own. Where a class has a named test it is not thin, but only 195 of 615 classes have one: 25 are covered by the registry-wide contract sweep and 20 need a live EDT project, so their assurance comes from live verification rather than from this number. Comparing the total with another suite compares how much is unit-testable as much as how much is tested.
+Read the total against the width table, not on its own. Where a class has a named test it is not thin, but only 213 of 636 classes have one: 21 are covered by the registry-wide contract sweep and 20 need a live EDT project, so their assurance comes from live verification rather than from this number. Comparing the total with another suite compares how much is unit-testable as much as how much is tested.
 
-### Resting on 2 test method(s) or fewer (3)
+### Resting on 2 test method(s) or fewer (5)
 
 - folders/handlers/ClusterCommandHandler - 2
 - oform:session/FormSnapshot - 2
 - support/BmInfobaseCredentialsHelper - 2
+- toolkit/ops/RegexStackGuard - 2
+- upkeep/UpdateDeadline - 2
 

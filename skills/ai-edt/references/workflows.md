@@ -13,8 +13,11 @@ its actual response decide whether the chosen arguments are accepted.
 3. `get_module_structure` for the module that matters, then `read_method_source` for the two or
    three methods that matter. Do not read whole modules.
 4. `code_search operation=call_hierarchy` with `direction=incoming` to learn who calls a method,
-   `outgoing` to see what it calls. `depth` walks past the immediate neighbours, up to
-   five levels; cycles are dropped rather than followed.
+   `outgoing` to see what it calls, when the module and the method are both known. For incoming
+   calls, `depth` follows up to five levels and skips cycles. Treat `cancelled by the operator`
+   as an incomplete answer, not as evidence that a method has no calls. Some rows may show only
+   the module path. If the code changed during the search, wait for EDT to update its index and
+   retry. `method_references` is a text search for candidates when the module is not known.
 5. `code_search operation=object_references` for everything that touches a metadata object,
    including forms, roles and subsystems - references a text search cannot find.
 
@@ -24,6 +27,12 @@ its actual response decide whether the chosen arguments are accepted.
    what is there now.
 2. `write_module_source` with a targeted mode: `replaceMethod` by name, or `replaceLines` with
    `expectedText` so a shifted file fails loudly instead of silently overwriting the wrong lines.
+   After a successful file-backed write, inspect its module-only before/after validation sections.
+   `validationDiffScope: isolatedModuleBsl` names the check's scope, even when `checked` reports zero.
+   It may miss project-level `undefined-variable` findings and excludes background project checks.
+   `validationDiffStatus: notChecked` names why the comparison was unavailable; it does not mean the
+   module is clean and does not mean the write failed. For project findings, run
+   `diagnostics operation=revalidate_objects` on the object, then `diagnostics operation=get_project_errors`.
 3. `validate_query` immediately for any query text you touched.
 4. `diagnostics operation=revalidate_objects` on the object, then
    `diagnostics operation=get_project_errors` filtered to it.
@@ -40,6 +49,14 @@ replace the whole file.
 2. Use one `edit_metadata` call with `batch=true` and `stopOnError=true` for an ordered creation sequence, including one object with its attributes and tabular sections. Each entry commits separately; the batch is not atomic.
 3. If the batch returns `Pending`, collect it using the same `runKey`; do not resubmit it. Read `batchResults[]`, keep committed entries, and verify the affected model before retrying a failed write whose outcome is uncertain. Correct and submit only the remaining work.
 4. `diagnostics operation=revalidate_objects`, then `get_project_errors` on the new objects.
+
+`synonym` is optional on creating operations: omitted or blank, a new object or child gets a
+generated synonym from its name in the configuration's default language, with the configuration's
+own `namePrefix` removed only from the start and only when text remains; the technical name is
+unchanged. Explicit text or a JSON map of language codes keeps your wording, and `synonymSource`
+reports `explicit` or `generated`. On the metadata routes, `synonymApplied` reports whether the
+write landed; `ordinary_forms create_form` reports `synonymSource` only and puts the text in
+`model.synonym` and `title`. Full rules and root exceptions: `references/facades.md`.
 
 On a freshly created project, validation markers such as unknown `String` or `Number` types are
 stale derived state rather than real type errors. Revalidation does not clear them;

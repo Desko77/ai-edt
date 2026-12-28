@@ -142,7 +142,18 @@ public class McpRequestRouter
      */
     public McpRequestRouter()
     {
-        this.toolRegistry = McpToolCatalog.getInstance();
+        this(McpToolCatalog.getInstance());
+    }
+
+    /**
+     * Builds a handler over a catalogue of its own, so a test can drive {@code tools/list} with a
+     * session preset in force without changing the process environment.
+     *
+     * @param toolRegistry the registry to read; never <code>null</code>
+     */
+    McpRequestRouter(McpToolCatalog toolRegistry)
+    {
+        this.toolRegistry = toolRegistry;
     }
 
     /**
@@ -909,12 +920,13 @@ public class McpRequestRouter
         }
         catch (ArgumentValueRefusedException refused)
         {
-            // The caller supplied a numeric argument with a value its type cannot take, and the
-            // shared extractor stopped the tool at its own argument reading - before it did
-            // anything. That refusal is the call's answer, not the server failing: a JSON error
-            // document, which shapeResult marks isError, carrying the argument, the value as
-            // supplied and the form the argument accepts. This is the one place the typed
-            // exception becomes an answer; no tool copies the conversion.
+            // The caller supplied a numeric or boolean argument with a value its type cannot take,
+            // and the shared extractor (or the schema-driven check before background dispatch)
+            // stopped the tool at its own argument reading - before it did anything. That refusal
+            // is the call's answer, not the server failing: a JSON error document, which
+            // shapeResult marks isError, carrying the argument, the value as supplied and the form
+            // the argument accepts. This is the one place the typed exception becomes an answer;
+            // no tool copies the conversion.
             result = ToolResult.error(refused.getMessage()).toJson();
         }
         if (era.declaresExtension(McpServerMeta.EXTENSION_TASKS))
@@ -1016,8 +1028,9 @@ public class McpRequestRouter
     /** Whether 152-FZ PII masking is enabled in the preferences (default off). */
     private static boolean piiRedactEnabled()
     {
-        return Activator.getDefault().getPreferenceStore()
-            .getBoolean(ru.aiedt.mcp.server.settings.PrefKeys.PREF_PII_REDACT_ENABLED);
+        return preferences() != null
+            ? preferences().getBoolean(ru.aiedt.mcp.server.settings.PrefKeys.PREF_PII_REDACT_ENABLED)
+            : PrefKeys.DEFAULT_PII_REDACT_ENABLED;
     }
 
     /**
@@ -1034,10 +1047,23 @@ public class McpRequestRouter
         }
         else
         {
-            raw = Activator.getDefault().getPreferenceStore()
-                .getInt(PrefKeys.PREF_MAX_RESPONSE_BYTES);
+            raw = preferences() != null ? preferences().getInt(PrefKeys.PREF_MAX_RESPONSE_BYTES)
+                : PrefKeys.DEFAULT_MAX_RESPONSE_BYTES;
         }
         return ResponseCap.applyCeiling(raw);
+    }
+
+    /**
+     * The preference store of the running plugin, or <code>null</code> outside a running
+     * workbench - the case the defaults above are for, the way {@link #isPlainTextMode()} reads
+     * its own.
+     *
+     * @return the store, or <code>null</code>
+     */
+    private static IPreferenceStore preferences()
+    {
+        Activator activator = Activator.getDefault();
+        return activator == null ? null : activator.getPreferenceStore();
     }
 
     /**
@@ -1175,6 +1201,13 @@ public class McpRequestRouter
         {
             // The signal rides in the markdown itself, so plain-text mode carries it along.
             String annotated = withMarkdownSignal(result, signal);
+            if (failed)
+            {
+                // A failure answer is a message assembled around a platform or model error, and
+                // that message is data. Containing the whole refusal keeps a line of it from
+                // opening a heading, a fence or a quote; its leading Error: shape is untouched.
+                annotated = MarkdownContainment.data(annotated);
+            }
             // A refusal goes as text, never as a resource on its own. A client handed isError with
             // no text block in the content array has nothing to render and says so in its own
             // words, while the message sits unread inside the resource. Measured 2026-08-28: a
@@ -1307,7 +1340,8 @@ public class McpRequestRouter
         {
             return markdown;
         }
-        return markdown + "\n\n---\n**" + SIGNAL_TOKEN + ":** " + signalMessage(signal); //$NON-NLS-1$ //$NON-NLS-2$
+        return markdown + "\n\n---\n**" + SIGNAL_TOKEN + ":** " //$NON-NLS-1$ //$NON-NLS-2$
+            + MarkdownContainment.data(signalMessage(signal));
     }
 
     /**

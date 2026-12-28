@@ -17,6 +17,7 @@ import ru.aiedt.mcp.server.support.PendingWorkRegistry;
 import ru.aiedt.mcp.server.support.ToolGate;
 import ru.aiedt.mcp.server.wire.SchemaComposer;
 import ru.aiedt.mcp.server.wire.JsonUtils;
+import ru.aiedt.mcp.server.wire.MarkdownContainment;
 import ru.aiedt.mcp.server.wire.ToolResult;
 import ru.aiedt.mcp.server.toolkit.IMcpTool;
 
@@ -34,8 +35,8 @@ import ru.aiedt.mcp.server.toolkit.IMcpTool;
  *       {@link CodeTextSearcher})</li>
  *   <li>{@code object_references} - all references to a metadata object
  *       (delegates to {@link ReferenceLocator})</li>
- *   <li>{@code method_references} - all references to a specific method
- *       (delegates to {@link CodeTextSearcher} with a method-name pattern)</li>
+ *   <li>{@code method_references} - text candidates for a method name, not confirmed calls
+ *       (delegates to {@link CodeTextSearcher}; {@code methodName} aliases {@code query})</li>
  *   <li>{@code resolve_symbol} - go-to-definition for a method
  *       (delegates to {@link DefinitionNavigator})</li>
  *   <li>{@code call_hierarchy} - incoming / outgoing call tree
@@ -335,9 +336,9 @@ public class CodeSearchTool implements IMcpTool
     }
 
     /**
-     * method_references delegates to text search restricted to method-call form.
-     * The query is wrapped in word boundaries via wholeWord=true (the user's
-     * caseSensitive / isRegex / fileMask / metadataType are preserved).
+     * method_references delegates to text search and returns text candidates, not
+     * confirmed calls. The query is wrapped in word boundaries via wholeWord=true
+     * (the user's caseSensitive / isRegex / fileMask / metadataType are preserved).
      */
     private static Map<String, String> rewriteForMethodReferences(Map<String, String> params)
     {
@@ -346,7 +347,7 @@ public class CodeSearchTool implements IMcpTool
         {
             rewritten.put("wholeWord", "true"); //$NON-NLS-1$ //$NON-NLS-2$
         }
-        // methodName -> query alias for symmetry with call_hierarchy.
+        // methodName is accepted as an alias of query. It does not make this a call graph.
         if (!rewritten.containsKey("query") //$NON-NLS-1$
             && rewritten.containsKey("methodName")) //$NON-NLS-1$
         {
@@ -505,8 +506,8 @@ public class CodeSearchTool implements IMcpTool
         {
             return ""; //$NON-NLS-1$
         }
-        return "\n" + ru.aiedt.mcp.server.support.ParameterHelp.render(routed.getName(), //$NON-NLS-1$
-            routed.getInputSchema(), PARAMETER_RULES);
+        return "\n" + ru.aiedt.mcp.server.support.ParameterHelp.renderOperation(operation,
+            NAME, operation, routed.getName(), routed.getInputSchema(), PARAMETER_RULES, null);
     }
 
     /**
@@ -560,8 +561,9 @@ public class CodeSearchTool implements IMcpTool
             sb.append("- **object_references** - find every reference to a metadata FQN " //$NON-NLS-1$
                 + "(Catalog.X / Document.Y / CommonModule.Z), with sister-project " //$NON-NLS-1$
                 + "auto-scope when projectName is omitted.\n"); //$NON-NLS-1$
-            sb.append("- **method_references** - find calls to a specific method by name; " //$NON-NLS-1$
-                + "wholeWord=true is forced so prefix matches do not leak in.\n"); //$NON-NLS-1$
+            sb.append("- **method_references** - text candidates for a method name; " //$NON-NLS-1$
+                + "wholeWord=true is forced so prefix matches do not leak in. When the module " //$NON-NLS-1$
+                + "and the method are both known, use call_hierarchy instead.\n"); //$NON-NLS-1$
             sb.append("- **resolve_symbol** - go-to-definition for a method symbol " //$NON-NLS-1$
                 + "(e.g. ОбщегоНазначения.СообщитьПользователю).\n"); //$NON-NLS-1$
             sb.append("- **call_hierarchy** - direct incoming (callers) or outgoing (callees) calls of a method.\n"); //$NON-NLS-1$
@@ -583,7 +585,8 @@ public class CodeSearchTool implements IMcpTool
                 sb.append("|------|-----------|\n"); //$NON-NLS-1$
                 sb.append("| Find a string anywhere in BSL | text_search |\n"); //$NON-NLS-1$
                 sb.append("| Where is `Catalog.Контрагенты` used | object_references |\n"); //$NON-NLS-1$
-                sb.append("| Where is `СообщитьПользователю` called | method_references |\n"); //$NON-NLS-1$
+                sb.append("| Where is `СообщитьПользователю` called, module unknown | method_references |\n"); //$NON-NLS-1$
+                sb.append("| Who calls a method in a known module | call_hierarchy |\n"); //$NON-NLS-1$
                 sb.append("| Open the source of a symbol | resolve_symbol |\n"); //$NON-NLS-1$
                 sb.append("| Map calls in/out of a method | call_hierarchy |\n"); //$NON-NLS-1$
                 sb.append("| Type / hover at a position | symbol_info |\n"); //$NON-NLS-1$
@@ -616,9 +619,9 @@ public class CodeSearchTool implements IMcpTool
                     + "predefined / fields (attribute/dimension refs) / bsl (BSL code).\n"); //$NON-NLS-1$
                 return sb.toString() + parametersOf(topic);
             case "method_references": //$NON-NLS-1$
-                sb.append("# code_search operation=method_references\n\nDelegates to search_in_code " //$NON-NLS-1$
-                    + "with wholeWord=true. Pass methodName (or query) plus projectName. " //$NON-NLS-1$
-                    + "fileMask narrows to a metadata folder if needed.\n"); //$NON-NLS-1$
+                sb.append("# code_search operation=method_references\n\nText candidates, not " //$NON-NLS-1$
+                    + "confirmed calls. methodName aliases query. Use call_hierarchy when the " //$NON-NLS-1$
+                    + "module and method are known. wholeWord=true.\n"); //$NON-NLS-1$
                 return sb.toString() + parametersOf(topic);
             case "resolve_symbol": //$NON-NLS-1$
                 sb.append("# code_search operation=resolve_symbol\n\nDelegates to go_to_definition. " //$NON-NLS-1$
@@ -651,7 +654,7 @@ public class CodeSearchTool implements IMcpTool
                     + "Returns the metadata the object points at (its outbound references).\n"); //$NON-NLS-1$
                 return sb.toString() + parametersOf(topic);
             default:
-                return "# Unknown topic '" + topic + "'." //$NON-NLS-1$
+                return "# Unknown topic '" + MarkdownContainment.data(topic) + "'." //$NON-NLS-1$
                     + FacadeHelpSearch.closestMatches(topic, HELP_TOPICS,
                         FacadeHelpSearch.describe(buildHelp(null, null)))
                     + "\n\nAvailable: workflow, " //$NON-NLS-1$

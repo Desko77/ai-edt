@@ -23,7 +23,6 @@ import org.eclipse.emf.common.util.EList;
 import org.eclipse.emf.ecore.EObject;
 import org.eclipse.emf.ecore.EReference;
 import org.eclipse.swt.widgets.Display;
-import org.eclipse.ui.PlatformUI;
 
 import com._1c.g5.v8.bm.core.IBmObject;
 import com._1c.g5.v8.bm.core.IBmTransaction;
@@ -31,7 +30,6 @@ import com._1c.g5.v8.bm.integration.AbstractBmTask;
 import com._1c.g5.v8.bm.integration.IBmModel;
 import com._1c.g5.v8.bm.integration.IBmTask;
 import com._1c.g5.v8.dt.core.platform.IBmModelManager;
-import com._1c.g5.v8.dt.core.platform.IConfigurationProvider;
 import com._1c.g5.v8.dt.core.platform.IDtProject;
 import com._1c.g5.v8.dt.metadata.mdclass.Configuration;
 import com._1c.g5.v8.dt.metadata.mdclass.Subsystem;
@@ -39,12 +37,17 @@ import com._1c.g5.v8.dt.metadata.mdclass.MdObject;
 import com._1c.g5.v8.dt.metadata.mdclass.MdClassPackage;
 
 import ru.aiedt.mcp.server.Activator;
+import ru.aiedt.mcp.server.wire.ArgumentValueRefusedException;
 import ru.aiedt.mcp.server.wire.GsonHolder;
 import ru.aiedt.mcp.server.wire.SchemaComposer;
+import ru.aiedt.mcp.server.wire.MarkdownContainment;
 import ru.aiedt.mcp.server.wire.JsonUtils;
 import ru.aiedt.mcp.server.support.UnreadArguments;
 import ru.aiedt.mcp.server.support.MetadataMutationLock;
 import ru.aiedt.mcp.server.support.OperationParameters;
+import ru.aiedt.mcp.server.support.FacadeHelpSearch;
+import ru.aiedt.mcp.server.support.OperationContract;
+import ru.aiedt.mcp.server.support.ParameterHelp;
 import ru.aiedt.mcp.server.wire.ToolResult;
 import ru.aiedt.mcp.server.toolkit.IMcpTool;
 import ru.aiedt.mcp.server.support.BmCommonFormPostCreate;
@@ -54,9 +57,16 @@ import ru.aiedt.mcp.server.support.BmDefinedTypeHelper;
 import ru.aiedt.mcp.server.support.BmEventSubscriptionHelper;
 import ru.aiedt.mcp.server.support.BmExtensionHelper;
 import ru.aiedt.mcp.server.support.PendingWorkRegistry;
+import ru.aiedt.mcp.server.support.FailureShape;
+import ru.aiedt.mcp.server.support.MutatorIdempotency;
+import ru.aiedt.mcp.server.support.MutatorIdempotencyStore;
+import ru.aiedt.mcp.server.support.ToolCallScope;
+import ru.aiedt.mcp.server.support.UiSync;
 import ru.aiedt.mcp.server.support.BmFormGeneratorHelper;
 import ru.aiedt.mcp.server.support.BmFormHelper;
 import ru.aiedt.mcp.server.support.BmFormResourceHelper;
+import ru.aiedt.mcp.server.support.DefaultLanguage;
+import ru.aiedt.mcp.server.support.MetadataSynonym;
 import ru.aiedt.mcp.server.support.BmHelpHelper;
 import ru.aiedt.mcp.server.support.BmCommandInterfaceHelper;
 import ru.aiedt.mcp.server.support.BmExportHelper;
@@ -346,6 +356,12 @@ public class EditMetadataTool implements IMcpTool
             {
                 continue;
             }
+            if (Boolean.TRUE.equals(entry.get("skipped"))) //$NON-NLS-1$
+            {
+                // An operation the batch never reached did not fail; the stop that kept it is
+                // said by the message this is appended to.
+                continue;
+            }
             if (named == FAILURES_NAMED)
             {
                 unnamed++;
@@ -405,7 +421,7 @@ public class EditMetadataTool implements IMcpTool
             .stringProperty("valueFqn", "Referenced object FQN for reference and content operations.") //$NON-NLS-1$
             .stringProperty("autoRecord", //$NON-NLS-1$
                 "add_exchange_plan_content: per-item auto change registration - Deny (default) or Allow.") //$NON-NLS-1$
-            .stringProperty("use", "add_common_attribute_content: Auto (default) / Use / DontUse; schema parameter Auto/Always.") //$NON-NLS-1$
+            .stringProperty("use", "add_common_attribute_content: Auto (default)/Use/DontUse; schema parameter Auto/Always.") //$NON-NLS-1$
             .stringProperty("expression", //$NON-NLS-1$
                 "Schema parameter value expression.") //$NON-NLS-1$
             .booleanProperty("valueListAllowed", //$NON-NLS-1$
@@ -420,7 +436,7 @@ public class EditMetadataTool implements IMcpTool
             .stringProperty("command", //$NON-NLS-1$
                 "The command to place or show: CommonCommand.X or an object command such " //$NON-NLS-1$
                     + "as Catalog.X.Command.Y.") //$NON-NLS-1$
-            .stringProperty("group", "create_object_command / set_command_placement / set_command_order: group name, token or CommandGroup.<name>.") //$NON-NLS-1$
+            .stringProperty("group", "create_object_command/set_command_placement/set_command_order: group name, token or CommandGroup.<name>.") //$NON-NLS-1$
             .stringProperty("commands", "set_command_order: JSON command FQNs; set_excluded_commands: JSON names, case-insensitive; empty clears under mode=replace.") //$NON-NLS-1$
             .stringProperty("visible", //$NON-NLS-1$
                 "true shows, false hides, for the visibility operations.") //$NON-NLS-1$
@@ -453,6 +469,9 @@ public class EditMetadataTool implements IMcpTool
             .stringProperty("type", "Attribute-creating ops / set_object_type: String, Number, Date, Boolean, UUID, CatalogRef.X, or comma-separated.") //$NON-NLS-1$
             .booleanProperty("multiLine", //$NON-NLS-1$
                 "Multi-line input mode for the attribute (BasicFeature.multiLine). Optional.") //$NON-NLS-1$
+            .booleanProperty("auto_borrow", //$NON-NLS-1$
+                "add_object_attribute / add_tabular_section_attribute: borrow a missing referenced " //$NON-NLS-1$
+                    + "type into an extension (default true).") //$NON-NLS-1$
             .integerProperty("length", "String/BinaryData max length (0 = unlimited, default 0).") //$NON-NLS-1$
             .integerProperty("precision", "Number total digits (default 10).") //$NON-NLS-1$
             .integerProperty("fractionDigits", "Number fraction digits (default 0).") //$NON-NLS-1$
@@ -469,8 +488,8 @@ public class EditMetadataTool implements IMcpTool
             .stringProperty("formFqn", "FQN of the form for form operations.") //$NON-NLS-1$
             .stringProperty("itemPath", "set_excluded_commands: form / FormCommandPanelGlobalCommands / Item.<name>.") //$NON-NLS-1$
             .stringProperty("mode", //$NON-NLS-1$
-                "set_excluded_commands: replace (default), add or remove. add and remove need " //$NON-NLS-1$
-                    + "at least one name in commands.") //$NON-NLS-1$
+                "set_excluded_commands: replace (default), add or remove; " //$NON-NLS-1$
+                    + "add/remove need at least one name in commands.") //$NON-NLS-1$
             .stringProperty("itemNames", //$NON-NLS-1$
                 "add_form_appearance_rule: form items to style, comma-separated; omitted = whole form.") //$NON-NLS-1$
             .stringProperty("field", "add/remove_form_appearance_rule: data path the condition reads.") //$NON-NLS-1$
@@ -481,15 +500,15 @@ public class EditMetadataTool implements IMcpTool
                 "Form name for createForm.") //$NON-NLS-1$
             .stringProperty("formType", "create_form: ORDINARY or MANAGED (default MANAGED). Legacy purpose values are normalized to MANAGED.") //$NON-NLS-1$
             .stringProperty("layout", //$NON-NLS-1$
-                "Form layout for createForm: auto (typed defaults) / empty (manual layout) / standard.") //$NON-NLS-1$
-            .stringProperty("purpose", "create_form: ItemForm / ListForm / ChoiceForm / FolderForm / RecordSetForm / RecordForm / Generic.") //$NON-NLS-1$
+                "Form layout for createForm: auto (typed defaults)/empty (manual layout)/standard.") //$NON-NLS-1$
+            .stringProperty("purpose", "create_form: ItemForm/ListForm/ChoiceForm/FolderForm/RecordSetForm/RecordForm/Generic.") //$NON-NLS-1$
             .booleanProperty("setAsDefault", //$NON-NLS-1$
                 "Set this form as the owner's default form (createForm).") //$NON-NLS-1$
             .stringProperty("templateName", //$NON-NLS-1$
                 "Template name.") //$NON-NLS-1$
             .stringProperty("templateType", //$NON-NLS-1$
-                "Template type for addTemplate: SpreadsheetDocument / TextDocument / BinaryData / ActiveDocument / GraphicalSchema / DataCompositionSchema / DataCompositionAppearanceTemplate / GeographicalSchema / HTMLDocument / AddIn.") //$NON-NLS-1$
-            .stringProperty("content", "TextDocument / HTMLDocument body: filled on create, replaced by set_template_content, read by get_template_content.") //$NON-NLS-1$
+                "Template type for addTemplate: SpreadsheetDocument/TextDocument/BinaryData/ActiveDocument/GraphicalSchema/DataCompositionSchema/DataCompositionAppearanceTemplate/GeographicalSchema/HTMLDocument/AddIn.") //$NON-NLS-1$
+            .stringProperty("content", "TextDocument/HTMLDocument body: filled on create, replaced by set_template_content, read by get_template_content.") //$NON-NLS-1$
             // create_route_map parameters (BusinessProcess Flowchart.scheme).
             .stringProperty("points", //$NON-NLS-1$
                 "create_route_map: JSON array of route points, laid out top to bottom.") //$NON-NLS-1$
@@ -510,7 +529,7 @@ public class EditMetadataTool implements IMcpTool
                 "Help topic name (use with operation=help).") //$NON-NLS-1$
             // 1.43: create_http_service parameters (composite HTTPService creation).
             .stringProperty("rootURL", //$NON-NLS-1$
-                "create_http_service: root URL of the service (no leading slashes - platform rejects them). Default = '<name>'.") //$NON-NLS-1$
+                "create_http_service: service root URL (no leading slashes - platform rejects them). Default '<name>'.") //$NON-NLS-1$
             .stringProperty("aliases", //$NON-NLS-1$
                 "create_http_service: comma-separated alias paths (optional).") //$NON-NLS-1$
             .booleanProperty("reuseSessions", //$NON-NLS-1$
@@ -523,22 +542,22 @@ public class EditMetadataTool implements IMcpTool
             .stringProperty("conditionValue", //$NON-NLS-1$
                 "add_conditional_appearance / add_appearance: the value the condition compares " //$NON-NLS-1$
                     + "the field against.") //$NON-NLS-1$
-            .stringProperty("appearance", "add_conditional_appearance / add_appearance / set_data_set_field_appearance: Name=Value pairs (TextColor, BackColor, BorderColor, Font, Format).") //$NON-NLS-1$
+            .stringProperty("appearance", "add_conditional_appearance/add_appearance/set_data_set_field_appearance: Name=Value pairs (TextColor, BackColor, BorderColor, Font, Format).") //$NON-NLS-1$
             .stringProperty("urlTemplateName", //$NON-NLS-1$
                 "create_http_service: name of the initial URLTemplate. Default 'Template1'.") //$NON-NLS-1$
             .stringProperty("urlTemplate", "create_http_service / add_url_template: URL pattern with leading slash.") //$NON-NLS-1$
             .stringProperty("methodName", //$NON-NLS-1$
                 "create_http_service: name of the initial Method. Default 'Get'.") //$NON-NLS-1$
-            .stringProperty("httpMethod", "create_http_service / add_url_template_method: HTTP method (default GET); full list: topic=parameters.") //$NON-NLS-1$
+            .stringProperty("httpMethod", "create_http_service/add_url_template_method: HTTP method (default GET); list: topic=parameters.") //$NON-NLS-1$
             .stringProperty("handler", //$NON-NLS-1$
-                "Handler procedure: a name for the HTTP-service operations, a " //$NON-NLS-1$
+                "Handler: a name for HTTP-service operations, a " //$NON-NLS-1$
                     + "CommonModule.<Module>.<Method> reference for set_event_subscription.") //$NON-NLS-1$
             .stringProperty("source", "set_event_subscription: comma-separated source type FQNs; replaces the source.") //$NON-NLS-1$
             .stringProperty("event", "Platform event (set_event_subscription) or form event; Russian names accepted.") //$NON-NLS-1$ //$NON-NLS-1$
             .booleanProperty("createModule", //$NON-NLS-1$
                 "create_http_service: write Module.bsl for the service. Default true.") //$NON-NLS-1$
             .booleanProperty("withHandlerStub", //$NON-NLS-1$
-                "create_http_service / create_web_service: insert a stub handler procedure into Module.bsl. Default true.") //$NON-NLS-1$
+                "create_http_service/create_web_service: insert a stub handler in Module.bsl. Default true.") //$NON-NLS-1$
             .stringProperty("template", //$NON-NLS-1$
                 "add_url_template: URL pattern (alias of urlTemplate for older call sites).") //$NON-NLS-1$
             // 1.43: create_web_service parameters
@@ -556,7 +575,7 @@ public class EditMetadataTool implements IMcpTool
                 "add_operation_parameter: namespace URI for valueType when given as a bare " //$NON-NLS-1$
                     + "local name.") //$NON-NLS-1$
             .stringProperty("transferDirection", //$NON-NLS-1$
-                "add_operation_parameter: parameter direction IN / OUT / IN_OUT. Default IN. Optional.") //$NON-NLS-1$
+                "add_operation_parameter: direction IN/OUT/IN_OUT (default IN; optional).") //$NON-NLS-1$
             .booleanProperty("nillable", "add_operation_parameter: accepts xsi:nil (default false).") //$NON-NLS-1$
             // 1.43.x audit A3: CalculationRegister recalculations.
             .stringProperty("recalculationName", "add_recalculation_dimension: existing Recalculation name.") //$NON-NLS-1$
@@ -568,11 +587,10 @@ public class EditMetadataTool implements IMcpTool
                 "add_predefined_item: item code, a number or text by the owner's code type. " //$NON-NLS-1$
                 + "Optional.") //$NON-NLS-1$
             .booleanProperty("isFolder", //$NON-NLS-1$
-                "add_predefined_item: create the item as a group/folder (Catalog / " //$NON-NLS-1$
-                    + "ChartOfCharacteristicTypes only).") //$NON-NLS-1$
+                "add_predefined_item: create as a group/folder (Catalog/ChartOfCharacteristicTypes only).") //$NON-NLS-1$
             // 1.43.x RSV-5.2 Tier 2: ChartOfAccounts predefined-account fields + subconto.
             .stringProperty("accountType", //$NON-NLS-1$
-                "add_predefined_item (ChartOfAccounts): Active / Passive / ActivePassive (RU aliases ok). Optional.") //$NON-NLS-1$
+                "add_predefined_item (ChartOfAccounts): Active/Passive/ActivePassive (RU aliases ok). Optional.") //$NON-NLS-1$
             .booleanProperty("offBalance", //$NON-NLS-1$
                 "add_predefined_item (ChartOfAccounts): off-balance account. Optional.") //$NON-NLS-1$
             .stringProperty("order", "add_predefined_item: display order; set_command_placement: 0-based position in group.") //$NON-NLS-1$ //$NON-NLS-1$
@@ -591,16 +609,15 @@ public class EditMetadataTool implements IMcpTool
             // set_role_right parameters (previously read from params but absent from the
             // schema, so strict MCP clients dropped them and the op was uncallable).
             .stringProperty("rightName", //$NON-NLS-1$
-                "The access right on targetFqn - Read, Insert, Update, Delete, View, Edit and the rest; " //$NON-NLS-1$
-                + "Russian names are accepted and normalised.") //$NON-NLS-1$ //$NON-NLS-1$
+                "Access right on targetFqn - Read, Insert, Update, Delete, View, Edit and others; " //$NON-NLS-1$
+                + "Russian names accepted and normalised.") //$NON-NLS-1$ //$NON-NLS-1$
             .booleanProperty("value", //$NON-NLS-1$
                 "set_role_right: grant (true) or revoke (false) the right on targetFqn. Default true.") //$NON-NLS-1$
             .booleanProperty("cascadeDependencies", "set_role_right: also grant required rights.") //$NON-NLS-1$
             .stringProperty("condition", "set_restriction_template: RLS template; set_role_restriction: row-level condition; other role content is preserved.") //$NON-NLS-1$ //$NON-NLS-1$
-            .stringProperty("objectFqn", "delete_metadata_object: object or child to remove; alias of targetFqn for adopt_*.") //$NON-NLS-1$
+            .stringProperty("objectFqn", "delete_metadata_object / rename_metadata_object: object or child to remove or rename; Type.Name or Type.Name.ChildType.ChildName (Document.Order.Form.OrderForm) including Form, Template and Command. Alias of targetFqn for adopt_*.") //$NON-NLS-1$
             .stringProperty("childKind", //$NON-NLS-1$
-                "Child kind for adopt_child: Form / Attribute / TabularSection / Template " //$NON-NLS-1$
-                    + "/ Command / Dimension / Resource.") //$NON-NLS-1$
+                "Child kind for adopt_child: Form/Attribute/TabularSection/Template/Command/Dimension/Resource.") //$NON-NLS-1$
             .stringProperty("containerFqn", //$NON-NLS-1$
                 "remove_item, move_item: the form, alias of formFqn.") //$NON-NLS-1$
             // ---- Composition settings, for the operations run by dcs_workshop under an alias ----
@@ -609,20 +626,20 @@ public class EditMetadataTool implements IMcpTool
                     + "dot-separated group names.") //$NON-NLS-1$
             .stringProperty("variantName", "Settings variant to change; with several, name one.") //$NON-NLS-1$
             .stringProperty("userSettingID", "set_settings_parameter: user-setting identifier.") //$NON-NLS-1$
-            .booleanProperty("reportAffectedSettings", "remove_data_set / remove_data_set_field / remove_schema_parameter / remove_calculated_field / remove_total_field: list settings still referencing the removed element (default true); false omits the list. Settings are left unchanged.") //$NON-NLS-1$
+            .booleanProperty("reportAffectedSettings", "remove_data_set / remove_data_set_field / remove_schema_parameter / remove_calculated_field / remove_total_field: list settings still referencing the removed element (default true); false omits the list; settings stay unchanged.") //$NON-NLS-1$
             // ---- Parameters of the operations handed to a standalone tool
             //      (add_metadata_attribute / rename_metadata_object) ----
             .stringProperty("parentFqn", "add_metadata_attribute: the object the attribute is added to.") //$NON-NLS-1$
             .stringProperty("newName", //$NON-NLS-1$
                 "rename_metadata_object: the name to give the object.") //$NON-NLS-1$
-            .stringProperty("disableIndices", "rename_metadata_object: change points to leave out (from the dry run).") //$NON-NLS-1$
+            .stringProperty("disableIndices", "rename_metadata_object: change numbers to skip with all their places.") //$NON-NLS-1$
             .integerProperty("maxResults", "rename_metadata_object: dry-run list cap (default 20; 0 = no cap).") //$NON-NLS-1$
             .booleanProperty("scanLeftovers", "rename_metadata_object: list plain-text traces left after the rename (default true).") //$NON-NLS-1$
             // ---- Form-operation parameters (add_field / add_button / add_table /
             //      add_decoration / add_dynamic_list_table / set_property / ...) ----
             .stringProperty("itemName", //$NON-NLS-1$
-                "Form item name for set_property / add_form_event_handler (the field / " //$NON-NLS-1$
-                    + "table / button to act on).") //$NON-NLS-1$
+                "Form item name for set_property/add_form_event_handler " //$NON-NLS-1$
+                    + "(field/table/button to act on).") //$NON-NLS-1$
             .stringProperty("attributeName", "Form attribute: column owner for add_form_attribute_column, or set_property target.") //$NON-NLS-1$ //$NON-NLS-1$
             .stringProperty("parentAttributeName", "add_form_attribute_column: parent ValueTable attribute (attributeName alias).") //$NON-NLS-1$
             .stringProperty("tableName", //$NON-NLS-1$
@@ -636,7 +653,7 @@ public class EditMetadataTool implements IMcpTool
                 "Element subtype for add_field, add_group and add_decoration.") //$NON-NLS-1$
             .stringProperty("dataPath", "Data path binding for add_field / add_table.") //$NON-NLS-1$
             .stringProperty("beforeName", //$NON-NLS-1$
-                "For new elements, name one direct sibling in parentName (default container: form root); missing or ambiguous siblings refuse in preview and write. Omit to append.") //$NON-NLS-1$
+                "For new elements, name one direct sibling in parentName (default: form root); missing/ambiguous siblings refuse in preview and write. Omit to append.") //$NON-NLS-1$
             .stringProperty("standardCommand", "Bind an add_button to a platform stock command.") //$NON-NLS-1$
             .stringProperty("handlerName", //$NON-NLS-1$
                 "BSL handler procedure name for add_form_event_handler (default derived " //$NON-NLS-1$
@@ -653,11 +670,12 @@ public class EditMetadataTool implements IMcpTool
             .booleanProperty("dryRun", //$NON-NLS-1$
                 "Preview the operation without applying it. Default false. Existing preset gates still apply.") //$NON-NLS-1$
             .booleanProperty("confirm", //$NON-NLS-1$
-                "remove_object / delete_metadata_object only: applies the deletion rather than " //$NON-NLS-1$
-                    + "returning a preview; explicit dryRun=true keeps it a preview.") //$NON-NLS-1$
+                "remove_object / delete_metadata_object / rename_metadata_object: carries out the operation " //$NON-NLS-1$
+                    + "instead of returning a preview; explicit dryRun=true keeps it a preview. " //$NON-NLS-1$
+                    + "rename_metadata_object also previews when confirm is false.") //$NON-NLS-1$
             .booleanProperty("cascadeForms", //$NON-NLS-1$
-                "Removing an attribute, tabular section or column: also remove the form items bound " //$NON-NLS-1$
-                    + "to it.") //$NON-NLS-1$
+                "Removing an attribute, tabular section or column: also remove the bound form " //$NON-NLS-1$
+                    + "items.") //$NON-NLS-1$
             .booleanProperty("batch", "Run several operations in one call, each in its own transaction; a bad name stops the batch before anything runs.") //$NON-NLS-1$
             .booleanProperty("stopOnError", //$NON-NLS-1$
                 "batch only: stop at the first failing operation instead of running the " //$NON-NLS-1$
@@ -718,7 +736,18 @@ public class EditMetadataTool implements IMcpTool
     @Override
     public String routesTo(Map<String, String> arguments)
     {
-        if (JsonUtils.extractBooleanArgument(arguments, "batch", false)) //$NON-NLS-1$
+        boolean batch = false;
+        try
+        {
+            batch = JsonUtils.extractBooleanArgument(arguments, "batch", false); //$NON-NLS-1$
+        }
+        catch (ArgumentValueRefusedException refused)
+        {
+            // Routing runs before the router's own try/catch. An unusable batch is not "batch":
+            // execute() reads it again and answers the typed refusal inside the call's answer.
+            batch = false;
+        }
+        if (batch)
         {
             return "rename_metadata_object"; //$NON-NLS-1$
         }
@@ -766,6 +795,10 @@ public class EditMetadataTool implements IMcpTool
                 .toJson();
         }
 
+        // Read the operation's declared booleans before the preset gate, the UI-thread branch and
+        // the pending machinery: a value the operation cannot take must be refused before any
+        // write or background dispatch, on the UI-thread path as well.
+        refuseBadBooleansBeforeBackground(op, params);
         // Asked before the pending machinery and the mutation lock: a preset-blocked write is
         // refused having done nothing at all, and the refusal needs no workspace read.
         // A call that carries a runKey starts nothing: it collects the answer of an operation that
@@ -803,6 +836,14 @@ public class EditMetadataTool implements IMcpTool
      * Nothing the server writes into a response can reach a caller who has stopped reading, so the
      * answer has to arrive earlier - a runKey, with the work still running behind it.
      * </p>
+     * <p>
+     * The run remembers the {@code operationId} its call was started under. A poll by
+     * {@code runKey} alone is that keyed call's: it collects the run through the idempotency
+     * store, which keeps the result under the key, so a repeat of the key after the poll has
+     * consumed the run replays the result instead of writing again - and a repeat racing the poll
+     * waits on it rather than starting a second run. A poll under another {@code operationId} is
+     * refused: another key is another write, and this run's result is not its to replay.
+     * </p>
      *
      * @param op the normalized operation name, never {@code null}
      * @param params the call parameters, never {@code null}
@@ -821,7 +862,7 @@ public class EditMetadataTool implements IMcpTool
         PendingWorkRegistry.PendingEntry entry;
         if (providedRunKey != null && !providedRunKey.isEmpty())
         {
-            entry = reg.get(runKey);
+            entry = findPendingEntry(reg, runKey);
             if (entry == null)
             {
                 return ToolResult.error("runKey not found - the operation either finished and its " //$NON-NLS-1$
@@ -836,15 +877,51 @@ public class EditMetadataTool implements IMcpTool
                     + ", not to edit_metadata. Poll it with that tool - resuming it here would " //$NON-NLS-1$
                     + "answer for work this call never started.").toJson(); //$NON-NLS-1$
             }
+            // The run remembers the key its call was started under, and a poll answers under it.
+            String startedUnder = entry.operationId;
+            if (startedUnder != null)
+            {
+                String mine = operationId();
+                if (mine != null && !mine.equals(startedUnder))
+                {
+                    // Another key is another write. Answering this run under it would make that
+                    // write's repeats replay this run's result, so the poll is refused by name.
+                    return ToolResult.error("runKey was started under operationId '" + startedUnder //$NON-NLS-1$
+                        + "'; polling it under another operationId would answer a different write " //$NON-NLS-1$
+                        + "with this one's result. Poll it with that operationId or with none.") //$NON-NLS-1$
+                        .toJson();
+                }
+                if (mine == null)
+                {
+                    // The poll carries no key, but the run it collects was started under one: the
+                    // poll is that keyed call's, through the store. The store keeps the collected
+                    // result under the key, so a repeat of it after this poll has consumed the run
+                    // replays the result instead of writing again - and a repeat racing this poll
+                    // waits on it instead of starting a second run.
+                    return MutatorIdempotencyStore.INSTANCE.call(MutatorIdempotency.key(NAME, startedUnder),
+                        () -> collect(reg, runKey, entry, op, softTimeoutMs),
+                        MutatorIdempotencyStore.DEFAULT_WAITER_TIMEOUT_MS);
+                }
+            }
         }
         else
         {
             // The same call issued twice in a row is two requests, not one: the second must run
             // against the project as it stands now and answer for itself. Only a poll by runKey
-            // replays what an earlier call started.
-            PendingWorkRegistry.PendingEntry prior = reg.get(runKey);
+            // replays what an earlier call started - and a call keyed by an operationId, which is
+            // the same request sent again. The store that keys it answers a finished run from its
+            // own cache; this is for the run it handed back as Pending and then evicted, so a
+            // repeat under the same key finds the run finished here and replays it rather than
+            // dropping it as a stale cache and writing a second time.
+            PendingWorkRegistry.PendingEntry prior = findPendingEntry(reg, runKey);
             if (prior != null && prior.isDone())
             {
+                String finished = keyed() ? replayUnlessFailed(prior) : null;
+                if (finished != null)
+                {
+                    reg.remove(runKey, prior);
+                    return finished;
+                }
                 reg.remove(runKey);
             }
             entry = reg.getOrStart(runKey, job -> applyOne(op, params));
@@ -855,12 +932,48 @@ public class EditMetadataTool implements IMcpTool
             // The poll arrives as edit_metadata. Stamping the heavy operation instead would let a
             // direct rename_metadata_object, which never reads the key, pass the heavy gates.
             entry.startedBy = NAME;
+            // The key the call was started under, for the poll that collects this run: a call
+            // under another key derives another runKey, so a coalesced entry always shares it.
+            entry.operationId = operationId();
         }
 
-        String result = entry.await(softTimeoutMs);
+        return collect(reg, runKey, entry, op, softTimeoutMs);
+    }
+
+    /** Reads one pending entry; package-private so a test tool can gate the read after it succeeds. */
+    PendingWorkRegistry.PendingEntry findPendingEntry(PendingWorkRegistry reg, String runKey)
+    {
+        return reg.get(runKey);
+    }
+
+    /**
+     * Waits for the run and collects it, or answers {@code Pending} with its key.
+     *
+     * @param reg the registry the run lives in
+     * @param runKey the run's key
+     * @param entry the run
+     * @param op the normalized operation name
+     * @param softTimeoutMs how long to wait before answering {@code Pending}
+     * @return the run's result, or a {@code Pending} JSON with the key
+     */
+    private static String collect(PendingWorkRegistry reg, String runKey, PendingWorkRegistry.PendingEntry entry,
+        String op, long softTimeoutMs)
+    {
+        String result;
+        try
+        {
+            result = entry.await(softTimeoutMs);
+        }
+        catch (ArgumentValueRefusedException refused)
+        {
+            // await() already dropped this entry before throwing the typed refusal.
+            throw refused;
+        }
         if (result != null)
         {
-            reg.remove(runKey);
+            // The entry that was awaited, not whatever the key holds now: a repeat that started a
+            // new run under the same key in between keeps its tracking.
+            reg.remove(runKey, entry);
             return result;
         }
         return ToolResult.success()
@@ -873,6 +986,47 @@ public class EditMetadataTool implements IMcpTool
                 + "runKey to collect its result. It has not been abandoned and it has not " //$NON-NLS-1$
                 + "failed: whatever it writes is written whether or not this key is collected.") //$NON-NLS-1$
             .toJson();
+    }
+
+    /**
+     * The result of a finished run a keyed repeat may answer with, or <code>null</code> when the
+     * run has to be made again.
+     * <p>
+     * A run that succeeded is the write the repeat asks for: its result is the repeat's answer,
+     * and nothing is written a second time. A run that failed left nothing behind, and the repeat
+     * is the retry the allow-retry policy permits - it runs again.
+     * </p>
+     *
+     * @param prior the finished run, still held by the registry
+     * @return its result to replay, or <code>null</code> to run the operation again
+     */
+    private static String replayUnlessFailed(PendingWorkRegistry.PendingEntry prior)
+    {
+        String finished = prior.await(1L);
+        return finished != null && !FailureShape.looksFailed(finished) ? finished : null;
+    }
+
+    /**
+     * The client {@code operationId} this call is keyed by, which makes a repeat of it the same
+     * write rather than a second one.
+     *
+     * @return the key, or <code>null</code> when the call carries none
+     */
+    private static String operationId()
+    {
+        ToolCallScope scope = ToolCallScope.current();
+        return scope == null ? null : scope.operationId();
+    }
+
+    /**
+     * Whether this call is keyed by a client {@code operationId}.
+     *
+     * @return whether the call carries a key
+     */
+    private static boolean keyed()
+    {
+        String operationId = operationId();
+        return operationId != null && !operationId.isBlank();
     }
 
     /**
@@ -907,28 +1061,58 @@ public class EditMetadataTool implements IMcpTool
     private String applyOne(String op, Map<String, String> params)
     {
         // All operations require BM access on the UI thread. Hold the mutation lock across it so a
-        // single op cannot slip in between two sub-operations of a concurrent batch (and vice versa).
-        AtomicReference<String> resultRef = new AtomicReference<>();
-        Display display = PlatformUI.getWorkbench().getDisplay();
+        // single op cannot slip in between two sub-operations of a concurrent batch (and vice versa),
+        // and no longer than the start budget: a UI thread that never takes the write answers busy,
+        // the lock is released, and the next writer is not held behind a wedged UI.
+        String target = targetFor(op, params);
         MetadataMutationLock.acquire();
         try
         {
-            display.syncExec(() -> {
+            return UiSync.write(target, uiStartBudgetMs, () -> {
                 try
                 {
-                    resultRef.set(dispatch(op, params));
+                    return dispatch(op, params);
                 }
                 catch (Exception e)
                 {
-                    resultRef.set(answerFor(op, e));
+                    return answerFor(op, e);
                 }
             });
+        }
+        catch (UiSync.UiBusyException refused)
+        {
+            // Nothing started, so nothing was changed; the tag keeps a busy refusal apart from
+            // an unknown outcome, and the message names the operation's target.
+            return UiSync.writeError(refused, target).toJson();
         }
         finally
         {
             MetadataMutationLock.release();
         }
-        return resultRef.get();
+    }
+
+    /**
+     * How long a write waits for the UI thread to start it, in milliseconds, before the operation
+     * answers busy and lets go of the mutation lock. The default is {@link UiSync#DEFAULT_TIMEOUT_MS};
+     * tests shorten it.
+     */
+    static volatile long uiStartBudgetMs = UiSync.DEFAULT_TIMEOUT_MS;
+
+    /**
+     * What the write of one operation, or of one entry of a batch, is about - for the refusals
+     * that name it: the object or form the operation works on, and the operation.
+     *
+     * @param op the normalized operation name
+     * @param params the operation's arguments
+     * @return the target, never blank
+     */
+    static String targetFor(String op, Map<String, String> params)
+    {
+        String fqn = params.get("ownerFqn"); //$NON-NLS-1$
+        if (fqn == null || fqn.isBlank()) fqn = params.get("objectFqn"); //$NON-NLS-1$
+        if (fqn == null || fqn.isBlank()) fqn = params.get("formFqn"); //$NON-NLS-1$
+        if (fqn == null || fqn.isBlank()) fqn = params.get("projectName"); //$NON-NLS-1$
+        return (fqn == null || fqn.isBlank() ? op : fqn + " (" + op + ")"); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     /**
@@ -958,6 +1142,14 @@ public class EditMetadataTool implements IMcpTool
                 result.put(v.tag.name, v.tag.data);
             }
             return result.toJson();
+        }
+        if (e instanceof ArgumentValueRefusedException)
+        {
+            // A refused argument is the caller's correction to make, not a server error; the same
+            // level the background worker uses for this typed refusal.
+            Activator.logInfo("edit_metadata refused an argument in operation " + op + ": " //$NON-NLS-1$ //$NON-NLS-2$
+                + e.getMessage());
+            return ToolResult.error(e.getMessage()).toJson();
         }
         Activator.logError("edit_metadata error in operation " + op, e); //$NON-NLS-1$
         return ToolResult.error(TextSuggest.safeMessage(e)).toJson();
@@ -1036,6 +1228,52 @@ public class EditMetadataTool implements IMcpTool
     private static final String FACADE_CLASS = "EditMetadataTool"; //$NON-NLS-1$
 
     /**
+     * Refuses a schema-declared boolean argument with an unusable value before the preset gate,
+     * the UI-thread branch and the worker pool.
+     * <p>
+     * The operation handlers run in the background or on the UI thread, where the shared
+     * extractor's refusal would be caught by the per-operation error handler instead of reaching
+     * the caller as the call's own refusal. Putting this read before the preset gate means a
+     * malformed argument is answered first, and before an operation can start on either route.
+     * {@code value} is checked only for {@code set_role_right}, where it is boolean; the object
+     * and form operations accept the same name as a free-form property value.
+     * </p>
+     *
+     * @param operation the normalized operation name
+     * @param params the operation's arguments
+     */
+    private void refuseBadBooleansBeforeBackground(String operation, Map<String, String> params)
+    {
+        if (params == null || params.isEmpty())
+        {
+            return;
+        }
+        Map<String, String> checked = new LinkedHashMap<>(params);
+        if (!"set_role_right".equals(operation)) //$NON-NLS-1$
+        {
+            checked.remove("value"); //$NON-NLS-1$
+        }
+        JsonUtils.validateDeclaredBooleanArguments(getInputSchema(), checked);
+    }
+
+    /**
+     * Refuses the boolean arguments of every batch entry before the batch is handed to the worker
+     * pool. The batch is parsed once by the caller for both this pass and the body, so an
+     * unreadable batch is reported there and its warning is logged once.
+     *
+     * @param ops the parsed batch entries
+     */
+    private void refuseBadBatchBooleansBeforeBackground(List<Map<String, String>> ops)
+    {
+        for (Map<String, String> opParams : ops)
+        {
+            String subOp = JsonUtils.normalizeOperationToken(
+                JsonUtils.extractStringArgument(opParams, "operation")); //$NON-NLS-1$
+            refuseBadBooleansBeforeBackground(subOp, opParams);
+        }
+    }
+
+    /**
      * Every argument name this facade declares in its own schema.
      *
      * @return the names, or an empty set when the schema cannot be read
@@ -1072,6 +1310,35 @@ public class EditMetadataTool implements IMcpTool
     static volatile Runnable beforeBatchApply;
 
     /**
+     * Direct entry point kept for callers that hold the raw batch payload, such as the preset
+     * tests. Production parses once in {@link #executeBatchPending} and calls the overload below.
+     *
+     * @param params the call arguments
+     * @param job the job entry to report progress on, may be <code>null</code>
+     * @return the batch result
+     */
+    private String executeBatch(Map<String, String> params,
+        PendingWorkRegistry.PendingEntry job)
+    {
+        String operationsRaw = JsonUtils.extractStringArgument(params, "operations"); //$NON-NLS-1$
+        if (operationsRaw == null || operationsRaw.isEmpty())
+        {
+            return ToolResult.error("batch=true requires `operations` parameter").toJson(); //$NON-NLS-1$
+        }
+        java.util.List<Map<String, String>> ops = null;
+        RuntimeException parseFailure = null;
+        try
+        {
+            ops = parseBatchOperations(operationsRaw, params);
+        }
+        catch (RuntimeException unreadable)
+        {
+            parseFailure = unreadable;
+        }
+        return executeBatch(params, job, ops, parseFailure);
+    }
+
+    /**
      * Sequential batch mode: applies a list of operations one by one. Each
      * sub-operation runs in its own BM transaction; on per-op failure the
      * batch continues by default and records the failure in {@code batchResults}.
@@ -1087,29 +1354,25 @@ public class EditMetadataTool implements IMcpTool
      * parsing is also accepted: {@code operations=[{"operation":"...", ...}]}.
      */
     private String executeBatch(Map<String, String> params,
-        PendingWorkRegistry.PendingEntry job)
+        PendingWorkRegistry.PendingEntry job, java.util.List<Map<String, String>> ops,
+        RuntimeException parseFailure)
     {
         Runnable pause = beforeBatchApply;
         if (pause != null)
         {
             pause.run();
         }
-        String operationsRaw = JsonUtils.extractStringArgument(params, "operations"); //$NON-NLS-1$
-        if (operationsRaw == null || operationsRaw.isEmpty())
+        if (parseFailure != null)
         {
-            return ToolResult.error("batch=true requires `operations` parameter").toJson(); //$NON-NLS-1$
+            if (parseFailure instanceof IllegalArgumentException)
+            {
+                return ToolResult.error("This batch was not started: " //$NON-NLS-1$
+                    + parseFailure.getMessage() + " Nothing was changed in the project.") //$NON-NLS-1$
+                    .toJson();
+            }
+            throw parseFailure;
         }
-        java.util.List<Map<String, String>> ops;
-        try
-        {
-            ops = parseBatchOperations(operationsRaw, params);
-        }
-        catch (IllegalArgumentException unreadable)
-        {
-            return ToolResult.error("This batch was not started: " + unreadable.getMessage() //$NON-NLS-1$
-                + " Nothing was changed in the project.").toJson(); //$NON-NLS-1$
-        }
-        if (ops.isEmpty())
+        if (ops == null || ops.isEmpty())
         {
             return ToolResult.error("batch operations parsed empty - check format").toJson(); //$NON-NLS-1$
         }
@@ -1165,6 +1428,11 @@ public class EditMetadataTool implements IMcpTool
         int okCount = 0;
         int failCount = 0;
         int stoppedAt = -1;
+        // Why the batch stopped before an operation it never reached: the UI thread did not start
+        // that operation's write, or the call was cancelled or answered before it could. The
+        // operation is not a failure - it did not run - and the batch does not go on queueing the
+        // rest behind a UI thread that is not taking writes, holding the mutation lock all the while.
+        String stoppedBecause = null;
         // Hold the mutation lock across the whole batch so no other edit applies a change between
         // two of its sub-operations. The lock is reentrant, so this is safe even if the batch runs
         // inside another exclusive section.
@@ -1211,20 +1479,28 @@ public class EditMetadataTool implements IMcpTool
             }
             try
             {
-                AtomicReference<String> ref = new AtomicReference<>();
-                Display display = PlatformUI.getWorkbench().getDisplay();
-                display.syncExec(() -> {
+                // One bounded write per entry: the UI thread has the start budget to take it, and
+                // between entries it is free to pump its events. A raw syncExec held the mutation
+                // lock for as long as the UI stayed wedged, and every other writer with it.
+                String json = UiSync.write(targetFor(subOp, opParams), uiStartBudgetMs, () -> {
                     try
                     {
-                        ref.set(dispatch(subOp, opParams));
+                        return dispatch(subOp, opParams);
                     }
                     catch (Exception e)
                     {
-                        Activator.logError("batch op " + subOp + " failed", e); //$NON-NLS-1$ //$NON-NLS-2$
-                        ref.set(ToolResult.error(TextSuggest.safeMessage(e)).toJson());
+                        if (e instanceof ArgumentValueRefusedException)
+                        {
+                            Activator.logInfo("batch op " + subOp //$NON-NLS-1$
+                                + " refused an argument: " + e.getMessage()); //$NON-NLS-1$
+                        }
+                        else
+                        {
+                            Activator.logError("batch op " + subOp + " failed", e); //$NON-NLS-1$ //$NON-NLS-2$
+                        }
+                        return ToolResult.error(TextSuggest.safeMessage(e)).toJson();
                     }
                 });
-                String json = ref.get();
                 entry.put("response", json); //$NON-NLS-1$
                 boolean isOk = false;
                 try
@@ -1261,6 +1537,16 @@ public class EditMetadataTool implements IMcpTool
                     absent.putIfAbsent(objectKey(created), Integer.valueOf(i));
                 }
             }
+            catch (UiSync.UiBusyException busy)
+            {
+                // This operation's write never started, so nothing it would have changed was
+                // changed; the operations before it are committed, as a batch always commits
+                // them. The batch stops here rather than paying the same wait for every
+                // remaining operation with the mutation lock held.
+                stoppedBecause = busy.getMessage();
+                stoppedAt = i;
+                break;
+            }
             catch (Exception e)
             {
                 entry.put("ok", false); //$NON-NLS-1$
@@ -1279,7 +1565,9 @@ public class EditMetadataTool implements IMcpTool
         {
             // Record the operations that did not run, so the caller sees exactly where the batch stopped,
             // which ops were skipped, and that earlier successful ops were NOT rolled back.
-            for (int j = stoppedAt + 1; j < ops.size(); j++)
+            // A batch stopped before an operation it never reached skips that operation too: it
+            // did not fail, it did not run.
+            for (int j = stoppedBecause != null ? stoppedAt : stoppedAt + 1; j < ops.size(); j++)
             {
                 Map<String, Object> skipped = new LinkedHashMap<>();
                 skipped.put("index", j); //$NON-NLS-1$
@@ -1287,6 +1575,10 @@ public class EditMetadataTool implements IMcpTool
                     JsonUtils.extractStringArgument(ops.get(j), "operation"))); //$NON-NLS-1$
                 skipped.put("ok", false); //$NON-NLS-1$
                 skipped.put("skipped", true); //$NON-NLS-1$
+                if (stoppedBecause != null)
+                {
+                    skipped.put("skippedBecause", stoppedBecause); //$NON-NLS-1$
+                }
                 results.add(skipped);
                 skippedCount++;
             }
@@ -1296,8 +1588,18 @@ public class EditMetadataTool implements IMcpTool
             .put("ok", okCount) //$NON-NLS-1$
             .put("fail", failCount) //$NON-NLS-1$
             .put("skipped", skippedCount) //$NON-NLS-1$
-            .put("stoppedOnError", stoppedAt >= 0) //$NON-NLS-1$
+            .put("stoppedOnError", stoppedAt >= 0 && stoppedBecause == null) //$NON-NLS-1$
             .put("batchResults", results); //$NON-NLS-1$
+        // What the batch demotes itself with, when something kept it from being clean: the stop
+        // first, then the failures - one sentence for the text channel, as the detail is in the
+        // structured members.
+        String demotedWith = stoppedBecause == null ? null
+            : "The batch stopped before operation " + stoppedAt + " (" //$NON-NLS-1$ //$NON-NLS-2$
+                + JsonUtils.normalizeOperationToken(JsonUtils.extractStringArgument(ops.get(stoppedAt), "operation")) //$NON-NLS-1$
+                + "): " + stoppedBecause + " " + (stoppedAt == 0 //$NON-NLS-1$
+                    ? "No operation of the batch ran." //$NON-NLS-1$
+                    : "The " + stoppedAt + " operation(s) before it are committed, because a batch " //$NON-NLS-1$ //$NON-NLS-2$
+                        + "commits each operation separately."); //$NON-NLS-1$
         // The batch used to answer success:true whatever happened inside it - including
         // ok:0, fail:6, every single operation rejected. A caller reading the top-level
         // flag was told the edit went through when nothing had. The flag now means what
@@ -1306,8 +1608,17 @@ public class EditMetadataTool implements IMcpTool
         // passes for a clean one.
         if (failCount > 0)
         {
-            batchResult = batchResult.demote(batchFailureText(failCount, okCount + failCount + skippedCount,
-                !anyApplied) + whyEachFailed(results));
+            String failures = batchFailureText(failCount, okCount + failCount + skippedCount, !anyApplied)
+                + whyEachFailed(results);
+            demotedWith = demotedWith == null ? failures : demotedWith + " " + whyEachFailed(results); //$NON-NLS-1$
+        }
+        if (stoppedBecause != null)
+        {
+            batchResult.put("stoppedBecause", stoppedBecause); //$NON-NLS-1$
+        }
+        if (demotedWith != null)
+        {
+            batchResult = batchResult.demote(demotedWith);
         }
         return batchResult.toJson();
         }
@@ -1364,6 +1675,22 @@ public class EditMetadataTool implements IMcpTool
         }
         else
         {
+            // Parse once, here, so the boolean preflight and the worker see the same operations
+            // and an unreadable batch is reported once rather than logging its parse warning twice.
+            java.util.List<Map<String, String>> parsedOperations = null;
+            RuntimeException batchParseFailure = null;
+            try
+            {
+                parsedOperations = parseBatchOperations(operationsRaw, params);
+            }
+            catch (RuntimeException unreadable)
+            {
+                batchParseFailure = unreadable;
+            }
+            if (batchParseFailure == null)
+            {
+                refuseBadBatchBooleansBeforeBackground(parsedOperations);
+            }
             // A fresh (non-runKey) resubmit of an identical batch that already completed but was
             // never retrieved must RE-RUN (project state may have moved on), not replay the stale
             // cached result - mirrors update_database's evict-then-dispatch.
@@ -1372,12 +1699,14 @@ public class EditMetadataTool implements IMcpTool
             {
                 reg.remove(runKey);
             }
+            final java.util.List<Map<String, String>> preparedOperations = parsedOperations;
+            final RuntimeException preparedParseFailure = batchParseFailure;
             entry = reg.getOrStart(runKey, job -> {
                 // Stamped before the body pauses, so a poll can see whose run this is even when
                 // the worker entered before getOrStart returned to the caller.
                 job.workKind = NAME;
                 job.startedBy = NAME;
-                return executeBatch(params, job);
+                return executeBatch(params, job, preparedOperations, preparedParseFailure);
             });
             entry.workKind = NAME;
             // The poll arrives as edit_metadata, including a batch that routes onward only so the
@@ -1385,7 +1714,16 @@ public class EditMetadataTool implements IMcpTool
             entry.startedBy = NAME;
         }
 
-        String result = entry.await(softTimeoutMs);
+        String result;
+        try
+        {
+            result = entry.await(softTimeoutMs);
+        }
+        catch (ArgumentValueRefusedException refused)
+        {
+            // await() already dropped this entry before throwing the typed refusal.
+            throw refused;
+        }
         if (result != null)
         {
             reg.remove(runKey);
@@ -1989,50 +2327,71 @@ public class EditMetadataTool implements IMcpTool
     }
 
     /**
-     * Generates a synonym from a metadata identifier the way the EDT attribute
-     * wizard does: split CamelCase into words, keep the first word as-is,
-     * lowercase the first letter of each following ordinary word, and preserve
-     * acronyms (runs of capitals such as "ЭП" / "НДС"). Examples:
-     * "СуммаДокумента" -> "Сумма документа", "АдресЭП" -> "Адрес ЭП",
-     * "НомерТелефонаБезКодов" -> "Номер телефона без кодов".
-     * <p>Limitation (same as the EDT wizard): two adjacent acronyms cannot be
-     * separated without a dictionary - e.g. "НДСЭП" stays "НДСЭП".
+     * Generates a synonym from a metadata identifier with the EDT wizard's rule. The rule lives
+     * in {@link MetadataSynonym} so the ordinary-forms bundle resolves the same text from the
+     * same code.
+     *
+     * @param name the metadata identifier
+     * @return the generated synonym
      */
     static String generateSynonymFromName(String name)
     {
-        if (name == null || name.isEmpty())
-        {
-            return name;
-        }
-        StringBuilder sb = new StringBuilder(name.length() + 8);
-        for (int i = 0; i < name.length(); i++)
-        {
-            char c = name.charAt(i);
-            if (i > 0 && Character.isUpperCase(c))
-            {
-                char prev = name.charAt(i - 1);
-                char next = (i + 1 < name.length()) ? name.charAt(i + 1) : '\0';
-                boolean wordStart = Character.isLowerCase(prev)
-                    || (Character.isUpperCase(prev) && next != '\0' && Character.isLowerCase(next));
-                if (wordStart)
-                {
-                    sb.append(' ');
-                    // Lowercase the first letter of an ordinary word; keep the
-                    // capital when it starts an acronym (next char also capital).
-                    if (next != '\0' && Character.isLowerCase(next))
-                    {
-                        sb.append(Character.toLowerCase(c));
-                    }
-                    else
-                    {
-                        sb.append(c);
-                    }
-                    continue;
-                }
-            }
-            sb.append(c);
-        }
-        return sb.toString();
+        return MetadataSynonym.generatedFromName(name);
+    }
+
+    /**
+     * Generates a synonym from a metadata name with the configuration's name prefix removed from
+     * the front of the name. Removing a prefix is the only transformation made to the name: the
+     * name itself is never changed, and a name that consists of the prefix alone, starts with a
+     * different prefix, or is given without a configuration keeps every character it had.
+     *
+     * @param name the metadata identifier
+     * @param configuration the configuration whose {@code namePrefix} applies; may be
+     *            <code>null</code>
+     * @return the generated synonym
+     */
+    static String generateSynonymFromName(String name, Configuration configuration)
+    {
+        return MetadataSynonym.generatedFromName(name, configuration);
+    }
+
+    /**
+     * Generates a synonym from a metadata name, reading the name prefix from the project's
+     * configuration.
+     *
+     * @param name the metadata identifier
+     * @param project the project whose configuration is asked; may be <code>null</code>
+     * @return the generated synonym
+     */
+    static String generateSynonymFromName(String name, IProject project)
+    {
+        return MetadataSynonym.generatedFromName(name, project);
+    }
+
+    /**
+     * The name a synonym is generated from: the name with the configuration's own
+     * {@code namePrefix} removed when the name starts with it and text remains. Any other prefix -
+     * another configuration's, an empty one, none - is kept verbatim.
+     *
+     * @param name the metadata identifier; may be <code>null</code>
+     * @param configuration the configuration holding {@code namePrefix}; may be <code>null</code>
+     * @return the name for synonym generation, never changed otherwise
+     */
+    static String nameWithoutNamePrefix(String name, Configuration configuration)
+    {
+        return MetadataSynonym.nameWithoutPrefix(name, configuration);
+    }
+
+    /**
+     * The configuration the project holds, or <code>null</code> when there is no project, no
+     * provider or no configuration.
+     *
+     * @param project the project; may be <code>null</code>
+     * @return the configuration, or <code>null</code>
+     */
+    static Configuration configurationOf(IProject project)
+    {
+        return MetadataSynonym.configurationOf(project);
     }
 
     /**
@@ -2048,42 +2407,111 @@ public class EditMetadataTool implements IMcpTool
         {
             return;
         }
+        addSynonymTags(r.tags, sr);
+    }
+
+    /**
+     * Writes the synonym outcome into any answer's tag map. Used by the routes whose result is not
+     * a {@link BmObjectHelper.Result} (the DCS helper, the external data source workshop) so the
+     * vocabulary stays one: {@code synonym}, {@code synonymApplied}, {@code synonymSource}, or
+     * {@code synonymNotSet}.
+     *
+     * @param tags the answer tag map; nothing is done when it is <code>null</code>
+     * @param sr the outcome; nothing is done when it is <code>null</code>
+     */
+    public static void addSynonymTags(Map<String, Object> tags, SynonymResult sr)
+    {
+        if (tags == null || sr == null)
+        {
+            return;
+        }
         if (sr.applied)
         {
-            r.tags.put("synonym", sr.value); //$NON-NLS-1$
-            r.tags.put("synonymApplied", true); //$NON-NLS-1$
+            tags.put("synonym", sr.value); //$NON-NLS-1$
+            tags.put("synonymApplied", true); //$NON-NLS-1$
+            if (sr.source != null)
+            {
+                tags.put("synonymSource", sr.source); //$NON-NLS-1$
+            }
         }
         else if (sr.error != null)
         {
-            r.tags.put("synonymApplied", false); //$NON-NLS-1$
+            tags.put("synonymApplied", false); //$NON-NLS-1$
             Map<String, Object> reason = new LinkedHashMap<>();
             reason.put("reason", sr.error); //$NON-NLS-1$
-            r.tags.put("synonymNotSet", reason); //$NON-NLS-1$
+            tags.put("synonymNotSet", reason); //$NON-NLS-1$
         }
     }
+
+    /**
+     * Writes the synonym outcome into a JSON answer, for the creation routes that build a
+     * {@link ToolResult} rather than carrying a tag map.
+     *
+     * @param result the answer; nothing is done when it is <code>null</code>
+     * @param sr the outcome; nothing is done when it is <code>null</code>
+     */
+    public static void putSynonymTags(ToolResult result, SynonymResult sr)
+    {
+        if (result == null || sr == null)
+        {
+            return;
+        }
+        if (sr.applied)
+        {
+            result.put("synonym", sr.value).put("synonymApplied", true); //$NON-NLS-1$ //$NON-NLS-2$
+            if (sr.source != null)
+            {
+                result.put("synonymSource", sr.source); //$NON-NLS-1$
+            }
+        }
+        else if (sr.error != null)
+        {
+            Map<String, Object> reason = new LinkedHashMap<>();
+            reason.put("reason", sr.error); //$NON-NLS-1$
+            result.put("synonymApplied", false).put("synonymNotSet", reason); //$NON-NLS-1$ //$NON-NLS-2$
+        }
+    }
+
+    /** The source of a synonym the caller stated explicitly (plain text or language map). */
+    public static final String SYNONYM_SOURCE_EXPLICIT = MetadataSynonym.SOURCE_EXPLICIT;
+    /** The source of a synonym formed from the object's name. */
+    public static final String SYNONYM_SOURCE_GENERATED = MetadataSynonym.SOURCE_GENERATED;
 
     /**
      * Outcome of {@link #applyMdObjectSynonym}: exposes to the caller what
      * actually happened so the tool can surface it to the agent (no silent skip).
      */
-    static final class SynonymResult
+    public static final class SynonymResult
     {
         /** {@code true} when {@link MdObject#getSynonym()} accepted the value. */
-        final boolean applied;
+        public final boolean applied;
         /** Applied value (explicit or auto-generated). {@code null} when skipped or error. */
-        final String value;
+        public final String value;
         /** Exception summary when the setter failed. {@code null} otherwise. */
-        final String error;
+        public final String error;
+        /**
+         * Where an applied synonym came from: {@link #SYNONYM_SOURCE_EXPLICIT} when the caller
+         * stated it, {@link #SYNONYM_SOURCE_GENERATED} when it was formed from the name. {@code
+         * null} when nothing was applied.
+         */
+        public final String source;
 
-        private SynonymResult(boolean applied, String value, String error)
+        private SynonymResult(boolean applied, String value, String error, String source)
         {
             this.applied = applied;
             this.value = value;
             this.error = error;
+            this.source = source;
         }
-        static SynonymResult skipped() { return new SynonymResult(false, null, null); }
-        static SynonymResult ok(String value) { return new SynonymResult(true, value, null); }
-        static SynonymResult error(String error) { return new SynonymResult(false, null, error); }
+        static SynonymResult skipped() { return new SynonymResult(false, null, null, null); }
+        static SynonymResult ok(String value, String source)
+        {
+            return new SynonymResult(true, value, null, source);
+        }
+        static SynonymResult error(String error)
+        {
+            return new SynonymResult(false, null, error, null);
+        }
     }
 
     /**
@@ -2200,8 +2628,50 @@ public class EditMetadataTool implements IMcpTool
      * @param project the project, for its default language and name prefix.
      * @return what was written, that nothing was, or why the synonym was refused
      */
-    static SynonymResult applyMdObjectSynonym(MdObject mdObject, String explicitSynonym,
+    public static SynonymResult applyMdObjectSynonym(MdObject mdObject, String explicitSynonym,
         String name, IProject project)
+    {
+        return applyMdObjectSynonymToConfiguration(mdObject, explicitSynonym, name,
+            configurationOf(project));
+    }
+
+    /**
+     * Writes the synonym using an already resolved configuration. This is the form the paths that
+     * apply a synonym inside a transaction use when they already hold the configuration, and the
+     * form that can be exercised on a detached model object without a workspace.
+     *
+     * @param mdObject the object whose synonym is written.
+     * @param explicitSynonym the synonym the caller passed, plain text or a JSON object of
+     *     language codes; <code>null</code> or empty generates one from the name.
+     * @param name the object's name, for the generated synonym.
+     * @param configuration the configuration, for its default language and name prefix; may be
+     *     <code>null</code>.
+     * @return what was written, that nothing was, or why the synonym was refused
+     */
+    public static SynonymResult applyMdObjectSynonymToConfiguration(MdObject mdObject,
+        String explicitSynonym, String name, Configuration configuration)
+    {
+        return applyMdObjectSynonymToConfiguration(mdObject, explicitSynonym, name, configuration,
+            true);
+    }
+
+    /**
+     * Same as {@link #applyMdObjectSynonymToConfiguration(MdObject, String, String, Configuration)},
+     * with the choice whether the configuration's {@code namePrefix} is removed from the start of
+     * the name before generation. The extension root uses the base configuration for its default
+     * language while generating from the new extension name without stripping any prefix.
+     *
+     * @param mdObject the object whose synonym is written.
+     * @param explicitSynonym the synonym the caller passed, plain text or a JSON object of
+     *     language codes; <code>null</code> or empty generates one from the name.
+     * @param name the object's name, for the generated synonym.
+     * @param configuration the configuration, for its default language and (when
+     *     {@code stripNamePrefix}) name prefix; may be <code>null</code>.
+     * @param stripNamePrefix whether the configuration's own namePrefix is removed from the name
+     * @return what was written, that nothing was, or why the synonym was refused
+     */
+    public static SynonymResult applyMdObjectSynonymToConfiguration(MdObject mdObject,
+        String explicitSynonym, String name, Configuration configuration, boolean stripNamePrefix)
     {
         String trimmed = (explicitSynonym != null) ? explicitSynonym.trim() : null;
         // Multi-language synonym: a JSON object {"ru":"...","en":"..."} REPLACES the whole synonym
@@ -2226,33 +2696,27 @@ public class EditMetadataTool implements IMcpTool
                 {
                     applied.append(", "); //$NON-NLS-1$
                 }
-                applied.append(e.getKey()).append('=').append(e.getValue());
+                applied.append(MarkdownContainment.data(e.getKey())).append('=')
+                    .append(MarkdownContainment.data(e.getValue()));
             }
-            return SynonymResult.ok(applied.toString());
+            return SynonymResult.ok(applied.toString(), SYNONYM_SOURCE_EXPLICIT);
         }
-        IConfigurationProvider cp = Activator.getDefault().getConfigurationProvider();
-        Configuration config = cp != null ? cp.getConfiguration(project) : null;
         String synonymValue;
+        String source;
         if (trimmed != null && !trimmed.isEmpty())
         {
             synonymValue = trimmed;
+            source = SYNONYM_SOURCE_EXPLICIT;
         }
         else
         {
-            // Strip Configuration.namePrefix (extension prefix like "ВТ_" / "ПСБ_")
-            // before auto-generating the synonym - matches the EDT wizard, which
-            // would otherwise emit "ВТ_При записи..." instead of "При записи...".
-            String nameForGen = name;
-            if (config != null && name != null)
-            {
-                String prefix = config.getNamePrefix();
-                if (prefix != null && !prefix.isEmpty()
-                    && name.startsWith(prefix) && name.length() > prefix.length())
-                {
-                    nameForGen = name.substring(prefix.length());
-                }
-            }
-            synonymValue = generateSynonymFromName(nameForGen);
+            // Configuration.namePrefix (an extension prefix like "Расш_") is removed from the
+            // front of the name before generation when text remains; the name itself is never
+            // changed. A caller that generates from a name with the language of another
+            // configuration (the extension root) passes false and names no prefix.
+            synonymValue = stripNamePrefix ? generateSynonymFromName(name, configuration)
+                : generateSynonymFromName(name);
+            source = SYNONYM_SOURCE_GENERATED;
         }
         if (synonymValue == null || synonymValue.isEmpty())
         {
@@ -2262,11 +2726,11 @@ public class EditMetadataTool implements IMcpTool
         // language object's name. In configurations where the Language object is
         // named differently from its code (e.g. name "Русский" / code "ru") using
         // getName() produced a dangling synonym under a non-existent language.
-        String lang = defaultLanguageCode(project);
+        String lang = DefaultLanguage.codeOfDefault(configuration);
         try
         {
             mdObject.getSynonym().put(lang, synonymValue);
-            return SynonymResult.ok(synonymValue);
+            return SynonymResult.ok(synonymValue, source);
         }
         catch (Exception synEx)
         {
@@ -2569,8 +3033,13 @@ public class EditMetadataTool implements IMcpTool
             sb.append("- `topic=errorTags` - structured error tags reference (1.37)\n"); //$NON-NLS-1$
             sb.append("- `topic=parameters` - the full rules of the parameters whose " //$NON-NLS-1$
                 + "schema description is one line\n"); //$NON-NLS-1$
-            sb.append("- `topic=<operation>` - the parameters that one operation actually reads, " //$NON-NLS-1$
-                + "derived from its handler\n"); //$NON-NLS-1$
+            sb.append("- `topic=<operation>` - the contract of that operation: its arguments with " //$NON-NLS-1$
+                + "types and the defaults and allowed values the schema declares. Requiredness " //$NON-NLS-1$
+                + "for one operation is not derived; the contract says that the facade schema " //$NON-NLS-1$
+                + "requires only `operation`. The rules of a parameter are in `topic=parameters`\n"); //$NON-NLS-1$
+            sb.append("\nSource: the operation list comes from the edit_metadata handler registry; " //$NON-NLS-1$
+                + "argument contracts come from `edit_metadata.getInputSchema()` and " //$NON-NLS-1$
+                + "`schema/operation-parameters.tsv` (derived from the handler source).\n"); //$NON-NLS-1$
             return ToolResult.success().put("help", sb.toString()).toJson(); //$NON-NLS-1$
         }
         switch (topic.toLowerCase())
@@ -2598,26 +3067,51 @@ public class EditMetadataTool implements IMcpTool
                     .put("text", parametersHelp()).toJson(); //$NON-NLS-1$
             default:
                 // An operation name is a topic too, and the most useful one: a caller about to make
-                // a call wants the handful of parameters THAT operation reads, not the hundred the
-                // schema lists for every operation this facade accepts.
-                java.util.List<String> parameters = ru.aiedt.mcp.server.support.OperationParameters
-                    .of("EditMetadataTool", topic.toLowerCase()); //$NON-NLS-1$
-                if (!parameters.isEmpty())
+                // a call wants the contract of THAT operation - its arguments with types and the
+                // defaults and allowed values the schema declares; requiredness for one operation
+                // is not derived, and the contract says so - not the hundred the union schema
+                // lists for every operation this facade accepts.
+                String operation = JsonUtils.normalizeOperationToken(topic);
+                if (registry.containsKey(operation))
                 {
-                    return ToolResult.success().put("topic", topic) //$NON-NLS-1$
-                        .put("operation", topic.toLowerCase()) //$NON-NLS-1$
+                    java.util.List<String> parameters = OperationParameters.of("EditMetadataTool", operation); //$NON-NLS-1$
+                    java.util.Set<String> own = new java.util.LinkedHashSet<>();
+                    for (String entry : OperationParameters.establishedFor("EditMetadataTool", operation)) //$NON-NLS-1$
+                    {
+                        own.add(OperationParameters.nameOf(entry));
+                    }
+                    java.util.Set<String> shared = new java.util.LinkedHashSet<>(parameters);
+                    shared.removeAll(own);
+                    OpEntry entry = registry.get(operation);
+                    String text = ru.aiedt.mcp.server.support.ParameterHelp.renderNamed(NAME, //$NON-NLS-1$
+                        operation, getInputSchema(), own, shared, java.util.Collections.emptyMap(),
+                        "schema/operation-parameters.tsv#EditMetadataTool:" + operation, //$NON-NLS-1$
+                        entry == null || entry.help.isEmpty() ? null : entry.help);
+                    ToolResult result = ToolResult.success().put("topic", topic) //$NON-NLS-1$
+                        .put("operation", operation) //$NON-NLS-1$
                         .put("parameters", parameters) //$NON-NLS-1$
-                        .put("text", "Parameters read by operation=" + topic.toLowerCase() //$NON-NLS-1$ //$NON-NLS-2$
-                            + ": " + String.join(", ", parameters) //$NON-NLS-1$ //$NON-NLS-2$
-                            + ". Derived from the handler's own source, so it is what the operation " //$NON-NLS-1$
-                            + "actually reads rather than what the shared schema advertises.") //$NON-NLS-1$
-                        .toJson();
+                        .put("text", text); //$NON-NLS-1$
+                    com.google.gson.JsonObject contract =
+                        ru.aiedt.mcp.server.support.OperationContract.parseFenced(text);
+                    if (contract != null)
+                    {
+                        result.put("contract", contract); //$NON-NLS-1$
+                    }
+                    return result.toJson();
                 }
-                return ToolResult.error("Unknown topic: " + topic //$NON-NLS-1$
+                java.util.Map<String, String> described = new java.util.LinkedHashMap<>();
+                for (java.util.Map.Entry<String, OpEntry> e : registry.entrySet())
+                {
+                    String note = e.getValue().help;
+                    described.put(e.getKey(), note.isEmpty() ? e.getValue().group : note);
+                }
+                String refusal = "Unknown topic: " + topic //$NON-NLS-1$
                     + ". Available: workflow, types, availability, composerWorkflow, " //$NON-NLS-1$
                     + "matrixWorkflow, errorTags, parameters - or the name of any operation, " //$NON-NLS-1$
-                    + "which answers with the parameters that operation reads.") //$NON-NLS-1$
-                    .toJson();
+                    + "which answers with its contract."
+                    + ru.aiedt.mcp.server.support.FacadeHelpSearch.closestMatches(operation,
+                        registry.keySet(), described);
+                return ToolResult.error(refusal).toJson();
         }
     }
 
@@ -2884,11 +3378,11 @@ public class EditMetadataTool implements IMcpTool
         reg(m, "sync_export", "Objects", "", p -> specializedOps.opSyncExport(p));
         reg(m, "set_help", "Objects", "author Help/<lang>.html + <help> ref; format=html|markdown|text", p -> specializedOps.opSetHelp(p, false));
         reg(m, "remove_help", "Objects", "", p -> specializedOps.opSetHelp(p, true));
-        reg(m, "delete_metadata_object", "Objects", "delegates to the standalone delete_metadata_object (preset-gated)", p -> {
+        reg(m, "delete_metadata_object", "Objects", "remove an object or a child; Form, Template and Command take the full Type.Name.ChildType.ChildName address; dryRun previews, confirm applies; preset-gated", p -> {
             String gate = ToolGate.gateOrNull("delete_metadata_object");
             return gate != null ? gatedRejectJson("delete_metadata_object", gate) : new MetadataObjectDeleter().execute(p);
         });
-        reg(m, "rename_metadata_object", "Objects", "delegates to the standalone rename_metadata_object (preset-gated)", p -> {
+        reg(m, "rename_metadata_object", "Objects", "rename a top-level object or a child (Attribute, TabularSection, Dimension, Resource, Form, Template, Command) by Type.Name or Type.Name.ChildType.ChildName; without confirm or with dryRun it previews and writes nothing; preset-gated", p -> {
             String gate = ToolGate.gateOrNull("rename_metadata_object");
             return gate != null ? gatedRejectJson("rename_metadata_object", gate)
                 : convertRenamerMarkdownToJson(new MetadataObjectRenamer().execute(p), "rename_metadata_object");
@@ -3083,12 +3577,16 @@ public class EditMetadataTool implements IMcpTool
         sb.append("### condition\n\n"); //$NON-NLS-1$
         sb.append("set_restriction_template: the RLS restriction-template condition body (referenced by object RLS via #<templateName>(...)). set_role_restriction: the ROW-LEVEL RLS condition written on targetFqn's <right> (<restrictionByCondition><condition>). Ignored by the remove_* variants. Other role content is preserved.\n\n"); //$NON-NLS-1$
         sb.append("### confirm\n\n"); //$NON-NLS-1$
-        sb.append("remove_object / delete_metadata_object only: applies the deletion rather than " //$NON-NLS-1$
-            + "returning a preview. Call once without confirm, or with dryRun=true, to see what " //$NON-NLS-1$
-            + "would be affected. Explicit dryRun=true wins over confirm=true, including when " //$NON-NLS-1$
-            + "inherited by a batch entry. Call with confirm=true and without dryRun=true to carry " //$NON-NLS-1$
-            + "it out. Existing preset gates still apply to both operation names. Ignored by every " //$NON-NLS-1$
-            + "other operation.\n\n"); //$NON-NLS-1$
+        sb.append("remove_object / delete_metadata_object / rename_metadata_object: carries out the " //$NON-NLS-1$
+            + "operation rather than returning a preview. Call once without confirm, or with " //$NON-NLS-1$
+            + "dryRun=true, to see what would be affected. Explicit dryRun=true wins over " //$NON-NLS-1$
+            + "confirm=true, including when inherited by a batch entry. rename_metadata_object follows " //$NON-NLS-1$
+            + "the same rule: without confirm=true, or with dryRun=true, it returns a dry-run preview " //$NON-NLS-1$
+            + "and writes nothing. Both delete_metadata_object and rename_metadata_object accept a " //$NON-NLS-1$
+            + "full child address Type.Name.ChildType.ChildName (for example " //$NON-NLS-1$
+            + "Document.Order.Form.OrderForm); a child address never acts on the owner. Existing " //$NON-NLS-1$
+            + "preset gates still apply to all three operation names. Ignored by every other " //$NON-NLS-1$
+            + "operation.\n\n"); //$NON-NLS-1$
         sb.append("### currentPerformer\n\n"); //$NON-NLS-1$
         sb.append("set_task_addressing: the SessionParameter the current performer of the Task comes from (текущий исполнитель), as an FQN - SessionParameter.<Name>. One of the four arguments of set_task_addressing.\n\n"); //$NON-NLS-1$
         sb.append("### containerFqn\n\n"); //$NON-NLS-1$
@@ -3096,9 +3594,12 @@ public class EditMetadataTool implements IMcpTool
         sb.append("### content\n\n"); //$NON-NLS-1$
         sb.append("Plain-text content for a TextDocument (Template.txt) or HTMLDocument (Template.htmldoc) template. Used by add_template (fill on create), set_template_content (replace whole content, empty string clears), and returned by get_template_content. For SpreadsheetDocument use mxl_workshop, for DataCompositionSchema use dcs_workshop.\n\n"); //$NON-NLS-1$
         sb.append("### disableIndices\n\n"); //$NON-NLS-1$
-        sb.append("rename_metadata_object: indices of change points to leave out, " //$NON-NLS-1$
-            + "comma-separated (taken from the dry-run list). Only skippable changes may " //$NON-NLS-1$
-            + "be turned off. Example: '2,3,5'\n\n"); //$NON-NLS-1$
+        sb.append("rename_metadata_object: numbers of changes to leave out, comma-separated (taken " //$NON-NLS-1$
+            + "from the dry run). The preview gives one number to each change the rename may switch " //$NON-NLS-1$
+            + "off and repeats it on every place of that change, so a number removes all its places at " //$NON-NLS-1$
+            + "once; an empty group takes no number. Text mentions the rename does not change are listed " //$NON-NLS-1$
+            + "without a number and cannot be disabled. Only skippable changes may be turned off. " //$NON-NLS-1$
+            + "Example: '2,3,5'\n\n"); //$NON-NLS-1$
         sb.append("### elementType\n\n"); //$NON-NLS-1$
         sb.append("Element subtype: add_field (InputField / CheckBox / RadioButton / Label / Image / SpreadSheetDocument / HTMLDocument / TextDocument / FormattedDocument / Calendar / ProgressBar / TrackBar / Period / Planner / PDFDocument / Chart / GanttChart / Dendrogram / Flowchart / GeographicalMap); add_group (UsualGroup / Pages / Page / Column / CommandBar / ButtonGroup / Popup); add_decoration (Label / Picture).\n\n"); //$NON-NLS-1$
         sb.append("### event\n\n"); //$NON-NLS-1$
@@ -3135,6 +3636,17 @@ public class EditMetadataTool implements IMcpTool
         sb.append("### indexing\n\n"); //$NON-NLS-1$
         sb.append("addObjectAttribute / addTabularSectionAttribute / addRegisterField: index " //$NON-NLS-1$
             + "mode. DontIndex | Index | IndexWithAdditionalOrder. Optional.\n\n"); //$NON-NLS-1$
+        sb.append("### objectFqn\n\n"); //$NON-NLS-1$
+        sb.append("objectFqn addresses the object to delete or rename. A top-level object is " //$NON-NLS-1$
+            + "Type.Name (Catalog.Products); a child is Type.Name.ChildType.ChildName - the owner, " //$NON-NLS-1$
+            + "the child type and the child name (Document.Order.Form.OrderForm, " //$NON-NLS-1$
+            + "Catalog.Nomenclature.Template.PrintForm, Document.Order.Command.DoSomething, " //$NON-NLS-1$
+            + "Document.SalesOrder.Attribute.Amount). rename_metadata_object accepts Attribute, " //$NON-NLS-1$
+            + "TabularSection, Dimension, Resource, Form, Template and Command, in English or Russian " //$NON-NLS-1$
+            + "spellings; delete_metadata_object accepts its documented child types, including the " //$NON-NLS-1$
+            + "nested Form, Template and Command. A child address never renames or deletes the owner: " //$NON-NLS-1$
+            + "an address that stops after the child type, or carries an extra trailing segment, is " //$NON-NLS-1$
+            + "refused before anything is changed. For adopt_* it is an alias of targetFqn.\n\n"); //$NON-NLS-1$
         sb.append("### operations\n\n"); //$NON-NLS-1$
         sb.append("batch=true payload: a JSON array of operation objects, each {\"operation\":<name>, ...that op's params}. Per-item params override the inherited projectName / ownerFqn / formFqn / dryRun. Numbers may be JSON numbers or strings. Example - a whole Catalog in one call with outer ownerFqn=Catalog.X: [{\"operation\":\"create_object\",\"objectType\":\"Catalog\",\"name\":\"X\"},{\"operation\":\"add_object_attribute\",\"name\":\"Сумма\",\"type\":\"Number\",\"precision\":15,\"fractionDigits\":2,\"fillChecking\":\"ShowError\"},{\"operation\":\"add_tabular_section\",\"name\":\"Строки\"},{\"operation\":\"add_tabular_section_attribute\",\"tabularSectionName\":\"Строки\",\"name\":\"Товар\",\"type\":\"CatalogRef.Номенклатура\"},{\"operation\":\"create_form\",\"purpose\":\"ListForm\",\"formName\":\"ФормаСписка\"}].\n\n"); //$NON-NLS-1$
         sb.append("### order\n\n"); //$NON-NLS-1$
@@ -3236,7 +3748,7 @@ public class EditMetadataTool implements IMcpTool
         sb.append("### subsystems\n\n"); //$NON-NLS-1$
         sb.append("set_subsystems_order: comma-separated top-level Subsystem FQNs/names in the desired leading order (e.g. Subsystem.Sales,Subsystem.Purchases). Participating subsystems (includeInCommandInterface=true) not listed are appended in configuration order so the written order is complete.\n\n"); //$NON-NLS-1$
         sb.append("### synonym\n\n"); //$NON-NLS-1$
-        sb.append("Synonym for create_object / add_object_attribute / add_tabular_section_attribute / add_register_field (Dimension/Resource/Attribute) / add_addressing_attribute / add_accounting_flag / add_ext_dimension_accounting_flag / add_recalculation (optional). When omitted it is auto-generated from the name like the EDT wizard (СуммаДокумента -> 'Сумма документа', АдресЭП -> 'Адрес ЭП'). Configuration.namePrefix (ВТ_, ПСБ_, ...) is stripped before generation - pass synonym explicitly to override. MULTI-LANGUAGE: pass a JSON object keyed by language code to set several languages at once - {\"ru\":\"Контрагент\",\"en\":\"Counterparty\"}. The object REPLACES the whole synonym map (one entry per code). A plain string sets the default language only.\n\n"); //$NON-NLS-1$
+        sb.append("Synonym for a newly created metadata element: create_object, add_object_attribute, add_tabular_section, add_tabular_section_attribute, create_object_command, add_register_field, add_addressing_attribute, add_accounting_flag, add_ext_dimension_accounting_flag, add_recalculation, add_recalculation_dimension, add_enum_value, add_url_template, add_url_template_method, create_web_service, add_web_service_operation, add_operation_parameter, create_http_service, create_form (the managed form), add_template, create_report_schema. When omitted it is generated from the name like the EDT wizard (СуммаДокумента -> 'Сумма документа', АдресЭП -> 'Адрес ЭП', ФормаСписка -> 'Форма списка'). Configuration.namePrefix is removed from the start of the name only when text remains after it (Расш_ФормаСписка -> 'Форма списка'); a prefix of another configuration, an empty one or none leaves the name whole. The object's name is never changed. Explicit synonym is applied only to the element the operation names; nested elements created by create_web_service/create_http_service get their own generated synonym from their names and report operationSynonymSource/urlTemplateSynonymSource/methodSynonymSource; set an explicit one afterwards with set_object_property propertyName=synonym. Answers that report a synonym also report synonymSource: explicit when the caller gave one, generated when formed from the name. MULTI-LANGUAGE: pass a JSON object keyed by language code to set several languages at once - {\"ru\":\"Контрагент\",\"en\":\"Counterparty\"}. The object REPLACES the whole synonym map (one entry per code). A plain string sets the default language only.\n\n"); //$NON-NLS-1$
         sb.append("### targetFqn\n\n"); //$NON-NLS-1$
         sb.append("Full child-FQN for adopt_* operations (alias of objectFqn). Examples: Catalog.Users, Catalog.Users.Form.UserForm, Document.Order.Attribute.Total. When omitted, adopt_child / adopt_form_item compose the FQN from ownerFqn + childKind + name. Also: set_role_right / set_role_restriction - the metadata object the right / RLS condition is set on (e.g. Catalog.Goods).\n\n"); //$NON-NLS-1$
         sb.append("### transitions\n\n"); //$NON-NLS-1$
@@ -3336,9 +3848,16 @@ public class EditMetadataTool implements IMcpTool
         }
         if (markdown.startsWith("Error")) //$NON-NLS-1$
         {
-            return ToolResult.error(markdown)
-                .put("operation", op) //$NON-NLS-1$
-                .toJson();
+            ToolResult error = ToolResult.error(markdown)
+                .put("operation", op); //$NON-NLS-1$
+            // A rename refusal that carries the supportLock text line gets the same structured
+            // field the form and module write answers already hold.
+            Map<String, Object> supportLock = ModelEditabilityGuard.parseSupportLockLine(markdown);
+            if (supportLock != null)
+            {
+                error.put(ErrorTags.SUPPORT_LOCK.wire(), supportLock);
+            }
+            return error.toJson();
         }
         return ToolResult.success()
             .put("operation", op) //$NON-NLS-1$
@@ -3403,10 +3922,11 @@ public class EditMetadataTool implements IMcpTool
 
     /**
      * The operations whose existing preset gate applies even to a call carrying {@code dryRun}.
-     * {@code sync_export} and {@code rename_metadata_object} have no preview. {@code remove_object}
-     * and {@code delete_metadata_object} honor an explicit dry run after the gate, but deliberately
-     * remain here so this fix does not grant their previews access under a preset that refused the
-     * operation before.
+     * {@code sync_export} has no preview. {@code remove_object}, {@code delete_metadata_object} and
+     * {@code rename_metadata_object} do honor a dry run as a preview without writing - rename also
+     * previews when {@code confirm} is omitted - but they deliberately remain here so a
+     * write-blocking preset keeps refusing them (previews included), as it refused the operation
+     * before. The set decides the gate, not whether the operation itself has a preview.
      */
     static final Set<String> WRITES_WITHOUT_PREVIEW = Set.of(
         "sync_export", //$NON-NLS-1$
@@ -3497,10 +4017,10 @@ public class EditMetadataTool implements IMcpTool
             sb.append("\n\n");
             for (Map.Entry<String, OpEntry> e : inGroup)
             {
-                sb.append("- ").append(e.getKey());
+                sb.append("- ").append(MarkdownContainment.data(e.getKey()));
                 if (!e.getValue().help.isEmpty())
                 {
-                    sb.append(" (").append(e.getValue().help).append(")");
+                    sb.append(" (").append(MarkdownContainment.data(e.getValue().help)).append(")");
                 }
                 sb.append("\n");
             }

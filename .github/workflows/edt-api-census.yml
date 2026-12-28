@@ -42,17 +42,17 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Set up JDK 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
         with:
           distribution: temurin
           java-version: 17
           cache: maven
 
       - name: Cache Tycho P2 repositories
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: |
             ~/.m2/repository/.cache/tycho
@@ -79,7 +79,7 @@ jobs:
       # Bundles are large and unchanged between runs of the same release; downloading them once a
       # week rather than once a run is the difference between minutes and seconds.
       - name: Cache EDT bundles
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: .cache/edt-bundles
           key: edt-bundles-${{ github.event.inputs.releases || '2026.1 2026.2' }}

@@ -9,6 +9,7 @@ package ru.aiedt.mcp.server.support;
 import java.util.Map;
 import java.util.function.Supplier;
 
+import ru.aiedt.mcp.server.wire.ArgumentValueRefusedException;
 import ru.aiedt.mcp.server.wire.JsonUtils;
 import ru.aiedt.mcp.server.wire.ToolResult;
 
@@ -46,12 +47,6 @@ public final class PendingExecutor
      * timing; callers that want a different budget pass an explicit value.
      */
     public static final long DEFAULT_SOFT_TIMEOUT_MS = 30_000L;
-
-    /** Lower clamp for a caller-supplied {@code timeoutSeconds}. */
-    public static final int MIN_TIMEOUT_SECONDS = 5;
-
-    /** Upper clamp for a caller-supplied {@code timeoutSeconds}. */
-    public static final int MAX_TIMEOUT_SECONDS = 120;
 
     private PendingExecutor()
     {
@@ -155,7 +150,16 @@ public final class PendingExecutor
         {
             entry.startedBy = operationName;
         }
-        String result = entry.await(waitMs);
+        String result;
+        try
+        {
+            result = entry.await(waitMs);
+        }
+        catch (ArgumentValueRefusedException refused)
+        {
+            // await() already dropped this entry before throwing the typed refusal.
+            throw refused;
+        }
         if (result != null)
         {
             // The entry that was awaited, not whatever the key holds now: a call made with the same
@@ -187,7 +191,16 @@ public final class PendingExecutor
                 .put("runKey", runKey) //$NON-NLS-1$
                 .toJson();
         }
-        String result = entry.await(waitMs);
+        String result;
+        try
+        {
+            result = entry.await(waitMs);
+        }
+        catch (ArgumentValueRefusedException refused)
+        {
+            // await() already dropped this entry before throwing the typed refusal.
+            throw refused;
+        }
         if (result != null)
         {
             // Same reason as in start: the await can outlive the entry it read.
@@ -233,29 +246,5 @@ public final class PendingExecutor
             pendingFields.apply(tr);
         }
         return PendingEnvelope.mark(tr).toJson();
-    }
-
-    /**
-     * Parses a {@code timeoutSeconds} argument, clamped to
-     * [{@value #MIN_TIMEOUT_SECONDS}, {@value #MAX_TIMEOUT_SECONDS}] seconds, or
-     * {@code defaultMs} when absent or unparseable.
-     */
-    public static long parseTimeoutMs(Map<String, String> params, long defaultMs)
-    {
-        String t = JsonUtils.extractStringArgument(params, "timeoutSeconds"); //$NON-NLS-1$
-        if (t == null || t.isEmpty())
-        {
-            return defaultMs;
-        }
-        try
-        {
-            int seconds = (int) Double.parseDouble(t);
-            seconds = Math.max(MIN_TIMEOUT_SECONDS, Math.min(seconds, MAX_TIMEOUT_SECONDS));
-            return seconds * 1000L;
-        }
-        catch (NumberFormatException e)
-        {
-            return defaultMs;
-        }
     }
 }

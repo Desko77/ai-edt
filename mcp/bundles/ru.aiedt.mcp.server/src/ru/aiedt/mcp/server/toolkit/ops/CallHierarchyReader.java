@@ -7,6 +7,7 @@
 package ru.aiedt.mcp.server.toolkit.ops;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
@@ -14,33 +15,45 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
+import org.eclipse.core.resources.IFile;
 import org.eclipse.core.resources.IProject;
 import org.eclipse.core.resources.ResourcesPlugin;
+import org.eclipse.core.runtime.IProgressMonitor;
 import org.eclipse.core.runtime.NullProgressMonitor;
+import org.eclipse.core.runtime.OperationCanceledException;
+import org.eclipse.core.runtime.Path;
 import org.eclipse.emf.common.util.URI;
 import org.eclipse.emf.ecore.EObject;
+import org.eclipse.emf.ecore.resource.Resource;
+import org.eclipse.emf.ecore.resource.ResourceSet;
+import org.eclipse.emf.ecore.resource.impl.ResourceSetImpl;
 import org.eclipse.emf.ecore.util.EcoreUtil;
 import org.eclipse.xtext.nodemodel.INode;
 import org.eclipse.xtext.nodemodel.util.NodeModelUtils;
-import org.eclipse.xtext.resource.IReferenceDescription;
 import org.eclipse.xtext.resource.IResourceServiceProvider;
+import org.eclipse.xtext.resource.XtextResourceFactory;
 import org.eclipse.xtext.ui.editor.findrefs.IReferenceFinder;
 
+import com._1c.g5.v8.bm.core.IBmTransaction;
+import com._1c.g5.v8.bm.integration.AbstractBmTask;
+import com._1c.g5.v8.bm.integration.IBmModel;
 import com._1c.g5.v8.dt.bsl.model.DynamicFeatureAccess;
 import com._1c.g5.v8.dt.bsl.model.Invocation;
 import com._1c.g5.v8.dt.bsl.model.Method;
 import com._1c.g5.v8.dt.bsl.model.Module;
 import com._1c.g5.v8.dt.bsl.model.StaticFeatureAccess;
+import com._1c.g5.v8.dt.core.platform.IBmModelManager;
 
 import ru.aiedt.mcp.server.Activator;
 import ru.aiedt.mcp.server.wire.SchemaComposer;
+import ru.aiedt.mcp.server.wire.MarkdownContainment;
 import ru.aiedt.mcp.server.wire.JsonUtils;
 import ru.aiedt.mcp.server.toolkit.IMcpTool;
 import ru.aiedt.mcp.server.support.MarkdownTableHelper;
 import ru.aiedt.mcp.server.support.ProjectResolver;
 import ru.aiedt.mcp.server.support.modules.ModuleSources;
 import ru.aiedt.mcp.server.support.TextSuggest;
-import ru.aiedt.mcp.server.support.UiSync;
+import ru.aiedt.mcp.server.support.WatchForCancel;
 
 /**
  * Reports the call hierarchy of a BSL method: either the callers of a method (who invokes it) or its
@@ -178,7 +191,7 @@ public class CallHierarchyReader
                 + "a callee, then ask for its own callees."; //$NON-NLS-1$
         }
 
-        IProject project = ResourcesPlugin.getWorkspace().getRoot().getProject(projectName);
+        IProject project = project(projectName);
         if (project == null || !project.exists())
         {
             return "Error: " + ProjectResolver.describeNotFound(projectName); //$NON-NLS-1$
@@ -196,15 +209,23 @@ public class CallHierarchyReader
         final int levels = depth;
         try
         {
-            String answer = UiSync.call(() -> {
-                if (!DIRECTION_CALLERS.equals(dir))
-                {
-                    return findCallees(projectName, resolvedModulePath, methodName, maxResults);
-                }
-                return levels > 1
-                    ? findCallersTransitively(projectName, resolvedModulePath, methodName, maxResults, levels)
-                    : findCallers(projectName, resolvedModulePath, methodName, maxResults);
-            });
+            // Parsing and index traversal stay on the worker. Only the index sweep holds a BM
+            // transaction; neither target nor source AST loading belongs inside that transaction.
+            WatchForCancel watch = WatchForCancel.begin();
+            String answer;
+            if (!DIRECTION_CALLERS.equals(dir))
+            {
+                answer = findCallees(projectName, resolvedModulePath, methodName, maxResults, watch);
+            }
+            else if (levels > 1)
+            {
+                answer = findCallersTransitively(projectName, resolvedModulePath, methodName, maxResults,
+                    levels, watch);
+            }
+            else
+            {
+                answer = findCallers(projectName, resolvedModulePath, methodName, maxResults, watch);
+            }
             // The index this walks holds none of the modules a provider keeps outside it, and a
             // caller reading "nothing calls it" decides whether the method is safe to change on that.
             return ModuleSources.appendCoverage(project,
@@ -218,6 +239,64 @@ public class CallHierarchyReader
     }
 
     /**
+     * The project the walk reads. Overridable so a test can reach the module and index reads
+     * without a live EDT project. Not an MCP argument.
+     *
+     * @param projectName the project name from the call
+     * @return the project, or <code>null</code> when the workspace has none of that name
+     */
+    IProject project(String projectName)
+    {
+        if (projectName == null)
+        {
+            return null;
+        }
+        return ResourcesPlugin.getWorkspace().getRoot().getProject(projectName);
+    }
+
+    /**
+     * Loads the module the walk reads. Overridable so a test can record the thread of that read
+     * without a live model. Not an MCP argument.
+     *
+     * @param project the project
+     * @param modulePath the resolved module path
+     * @return the module, or <code>null</code> when it cannot be loaded
+     */
+    Module loadModule(IProject project, String modulePath)
+    {
+        return BslModuleAccess.loadModule(project, modulePath);
+    }
+
+    IResourceServiceProvider bslServices()
+    {
+        return IResourceServiceProvider.Registry.INSTANCE.getResourceServiceProvider(BslModuleAccess.BSL_LOOKUP_URI);
+    }
+
+    /**
+     * Owns the index transaction even when the finder exits without exhausting its iterator.
+     * Otherwise EDT can leave the iterator's implicit transaction bound to this thread on cancel.
+     */
+    void readIndex(IProject project, Runnable work)
+    {
+        Activator activator = Activator.getDefault();
+        IBmModelManager manager = activator == null ? null : activator.getBmModelManager();
+        IBmModel model = manager == null ? null : manager.getModel(project);
+        if (model == null)
+        {
+            throw new IllegalStateException("BM model not available for project " + project.getName()); //$NON-NLS-1$
+        }
+        model.executeReadonlyTask(new AbstractBmTask<Void>("call_hierarchy.index") //$NON-NLS-1$
+        {
+            @Override
+            public Void execute(IBmTransaction transaction, IProgressMonitor monitor)
+            {
+                work.run();
+                return null;
+            }
+        }, true);
+    }
+
+    /**
      * Finds every caller of the method through the Xtext reference index.
      *
      * @param projectName the project name
@@ -226,10 +305,11 @@ public class CallHierarchyReader
      * @param limit the maximum number of callers to collect
      * @return the formatted Markdown report, or the index failure when the walk produced no rows
      */
-    private String findCallers(String projectName, String modulePath, String methodName, int limit)
+    private String findCallers(String projectName, String modulePath, String methodName, int limit,
+        WatchForCancel watch)
     {
-        Harvest harvest = harvestCallers(projectName, modulePath, methodName, limit);
-        return renderCallers(harvest, modulePath, methodName, limit);
+        Harvest harvest = harvestCallers(projectName, modulePath, methodName, limit, watch);
+        return renderCallers(harvest, modulePath, methodName, limit, watch);
     }
 
     /**
@@ -243,16 +323,18 @@ public class CallHierarchyReader
      * @param limit the row cap
      * @return the error text, or the caller table
      */
-    private String renderCallers(Harvest harvest, String modulePath, String methodName, int limit)
+    private String renderCallers(Harvest harvest, String modulePath, String methodName, int limit,
+        WatchForCancel watch)
     {
-        if (harvest.error != null && harvest.callers.isEmpty())
+        String incomplete = incompleteReason(harvest.error, harvest.cancelled ? cancelled(watch) : null);
+        if (incomplete != null && harvest.callers.isEmpty())
         {
-            return harvest.error;
+            return incomplete;
         }
         String report = formatCallersOutput(modulePath, methodName, harvest.callers, limit, harvest.total);
-        if (harvest.error != null)
+        if (incomplete != null)
         {
-            return report + "\n**Incomplete:** " + harvest.error.replace("\n", " ") + "\n"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            return report + "\n**Incomplete:** " + incomplete.replace("\n", " ") + "\n"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         }
         return report;
     }
@@ -269,19 +351,33 @@ public class CallHierarchyReader
      * @param modulePath the resolved {@code src/}-relative module path
      * @param methodName the method name, case-insensitive
      * @param limit the maximum number of callers to collect
+     * @param watch the cancel signal of this call; a raised flag stops the index search
      * @return the rows, or a harvest carrying the reason there are none
      */
-    private Harvest harvestCallers(String projectName, String modulePath, String methodName, int limit)
+    private Harvest harvestCallers(String projectName, String modulePath, String methodName, int limit,
+        WatchForCancel watch)
     {
         Harvest harvest = new Harvest();
-        IProject project = ResourcesPlugin.getWorkspace().getRoot().getProject(projectName);
+        if (watch.raised())
+        {
+            harvest.cancelled = true;
+            return harvest;
+        }
+        IProject project = project(projectName);
         if (project == null || !project.exists())
         {
             harvest.error = "Error: " + ProjectResolver.describeNotFound(projectName); //$NON-NLS-1$
             return harvest;
         }
 
-        Module module = BslModuleAccess.loadModule(project, modulePath);
+        IFile target = project.getFile(new Path("src").append(modulePath)); //$NON-NLS-1$
+        long stamp = target.getModificationStamp();
+        Module module = loadModule(project, modulePath);
+        if (watch.raised())
+        {
+            harvest.cancelled = true;
+            return harvest;
+        }
         if (module == null)
         {
             harvest.error = "Error: could not load the EMF model for " + modulePath //$NON-NLS-1$
@@ -299,96 +395,158 @@ public class CallHierarchyReader
 
         URI methodUri = EcoreUtil.getURI(method);
 
-        IResourceServiceProvider rsp =
-            IResourceServiceProvider.Registry.INSTANCE.getResourceServiceProvider(BslModuleAccess.BSL_LOOKUP_URI);
-        if (rsp == null)
+        IResourceServiceProvider services = bslServices();
+        if (services == null)
         {
             harvest.error = "Error: the BSL resource service provider cannot be reached"; //$NON-NLS-1$
             return harvest;
         }
-
-        IReferenceFinder finder = rsp.get(IReferenceFinder.class);
+        IReferenceFinder finder = services.get(IReferenceFinder.class);
         if (finder == null)
         {
             harvest.error = "Error: the reference finder cannot be reached"; //$NON-NLS-1$
             return harvest;
         }
 
-        List<URI> targetURIs = new ArrayList<>();
-        targetURIs.add(methodUri);
-        final org.eclipse.emf.ecore.resource.ResourceSet sharedResourceSet =
-            new org.eclipse.emf.ecore.resource.impl.ResourceSetImpl();
-
-        try
+        List<URI> sources = collectFromIndex(project, finder, methodUri, harvest, limit, watch);
+        if (!harvest.cancelled && harvest.error == null && target.getModificationStamp() != stamp)
         {
-            org.eclipse.xtext.resource.XtextResourceFactory factory =
-                rsp.get(org.eclipse.xtext.resource.XtextResourceFactory.class);
-            if (factory != null)
-            {
-                sharedResourceSet.getResourceFactoryRegistry().getExtensionToFactoryMap().put("bsl", factory); //$NON-NLS-1$
-            }
+            harvest.error = "Error: the target module changed during the reference search; retry after EDT updates the index"; //$NON-NLS-1$
         }
-        catch (Exception e)
+        if (!sources.isEmpty())
         {
-            Activator.logWarning("Registering the XtextResourceFactory failed: " + e.getMessage()); //$NON-NLS-1$
+            readCallerDetails(sources, services, harvest, watch);
         }
-
-        try
-        {
-            collectFromIndex(finder, targetURIs, sharedResourceSet, harvest, limit);
-        }
-        finally
-        {
-            for (org.eclipse.emf.ecore.resource.Resource res : sharedResourceSet.getResources())
-            {
-                try
-                {
-                    res.unload();
-                }
-                catch (Exception ignore)
-                {
-                    // best-effort cleanup
-                }
-            }
-            sharedResourceSet.getResources().clear();
-        }
-
         return harvest;
     }
 
-    /**
-     * Asks the index for every caller. A failure is stored on the harvest so both the direct
-     * report and the transitive walk say the list is incomplete, instead of answering that
-     * nothing calls the method.
-     *
-     * @param finder the reference index
-     * @param targetURIs the methods whose callers are wanted
-     * @param sharedResourceSet the set caller details are read from
-     * @param harvest where the rows and any failure are recorded
-     * @param limit how many callers to keep
-     */
-    private void collectFromIndex(IReferenceFinder finder, List<URI> targetURIs,
-        org.eclipse.emf.ecore.resource.ResourceSet sharedResourceSet, Harvest harvest, int limit)
+    private List<URI> collectFromIndex(IProject project, IReferenceFinder finder, URI targetUri,
+        Harvest harvest, int limit, WatchForCancel watch)
     {
+        List<URI> sources = new ArrayList<>();
+        if (watch.raised())
+        {
+            harvest.cancelled = true;
+            return sources;
+        }
         try
         {
-            finder.findAllReferences(targetURIs, null, (IReferenceDescription refDesc) -> {
-                harvest.total++;
-                if (harvest.callers.size() < limit)
+            readIndex(project, () -> finder.findAllReferences(Collections.singletonList(targetUri), null, ref -> {
+                synchronized (sources)
                 {
-                    CallerInfo caller = extractCallerInfo(refDesc, sharedResourceSet);
-                    if (caller != null)
+                    if (!watch.raised())
                     {
-                        harvest.callers.add(caller);
+                        harvest.total++;
+                        URI source = ref.getSourceEObjectUri();
+                        if (source != null && sources.size() < limit)
+                        {
+                            sources.add(source);
+                        }
                     }
                 }
-            }, new NullProgressMonitor());
+            }, new NullProgressMonitor()
+            {
+                @Override
+                public boolean isCanceled()
+                {
+                    return watch.raised();
+                }
+            }));
+            harvest.cancelled = watch.raised();
         }
         catch (Exception e)
         {
-            Activator.logError("Collecting callers raised an exception", e); //$NON-NLS-1$
-            harvest.error = indexFailure(e);
+            harvest.cancelled = watch.raised();
+            if (!harvest.cancelled || !isCancellation(e))
+            {
+                Activator.logError("Collecting callers raised an exception", e); //$NON-NLS-1$
+                harvest.error = indexFailure(e);
+            }
         }
+        synchronized (sources)
+        {
+            return List.copyOf(sources);
+        }
+    }
+
+    private static boolean isCancellation(Throwable cause)
+    {
+        while (cause != null)
+        {
+            if (cause instanceof OperationCanceledException)
+            {
+                return true;
+            }
+            cause = cause.getCause();
+        }
+        return false;
+    }
+
+    private void readCallerDetails(List<URI> sources, IResourceServiceProvider services, Harvest harvest,
+        WatchForCancel watch)
+    {
+        ResourceSet resources = new ResourceSetImpl();
+        try
+        {
+            if (!watch.raised())
+            {
+                try
+                {
+                    XtextResourceFactory factory = services.get(XtextResourceFactory.class);
+                    if (factory != null)
+                    {
+                        resources.getResourceFactoryRegistry().getExtensionToFactoryMap().put("bsl", factory); //$NON-NLS-1$
+                    }
+                }
+                catch (Exception e)
+                {
+                    Activator.logWarning("Registering the XtextResourceFactory failed: " + e.getMessage()); //$NON-NLS-1$
+                }
+            }
+            for (URI source : sources)
+            {
+                if (watch.raised())
+                {
+                    harvest.callers.add(callerPath(source));
+                }
+                else
+                {
+                    harvest.callers.add(callerOf(source, resources));
+                }
+            }
+            harvest.cancelled |= watch.raised();
+        }
+        finally
+        {
+            for (Resource resource : List.copyOf(resources.getResources()))
+            {
+                try
+                {
+                    resource.unload();
+                }
+                catch (Exception ignore)
+                {
+                    // Best-effort cleanup of this call's private AST resources.
+                }
+            }
+            resources.getResources().clear();
+        }
+    }
+
+    /**
+     * The note a cancelled walk carries, so an empty table is not read as "nothing calls this".
+     *
+     * @param watch the watch that observed the cancel
+     * @return the error line stored on the harvest
+     */
+    private static String cancelled(WatchForCancel watch)
+    {
+        String note = watch.note("modules"); //$NON-NLS-1$
+        if (note == null)
+        {
+            note = "cancelled by the operator; what is below is what had been found by then, not the whole answer"; //$NON-NLS-1$
+        }
+        return "Error: " + note; //$NON-NLS-1$
     }
 
     /**
@@ -407,30 +565,21 @@ public class CallHierarchyReader
         return "Error: collecting callers failed: " + detail; //$NON-NLS-1$
     }
 
-    /**
-     * Extracts the caller's module path, enclosing method, line and call snippet from a reference
-     * description, resolving the source EObject through the shared resource set.
-     *
-     * @param refDesc the reference description
-     * @param sharedResourceSet the shared resource set used to load source resources
-     * @return the caller info, or {@code null} when the reference has no source EObject
-     */
-    private CallerInfo extractCallerInfo(IReferenceDescription refDesc,
-        org.eclipse.emf.ecore.resource.ResourceSet sharedResourceSet)
+    private static CallerInfo callerPath(URI source)
     {
-        URI sourceUri = refDesc.getSourceEObjectUri();
-        if (sourceUri == null)
-        {
-            return null;
-        }
-
         CallerInfo caller = new CallerInfo();
-        caller.modulePath = BslModuleAccess.extractModulePath(sourceUri.path());
+        caller.modulePath = BslModuleAccess.extractModulePath(source.path());
+        return caller;
+    }
 
+    /** Resolves a source URI against this walk's private AST resources. */
+    CallerInfo callerOf(URI sourceUri, ResourceSet resources)
+    {
+        CallerInfo caller = callerPath(sourceUri);
         try
         {
             URI resourceUri = sourceUri.trimFragment();
-            org.eclipse.emf.ecore.resource.Resource resource = sharedResourceSet.getResource(resourceUri, true);
+            Resource resource = resources.getResource(resourceUri, true);
             if (resource != null && sourceUri.fragment() != null)
             {
                 EObject eObject = resource.getEObject(sourceUri.fragment());
@@ -543,17 +692,27 @@ public class CallHierarchyReader
      * @param modulePath the resolved {@code src/}-relative module path
      * @param methodName the method name, case-insensitive
      * @param limit the maximum number of callees to collect
+     * @param watch the cancel signal of this call; a raised flag stops the walk before it reads
      * @return the formatted Markdown report
      */
-    private String findCallees(String projectName, String modulePath, String methodName, int limit)
+    private String findCallees(String projectName, String modulePath, String methodName, int limit,
+        WatchForCancel watch)
     {
-        IProject project = ResourcesPlugin.getWorkspace().getRoot().getProject(projectName);
+        if (watch.raised())
+        {
+            return cancelled(watch);
+        }
+        IProject project = project(projectName);
         if (project == null || !project.exists())
         {
             return "Error: " + ProjectResolver.describeNotFound(projectName); //$NON-NLS-1$
         }
 
-        Module module = BslModuleAccess.loadModule(project, modulePath);
+        Module module = loadModule(project, modulePath);
+        if (watch.raised())
+        {
+            return cancelled(watch);
+        }
         if (module == null)
         {
             return "Error: could not load the EMF model for " + modulePath //$NON-NLS-1$
@@ -571,6 +730,10 @@ public class CallHierarchyReader
         Iterator<EObject> iter = method.eAllContents();
         while (iter.hasNext())
         {
+            if (watch.raised())
+            {
+                break;
+            }
             EObject obj = iter.next();
             String calledName = null;
             int line = 0;
@@ -614,6 +777,15 @@ public class CallHierarchyReader
                 }
             }
         }
+        if (watch.raised())
+        {
+            if (callees.isEmpty())
+            {
+                return cancelled(watch);
+            }
+            return formatCalleesOutput(modulePath, methodName, callees, limit, totalInvocations)
+                + "\n**Incomplete:** " + cancelled(watch) + "\n"; //$NON-NLS-1$ //$NON-NLS-2$
+        }
         return formatCalleesOutput(modulePath, methodName, callees, limit, totalInvocations);
     }
 
@@ -631,10 +803,11 @@ public class CallHierarchyReader
      * @param methodName the starting method
      * @param limit the most rows to collect in total, across every level
      * @param depth how many levels to walk
+     * @param watch the cancel signal of this call; a raised flag stops before the next module is read
      * @return the report
      */
     private String findCallersTransitively(String projectName, String modulePath, String methodName,
-        int limit, int depth)
+        int limit, int depth, WatchForCancel watch)
     {
         List<CallerInfo> collected = new ArrayList<>();
         Set<String> seen = new HashSet<>();
@@ -644,12 +817,13 @@ public class CallHierarchyReader
         String firstError = null;
         int reachedDepth = 0;
 
+        boolean cancelled = false;
         for (int level = 1; level <= depth && !frontier.isEmpty() && collected.size() < limit; level++)
         {
             List<String[]> next = new ArrayList<>();
             for (String[] target : frontier)
             {
-                if (collected.size() >= limit)
+                if (collected.size() >= limit || (cancelled = watch.raised()))
                 {
                     break;
                 }
@@ -657,16 +831,18 @@ public class CallHierarchyReader
                 // after, so a method called twenty times from one module would otherwise spend
                 // twenty of the remaining slots to contribute one row - and the next distinct
                 // caller would never be reached.
-                Harvest harvest = harvestCallers(projectName, target[0], target[1], limit);
+                Harvest harvest = harvestCallers(projectName, target[0], target[1], limit, watch);
+                cancelled = harvest.cancelled;
                 if (harvest.error != null)
                 {
-                    // One unreadable module must not lose the whole walk - the rest of the frontier
-                    // is still worth following, and the reason is reported at the end.
                     if (firstError == null)
                     {
                         firstError = harvest.error;
                     }
-                    continue;
+                    if (!cancelled)
+                    {
+                        continue;
+                    }
                 }
                 for (CallerInfo caller : harvest.callers)
                 {
@@ -694,12 +870,24 @@ public class CallHierarchyReader
                         }
                     }
                 }
-                reachedDepth = Math.max(reachedDepth, level);
+                if (!cancelled || !harvest.callers.isEmpty())
+                {
+                    reachedDepth = Math.max(reachedDepth, level);
+                }
+                if (cancelled)
+                {
+                    break;
+                }
             }
             frontier = next;
+            if (cancelled)
+            {
+                break;
+            }
         }
         return finishTransitive(modulePath, methodName, collected, limit, depth, reachedDepth,
-            !frontier.isEmpty() && collected.size() >= limit, firstError);
+            !cancelled && !frontier.isEmpty() && collected.size() >= limit, firstError,
+            cancelled ? cancelled(watch) : null);
     }
 
     /**
@@ -713,18 +901,29 @@ public class CallHierarchyReader
      * @param requestedDepth how deep the caller asked to go
      * @param reachedDepth how deep the walk got
      * @param stoppedByLimit whether the limit ended the walk
-     * @param firstError the first index failure, or {@code null} when there was none
+     * @param firstError the first failure, or {@code null} when there was none
+     * @param cancellation the cancellation note, or {@code null} when the operator did not cancel
      * @return the failure text when the walk has no rows, otherwise the table
      */
     private String finishTransitive(String modulePath, String methodName, List<CallerInfo> callers,
-        int limit, int requestedDepth, int reachedDepth, boolean stoppedByLimit, String firstError)
+        int limit, int requestedDepth, int reachedDepth, boolean stoppedByLimit, String firstError,
+        String cancellation)
     {
-        if (callers.isEmpty() && firstError != null)
+        if (callers.isEmpty() && (firstError != null || cancellation != null))
+        {
+            return incompleteReason(firstError, cancellation);
+        }
+        return formatTransitiveOutput(modulePath, methodName, callers, limit, requestedDepth, reachedDepth,
+            stoppedByLimit, firstError, cancellation);
+    }
+
+    private static String incompleteReason(String firstError, String cancellation)
+    {
+        if (cancellation == null)
         {
             return firstError;
         }
-        return formatTransitiveOutput(modulePath, methodName, callers, limit, requestedDepth, reachedDepth,
-            stoppedByLimit, firstError);
+        return firstError == null ? cancellation : cancellation + "\n" + firstError; //$NON-NLS-1$
     }
 
     /**
@@ -751,14 +950,16 @@ public class CallHierarchyReader
      * @param reachedDepth how deep the walk actually got
      * @param stoppedByLimit whether the limit, rather than the depth, ended the walk
      * @param partialReason the first error met on the way, or {@code null} when there was none
+     * @param cancellation the cancellation note, or {@code null} when the operator did not cancel
      * @return the Markdown report
      */
     private String formatTransitiveOutput(String modulePath, String methodName,
         List<CallerInfo> callers, int limit, int requestedDepth, int reachedDepth,
-        boolean stoppedByLimit, String partialReason)
+        boolean stoppedByLimit, String partialReason, String cancellation)
     {
         StringBuilder sb = new StringBuilder();
-        sb.append("## Method Call Graph: ").append(modulePath).append(" :: ").append(methodName) //$NON-NLS-1$ //$NON-NLS-2$
+        sb.append("## Method Call Graph: ").append(MarkdownContainment.data(modulePath)).append(" :: ") //$NON-NLS-1$
+            .append(MarkdownContainment.data(methodName)) //$NON-NLS-1$ //$NON-NLS-2$
             .append("\n\n"); //$NON-NLS-1$
         sb.append("**Direction:** callers, followed ").append(reachedDepth) //$NON-NLS-1$
             .append(" level").append(reachedDepth == 1 ? "" : "s") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
@@ -769,7 +970,12 @@ public class CallHierarchyReader
             sb.append(" (the limit stopped the walk; raise `limit` or lower `depth`)"); //$NON-NLS-1$
         }
         sb.append("\n\n"); //$NON-NLS-1$
-        if (partialReason != null)
+        if (cancellation != null)
+        {
+            sb.append("**Incomplete:** ") //$NON-NLS-1$
+                .append(incompleteReason(partialReason, cancellation).replace("\n", " ")).append("\n\n"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        }
+        else if (partialReason != null)
         {
             // Said rather than left out. A walk that lost a branch to an error and reports only its
             // survivors is indistinguishable from a complete walk, and somebody deciding whether a
@@ -809,7 +1015,9 @@ public class CallHierarchyReader
     {
         String error;
 
-        List<CallerInfo> callers = new ArrayList<>();
+        boolean cancelled;
+
+        final List<CallerInfo> callers = new ArrayList<>();
 
         int total;
     }
@@ -828,7 +1036,8 @@ public class CallHierarchyReader
         int totalReferences)
     {
         StringBuilder sb = new StringBuilder();
-        sb.append("## Method Call Graph: ").append(modulePath).append(" :: ").append(methodName).append("\n\n"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        sb.append("## Method Call Graph: ").append(MarkdownContainment.data(modulePath)).append(" :: ") //$NON-NLS-1$
+            .append(MarkdownContainment.data(methodName)).append("\n\n"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         sb.append("**Direction:** callers (methods that invoke this one)\n"); //$NON-NLS-1$
         sb.append("**References found:** ").append(totalReferences); //$NON-NLS-1$
         if (callers.size() < totalReferences)
@@ -839,6 +1048,9 @@ public class CallHierarchyReader
 
         if (callers.isEmpty())
         {
+            // Reached only when the walk has no cancel and no index failure. Those answers are
+            // returned before this table is built, so an empty remainder is not named as if the
+            // method had no callers.
             sb.append("Nothing calls this method.\n"); //$NON-NLS-1$
             return sb.toString();
         }
@@ -875,7 +1087,8 @@ public class CallHierarchyReader
         int totalInvocations)
     {
         StringBuilder sb = new StringBuilder();
-        sb.append("## Method Call Graph: ").append(modulePath).append(" :: ").append(methodName).append("\n\n"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        sb.append("## Method Call Graph: ").append(MarkdownContainment.data(modulePath)).append(" :: ") //$NON-NLS-1$
+            .append(MarkdownContainment.data(methodName)).append("\n\n"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         sb.append("**Direction:** callees (methods this one invokes)\n"); //$NON-NLS-1$
         sb.append("**Calls found:** ").append(totalInvocations); //$NON-NLS-1$
         if (callees.size() < totalInvocations)
@@ -905,8 +1118,8 @@ public class CallHierarchyReader
         return sb.toString();
     }
 
-    /** Collected information about one caller of the target method. */
-    private static class CallerInfo
+    /** Collected information about one caller of the target method. Package-visible for the walk tests. */
+    static class CallerInfo
     {
         /** {@code src/}-relative module path of the caller. */
         String modulePath;

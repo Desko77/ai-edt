@@ -138,7 +138,7 @@ and handler checks take place during the actual import.
 
 - `purpose`: `ItemForm` (default for an object), `ListForm` (default for a register), `ChoiceForm`,
   `FolderForm`, `RecordForm`, `RecordSetForm` or `None`.
-- An omitted `synonym` is generated from the form name; `title` defaults to that synonym.
+- An omitted `synonym` is generated from the form name by the shared metadata rule (CamelCase words, acronyms kept, the configuration's own `namePrefix` removed only when text remains); `title` defaults to the resulting synonym. It is stored under `language`, which defaults to the configuration's default language, with `ru` as fallback. The answer reports `synonymSource`.
 - `width` 500 to 1000 (default 500, or 820 with two columns); `height` 350 to 700 (default: the
   content, at least 350).
 - `columns`: `1`, `2` or `auto` (default `auto`: 2 when the form lays out a header with more than 12 attributes, otherwise 1).

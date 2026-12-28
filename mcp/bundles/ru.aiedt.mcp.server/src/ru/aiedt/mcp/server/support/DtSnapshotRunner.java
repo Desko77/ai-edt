@@ -456,6 +456,17 @@ public final class DtSnapshotRunner
         }
         else
         {
+            ExportVerification.Before before = ExportVerification.captureFile(path);
+            if (!before.isReadable())
+            {
+                // Without a baseline there is nothing this call's write could be proven against.
+                // The refusal comes before the run is registered, the infobase is claimed or the
+                // platform is called, so an unreadable state starts neither a write nor an export.
+                return ToolResult.error("The export was not started: " + before.getReadError()) //$NON-NLS-1$
+                    .put("operation", operation) //$NON-NLS-1$
+                    .put("path", path.toString()) //$NON-NLS-1$
+                    .put(ErrorTags.INVALID_OUTPUT_PATH.wire(), Boolean.TRUE).toJson();
+            }
             String occupied = destinationProblem(path);
             if (occupied != null)
             {
@@ -678,6 +689,14 @@ public final class DtSnapshotRunner
                     ErrorTags.OUTPUT_DIRECTORY_ERROR.wire());
             }
         }
+        ExportVerification.Before before = ExportVerification.captureFile(dest);
+        if (!backup && !before.isReadable())
+        {
+            // A dump may not start when the state of its destination cannot be captured: without
+            // that baseline the write could not be proven. A load's backup keeps its own path.
+            return new WriteFailure("The export was not started: " + before.getReadError(), //$NON-NLS-1$
+                ErrorTags.INVALID_OUTPUT_PATH.wire());
+        }
         Path temp;
         try
         {
@@ -738,6 +757,16 @@ public final class DtSnapshotRunner
             return new WriteFailure("The dump succeeded but its file could not be placed at " //$NON-NLS-1$
                 + dest + ": " + ThickClientLaunch.oneLine(ThickClientLaunch.causeChainText(e)), //$NON-NLS-1$
                 ErrorTags.OUTPUT_DIRECTORY_ERROR.wire());
+        }
+        ExportVerification.Result proof = ExportVerification.verifyFile(dest, before);
+        out.sizeBytes = proof.sizeBytes;
+        out.modifiedAt = proof.modifiedAt;
+        out.exportDisposition = proof.disposition;
+        out.exportVerified = proof.verified;
+        if (!proof.verified)
+        {
+            return new WriteFailure("the export reported success, but this call's write could not be "
+                + "confirmed at " + dest + ": " + proof.reason, ErrorTags.OUTPUT_MISSING.wire()); //$NON-NLS-1$ //$NON-NLS-2$
         }
         return null;
     }
@@ -919,6 +948,22 @@ public final class DtSnapshotRunner
                 failed.put("backup", out.backupPath.toString()) //$NON-NLS-1$
                     .put("backupSizeBytes", out.backupSizeBytes); //$NON-NLS-1$
             }
+            if (EXPORT_OPERATION.equals(operation))
+            {
+                failed.put("exportVerified", Boolean.FALSE); //$NON-NLS-1$
+                if (out.exportDisposition != null)
+                {
+                    failed.put("exportDisposition", out.exportDisposition); //$NON-NLS-1$
+                }
+                if (out.sizeBytes > 0)
+                {
+                    failed.put("sizeBytes", out.sizeBytes); //$NON-NLS-1$
+                }
+                if (out.modifiedAt != null)
+                {
+                    failed.put("modifiedAt", out.modifiedAt); //$NON-NLS-1$
+                }
+            }
             return failed.toJson();
         }
         ToolResult ok = ToolResult.success()
@@ -928,6 +973,15 @@ public final class DtSnapshotRunner
             .put("sizeBytes", out.sizeBytes) //$NON-NLS-1$
             .put("durationMs", out.durationMs) //$NON-NLS-1$
             .put("infobase", out.infobaseName); //$NON-NLS-1$
+        if (EXPORT_OPERATION.equals(operation))
+        {
+            ok.put("exportVerified", out.exportVerified) //$NON-NLS-1$
+                .put("exportDisposition", out.exportDisposition); //$NON-NLS-1$
+            if (out.modifiedAt != null)
+            {
+                ok.put("modifiedAt", out.modifiedAt); //$NON-NLS-1$
+            }
+        }
         if (out.backupPath != null)
         {
             ok.put("backup", out.backupPath.toString()) //$NON-NLS-1$
@@ -1105,6 +1159,15 @@ public final class DtSnapshotRunner
 
         /** The product's size in bytes. */
         long sizeBytes;
+
+        /** Whether this call's write to {@link #path} was proven by comparing before and after. */
+        boolean exportVerified;
+
+        /** {@link ExportVerification#CREATED} or {@link ExportVerification#OVERWRITTEN} when verified. */
+        String exportDisposition;
+
+        /** Modification time of the product after the write, ISO-8601, or {@code null}. */
+        String modifiedAt;
 
         /** How long the run took, in milliseconds. */
         long durationMs;

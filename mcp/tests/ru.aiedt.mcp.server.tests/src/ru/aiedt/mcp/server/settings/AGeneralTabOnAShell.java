@@ -17,6 +17,7 @@ import java.util.Map;
 import org.eclipse.jface.preference.IPreferenceStore;
 import org.eclipse.swt.SWT;
 import org.eclipse.swt.custom.CTabFolder;
+import org.eclipse.swt.widgets.Button;
 import org.eclipse.swt.widgets.Composite;
 import org.eclipse.swt.widgets.Control;
 import org.eclipse.swt.widgets.Display;
@@ -58,6 +59,7 @@ final class AGeneralTabOnAShell implements AutoCloseable
             PrefKeys.PREF_HISTORY_DISK_PATH, PrefKeys.PREF_UPKEEP_ENABLED,
             PrefKeys.PREF_UPKEEP_SITE_URL, PrefKeys.PREF_UPKEEP_INTERVAL_HOURS,
             PrefKeys.PREF_UPKEEP_NOTIFY_POPUP, PrefKeys.PREF_UPKEEP_ALLOW_LOCAL_SITE,
+            PrefKeys.PREF_UPKEEP_LOCAL_SOURCE,
             PrefKeys.PREF_MARKERS_SHOW_IN_NAVIGATOR, PrefKeys.PREF_MARKERS_DECORATION_STYLE,
             PrefKeys.LEGACY_MARKERS_SHOW_IN_NAVIGATOR, PrefKeys.LEGACY_MARKERS_DECORATION_STYLE};
 
@@ -68,6 +70,8 @@ final class AGeneralTabOnAShell implements AutoCloseable
     private final IPreferenceStore store;
 
     private final Map<String, String> before = new LinkedHashMap<>();
+
+    private final Map<String, Boolean> wasDefault = new LinkedHashMap<>();
 
     /**
      * Opens a tab with the store set as the caller asks.
@@ -97,6 +101,7 @@ final class AGeneralTabOnAShell implements AutoCloseable
         for (String key : WRITTEN)
         {
             before.put(key, store.getString(key));
+            wasDefault.put(key, Boolean.valueOf(store.isDefault(key)));
         }
         // The token is the one field whose save reaches a store of its own; away from the real one it
         // stays out of the workspace.
@@ -156,6 +161,25 @@ final class AGeneralTabOnAShell implements AutoCloseable
     }
 
     /**
+     * The button showing a given label.
+     *
+     * @param label the label the button was built with
+     * @return the button
+     */
+    Button buttonLabelled(String label)
+    {
+        for (Control control : fields())
+        {
+            if (control instanceof Button && label.equals(((Button) control).getText()))
+            {
+                return (Button) control;
+            }
+        }
+        fail("no button on the tab is labelled " + label); //$NON-NLS-1$
+        return null;
+    }
+
+    /**
      * The text field showing a given text.
      *
      * @param text the text the field was built with
@@ -181,7 +205,14 @@ final class AGeneralTabOnAShell implements AutoCloseable
         shell.dispose();
         for (Map.Entry<String, String> entry : before.entrySet())
         {
-            store.setValue(entry.getKey(), entry.getValue());
+            if (Boolean.TRUE.equals(wasDefault.get(entry.getKey())))
+            {
+                store.setToDefault(entry.getKey());
+            }
+            else
+            {
+                store.setValue(entry.getKey(), entry.getValue());
+            }
         }
         McpAuth.useStore(null);
         McpAuth.forgetPublished();

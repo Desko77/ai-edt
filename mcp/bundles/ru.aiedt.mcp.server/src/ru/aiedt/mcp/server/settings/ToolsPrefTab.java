@@ -59,8 +59,9 @@ import ru.aiedt.mcp.server.toolkit.McpToolCatalog;
  * {@link CheckboxTreeViewer} will not tick a child whose group is collapsed, so the widget cannot be
  * trusted to remember. A second buffer holds the unlisted set - the tools a preset hides from
  * <code>tools/list</code> yet leaves callable - which has no per-leaf visual yet, so an
- * unlisted-but-enabled tool still shows as checked. A change to either set restarts the server on OK;
- * changing a spinner does not.
+ * unlisted-but-enabled tool still shows as checked. A change to either set restarts the server on
+ * OK - except while a session preset from the environment is in force, when the save changes only
+ * what the next start uses. Changing a spinner does not restart the server.
  * </p>
  */
 public class ToolsPrefTab
@@ -74,6 +75,8 @@ public class ToolsPrefTab
     private static final String HINT_TEXT = "Choose a tool or group to view its description."; //$NON-NLS-1$
 
     private final Composite control;
+
+    private final ToolSettingsStore settingsStore;
 
     private final HashSet<String> disabledTools;
 
@@ -108,8 +111,22 @@ public class ToolsPrefTab
      */
     public ToolsPrefTab(Composite parent)
     {
-        disabledTools = new HashSet<>(ToolSettingsStore.getInstance().getDisabledTools());
-        unlistedTools = new HashSet<>(ToolSettingsStore.getInstance().getUnlistedTools());
+        this(parent, ToolSettingsStore.getInstance());
+    }
+
+    /**
+     * Builds the tab against the given settings service. The edit buffers start from the saved
+     * selection - not the session preset, which the page only announces, because a save must leave
+     * the user's stored choice intact.
+     *
+     * @param parent the tab folder to build into
+     * @param settingsStore the settings service, including any session preset in force
+     */
+    ToolsPrefTab(Composite parent, ToolSettingsStore settingsStore)
+    {
+        this.settingsStore = settingsStore;
+        disabledTools = new HashSet<>(settingsStore.getSavedDisabledTools());
+        unlistedTools = new HashSet<>(settingsStore.getSavedUnlistedTools());
         seedPendingValues();
 
         control = new Composite(parent, SWT.NONE);
@@ -146,34 +163,34 @@ public class ToolsPrefTab
     /**
      * Tells whether the disabled set or the unlisted set differs from what is stored. Only these - not
      * a changed spinner - count, which is why editing a parameter and pressing OK does not restart the
-     * server.
+     * server. While a session preset from the environment is in force the page still saves a change
+     * for the next start, but does not restart the running server for it.
      *
      * @return <code>true</code> when either the callable or the listed set of tools has changed
      */
     public boolean hasChanges()
     {
-        ToolSettingsStore store = ToolSettingsStore.getInstance();
-        return !disabledTools.equals(store.getDisabledTools())
-            || !unlistedTools.equals(store.getUnlistedTools());
+        return !disabledTools.equals(settingsStore.getSavedDisabledTools())
+            || !unlistedTools.equals(settingsStore.getSavedUnlistedTools());
     }
 
     /**
      * Writes the edit buffers to the store: the disabled set and the unlisted set, then every
-     * parameter that was touched (untouched ones equal the default and so write nothing).
+     * parameter that was touched (untouched ones equal the default and so write nothing). A session
+     * preset in force is not written: the stored selection is the user's choice for the next start.
      */
     public void performOk()
     {
         savePendingSpinnerValues();
-        ToolSettingsStore store = ToolSettingsStore.getInstance();
-        store.setDisabledTools(disabledTools);
-        store.setUnlistedTools(unlistedTools);
+        settingsStore.setDisabledTools(disabledTools);
+        settingsStore.setUnlistedTools(unlistedTools);
         // The combo shows which preset the ticks amount to, and that is what gets recorded, so a
         // preset chosen here survives a version that adds tools: without it the store would keep the
         // names alone, and anything added later would be in nobody's list and default to switched on.
         ToolProfile chosen = ToolProfile.matchPreset(disabledTools, unlistedTools);
         if (chosen != ToolProfile.CUSTOM)
         {
-            store.applyPreset(chosen);
+            settingsStore.applyPreset(chosen);
         }
 
         ToolParamSettings parameters = ToolParamSettings.getInstance();
@@ -261,6 +278,13 @@ public class ToolsPrefTab
         layout.marginHeight = 5;
         left.setLayout(layout);
 
+        String sessionNotice = settingsStore.getSessionPresetNotice();
+        if (!sessionNotice.isEmpty())
+        {
+            Label notice = new Label(left, SWT.WRAP);
+            notice.setText(sessionNotice);
+            notice.setLayoutData(new GridData(SWT.FILL, SWT.TOP, true, false));
+        }
         createPresetBar(left);
         createTree(left);
 
@@ -302,7 +326,8 @@ public class ToolsPrefTab
         }));
 
         Label presetLabel = new Label(bar, SWT.NONE);
-        presetLabel.setText("Preset:"); //$NON-NLS-1$
+        presetLabel.setText(settingsStore.getSessionPreset() != null
+            ? "Saved preset:" : "Preset:"); //$NON-NLS-1$ //$NON-NLS-2$
 
         presetCombo = new Combo(bar, SWT.READ_ONLY);
         for (ToolProfile preset : ToolProfile.values())

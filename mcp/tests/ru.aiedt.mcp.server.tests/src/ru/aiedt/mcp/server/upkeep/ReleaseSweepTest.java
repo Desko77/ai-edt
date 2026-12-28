@@ -15,6 +15,8 @@ import static org.junit.Assert.assertTrue;
 
 import java.net.URI;
 
+import org.eclipse.core.runtime.IStatus;
+import org.eclipse.core.runtime.NullProgressMonitor;
 import org.eclipse.equinox.p2.metadata.Version;
 import org.eclipse.jface.preference.PreferenceStore;
 import org.junit.Test;
@@ -48,7 +50,7 @@ public class ReleaseSweepTest
     private static final long MINUTE = 60L * 1000L;
 
     @Test
-    public void aFreshInstallationHasNothingToWatch()
+    public void anUninitializedStoreHasNothingToWatch()
     {
         Schedule schedule = ReleaseSweep.read(new PreferenceStore());
         assertFalse(schedule.runnable());
@@ -69,14 +71,16 @@ public class ReleaseSweepTest
     public void aConfiguredSiteRunsOnlyOnceTheFeatureIsSwitchedOn()
     {
         PreferenceStore store = new PreferenceStore();
+        store.setDefault(PrefKeys.PREF_UPKEEP_ENABLED, PrefKeys.DEFAULT_UPKEEP_ENABLED);
         store.setValue(PrefKeys.PREF_UPKEEP_SITE_URL, SITE);
+        store.setValue(PrefKeys.PREF_UPKEEP_ENABLED, false);
 
         Schedule off = ReleaseSweep.read(store);
         assertFalse(off.runnable());
         // Dormant, not "awaiting an answer": the address is fine, nobody asked for it to be used.
         assertEquals(State.DORMANT, off.startingPoint().state());
 
-        store.setValue(PrefKeys.PREF_UPKEEP_ENABLED, true);
+        store.setToDefault(PrefKeys.PREF_UPKEEP_ENABLED);
         Schedule on = ReleaseSweep.read(store);
         assertTrue(on.runnable());
         assertEquals(State.NO_DATA, on.startingPoint().state());
@@ -178,6 +182,8 @@ public class ReleaseSweepTest
         assertTrue(ReleaseSweep.affectsSchedule(PrefKeys.PREF_UPKEEP_INTERVAL_HOURS));
         assertTrue(ReleaseSweep.affectsSchedule(PrefKeys.PREF_UPKEEP_STARTUP_DELAY_MINUTES));
         assertTrue(ReleaseSweep.affectsSchedule(PrefKeys.PREF_UPKEEP_ALLOW_LOCAL_SITE));
+        assertFalse("local-source selection must not reschedule the saved-site watcher", //$NON-NLS-1$
+            ReleaseSweep.affectsSchedule(PrefKeys.PREF_UPKEEP_LOCAL_SOURCE));
     }
 
     @Test
@@ -185,6 +191,11 @@ public class ReleaseSweepTest
     {
         assertTrue(ReleaseSweep.invalidatesOffer(PrefKeys.PREF_UPKEEP_SITE_URL));
         assertTrue(ReleaseSweep.invalidatesOffer(PrefKeys.PREF_UPKEEP_ALLOW_LOCAL_SITE));
+        assertFalse("local-source selection invalidates only local offers", //$NON-NLS-1$
+            ReleaseSweep.invalidatesOffer(PrefKeys.PREF_UPKEEP_LOCAL_SOURCE));
+        assertTrue("local-source selection invalidates local offers", //$NON-NLS-1$
+            ReleaseSweep.invalidatesLocalOffer(PrefKeys.PREF_UPKEEP_LOCAL_SOURCE));
+        assertFalse(ReleaseSweep.invalidatesLocalOffer(PrefKeys.PREF_UPKEEP_SITE_URL));
         // A new interval moves the next question without making the last answer wrong.
         assertFalse(ReleaseSweep.invalidatesOffer(PrefKeys.PREF_UPKEEP_INTERVAL_HOURS));
         assertFalse(ReleaseSweep.invalidatesOffer(PrefKeys.PREF_UPKEEP_STARTUP_DELAY_MINUTES));
@@ -208,6 +219,10 @@ public class ReleaseSweepTest
         // failure there would read back next session as a completed check, and the short retry the
         // failure earned would silently become the full interval.
         assertFalse(ReleaseSweep.recordsAnswer(State.CHECK_FAILED));
+        assertFalse("a cancelled attempt is not an answer either", //$NON-NLS-1$
+            ReleaseSweep.recordsAnswer(State.CANCELLED));
+        assertFalse("a timed out attempt is not an answer either", //$NON-NLS-1$
+            ReleaseSweep.recordsAnswer(State.TIMED_OUT));
         assertTrue(ReleaseSweep.recordsAnswer(State.UP_TO_DATE));
         assertTrue(ReleaseSweep.recordsAnswer(State.UPDATE_AVAILABLE));
     }
@@ -229,17 +244,20 @@ public class ReleaseSweepTest
     }
 
     @Test
-    public void startingOnAFreshInstallationSchedulesNothing()
+    public void startingWithShippedDefaultsSchedulesACheck()
     {
-        // The shipped state: no site, so no job, no network and nothing in the status bar. This is
-        // also what keeps the feature out of the way in a headless runtime like this one.
-        ReleaseSweep sweep = new ReleaseSweep();
+        PreferenceStore source = new PreferenceStore();
+        source.setDefault(PrefKeys.PREF_UPKEEP_ENABLED, PrefKeys.DEFAULT_UPKEEP_ENABLED);
+        source.setDefault(PrefKeys.PREF_UPKEEP_SITE_URL, PrefKeys.DEFAULT_UPKEEP_SITE_URL);
+        source.setDefault(PrefKeys.PREF_UPKEEP_INTERVAL_HOURS, PrefKeys.DEFAULT_UPKEEP_INTERVAL_HOURS);
+        source.setDefault(PrefKeys.PREF_UPKEEP_STARTUP_DELAY_MINUTES, PrefKeys.DEFAULT_UPKEEP_STARTUP_DELAY_MINUTES);
+        ReleaseSweep sweep = new ReleaseSweep(() -> source);
         try
         {
             sweep.start();
             assertTrue(sweep.isRunning());
-            assertFalse(sweep.pending());
-            assertEquals(State.DORMANT, sweep.ledger().current().state());
+            assertTrue(sweep.pending());
+            assertEquals(State.NO_DATA, sweep.ledger().current().state());
         }
         finally
         {
@@ -250,7 +268,7 @@ public class ReleaseSweepTest
     @Test
     public void aSlotHeldByOtherWorkOnlyPostponesTheCheck()
     {
-        ReleaseSweep sweep = new ReleaseSweep();
+        ReleaseSweep sweep = new ReleaseSweep(PreferenceStore::new);
         try
         {
             sweep.start();
@@ -282,7 +300,7 @@ public class ReleaseSweepTest
         // is not the branch under test. Drain the build families first, or the last assertion below
         // fails wherever a build happens to be queued - which on a busy CI runner is a coin toss.
         quietWorkspace();
-        ReleaseSweep sweep = new ReleaseSweep();
+        ReleaseSweep sweep = new ReleaseSweep(PreferenceStore::new);
         try
         {
             sweep.start();
@@ -310,7 +328,7 @@ public class ReleaseSweepTest
     @Test
     public void aPendingRestartStopsTheWatcherAskingAgain()
     {
-        ReleaseSweep sweep = new ReleaseSweep();
+        ReleaseSweep sweep = new ReleaseSweep(PreferenceStore::new);
         try
         {
             sweep.start();
@@ -324,6 +342,100 @@ public class ReleaseSweepTest
             // hour to be refused again would be a loop that can never do anything.
             assertFalse(sweep.pending());
             assertEquals(State.RESTART_PENDING, sweep.ledger().current().state());
+        }
+        finally
+        {
+            sweep.shutdown();
+        }
+    }
+
+    @Test
+    public void anInternalRescheduleCancellationKeepsTheOfferAndSchedulesNothing()
+    {
+        quietWorkspace();
+        PreferenceStore source = new PreferenceStore();
+        source.setValue(PrefKeys.PREF_UPKEEP_SITE_URL, SITE);
+        source.setValue(PrefKeys.PREF_UPKEEP_ENABLED, false);
+        ReleaseSweep sweep = new ReleaseSweep(() -> source);
+        try
+        {
+            sweep.start();
+            assertFalse(sweep.pending());
+            sweep.ledger().publish(ReleaseOffer.available(URI.create(SITE), //$NON-NLS-1$
+                Version.create("3.1.0.202608011200"), Version.create("3.2.0.202609011200"), NOW)); //$NON-NLS-1$ //$NON-NLS-2$
+            Schedule runnable = configured(store(SITE, 24, 5));
+            NullProgressMonitor canceled = new NullProgressMonitor();
+            canceled.setCanceled(true);
+
+            IStatus status = sweep.sweep(runnable, canceled);
+
+            assertEquals(IStatus.CANCEL, status.getSeverity());
+            assertEquals("an internal reschedule must not erase the offer", State.UPDATE_AVAILABLE, //$NON-NLS-1$
+                sweep.ledger().current().state());
+            assertTrue(sweep.ledger().current().hasUpdate());
+            assertFalse(sweep.ledger().busy());
+            assertFalse("the reschedule already owns the next wake-up", sweep.pending()); //$NON-NLS-1$
+        }
+        finally
+        {
+            sweep.shutdown();
+        }
+    }
+
+    @Test
+    public void aManualCheckWithTheBackgroundOptInOffLeavesNoWakeUp()
+    {
+        PreferenceStore source = new PreferenceStore();
+        source.setValue(PrefKeys.PREF_UPKEEP_SITE_URL, SITE);
+        source.setValue(PrefKeys.PREF_UPKEEP_ENABLED, false);
+        ReleaseSweep sweep = new ReleaseSweep(() -> source);
+        try
+        {
+            sweep.start();
+            assertFalse(sweep.pending());
+            ReleaseOffer result = ReleaseOffer.available(URI.create(SITE), //$NON-NLS-1$
+                Version.create("3.1.0.202608011200"), Version.create("3.2.0.202609011200"), NOW); //$NON-NLS-1$ //$NON-NLS-2$
+
+            // Drive the scheduling decision with a finished answer: a zero deadline would exit
+            // before the realign line and leave the condition this test exists to hold untested.
+            sweep.realignAfterManualCheck(ReleaseSweep.read(source), result);
+            assertFalse("a manual check must not schedule the disabled watcher", sweep.pending()); //$NON-NLS-1$
+
+            // The same answer with the background opt-in on does realign the schedule, so the
+            // assertion above cannot pass by the scheduling path being broken altogether.
+            sweep.realignAfterManualCheck(ReleaseSweep.read(store(SITE, 24, 5)), result);
+            assertTrue("an enabled background lookup is realigned after a manual check", //$NON-NLS-1$
+                sweep.pending());
+        }
+        finally
+        {
+            sweep.shutdown();
+        }
+    }
+
+    @Test
+    public void aTimedOutBackgroundCheckPublishesTimeoutAndSchedulesRetry()
+    {
+        quietWorkspace();
+        PreferenceStore source = new PreferenceStore();
+        source.setValue(PrefKeys.PREF_UPKEEP_SITE_URL, SITE);
+        source.setValue(PrefKeys.PREF_UPKEEP_ENABLED, false);
+        ReleaseSweep sweep = new ReleaseSweep(() -> source);
+        try
+        {
+            sweep.start();
+            assertFalse(sweep.pending());
+            UpdateDeadline expired = new UpdateDeadline(null, 0L, System::nanoTime);
+
+            IStatus status = sweep.sweep(configured(store(SITE, 24, 5)), expired);
+
+            assertEquals(IStatus.OK, status.getSeverity());
+            assertEquals(State.TIMED_OUT, sweep.ledger().current().state());
+            assertNotNull(sweep.ledger().current().note());
+            assertTrue(sweep.ledger().current().note(), //$NON-NLS-1$
+                sweep.ledger().current().note().contains("timed out")); //$NON-NLS-1$
+            assertFalse(sweep.ledger().busy());
+            assertTrue("a timed-out background check has to be retried", sweep.pending()); //$NON-NLS-1$
         }
         finally
         {

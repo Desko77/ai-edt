@@ -40,6 +40,20 @@ public class TheHierarchyHelpDoesNotDenyItsOwnDepthTest
     }
 
     @Test
+    public void aKnownModuleAndMethodAreSentToTheHierarchy()
+    {
+        Map<String, String> params = new HashMap<>();
+        params.put("operation", "help"); //$NON-NLS-1$ //$NON-NLS-2$
+        params.put("topic", "method_references"); //$NON-NLS-1$ //$NON-NLS-2$
+
+        String help = new CodeSearchTool().execute(params);
+
+        assertTrue(help, help.contains("Text candidates")); //$NON-NLS-1$
+        assertTrue(help, help.contains("Use call_hierarchy")); //$NON-NLS-1$
+        assertTrue(help, help.contains("methodName aliases query")); //$NON-NLS-1$
+    }
+
+    @Test
     public void theDepthReachesTheDelegate()
     {
         Map<String, String> params = new HashMap<>();

@@ -49,6 +49,26 @@ public class ADeletedChildIsConfirmedTest
             MetadataObjectDeleter.hasItsOwnResource("Catalog.Products.Команда.Пересчитать")); //$NON-NLS-1$
     }
 
+    /** The aliases the resolver accepts name the same owning collection, whatever their case. */
+    @Test
+    public void everySpellingOfAKindWithAFolderIsAskedOfTheDisk()
+    {
+        assertTrue("the English plural", //$NON-NLS-1$
+            MetadataObjectDeleter.hasItsOwnResource("Catalog.Products.forms.ItemForm")); //$NON-NLS-1$
+        assertTrue("a lower-case singular form", //$NON-NLS-1$
+            MetadataObjectDeleter.hasItsOwnResource("Catalog.Products.form.ItemForm")); //$NON-NLS-1$
+        assertTrue("an upper-case English plural", //$NON-NLS-1$
+            MetadataObjectDeleter.hasItsOwnResource("Catalog.Products.TEMPLATES.PrintForm")); //$NON-NLS-1$
+        assertTrue("the English plural command", //$NON-NLS-1$
+            MetadataObjectDeleter.hasItsOwnResource("Catalog.Products.commands.Recalculate")); //$NON-NLS-1$
+        assertTrue("the Russian plural form", //$NON-NLS-1$
+            MetadataObjectDeleter.hasItsOwnResource("Catalog.Products.формы.ФормаСписка")); //$NON-NLS-1$
+        assertTrue("the Russian plural template", //$NON-NLS-1$
+            MetadataObjectDeleter.hasItsOwnResource("Catalog.Products.макеты.Печать")); //$NON-NLS-1$
+        assertTrue("the Russian plural command", //$NON-NLS-1$
+            MetadataObjectDeleter.hasItsOwnResource("Catalog.Products.команды.Пересчитать")); //$NON-NLS-1$
+    }
+
     /** A child that lives in the owner's file has nothing on disk to look for. */
     @Test
     public void aChildInsideTheOwnersFileIsNotAskedOfTheDisk()
@@ -85,5 +105,11 @@ public class ADeletedChildIsConfirmedTest
         assertEquals("Templates", MetadataObjectDeleter.englishKindFolder("Макет")); //$NON-NLS-1$ //$NON-NLS-2$
         assertEquals("Commands", MetadataObjectDeleter.englishKindFolder("Command")); //$NON-NLS-1$ //$NON-NLS-2$
         assertEquals("Commands", MetadataObjectDeleter.englishKindFolder("Команда")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("Forms", MetadataObjectDeleter.englishKindFolder("forms")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("Forms", MetadataObjectDeleter.englishKindFolder("ФОРМЫ")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("Templates", MetadataObjectDeleter.englishKindFolder("templates")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("Templates", MetadataObjectDeleter.englishKindFolder("макеты")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("Commands", MetadataObjectDeleter.englishKindFolder("commands")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("Commands", MetadataObjectDeleter.englishKindFolder("команды")); //$NON-NLS-1$ //$NON-NLS-2$
     }
 }

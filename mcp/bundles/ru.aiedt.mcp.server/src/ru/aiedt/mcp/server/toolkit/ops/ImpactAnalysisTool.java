@@ -9,6 +9,7 @@ package ru.aiedt.mcp.server.toolkit.ops;
 import java.util.Map;
 
 import ru.aiedt.mcp.server.wire.SchemaComposer;
+import ru.aiedt.mcp.server.wire.MarkdownContainment;
 import ru.aiedt.mcp.server.wire.JsonUtils;
 import ru.aiedt.mcp.server.toolkit.IMcpTool;
 
@@ -109,14 +110,16 @@ public class ImpactAnalysisTool implements IMcpTool
         String recommendation = severity == null ? null : buildRecommendation(severity, action);
 
         StringBuilder sb = new StringBuilder();
-        sb.append("# Impact Analysis: `").append(objectFqn).append("`\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
+        // The object sits in a code span, so the helper builds the span: its delimiter is longer
+        // than any run of backticks in the name, and a line break inside the name becomes a space.
+        sb.append("# Impact Analysis: ").append(MarkdownContainment.codeSpan(objectFqn)).append("\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
         if (action != null && !action.isEmpty())
         {
-            sb.append("**Planned action:** ").append(action).append("\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
+            sb.append("**Planned action:** ").append(MarkdownContainment.data(action)).append("\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
         }
         if (severity != null)
         {
-            sb.append("**Severity:** ").append(severity.label).append("\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
+            sb.append("**Severity:** ").append(MarkdownContainment.data(severity.label)).append("\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
             sb.append("**Total references (deep):** ").append(total).append("\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
             sb.append("**Recommendation:** ").append(recommendation).append("\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
         }
@@ -133,7 +136,11 @@ public class ImpactAnalysisTool implements IMcpTool
         }
         sb.append("---\n\n"); //$NON-NLS-1$
         sb.append("## Detailed references (from find_references deep=true)\n\n"); //$NON-NLS-1$
-        sb.append(findRefsResult);
+        // A search that did not run to an answer hands back an Error line naming the object, and
+        // that object is the caller's text. The router contains a refusal only when the whole
+        // answer is one, and this answer is a report about it, so the line is contained here. A
+        // report that did run keeps its own Markdown as it is.
+        sb.append(total < 0 ? MarkdownContainment.data(findRefsResult) : findRefsResult);
         return sb.toString();
     }
 

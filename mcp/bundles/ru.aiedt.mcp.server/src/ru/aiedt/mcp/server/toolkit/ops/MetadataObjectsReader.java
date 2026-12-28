@@ -25,6 +25,7 @@ import com._1c.g5.v8.dt.metadata.mdclass.MdObject;
 import ru.aiedt.mcp.server.Activator;
 import ru.aiedt.mcp.server.settings.ToolParamSettings;
 import ru.aiedt.mcp.server.wire.SchemaComposer;
+import ru.aiedt.mcp.server.wire.MarkdownContainment;
 import ru.aiedt.mcp.server.wire.JsonUtils;
 import ru.aiedt.mcp.server.toolkit.IMcpTool;
 import ru.aiedt.mcp.server.support.DefaultLanguage;
@@ -269,7 +270,7 @@ public class MetadataObjectsReader
             .append(searched == 1 ? " open project" : " open projects").append("\n\n"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         if (nameFilter != null && !nameFilter.isEmpty())
         {
-            out.append("Name filter: `").append(nameFilter).append("`\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
+            out.append("Name filter: ").append(MarkdownContainment.codeSpan(nameFilter)).append("\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
         }
         for (String section : sections)
         {
@@ -288,11 +289,11 @@ public class MetadataObjectsReader
             out.append("## Not searched\n\n"); //$NON-NLS-1$
             for (String reason : skipped)
             {
-                out.append("- ").append(reason).append('\n'); //$NON-NLS-1$
+                out.append("- ").append(MarkdownContainment.data(reason)).append('\n'); //$NON-NLS-1$
             }
             for (String name : unvisited)
             {
-                out.append("- ").append(name) //$NON-NLS-1$
+                out.append("- ").append(MarkdownContainment.data(name)) //$NON-NLS-1$
                     .append(" - the row limit was reached before this project; raise `limit` or " //$NON-NLS-1$
                         + "narrow `nameFilter` to reach it\n"); //$NON-NLS-1$
             }

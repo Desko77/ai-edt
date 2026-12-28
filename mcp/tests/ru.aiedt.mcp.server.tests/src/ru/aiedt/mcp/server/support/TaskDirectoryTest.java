@@ -44,6 +44,7 @@ public class TaskDirectoryTest
         for (String key : keysToClean)
         {
             PendingWorkRegistry.GENERIC.remove(key);
+            PendingWorkRegistry.UPDATE.remove(key);
         }
         keysToClean.clear();
         directory.clear();
@@ -390,6 +391,180 @@ public class TaskDirectoryTest
         release.countDown();
     }
 
+    /**
+     * A cancel that lands before the run's write reached the UI thread is a cancel: the task says
+     * so, and the write the caller read as cancelled runs nothing when the display is pumped.
+     *
+     * @throws Exception when the seeded run cannot be driven
+     */
+    @Test
+    public void aCancelBeforeTheUiWriteStartedIsCancelledAndNothingIsWritten() throws Exception
+    {
+        org.eclipse.swt.widgets.Display display = org.eclipse.swt.widgets.Display.getDefault();
+        org.junit.Assume.assumeTrue(display.getThread() == Thread.currentThread());
+        ru.aiedt.mcp.server.RunningToolCall call =
+            new ru.aiedt.mcp.server.RunningToolCall(null, "edit_metadata", 11); //$NON-NLS-1$
+        java.util.concurrent.atomic.AtomicBoolean wrote = new java.util.concurrent.atomic.AtomicBoolean();
+        java.util.concurrent.atomic.AtomicReference<UiSync.UiBusyException> refused =
+            new java.util.concurrent.atomic.AtomicReference<>();
+        CountDownLatch queued = new CountDownLatch(1);
+        String key = startUiWrite(call, wrote, refused, runnable -> {
+            display.asyncExec(runnable);
+            queued.countDown();
+        });
+
+        TaskDirectory.Task task = directory.open(key, "edit_metadata", "edit_metadata", args()); //$NON-NLS-1$ //$NON-NLS-2$
+        // The worker has posted the write, but this thread owns the display and has pumped nothing.
+        assertTrue("the run's write was never queued", queued.await(5, TimeUnit.SECONDS)); //$NON-NLS-1$
+        assertTrue(directory.cancel(task.taskId));
+
+        assertEquals(TaskDirectory.CANCELLED, directory.poll(task.taskId).status);
+        drainTheQueue(display);
+        assertFalse("a write cancelled before it started must not land when the queue is pumped", //$NON-NLS-1$
+            wrote.get());
+        assertNotNull("the run's own answer is the refusal, not a write", eventuallyRefusal(refused)); //$NON-NLS-1$
+        assertFalse(refused.get() instanceof UiSync.UiOutcomeUnknownException);
+        assertTrue("the refusal must come from cancellation, not an expired start budget", //$NON-NLS-1$
+            refused.get().getMessage().contains("cancelled before it started")); //$NON-NLS-1$
+    }
+
+    /**
+     * A cancel that lands after the run's write started on the UI thread cannot stop anything: the
+     * task stays working until the write's actual outcome, and settles with that outcome.
+     *
+     * @throws Exception when the seeded run cannot be driven
+     */
+    @Test
+    public void aCancelAfterTheUiWriteStartedKeepsTheTaskWorkingUntilTheRealOutcome() throws Exception
+    {
+        org.eclipse.swt.widgets.Display display = org.eclipse.swt.widgets.Display.getDefault();
+        org.junit.Assume.assumeTrue(display.getThread() == Thread.currentThread());
+        ru.aiedt.mcp.server.RunningToolCall call =
+            new ru.aiedt.mcp.server.RunningToolCall(null, "edit_metadata", 12); //$NON-NLS-1$
+        java.util.concurrent.atomic.AtomicBoolean wrote = new java.util.concurrent.atomic.AtomicBoolean();
+        java.util.concurrent.atomic.AtomicReference<TaskDirectory.Task> opened = new java.util.concurrent.atomic.AtomicReference<>();
+        java.util.concurrent.atomic.AtomicReference<String> statusRightAfterCancel = new java.util.concurrent.atomic.AtomicReference<>();
+        String key = PendingWorkRegistry.computeRunKey("ui-write-started", String.valueOf(System.nanoTime())); //$NON-NLS-1$ //$NON-NLS-2$
+        keysToClean.add(key);
+        ToolCallScope.enter(ToolCallScope.create(call));
+        try
+        {
+            PendingWorkRegistry.PendingEntry entry = PendingWorkRegistry.UPDATE.getOrStart(key, () ->
+                UiSync.write("Catalog.X.Form.Y", 5_000L, () -> { //$NON-NLS-1$
+                    wrote.set(true);
+                    // On the UI thread, with the write in progress: the cancel is issued from
+                    // inside the write because this thread is the one that owns the display.
+                    directory.cancel(opened.get().taskId);
+                    statusRightAfterCancel.set(opened.get().status);
+                    return "{\"success\":true,\"written\":true}"; //$NON-NLS-1$
+                }));
+            entry.workKind = "edit_metadata"; //$NON-NLS-1$
+            entry.startedBy = "edit_metadata"; //$NON-NLS-1$
+        }
+        finally
+        {
+            ToolCallScope.exit();
+        }
+        TaskDirectory.Task task = directory.open(key, "edit_metadata", "edit_metadata", args()); //$NON-NLS-1$ //$NON-NLS-2$
+        opened.set(task);
+        pumpUntilTheRunIsDone(key, display);
+        awaitSettled(task.taskId);
+
+        assertEquals("a started write cannot be cancelled: the task keeps working", TaskDirectory.WORKING, //$NON-NLS-1$
+            statusRightAfterCancel.get());
+        TaskDirectory.Task polled = directory.poll(task.taskId);
+        assertEquals(TaskDirectory.COMPLETED, polled.status);
+        assertEquals("the task settles with the write's actual outcome", //$NON-NLS-1$
+            "{\"success\":true,\"written\":true}", polled.result); //$NON-NLS-1$
+        assertTrue(wrote.get());
+    }
+
+
+    /**
+     * A cancel and a write's claim of its start are decided one before the other, never both.
+     * <p>
+     * The claim and the decision both need the call's cancellation flag's monitor. The test holds
+     * that monitor while a claim and a cancel start, so neither can decide until it is let go and
+     * whichever gets it first is the one that decides. Reading the claim and raising the flag
+     * apart left a window between them: a write that claimed in it ran to the end while the task
+     * went to {@code cancelled}.
+     * </p>
+     *
+     * @throws Exception when the seeded runs cannot be driven
+     */
+    @Test
+    public void aCancelRacingAWriteStartIsNeverCancelledWithAWriteThatRan() throws Exception
+    {
+        for (int round = 0; round < 150; round++)
+        {
+            ru.aiedt.mcp.server.RunningToolCall call =
+                new ru.aiedt.mcp.server.RunningToolCall(null, "edit_metadata", 200 + round); //$NON-NLS-1$
+            java.util.concurrent.atomic.AtomicBoolean wrote = new java.util.concurrent.atomic.AtomicBoolean();
+            java.util.concurrent.atomic.AtomicReference<Runnable> posted = new java.util.concurrent.atomic.AtomicReference<>();
+            String key = PendingWorkRegistry.computeRunKey("ui-write-race", String.valueOf(System.nanoTime())); //$NON-NLS-1$ //$NON-NLS-2$
+            keysToClean.add(key);
+            ToolCallScope scope = ToolCallScope.create(call);
+            PendingWorkRegistry.PendingEntry entry;
+            ToolCallScope.enter(scope);
+            try
+            {
+                entry = PendingWorkRegistry.UPDATE.getOrStart(key, () -> {
+                    try
+                    {
+                        return UiSync.writeOnUi(posted::set, "Catalog.X", 5_000L, () -> { //$NON-NLS-1$
+                            wrote.set(true);
+                            return "{\"success\":true,\"written\":true}"; //$NON-NLS-1$
+                        });
+                    }
+                    catch (UiSync.UiBusyException busy)
+                    {
+                        return ru.aiedt.mcp.server.wire.ToolResult.error(busy.getMessage())
+                            .put("tag", busy.tag()).toJson(); //$NON-NLS-1$
+                    }
+                });
+                entry.workKind = "edit_metadata"; //$NON-NLS-1$
+                entry.startedBy = "edit_metadata"; //$NON-NLS-1$
+            }
+            finally
+            {
+                ToolCallScope.exit();
+            }
+            TaskDirectory.Task task = directory.open(key, "edit_metadata", "edit_metadata", args()); //$NON-NLS-1$ //$NON-NLS-2$
+            for (int attempt = 0; attempt < 500 && posted.get() == null; attempt++)
+            {
+                Thread.sleep(5L);
+            }
+            assertNotNull("the run's write was never queued", posted.get()); //$NON-NLS-1$
+
+            Thread claim = new Thread(posted.get()::run, "race-claim-" + round); //$NON-NLS-1$
+            Thread cancel = new Thread(() -> directory.cancel(task.taskId), "race-cancel-" + round); //$NON-NLS-1$
+            claim.setDaemon(true);
+            cancel.setDaemon(true);
+            synchronized (scope.cancellation())
+            {
+                claim.start();
+                cancel.start();
+                Thread.sleep(2L);
+            }
+            claim.join(10_000L);
+            cancel.join(10_000L);
+            assertFalse("the claim has to finish within the join", claim.isAlive()); //$NON-NLS-1$
+            assertFalse("the cancel has to finish within the join", cancel.isAlive()); //$NON-NLS-1$
+            awaitTerminal(task.taskId);
+
+            String status = directory.poll(task.taskId).status;
+            if (wrote.get())
+            {
+                assertFalse("round " + round + ": a write that ran is not answered as cancelled", //$NON-NLS-1$
+                    TaskDirectory.CANCELLED.equals(status));
+            }
+            else
+            {
+                assertEquals("round " + round + ": a write the cancel beat to the start is a cancel", //$NON-NLS-1$
+                    TaskDirectory.CANCELLED, status);
+            }
+        }
+    }
     /** A long JSON refusal is named by its first line, cut to the limit; the result keeps it whole. */
     @Test
     public void aLongJsonRefusalIsCutInTheMessage()
@@ -472,6 +647,100 @@ public class TaskDirectoryTest
             return produces;
         });
         return key;
+    }
+
+    /**
+     * Starts a run under the call's scope whose body is one UI write.
+     *
+     * @param call the call the write claims under
+     * @param wrote set by the write body when it runs
+     * @param refused takes the refusal when the write never started
+     * @param post posts the UI runnable and signals that it is queued
+     * @return the run's key
+     */
+    private String startUiWrite(ru.aiedt.mcp.server.RunningToolCall call,
+        java.util.concurrent.atomic.AtomicBoolean wrote,
+        java.util.concurrent.atomic.AtomicReference<UiSync.UiBusyException> refused,
+        java.util.function.Consumer<Runnable> post)
+    {
+        String key = PendingWorkRegistry.computeRunKey("ui-write-queued", String.valueOf(System.nanoTime())); //$NON-NLS-1$ //$NON-NLS-2$
+        keysToClean.add(key);
+        ToolCallScope.enter(ToolCallScope.create(call));
+        try
+        {
+            PendingWorkRegistry.PendingEntry entry = PendingWorkRegistry.UPDATE.getOrStart(key, () -> {
+                try
+                {
+                    return UiSync.writeOnUi(post, "Catalog.X.Form.Y", 5_000L, () -> { //$NON-NLS-1$
+                        wrote.set(true);
+                        return "{\"success\":true,\"written\":true}"; //$NON-NLS-1$
+                    });
+                }
+                catch (UiSync.UiBusyException busy)
+                {
+                    refused.set(busy);
+                    return ru.aiedt.mcp.server.wire.ToolResult.error(busy.getMessage())
+                        .put("tag", busy.tag()).toJson(); //$NON-NLS-1$
+                }
+            });
+            entry.workKind = "edit_metadata"; //$NON-NLS-1$
+            entry.startedBy = "edit_metadata"; //$NON-NLS-1$
+        }
+        finally
+        {
+            ToolCallScope.exit();
+        }
+        return key;
+    }
+
+    /** Pumps the display until its queue is empty. */
+    private static void drainTheQueue(org.eclipse.swt.widgets.Display display)
+    {
+        while (display.readAndDispatch())
+        {
+            // every queued event gets its turn
+        }
+    }
+
+    /**
+     * Pumps the display until the run under the key has finished: the run's write is posted to
+     * this thread, and nothing else would ever start it.
+     *
+     * @param key the run's key
+     * @param display the display this thread owns
+     * @throws InterruptedException when the wait is cut short
+     */
+    private static void pumpUntilTheRunIsDone(String key, org.eclipse.swt.widgets.Display display)
+        throws InterruptedException
+    {
+        PendingWorkRegistry.PendingEntry entry = PendingWorkRegistry.UPDATE.get(key);
+        assertNotNull(entry);
+        for (int attempt = 0; attempt < 500 && !entry.isDone(); attempt++)
+        {
+            if (!display.readAndDispatch())
+            {
+                Thread.sleep(20L);
+            }
+        }
+        assertTrue("the write never finished", entry.isDone()); //$NON-NLS-1$
+        drainTheQueue(display);
+    }
+
+    /**
+     * Waits for the run's body to have answered its refusal, on its own thread.
+     *
+     * @param refused where the body records the refusal
+     * @return the refusal, or <code>null</code> when none came in time
+     */
+    private static UiSync.UiBusyException eventuallyRefusal(
+        java.util.concurrent.atomic.AtomicReference<UiSync.UiBusyException> refused)
+        throws InterruptedException
+    {
+        for (int attempt = 0; attempt < 250 && refused.get() == null; attempt++)
+        {
+            Thread.sleep(20L);
+        }
+        return refused.get();
     }
 
     /**
@@ -561,6 +830,25 @@ public class TaskDirectoryTest
             Thread.sleep(20L);
         }
         assertTrue("the task never recorded what the work produced", false); //$NON-NLS-1$
+    }
+
+    /**
+     * Waits for a task to have stopped moving, whichever way it stopped.
+     *
+     * @param taskId the task to wait for
+     * @throws InterruptedException when the wait is cut short
+     */
+    private void awaitTerminal(String taskId) throws InterruptedException
+    {
+        for (int attempt = 0; attempt < 500; attempt++)
+        {
+            if (directory.poll(taskId).isTerminal())
+            {
+                return;
+            }
+            Thread.sleep(10L);
+        }
+        assertTrue("the task never stopped moving: " + directory.poll(taskId).statusMessage, false); //$NON-NLS-1$
     }
 
     private static Map<String, String> args()

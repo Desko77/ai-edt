@@ -260,21 +260,6 @@ public class PendingExecutorTest
         REG.remove(rkSmall);
     }
 
-    @Test
-    public void parseTimeoutClampsAndDefaults()
-    {
-        Map<String, String> p = new HashMap<>();
-        assertEquals("absent -> default", 9999L, PendingExecutor.parseTimeoutMs(p, 9999L)); //$NON-NLS-1$
-        p.put("timeoutSeconds", "3"); //$NON-NLS-1$ //$NON-NLS-2$
-        assertEquals("below min clamps to 5s", 5000L, PendingExecutor.parseTimeoutMs(p, 9999L)); //$NON-NLS-1$
-        p.put("timeoutSeconds", "999"); //$NON-NLS-1$ //$NON-NLS-2$
-        assertEquals("above max clamps to 120s", 120000L, PendingExecutor.parseTimeoutMs(p, 9999L)); //$NON-NLS-1$
-        p.put("timeoutSeconds", "42"); //$NON-NLS-1$ //$NON-NLS-2$
-        assertEquals("in-range passes through", 42000L, PendingExecutor.parseTimeoutMs(p, 9999L)); //$NON-NLS-1$
-        p.put("timeoutSeconds", "notanumber"); //$NON-NLS-1$ //$NON-NLS-2$
-        assertEquals("unparseable -> default", 9999L, PendingExecutor.parseTimeoutMs(p, 9999L)); //$NON-NLS-1$
-    }
-
     /**
      * A run that takes longer than the abandoned TTL keeps its entry, its result, and its place in
      * the key: work whose duration the server cannot bound reaches that TTL.

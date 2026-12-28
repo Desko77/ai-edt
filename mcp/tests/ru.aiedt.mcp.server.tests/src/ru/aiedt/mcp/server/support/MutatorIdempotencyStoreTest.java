@@ -67,6 +67,74 @@ public class MutatorIdempotencyStoreTest
     }
 
     @Test
+    public void anUnknownOutcomeKeepsTheKeySoTheSameKeyRepeatWritesNothingMore()
+    {
+        MutatorIdempotencyStore store = new MutatorIdempotencyStore();
+        AtomicInteger writes = new AtomicInteger();
+        // edit_form answers a write whose outcome it could not learn in this shape.
+        String unknown = "---\ntool: edit_form\nstatus: error\ntag: outcomeUnknown\n---\n" //$NON-NLS-1$
+            + "The write outcome is unknown. Re-read Catalog.Products.Form.ItemForm.Form to check " //$NON-NLS-1$
+            + "what changed; do not repeat the write blindly."; //$NON-NLS-1$
+        String key = MutatorIdempotency.key("edit_form", "same-write"); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals(unknown, store.call(key, () -> { writes.incrementAndGet(); return unknown; }, 1000L));
+        assertEquals("the repeat replays the unknown answer instead of writing again", unknown, //$NON-NLS-1$
+            store.call(key, () -> { writes.incrementAndGet(); return OK; }, 1000L));
+        assertEquals(1, writes.get());
+        assertEquals("the key stays taken", 1, store.size()); //$NON-NLS-1$
+    }
+
+    @Test
+    public void anUnknownOutcomeInJsonKeepsTheKeyToo()
+    {
+        MutatorIdempotencyStore store = new MutatorIdempotencyStore();
+        String[] unknowns = {
+            "{\"success\":false,\"error\":\"may still apply\",\"tag\":\"outcomeUnknown\"}", //$NON-NLS-1$
+            "{\"success\":false,\"status\":\"outcomeUnknown\",\"error\":\"may still be deleting\"}" }; //$NON-NLS-1$
+        for (int i = 0; i < unknowns.length; i++)
+        {
+            String unknown = unknowns[i];
+            AtomicInteger writes = new AtomicInteger();
+            // A key of its own per shape: a kept entry would otherwise answer the next shape's
+            // first call with this one's result.
+            String key = MutatorIdempotency.key("extension_workshop", "same-write-" + i); //$NON-NLS-1$ //$NON-NLS-2$
+            assertEquals(unknown, store.call(key, () -> { writes.incrementAndGet(); return unknown; }, 1000L));
+            assertEquals(unknown, store.call(key, () -> { writes.incrementAndGet(); return OK; }, 1000L));
+            assertEquals("an unknown outcome in JSON must not permit a second write either", 1, writes.get()); //$NON-NLS-1$
+        }
+    }
+
+    @Test
+    public void aKnownFailureThatOnlyMentionsAnUnknownOutcomeIsStillEvicted()
+    {
+        MutatorIdempotencyStore store = new MutatorIdempotencyStore();
+        AtomicInteger runs = new AtomicInteger();
+        // The word inside a refusal's text is prose, not the condition: this failure left nothing
+        // behind, and a retry has to be allowed to run.
+        String failed = "{\"success\":false,\"error\":\"the tag outcomeUnknown is not accepted here\"}"; //$NON-NLS-1$
+        String key = MutatorIdempotency.key("edit_metadata", "same-write"); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals(failed, store.call(key, () -> { runs.incrementAndGet(); return failed; }, 1000L));
+        assertEquals(OK, store.call(key, () -> { runs.incrementAndGet(); return OK; }, 1000L));
+        assertEquals(2, runs.get());
+    }
+
+    @Test
+    public void aPendingEnvelopeIsNotAResultSoTheRepeatReachesTheToolAgain()
+    {
+        MutatorIdempotencyStore store = new MutatorIdempotencyStore();
+        AtomicInteger runs = new AtomicInteger();
+        // edit_metadata answers this when the write outlives the call's soft timeout. Cached, it
+        // would answer every repeat with the same stale handle and never with the run's result.
+        String pending = "{\"success\":true,\"status\":\"Pending\",\"pendingEnvelope\":true," //$NON-NLS-1$
+            + "\"operation\":\"create_object\",\"runKey\":\"update:fixture\"}"; //$NON-NLS-1$
+        String key = MutatorIdempotency.key("edit_metadata", "same-write"); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals(pending, store.call(key, () -> { runs.incrementAndGet(); return pending; }, 1000L));
+        assertEquals("a Pending envelope is a handle, not the run's result: the repeat reaches the tool", OK, //$NON-NLS-1$
+            store.call(key, () -> { runs.incrementAndGet(); return OK; }, 1000L));
+        assertEquals(2, runs.get());
+        assertEquals("the real result is what gets kept", 1, store.size()); //$NON-NLS-1$
+    }
+
+    @Test
     public void errorPrefixResultIsEvicted()
     {
         MutatorIdempotencyStore store = new MutatorIdempotencyStore();

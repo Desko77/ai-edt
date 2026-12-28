@@ -27,6 +27,7 @@ import com._1c.g5.v8.dt.bsl.model.Pragma;
 import com._1c.g5.v8.dt.bsl.model.RegionPreprocessor;
 
 import ru.aiedt.mcp.server.wire.SchemaComposer;
+import ru.aiedt.mcp.server.wire.MarkdownContainment;
 import ru.aiedt.mcp.server.wire.JsonUtils;
 import ru.aiedt.mcp.server.toolkit.IMcpTool;
 import ru.aiedt.mcp.server.toolkit.ops.BslModuleAccess.ModulePathResolution;
@@ -207,7 +208,7 @@ public class ModuleOutlineReader
         int totalLines = BslModuleAccess.getEndLine(module);
 
         StringBuilder builder = new StringBuilder();
-        builder.append("## Module Layout: ").append(modulePath).append("\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
+        builder.append("## Module Layout: ").append(MarkdownContainment.data(modulePath)).append("\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
         builder.append("**Total:** ").append(procedures).append(" procedures, ").append(functions) //$NON-NLS-1$ //$NON-NLS-2$
             .append(" functions | **Line span:** ").append(totalLines).append("\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
 
@@ -295,7 +296,7 @@ public class ModuleOutlineReader
         }
 
         StringBuilder builder = new StringBuilder();
-        builder.append("## Module Layout: ").append(modulePath).append("\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
+        builder.append("## Module Layout: ").append(MarkdownContainment.data(modulePath)).append("\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
         builder.append(provenance);
         builder.append("**Total:** ").append(procedures).append(" procedures, ").append(functions) //$NON-NLS-1$ //$NON-NLS-2$
             .append(" functions | **Line span:** ").append(lines.size()).append("\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
@@ -327,7 +328,7 @@ public class ModuleOutlineReader
         builder.append("### Code Regions\n\n"); //$NON-NLS-1$
         for (RegionRange region : regions)
         {
-            builder.append("- ").append(region.name).append(" (line ").append(region.start); //$NON-NLS-1$ //$NON-NLS-2$
+            builder.append("- ").append(MarkdownContainment.data(region.name)).append(" (line ").append(region.start); //$NON-NLS-1$ //$NON-NLS-2$
             if (region.end > 0)
             {
                 builder.append("-").append(region.end); //$NON-NLS-1$

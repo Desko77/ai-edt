@@ -43,6 +43,7 @@ import com._1c.g5.v8.dt.platform.version.Version;
 
 import ru.aiedt.mcp.server.Activator;
 import ru.aiedt.mcp.server.wire.SchemaComposer;
+import ru.aiedt.mcp.server.wire.MarkdownContainment;
 import ru.aiedt.mcp.server.wire.JsonUtils;
 import ru.aiedt.mcp.server.toolkit.IMcpTool;
 import ru.aiedt.mcp.server.support.MarkdownTableHelper;
@@ -324,7 +325,7 @@ public final class PlatformDocReader implements IMcpTool
         sb.append("# " + shownName); //$NON-NLS-1$
         if (altName != null && !altName.equals(shownName))
         {
-            sb.append(" / " + altName); //$NON-NLS-1$
+            sb.append(" / ").append(MarkdownContainment.data(altName)); //$NON-NLS-1$
         }
         sb.append("\n\n"); //$NON-NLS-1$
         sb.append(platformLine(version));
@@ -381,10 +382,10 @@ public final class PlatformDocReader implements IMcpTool
 
         String displayName = useRussian ? type.getNameRu() : type.getName();
         String altName = useRussian ? type.getName() : type.getNameRu();
-        sb.append("# " + (displayName != null ? displayName : "Unnamed")); //$NON-NLS-1$
+        sb.append("# ").append(MarkdownContainment.data(displayName != null ? displayName : "Unnamed")); //$NON-NLS-1$
         if (altName != null && !altName.equals(displayName))
         {
-            sb.append(" / " + altName); //$NON-NLS-1$
+            sb.append(" / ").append(MarkdownContainment.data(altName)); //$NON-NLS-1$
         }
         sb.append("\n\n"); //$NON-NLS-1$
         sb.append(platformLine(version));
@@ -647,10 +648,10 @@ public final class PlatformDocReader implements IMcpTool
 
         String displayName = useRussian ? method.getNameRu() : method.getName();
         String altName = useRussian ? method.getName() : method.getNameRu();
-        sb.append("# " + (displayName != null ? displayName : "Unnamed")); //$NON-NLS-1$
+        sb.append("# ").append(MarkdownContainment.data(displayName != null ? displayName : "Unnamed")); //$NON-NLS-1$
         if (altName != null && !altName.equals(displayName))
         {
-            sb.append(" / " + altName); //$NON-NLS-1$
+            sb.append(" / ").append(MarkdownContainment.data(altName)); //$NON-NLS-1$
         }
         sb.append("\n\n"); //$NON-NLS-1$
         sb.append(platformLine(version));
