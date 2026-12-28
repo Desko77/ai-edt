@@ -1086,11 +1086,30 @@ local Tycho repository, and returns a one-shot `offerId`, exact normalized
 exact source, `version=<offeredVersion>` and offerId values. Only a new check that starts work
 invalidates the offer; a busy check preserves it. A change to the selected source also invalidates
 the offer. Unlike the site-based background install, `install_local` completes synchronously and
-does not return `state=restart_pending`. After a successful local install, unless `restart=false`,
-the tool immediately runs `restart_edt action=restart`; false leaves the profile updated and the old
-code running until the next start. An unavailable source or repository outside the supported local
-artifact layout is refused before the p2 reader; install uses the local snapshot and leaves trust
-prompts to EDT.
+does not return `state=restart_pending`. On success, `installedVersion` is the version before
+installation and `offeredVersion` is the version applied. After a successful local install, unless
+`restart=false`, the tool immediately runs `restart_edt action=restart`; false leaves the profile
+updated and the old code running until the next start. An unavailable source or repository outside
+the supported local artifact layout is refused before the p2 reader; install uses the local snapshot
+and leaves trust prompts to EDT.
+
+If the client times out or disconnects before receiving the `install_local` response, the outcome is
+unknown. Do not retry `install_local`: p2 may already have applied the update and the one-shot offer
+may have been consumed. Call `status` first. If it reports `state=restart_pending`, `pendingVersion`
+is the version installed in the profile and waiting for the next start; after EDT starts, compare
+`runningVersion` with it. A `dormant` state alone does not prove refusal; it can be a snapshot with no
+check or install in progress.
+
+If available, use `get_mcp_history` to inspect the list row for either `tool=project_admin` with
+`args` containing `operation=self_upkeep` and `action=install_local`, or `tool=self_upkeep` with
+`args` containing `action=install_local`. The row's `success` is the outcome of that install call,
+not of the history query. `deliveryStatus=delivered` means the server wrote the response to the
+connection; it does not guarantee the client received it. `deliveryStatus=failed` means the server
+could not write the response. `arbitratedBy` distinguishes a tool answer from an operator signal.
+Pass the row's `entryId` in a separate `get_mcp_history` call to retrieve saved arguments and answer,
+when present; full text may be unavailable even for a listed entry. History may not remain available
+after an EDT restart. If status and any available history do not establish the outcome, do not repeat
+the install blindly.
 
 Defaults. The feature ships with the background lookup off, although a default update site is already
 set: `https://desko77.github.io/ai-edt/`; local sites are not allowed by default. With these shipped
