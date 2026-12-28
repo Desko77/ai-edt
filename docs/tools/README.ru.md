@@ -523,14 +523,20 @@
 <details>
 <summary><code>project_admin</code> - проекты и рабочее пространство</summary>
 
-Операции: `list_projects`, `list_configurations`, `get_configuration_properties`, `create_project`, `delete_project`, `resync_to_disk`, `restart_edt`, `self_upkeep`, `list_subsystems`, `help`.
+Операции: `list_projects`, `list_configurations`, `get_configuration_properties`, `create_project`, `delete_project`, `resync_to_disk`, `restart_edt`, `answer_dialog`, `self_upkeep`, `list_subsystems`, `help`.
 
 Часть операций изменяет рабочее пространство или перезапускает EDT.
 
-`self_upkeep` доступен через фасад как `project_admin operation=self_upkeep` с доводами `action`,
-`confirm`, `restart` и `version`: это тот же инструмент, что и самостоятельный `self_upkeep`.
-Выключенный в настройках `self_upkeep` фасад не обходит и отвечает отказом. Контракт действий
-описан в разделе [`self_upkeep`](#self_upkeep).
+`project_admin operation=self_upkeep` принимает те же шесть параметров, что и отдельный `self_upkeep`:
+
+- `action`: `status` (по умолчанию), `check`, `install`, `check_local`, `install_local` или `help`.
+- `confirm`: для `install` и `install_local` требуется `true`.
+- `restart`: перезапуск EDT после успешной установки, по умолчанию `true`.
+- `version`: точное значение `offeredVersion` из ответа `status` или `check` для `install`, из ответа `check_local` для `install_local`.
+- `source`: для `install_local` передайте точное нормализованное значение `source` из ответа `check_local`. Инструмент сверяет его с настроенным локальным источником, а не выбирает источник по этому параметру.
+- `offerId`: для `install_local` передайте одноразовый `offerId` из ответа `check_local`.
+
+Если `self_upkeep` отключен в настройках, фасад тоже возвращает отказ. Подробнее в разделе [`self_upkeep`](#self_upkeep).
 
 `create_project` (и самостоятельное имя, и `project_admin operation=create_project`) принимает `synonym` для корня новой конфигурации. Без него синоним строится из имени проекта и записывается под `ru`: у новой конфигурации еще нет языка по умолчанию и `namePrefix`, поэтому префикс не снимается. Явный `synonym` сохраняется как задан. Ответ несет `synonym`, `synonymApplied` и `synonymSource` (`explicit` или `generated`), когда синоним записан.
 </details>
