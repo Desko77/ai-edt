@@ -703,6 +703,7 @@ public class GeneralPrefTab
             fireValidation();
             refreshUpkeepStatus();
         });
+        spacer(section);
         upkeepLocalSourceText = pathRow(section, "Local update source:", //$NON-NLS-1$
             "One absolute local p2 repository directory used only by action=check_local and " //$NON-NLS-1$
                 + "action=install_local. Empty disables this route. This is separate from the saved site.", //$NON-NLS-1$
