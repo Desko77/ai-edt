@@ -131,7 +131,10 @@ public class ProjectAdminUpkeepSchemaTest
         JsonObject result = send(McpServerMeta.METHOD_TOOLS_CALL,
             Map.of("name", ProjectAdminFacadeTool.NAME, "arguments", arguments)); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue(result.toString(), result.has("isError") && result.get("isError").getAsBoolean()); //$NON-NLS-1$ //$NON-NLS-2$
-        return result.getAsJsonArray("content").get(0).getAsJsonObject().get("text").getAsString(); //$NON-NLS-1$ //$NON-NLS-2$
+        String text = result.getAsJsonArray("content").get(0).getAsJsonObject().get("text").getAsString(); //$NON-NLS-1$ //$NON-NLS-2$
+        JsonObject refusal = JsonParser.parseString(text).getAsJsonObject();
+        assertEquals(text, JsonParser.parseString("false"), refusal.get("success")); //$NON-NLS-1$ //$NON-NLS-2$
+        return refusal.get("error").getAsString(); //$NON-NLS-1$
     }
 
     private JsonObject send(String method, Map<String, Object> params)
