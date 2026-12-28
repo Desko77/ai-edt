@@ -5,7 +5,7 @@
 <img src="docs/assets/readme/ai-edt-hero-agentic.svg" alt="AI-EDT - agentic development for 1C:EDT: an AI agent reaches the project and configuration through an MCP server" width="100%">
 
 [![Build](https://img.shields.io/github/actions/workflow/status/Desko77/ai-edt/build.yml?branch=main&style=flat-square&label=build)](https://github.com/Desko77/ai-edt/actions/workflows/build.yml)
-[![Release](https://img.shields.io/github/v/release/Desko77/ai-edt?style=flat-square&label=release&color=58a6ff)](https://github.com/Desko77/ai-edt/releases/latest)
+[![Release](https://img.shields.io/badge/release-v1.5.0-58a6ff?style=flat-square)](https://github.com/Desko77/ai-edt/releases/tag/v1.5.0)
 [![Update site](https://img.shields.io/website?url=https%3A%2F%2Fdesko77.github.io%2Fai-edt%2F&style=flat-square&label=update%20site&up_message=online&down_message=offline)](https://desko77.github.io/ai-edt/)
 [![Telegram](https://img.shields.io/badge/Telegram-chat-26a5e4?style=flat-square&logo=telegram&logoColor=white)](https://t.me/AI_EDT_1c)
 
@@ -26,18 +26,24 @@ AI-EDT is an MCP server implemented as a plugin running **inside a live 1C:EDT i
 
 Instead of treating an EDT workspace as a directory of XML and BSL files, an assistant can use EDT's own semantic model, indexes, validators and debug services.
 
-### New in 1.5.0 (in preparation)
+### New in 1.5.0 (2026-12-29)
 
-**Update the plugin from EDT and MCP.** The canonical route is `project_admin operation=self_upkeep`. The **EDT Preferences > AI-EDT > Workbench > Updates** page provides **Check for Updates** and **Update Now**. By default, AI-EDT checks `https://desko77.github.io/ai-edt/` in the background at a 24-hour interval. If you saved the setting as off, it stays off. `action=status` returns the known snapshot without network access; `action=check` checks the accepted saved address for up to 60 seconds when the state permits, regardless of the background switch. `action=install` requires `confirm=true` and the exact `version=<offeredVersion>`, starts a background install, and reports the outcome through `action=status`. For a local Tycho repository, `check_local` creates a one-shot offer and `install_local` requires `confirm=true` and its exact `source`, `version` and `offerId`; the local install runs synchronously. EDT restarts by default. `restart=false` disables automatic restart: the new version remains in the profile while the running code stays active until EDT starts again.
+**Update the plugin from EDT or through MCP.** In **EDT Preferences > AI-EDT > Workbench > Updates**, use **Check for Updates** to check and **Update Now** to install. Background checks are on by default and contact `https://desko77.github.io/ai-edt/` at a 24-hour interval. If you turned background checks off in preferences, they stay off. The plugin installs the offered version only after confirmation.
 
-- **Metadata search and reading:** `semantic_metadata_search` finds objects and nested elements by words in any order, synonyms and `|` alternatives. `get_metadata_details` opens a full card for a nested element; `ai_context` and `insights operation=object_summary` explicitly refuse nested addresses and direct callers to the card.
-- **Safer writes and calls:** with `validateAfterWrite=true` (the default), `write_module_source` checks only the changed file and reports the BSL problem difference before and after the write with `isolatedModuleBsl` scope; `operationId` protects supported writes against duplicate execution, and `Pending` allows polling long-running work. `edit_form` and `edit_metadata` writes wait up to 60 seconds for the EDT UI thread and return `uiBusy` when the write cannot start.
-- **Extension cleanup and nested addresses:** `extension_workshop operation=preview_cleanup` shows a plan without writing; `apply_cleanup` requires a matching `expectedPlanDigest`, creates a restore point before the first deletion and returns `pointId`. The point covers project files, not the infobase. `rename_metadata_object` accepts `Attribute`, `TabularSection`, `Dimension`, `Resource`, `Form`, `Template` and `Command` addresses; `delete_metadata_object` accepts nested `Form`, `Template` and `Command`. `dryRun=true` keeps both operations in preview mode even with `confirm=true`; rename without `confirm=true` also returns a preview and writes nothing.
-- **Other changes:** `subscription_handlers` finds event subscription handlers; `read_method_source` with `methodBatch` returns method annotations and comments; `AIEDT_TOOL_PRESET=<id>` selects a preset for one EDT run without changing the saved setting. Accepted ids are `ALL_TOOLS`, `CANONICAL`, `READ_ONLY`, `EDITING`, `DEBUG_AND_TEST` and `CODE_REVIEW`; `CUSTOM` is rejected.
-- **Fixed:** unrecognized boolean argument values are refused; exports verify writes and do not start when the pre-export destination state is unreadable; configuration data cannot form Markdown markup in covered answers.
+The canonical MCP route is `project_admin operation=self_upkeep`. `action=status` returns the last known state without network access. `action=check` checks the saved site when the address is accepted and the update state permits a check. It ignores the background switch and waits up to 60 seconds for a response.
 
-> [!NOTE]
-> Release 1.5.0 is in preparation and is not published yet. The installation links point to the current release 1.4.0. The full list of changes is in the Unreleased section of the [changelog](CHANGELOG.md) (in Russian).
+`action=install` requires `confirm=true` and the exact `version=<offeredVersion>`. It starts the installation in the background. Use `action=status` to read the outcome.
+
+For a local Tycho repository, `check_local` creates a single-use offer. The synchronous `install_local` action requires `confirm=true` and the exact `source`, `version` and `offerId`. EDT restarts by default after installation through MCP. With `restart=false`, the new version stays in the profile and the running code remains active until the next EDT start.
+
+- **Metadata search and details.** `semantic_metadata_search` finds objects and nested elements by name and synonym. Words can appear in any order; separate alternatives with `|`. `get_metadata_details` returns the full record for a nested element. For nested addresses, `ai_context` and `insights operation=object_summary` reject the request and point callers to `get_metadata_details`.
+- **Writes and long-running calls.** `write_module_source` compares BSL problems before and after the write in the changed file only (`validateAfterWrite=true` by default, scope `isolatedModuleBsl`). `operationId` protects supported writes from duplicate execution. Poll a long-running operation with status `Pending` using its `runKey`. `edit_form` and `edit_metadata` wait up to 60 seconds for the write to start on the UI thread and return `uiBusy` if it does not start.
+- **Extension cleanup.** `extension_workshop operation=preview_cleanup` shows the plan without writing. `apply_cleanup` requires a matching `expectedPlanDigest`. Before the first deletion, it creates a restore point and returns `pointId`. The restore point covers project files only, not the infobase.
+- **Renaming and deleting nested elements.** `rename_metadata_object` accepts `Attribute`, `TabularSection`, `Dimension`, `Resource`, `Form`, `Template` and `Command` addresses. `delete_metadata_object` accepts nested `Form`, `Template` and `Command` addresses. With `dryRun=true`, both operations return a preview even with `confirm=true`. A rename without `confirm=true` also leaves the project unchanged.
+- **Subscriptions, methods and presets.** `subscription_handlers` finds event subscription handlers. `read_method_source` with `methodBatch` returns method annotations and comments. `AIEDT_TOOL_PRESET=<id>` selects a preset for one EDT session without editing saved preferences. Accepted values are `ALL_TOOLS`, `CANONICAL`, `READ_ONLY`, `EDITING`, `DEBUG_AND_TEST` and `CODE_REVIEW`.
+- **Fixes.** The server rejects unrecognized boolean argument values. Export verifies that output was written and stops before starting if it cannot read the initial destination state. Configuration data in affected tool responses cannot become Markdown markup.
+
+**The skill has been updated.** The [AI-EDT skill](skills/ai-edt) covers plugin updates, nested metadata addresses, extension cleanup and polling long-running writes. [Full list of 1.5.0 changes](CHANGELOG.md#150---2026-12-29) (in Russian).
 
 ### New in 1.4.0
 
@@ -56,7 +62,7 @@ Instead of treating an EDT workspace as a directory of XML and BSL files, an ass
 > [!IMPORTANT]
 > The current line runs on **1C:EDT 2026.2** and **2026.1**. It is built against 2026.1, so one artifact installs on both. The plugin runs wherever EDT runs; only the build and installation scripts documented below assume Windows.
 >
-> To install: in EDT open **Install New Software** from the **Help** menu with the address `https://desko77.github.io/ai-edt/`, or press **Archive** and pick `AI-EDT-update-site.zip` from the [release page](https://github.com/Desko77/ai-edt/releases/latest). Step by step: [3. Install into EDT](#-3-install-into-edt).
+> For a first installation, open **Help > Install New Software**. Enter `https://desko77.github.io/ai-edt/` or choose **Archive** and select `AI-EDT-update-site.zip` from the [v1.5.0 release](https://github.com/Desko77/ai-edt/releases/tag/v1.5.0). See [3. Install into EDT](#-3-install-into-edt) for details.
 
 ## 🎯 Why AI-EDT
 
@@ -205,6 +211,7 @@ Another EDT bundle can add tools and modules to the plugin: an `IMcpTool` servic
   - **25** - for 1C:EDT 2026.2
   - **17** - for 1C:EDT 2026.1
 - Maven **3.9+** to build from source
+- An MCP-compatible client
 - Any OS that runs 1C:EDT. The plugin is built and fully tested on Linux in CI. Windows is needed only by the helper scripts `build.cmd` and `scripts/edt-selfupdate.ps1`, and the install commands below are written for PowerShell; installing through the p2 director itself is OS-independent
 
 Optional features require YAxUnit, Vanessa Automation or an Attach debug configuration; see [Optional integrations](#-optional-integrations).
@@ -231,6 +238,8 @@ mcp/repositories/ru.aiedt.mcp.server.repository/target/repository
 ```
 
 ### 📦 3. Install into EDT
+
+If the **Workbench** tab in AI-EDT preferences has **Check for Updates** and **Update Now** buttons, select them in that order. Confirm the offered version. EDT offers to restart after installation. For a first installation or to update a version without these buttons, use one of the methods below.
 
 #### 🤖 Just ask your agent to install the plugin
 
@@ -289,13 +298,14 @@ EDT takes that address the same way it takes a local archive.
 **Step 3.** In the **Add Repository** dialog tell EDT where to take the plugin from. Any of these works:
 
 - the **Location** field and the update site `https://desko77.github.io/ai-edt/`;
-- the same field and an address pointing straight into the latest release archive - p2 can read a repository inside a zip over HTTP:
+- the same field and the address of the p2 repository inside the v1.5.0 release archive:
 
   ```text
-  jar:https://github.com/Desko77/ai-edt/releases/latest/download/AI-EDT-update-site.zip!/
+  jar:https://github.com/Desko77/ai-edt/releases/download/v1.5.0/AI-EDT-update-site.zip!/
   ```
 
-  This one always resolves to the newest release and does not depend on the site being published, so it cannot fall behind. Mind the `jar:` prefix and the trailing `!/` - the address does not work without them.
+  Include the `jar:` prefix and the trailing `!/`.
+- **Archive** and the downloaded [AI-EDT-update-site.zip](https://github.com/Desko77/ai-edt/releases/download/v1.5.0/AI-EDT-update-site.zip).
 - **Archive** and the file `mcp/repositories/ru.aiedt.mcp.server.repository/target/AI-EDT-<version>.zip` from a local build.
 - **Local** and the folder `mcp/repositories/ru.aiedt.mcp.server.repository/target/repository`.
 
@@ -503,6 +513,10 @@ If something does not work or is unclear, ask in the [Telegram group](https://t.
 
 AI-EDT uses a facade-first API. A facade accepts an operation discriminator and routes related actions through one stable entry point.
 
+> [!TIP]
+> **[Open the full tool catalog](docs/tools/README.ru.md)** (in Russian)
+> Tool groups, access modes and expandable descriptions of the main facades.
+
 | Facade | Scope |
 |---|---|
 | `code_search` | Text search, references, symbol resolution, call hierarchy, symbol information and content assist (including a batch of positions in one call through `positions`). |
@@ -522,7 +536,7 @@ AI-EDT uses a facade-first API. A facade accepts an operation discriminator and 
 | `yaxunit_tests` | Run or debug selected YAxUnit tests and read their reports. |
 | `support_registry` | Vendor support state: parent configurations and their releases, object modes, recording and restoring them. |
 
-Legacy standalone tool names remain callable as compatibility aliases. The **Canonical** preset hides those aliases from `tools/list`, reducing context use without removing capabilities.
+The built-in catalog contains 156 callable names. The **Canonical** preset publishes 53 names in `tools/list`. The other built-in names remain callable as compatibility aliases.
 
 A facade's help is `operation=help`, one operation or argument with `topic`; `find=<words>` searches the help and names the topic to open for the whole section. The catalogue carries short descriptions; operation help expands the full conditions and arguments, with a `parameters` topic also available on constructors. For `launch_debugger`, use `action=help`.
 
@@ -682,8 +696,7 @@ Start with:
 - [CONTRIBUTING.md](CONTRIBUTING.md) - build process, code style and contribution rules (currently in Russian).
 - [SECURITY.md](SECURITY.md) - private vulnerability reporting and the threat model (currently in Russian).
 - [docs/PROVENANCE.md](docs/PROVENANCE.md) - source provenance and reimplementation history.
-- [CHANGELOG.md](CHANGELOG.md) - one line per release with a link to its details (in Russian, as the
-  release notes are).
+- [CHANGELOG.md](CHANGELOG.md) - release history and links (in Russian).
 
 Repository layout:
 
