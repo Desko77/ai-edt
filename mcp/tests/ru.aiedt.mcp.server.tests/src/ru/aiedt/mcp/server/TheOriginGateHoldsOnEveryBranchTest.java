@@ -23,12 +23,14 @@ import ru.aiedt.mcp.server.settings.PrefKeys;
 
 /**
  * The origin gate answers the same on every branch a browser can take: the preflight, the info and
- * stream GET, the JSON-RPC POST and the session DELETE. One branch that forgets the gate is the
+ * stream GET, the JSON-RPC POST and an unsupported DELETE. One branch that forgets the gate is the
  * one a page from the wrong site will find.
  */
 public class TheOriginGateHoldsOnEveryBranchTest
 {
     private static final int FORBIDDEN = 403;
+
+    private static final String SUPPORTED_METHODS = "GET, POST, OPTIONS"; //$NON-NLS-1$
 
     private static final String PING = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}"; //$NON-NLS-1$
 
@@ -101,6 +103,14 @@ public class TheOriginGateHoldsOnEveryBranchTest
                 LiveServer.Response answer = send(branch, origin);
                 assertEquals(branch + " " + origin, branch.expectedCode, answer.code); //$NON-NLS-1$
                 assertEquals(branch + " " + origin, origin, answer.header("Access-Control-Allow-Origin")); //$NON-NLS-1$ //$NON-NLS-2$
+                if (branch == Branch.PREFLIGHT)
+                {
+                    assertEquals(SUPPORTED_METHODS, answer.header("Access-Control-Allow-Methods")); //$NON-NLS-1$
+                }
+                else if (branch == Branch.UNSUPPORTED_DELETE)
+                {
+                    assertEquals(SUPPORTED_METHODS, answer.header("Allow")); //$NON-NLS-1$
+                }
             }
         }
     }
@@ -148,7 +158,7 @@ public class TheOriginGateHoldsOnEveryBranchTest
         PREFLIGHT("OPTIONS", null, 204), //$NON-NLS-1$
         INFO("GET", null, 200), //$NON-NLS-1$
         RPC("POST", PING, 200), //$NON-NLS-1$
-        SESSION_END("DELETE", null, 200); //$NON-NLS-1$
+        UNSUPPORTED_DELETE("DELETE", null, 405); //$NON-NLS-1$
 
         final String method;
 

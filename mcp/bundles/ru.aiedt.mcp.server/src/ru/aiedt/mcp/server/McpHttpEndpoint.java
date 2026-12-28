@@ -241,8 +241,6 @@ public class McpHttpEndpoint
 
     private static final String METHOD_POST = "POST"; //$NON-NLS-1$
 
-    private static final String METHOD_DELETE = "DELETE"; //$NON-NLS-1$
-
     private static final String METHOD_OPTIONS = "OPTIONS"; //$NON-NLS-1$
 
     private static final String HEADER_ORIGIN = "Origin"; //$NON-NLS-1$
@@ -261,6 +259,8 @@ public class McpHttpEndpoint
 
     private static final String HEADER_WWW_AUTHENTICATE = "WWW-Authenticate"; //$NON-NLS-1$
 
+    private static final String HEADER_ALLOW = "Allow"; //$NON-NLS-1$
+
     private static final String HEADER_ALLOW_ORIGIN = "Access-Control-Allow-Origin"; //$NON-NLS-1$
 
     private static final String HEADER_ALLOW_METHODS = "Access-Control-Allow-Methods"; //$NON-NLS-1$
@@ -271,7 +271,7 @@ public class McpHttpEndpoint
      * nothing to send back on the next request. */
     private static final String HEADER_EXPOSE_HEADERS = "Access-Control-Expose-Headers"; //$NON-NLS-1$
 
-    private static final String ALLOWED_METHODS = "GET, POST, DELETE, OPTIONS"; //$NON-NLS-1$
+    private static final String ALLOWED_METHODS = "GET, POST, OPTIONS"; //$NON-NLS-1$
 
     /** MCP-Session-Id is in here because a browser cannot send a header it is not allowed,
      * and without it every call from a web origin reports no client at all. */
@@ -1870,13 +1870,8 @@ public class McpHttpEndpoint
                 handlePost(exchange);
                 return;
             }
-            if (METHOD_DELETE.equals(method))
-            {
-                // MCP ends a session with this. There is no session here to end, so it is accepted and
-                // forgotten.
-                sendNoBody(exchange, HTTP_OK);
-                return;
-            }
+            // Explicit MCP session termination (DELETE) is not supported.
+            exchange.getResponseHeaders().set(HEADER_ALLOW, ALLOWED_METHODS);
             sendBody(exchange, HTTP_METHOD_NOT_ALLOWED, JsonUtils.buildSimpleError(MSG_METHOD_NOT_ALLOWED));
         }
 
