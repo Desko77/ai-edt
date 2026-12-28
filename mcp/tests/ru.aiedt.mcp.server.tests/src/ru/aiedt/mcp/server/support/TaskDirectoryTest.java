@@ -407,10 +407,15 @@ public class TaskDirectoryTest
         java.util.concurrent.atomic.AtomicBoolean wrote = new java.util.concurrent.atomic.AtomicBoolean();
         java.util.concurrent.atomic.AtomicReference<UiSync.UiBusyException> refused =
             new java.util.concurrent.atomic.AtomicReference<>();
-        String key = startUiWrite(call, wrote, refused);
+        CountDownLatch queued = new CountDownLatch(1);
+        String key = startUiWrite(call, wrote, refused, runnable -> {
+            display.asyncExec(runnable);
+            queued.countDown();
+        });
 
         TaskDirectory.Task task = directory.open(key, "edit_metadata", "edit_metadata", args()); //$NON-NLS-1$ //$NON-NLS-2$
-        // This thread owns the display and has pumped nothing: the write is queued, not claimed.
+        // The worker has posted the write, but this thread owns the display and has pumped nothing.
+        assertTrue("the run's write was never queued", queued.await(5, TimeUnit.SECONDS)); //$NON-NLS-1$
         assertTrue(directory.cancel(task.taskId));
 
         assertEquals(TaskDirectory.CANCELLED, directory.poll(task.taskId).status);
@@ -419,6 +424,8 @@ public class TaskDirectoryTest
             wrote.get());
         assertNotNull("the run's own answer is the refusal, not a write", eventuallyRefusal(refused)); //$NON-NLS-1$
         assertFalse(refused.get() instanceof UiSync.UiOutcomeUnknownException);
+        assertTrue("the refusal must come from cancellation, not an expired start budget", //$NON-NLS-1$
+            refused.get().getMessage().contains("cancelled before it started")); //$NON-NLS-1$
     }
 
     /**
@@ -648,11 +655,13 @@ public class TaskDirectoryTest
      * @param call the call the write claims under
      * @param wrote set by the write body when it runs
      * @param refused takes the refusal when the write never started
+     * @param post posts the UI runnable and signals that it is queued
      * @return the run's key
      */
     private String startUiWrite(ru.aiedt.mcp.server.RunningToolCall call,
         java.util.concurrent.atomic.AtomicBoolean wrote,
-        java.util.concurrent.atomic.AtomicReference<UiSync.UiBusyException> refused)
+        java.util.concurrent.atomic.AtomicReference<UiSync.UiBusyException> refused,
+        java.util.function.Consumer<Runnable> post)
     {
         String key = PendingWorkRegistry.computeRunKey("ui-write-queued", String.valueOf(System.nanoTime())); //$NON-NLS-1$ //$NON-NLS-2$
         keysToClean.add(key);
@@ -662,7 +671,7 @@ public class TaskDirectoryTest
             PendingWorkRegistry.PendingEntry entry = PendingWorkRegistry.UPDATE.getOrStart(key, () -> {
                 try
                 {
-                    return UiSync.write("Catalog.X.Form.Y", 5_000L, () -> { //$NON-NLS-1$
+                    return UiSync.writeOnUi(post, "Catalog.X.Form.Y", 5_000L, () -> { //$NON-NLS-1$
                         wrote.set(true);
                         return "{\"success\":true,\"written\":true}"; //$NON-NLS-1$
                     });
