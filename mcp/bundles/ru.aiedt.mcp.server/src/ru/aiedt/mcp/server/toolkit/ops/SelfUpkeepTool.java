@@ -120,9 +120,8 @@ public class SelfUpkeepTool
             + "action=help explains the settings. " //$NON-NLS-1$
             + "Until releases are signed, an install may wait on EDT's own trust prompt, which " //$NON-NLS-1$
             + "only a person at the keyboard can answer. " //$NON-NLS-1$
-            + "The background lookup ships switched off, with the update site already set to " //$NON-NLS-1$
-            + "https://desko77.github.io/ai-edt/: status stays dormant until a check runs, nothing is " //$NON-NLS-1$
-            + "scheduled in the background, and action=check asks that saved site now."; //$NON-NLS-1$
+            + "Background checks are on by default and use https://desko77.github.io/ai-edt/ " //$NON-NLS-1$
+            + "with a 24-hour interval by default."; //$NON-NLS-1$
     }
 
     @Override
@@ -458,9 +457,9 @@ public class SelfUpkeepTool
         switch (state)
         {
             case DORMANT:
-                return "The background lookup is off or no update site is set. In the shipped state " //$NON-NLS-1$
-                    + "the lookup is off and the saved site is https://desko77.github.io/ai-edt/. Turn " //$NON-NLS-1$
-                    + "the lookup on in EDT Preferences > AI-EDT > Workbench > Updates for scheduled " //$NON-NLS-1$
+                return "Background checks are not scheduled. They are on by default for " //$NON-NLS-1$
+                    + "https://desko77.github.io/ai-edt/. Check the background switch and update site " //$NON-NLS-1$
+                    + "in EDT Preferences > AI-EDT > Workbench > Updates for scheduled " //$NON-NLS-1$
                     + "checks, or use Check for Updates there or action=check to ask the saved site now " //$NON-NLS-1$
                     + "when its address is accepted and no restart is pending. If no site is set, enter " //$NON-NLS-1$
                     + "one on that page. Whoever controls that address controls what the IDE would " //$NON-NLS-1$
@@ -505,14 +504,14 @@ public class SelfUpkeepTool
             + "accepted and no restart is pending), `help`.\n\n" //$NON-NLS-1$
             + "## Settings\n\n" //$NON-NLS-1$
             + "EDT Preferences > AI-EDT > Workbench > Updates.\n\n" //$NON-NLS-1$
-            + "- **Look for a newer AI-EDT on the update site** - off when shipped. While off, " //$NON-NLS-1$
+            + "- **Look for a newer AI-EDT on the update site** - on by default. While off, " //$NON-NLS-1$
             + "nothing is scheduled in the background; the Check for Updates button on that page, " //$NON-NLS-1$
             + "or action=check, still asks the saved site when its address is accepted and no " //$NON-NLS-1$
             + "restart is pending.\n" //$NON-NLS-1$
             + "- **Update site** - set when shipped to `https://desko77.github.io/ai-edt/`. Must be " //$NON-NLS-1$
             + "`https`; plain `http` is refused because the payload is executable code. A local " //$NON-NLS-1$
             + "`file:` directory is accepted only with the option below. Empty disables checks.\n" //$NON-NLS-1$
-            + "- **Check every (hours)** - the wait counts from the last answer, not from IDE " //$NON-NLS-1$
+            + "- **Check every (hours)** - 24 by default. The wait counts from the last answer, not from IDE " //$NON-NLS-1$
             + "startup, so restarting does not produce a check each time.\n" //$NON-NLS-1$
             + "- **Accept a local directory (file:) as the update site** - off when shipped. " //$NON-NLS-1$
             + "Permits a `file:` directory for testing. A `file:` URL with a host is a network " //$NON-NLS-1$

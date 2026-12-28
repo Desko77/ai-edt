@@ -210,9 +210,7 @@ public final class PrefKeys
     // ---- upkeep --------------------------------------------------------------------------------
     //
     // The plugin can look for a newer build of itself on a p2 update site and install it on command.
-    // The background lookup ships off while the update site is already set to this plugin's own
-    // address: nothing is scheduled and no background network is touched, but an explicit check
-    // (the Check for Updates button or action=check) asks the saved site without that switch.
+    // Background checks default to on. Manual checks use the saved site regardless of this switch.
 
     /**
      * Whether the plugin looks for newer builds of itself in the background. Manual checks do not
@@ -458,16 +456,10 @@ public final class PrefKeys
     /** Shipped marker decoration style. */
     public static final String DEFAULT_MARKERS_DECORATION_STYLE = MARKERS_STYLE_SUFFIX;
 
-    /** Shipped upkeep: off. Nothing goes looking for updates until someone asks it to. */
-    public static final boolean DEFAULT_UPKEEP_ENABLED = false;
+    /** Background update checks are enabled by default. Installation still requires confirmation. */
+    public static final boolean DEFAULT_UPKEEP_ENABLED = true;
 
-    /**
-     * Shipped update site: the one this plugin is published to. The background lookup is off, so
-     * nothing is scheduled from it, but the explicit check - the Check for Updates button or
-     * action=check - asks this saved address without the background switch. It saves that person
-     * from typing a URL they have no reason to know by heart. Anyone serving their own builds
-     * overwrites the field.
-     */
+    /** Default site for both scheduled and manual checks: the site this plugin is published to. */
     public static final String DEFAULT_UPKEEP_SITE_URL = "https://desko77.github.io/ai-edt/"; //$NON-NLS-1$
 
     /** Shipped interval between checks, in hours. */

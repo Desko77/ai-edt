@@ -1114,10 +1114,11 @@ when present; full text may be unavailable even for a listed entry. History may 
 after an EDT restart. If status and any available history do not establish the outcome, do not repeat
 the install blindly.
 
-Defaults. The feature ships with the background lookup off, although a default update site is already
-set: `https://desko77.github.io/ai-edt/`; local sites are not allowed by default. With these shipped
-settings the initial snapshot is `dormant`. The background switch does not restrict the manual
-`check`: with an accepted saved address and a permitted state it asks the site.
+Background checks are on by default, with `https://desko77.github.io/ai-edt/` as the update site and
+a 24-hour interval. An explicitly saved off setting stays off. When the watcher starts with the
+default settings, the initial state is `no_data`. Local sites are still disallowed by default.
+Manual `check` ignores the background switch and asks the site when the saved address is accepted
+and the state allows a check.
 
 Limits. A rejected address does not by itself make the manual `check` fail with `check_failed`: when
 the saved address is empty or rejected, or the state forbids starting work, the call only returns the

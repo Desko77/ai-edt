@@ -686,8 +686,8 @@ public class GeneralPrefTab
         upkeepEnabledCheck = new Button(section, SWT.CHECK);
         upkeepEnabledCheck.setText("Look for a newer AI-EDT on the update site"); //$NON-NLS-1$
         upkeepEnabledCheck.setLayoutData(span(section, 3));
-        upkeepEnabledCheck.setToolTipText("Checks shortly after EDT starts and then on the interval " //$NON-NLS-1$
-            + "below. Nothing is ever installed without you asking for it."); //$NON-NLS-1$
+        upkeepEnabledCheck.setToolTipText("On by default. Checks for new versions using the interval below. " //$NON-NLS-1$
+            + "Turning this off does not disable manual checks. Installation requires confirmation."); //$NON-NLS-1$
         upkeepEnabledCheck.setSelection(store.getBoolean(PrefKeys.PREF_UPKEEP_ENABLED));
 
         // The two inputs that can be wrong together tell the page to recheck as they change: an

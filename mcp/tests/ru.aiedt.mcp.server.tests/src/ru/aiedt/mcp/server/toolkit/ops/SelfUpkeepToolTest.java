@@ -38,9 +38,7 @@ import ru.aiedt.mcp.server.wire.ArgumentValueRefusedException;
  * <p>
  * A withheld action and a misspelt one are different problems with different fixes, and answering
  * both with "unknown action" would send a caller looking for a typo that is not there. The other
- * thing pinned here is that a status answer is issued without a single network request: the
- * background lookup ships off, and a tool that reached for a site from status would make that
- * promise false.
+ * thing pinned here is that status reads the existing snapshot without checking the site itself.
  * </p>
  */
 public class SelfUpkeepToolTest
@@ -56,14 +54,12 @@ public class SelfUpkeepToolTest
     }
 
     @Test
-    public void aFreshInstallationIsReportedAsDormantWithoutAskingAnyone()
+    public void statusReportsTheSnapshotWithoutCheckingTheSite()
     {
-        // The shipped background lookup is off, so status must settle locally even though an
-        // update site is already set. If it ever did reach for the network, this test would be
-        // the one that hangs.
+        ReleaseOffer before = ReleaseSweep.get().ledger().current();
         String json = new SelfUpkeepTool().execute(params("status")); //$NON-NLS-1$
-        assertTrue(json, json.contains("\"state\": \"dormant\"") //$NON-NLS-1$
-            || json.contains("\"state\":\"dormant\"")); //$NON-NLS-1$
+        assertEquals(before.state().name().toLowerCase(java.util.Locale.ROOT),
+            JsonParser.parseString(json).getAsJsonObject().get("state").getAsString()); //$NON-NLS-1$
         assertTrue(json, json.contains("nextStep")); //$NON-NLS-1$
     }
 
@@ -97,7 +93,7 @@ public class SelfUpkeepToolTest
         // A fresh status is not restart_pending, so the profile's pending name must stay absent.
         // installedVersion may equal the loaded version when the profile and the process match;
         // that equality is not a substitution.
-        assertFalse("a dormant status must not publish pendingVersion", //$NON-NLS-1$
+        assertFalse("status outside restart_pending must not publish pendingVersion", //$NON-NLS-1$
             answer.has("pendingVersion")); //$NON-NLS-1$
     }
 
@@ -193,14 +189,12 @@ public class SelfUpkeepToolTest
     @Test
     public void aConfirmedInstallWithNothingToInstallStillDoesNothing()
     {
-        // Confirmation is not a licence to act on a state that offers nothing. In this runtime the
-        // ledger is dormant, so the refusal must come before anything is provisioned.
+        // The headless test runtime offers no update, regardless of the watcher's initial state.
         Map<String, String> params = params("install"); //$NON-NLS-1$
         params.put("confirm", "true"); //$NON-NLS-1$ //$NON-NLS-2$
 
         String json = new SelfUpkeepTool().execute(params);
         assertTrue(json, json.contains("nothing to install")); //$NON-NLS-1$
-        assertTrue(json, json.contains("dormant")); //$NON-NLS-1$
     }
 
     @Test
@@ -262,7 +256,7 @@ public class SelfUpkeepToolTest
     }
 
     @Test
-    public void theDescriptionAndHelpNameTheShippedSiteInsteadOfAnEmptyOne()
+    public void theDescriptionAndHelpNameTheEnabledDefaultAndShippedSite()
     {
         SelfUpkeepTool tool = new SelfUpkeepTool();
         String description = tool.getDescription();
@@ -271,6 +265,7 @@ public class SelfUpkeepToolTest
         {
             assertTrue("the shipped update site is named: " + text, //$NON-NLS-1$
                 text.contains(PrefKeys.DEFAULT_UPKEEP_SITE_URL));
+            assertTrue(text, text.contains("on by default")); //$NON-NLS-1$
             assertFalse("the shipped site is not empty: " + text, //$NON-NLS-1$
                 text.contains("empty when shipped")); //$NON-NLS-1$
             assertFalse("the shipped state sets a site: " + text, //$NON-NLS-1$
