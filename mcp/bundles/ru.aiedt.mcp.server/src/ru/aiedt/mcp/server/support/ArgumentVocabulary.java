@@ -21,6 +21,7 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 
 import ru.aiedt.mcp.server.toolkit.IMcpTool;
+import ru.aiedt.mcp.server.toolkit.ops.ProjectAdminFacadeTool;
 import ru.aiedt.mcp.server.wire.JsonUtils;
 
 /**
@@ -133,6 +134,10 @@ public final class ArgumentVocabulary
     /** The schema member that carries a tool's declared arguments. */
     private static final String MEMBER_PROPERTIES = "properties"; //$NON-NLS-1$
 
+    /** Project administration advertises these keys, but only its upkeep operation reads them. */
+    private static final Set<String> PROJECT_UPKEEP_KEYS =
+        Set.of("source", "offerId", "restart"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+
     private ArgumentVocabulary()
     {
     }
@@ -192,6 +197,11 @@ public final class ArgumentVocabulary
             // every call of that tool over it would be an answer invented here. The catalogue takes
             // the whole server down on an unreadable schema, so this is a narrow safety net.
             return new Reading(named, null, Collections.emptySet(), false, arguments);
+        }
+        if (tool instanceof ProjectAdminFacadeTool)
+        {
+            // Only the normalized operation's row may admit these keys, not the schema union.
+            declared.removeAll(PROJECT_UPKEEP_KEYS);
         }
         String operation = operationOf(arguments);
         if (operation != null)

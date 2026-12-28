@@ -122,12 +122,8 @@ public class ProjectAdminFacadeTool implements IMcpTool
     @Override
     public String getDescription()
     {
-        return "Project and configuration administration: list, inspect, create, delete, " //$NON-NLS-1$
-            + "resync, restart, answer dialogs, list subsystems, self-upkeep. create_project, " //$NON-NLS-1$
-            + "delete_project and resync_to_disk mutate; restart_edt restarts the host EDT. " //$NON-NLS-1$
-            + "Pass operation=<name> (snake_case; camelCase accepted; operation=help for " //$NON-NLS-1$
-            + "catalog). The facade routes only - no dryRun. The standalone tools remain for " //$NON-NLS-1$
-            + "back-compat."; //$NON-NLS-1$
+        return "Project/configuration admin. create_project, delete_project, resync_to_disk mutate. " //$NON-NLS-1$
+            + "restart_edt restarts host EDT. Routes only; no dryRun; standalone tools for back-compat."; //$NON-NLS-1$
     }
 
     @Override
@@ -135,51 +131,52 @@ public class ProjectAdminFacadeTool implements IMcpTool
     {
         return SchemaComposer.object()
             .stringProperty("operation", //$NON-NLS-1$
-                "list_projects / list_configurations / get_configuration_properties / " //$NON-NLS-1$
-                    + "create_project / delete_project / resync_to_disk / restart_edt / answer_dialog / " //$NON-NLS-1$
-                    + "self_upkeep / list_subsystems / help; snake_case canonical, camelCase " //$NON-NLS-1$
-                    + "accepted. operation=help for the catalog.", true) //$NON-NLS-1$
+                "list_projects, list_configurations, get_configuration_properties, create_project, " //$NON-NLS-1$
+                    + "delete_project, resync_to_disk, restart_edt, answer_dialog, self_upkeep, " //$NON-NLS-1$
+                    + "list_subsystems, help (catalog). snake_case canonical; camelCase accepted.", true) //$NON-NLS-1$
             .stringProperty("button", //$NON-NLS-1$
-                "answer_dialog: button to press, as the dialog spells it; case and the " //$NON-NLS-1$
-                    + "underlined mnemonic ignored.") //$NON-NLS-1$
+                "answer_dialog: press named button; ignore case and mnemonic marks.") //$NON-NLS-1$
             .stringProperty("topic", //$NON-NLS-1$
                 "Help topic; without it, one-line summaries.") //$NON-NLS-1$
-            .stringProperty("find", FacadeHelpSearch.FIND_DESCRIPTION)
+            .stringProperty("find", //$NON-NLS-1$
+                "Help substring search (case-insensitive): all words in one chunk; topic limits scope.") //$NON-NLS-1$
             .stringProperty("projectName", //$NON-NLS-1$
-                "EDT project name. Required: create_project (the new project's name), " //$NON-NLS-1$
-                    + "delete_project, resync_to_disk, list_subsystems. Optional filter: " //$NON-NLS-1$
+                "EDT project name. Required: create_project (new), delete_project, resync_to_disk, list_subsystems. " //$NON-NLS-1$
+                    + "Optional filter: " //$NON-NLS-1$
                     + "get_configuration_properties, list_configurations.") //$NON-NLS-1$
             .stringProperty("version", //$NON-NLS-1$
-                "create_project: platform runtime version 'major.minor.micro'. Optional - " //$NON-NLS-1$
-                    + "defaults to the latest this EDT supports.") //$NON-NLS-1$
+                "create_project: runtime major.minor.micro; optional, defaults to latest EDT supports. " //$NON-NLS-1$
+                    + "Exact offeredVersion: install (status/check), install_local (check_local).") //$NON-NLS-1$
             .stringProperty("synonym", //$NON-NLS-1$
-                "create_project: synonym of the new root Configuration. Omitted - generated from " //$NON-NLS-1$
-                    + "the project name, stored under ru until the configuration exists; explicit " //$NON-NLS-1$
-                    + "text is kept as given.") //$NON-NLS-1$
+                "create_project Configuration synonym: generated from project name if omitted; " //$NON-NLS-1$
+                    + "stored under ru until configuration exists; explicit kept.") //$NON-NLS-1$
             .booleanProperty("deleteContent", //$NON-NLS-1$
-                "delete_project: delete the project's files from disk; default false keeps " //$NON-NLS-1$
-                    + "files and removes only the workspace entry.") //$NON-NLS-1$
+                "delete_project: delete files from disk; default false keeps files, removes workspace entry.") //$NON-NLS-1$
             .stringArrayProperty("objects", //$NON-NLS-1$
-                "resync_to_disk: top-object FQNs to force-export to disk (required).") //$NON-NLS-1$
+                "resync_to_disk: required top-object FQNs; force-export to disk.") //$NON-NLS-1$
             .stringProperty("action", //$NON-NLS-1$
-                "restart_edt: restart (default, relaunching the workspace) or shutdown " //$NON-NLS-1$
-                    + "(leaves EDT down).") //$NON-NLS-1$
+                "restart_edt: restart (default, relaunch workspace), shutdown (EDT down). " //$NON-NLS-1$
+                    + "self_upkeep: status (default)/check/install/check_local/install_local/help.") //$NON-NLS-1$
+            .booleanProperty("confirm", "install/install_local: must be true.") //$NON-NLS-1$ //$NON-NLS-2$
+            .stringProperty("source", "install_local: required exact normalized check_local source, not a selector.") //$NON-NLS-1$ //$NON-NLS-2$
+            .stringProperty("offerId", "install_local: required one-shot check_local ID.") //$NON-NLS-1$ //$NON-NLS-2$
+            .booleanProperty("restart", "install/install_local: restart on success, default true.") //$NON-NLS-1$ //$NON-NLS-2$
             .integerProperty("delayMs", //$NON-NLS-1$
-                "restart_edt: response-delivery delay; default 1000, max 60000 ms.") //$NON-NLS-1$
+                "restart_edt: response delay ms, default 1000, max 60000.") //$NON-NLS-1$
             .stringProperty("type", //$NON-NLS-1$
-                "list_configurations filter: attach / client / all (default).") //$NON-NLS-1$
+                "list_configurations: attach, client, all (default).") //$NON-NLS-1$
             .stringProperty("nameFilter", //$NON-NLS-1$
-                "list_subsystems: partial name filter, case-insensitive.") //$NON-NLS-1$
+                "list_subsystems: partial name, case-insensitive.") //$NON-NLS-1$
             .booleanProperty("includeContent", //$NON-NLS-1$
-                "list_subsystems: include content object FQNs; default false.") //$NON-NLS-1$
+                "list_subsystems: include content FQNs, default false.") //$NON-NLS-1$
             .integerProperty("limit", //$NON-NLS-1$
-                "list_subsystems: cap on subsystems across the whole tree; default 500.") //$NON-NLS-1$
+                "list_subsystems: whole tree cap, default 500.") //$NON-NLS-1$
             .booleanProperty("refresh", //$NON-NLS-1$
-                "resync_to_disk: refresh the workspace after the BM export; default true.") //$NON-NLS-1$
+                "resync_to_disk: workspace refresh after the BM export, default true.") //$NON-NLS-1$
             .integerProperty("waitTimeoutMs", //$NON-NLS-1$
-                "resync_to_disk: max wait for the BM export to settle, ms; default 10000.") //$NON-NLS-1$
+                "resync_to_disk: max wait (ms) for BM export to settle, default 10000.") //$NON-NLS-1$
             .stringProperty("language", //$NON-NLS-1$
-                "list_subsystems: synonym language; default first available.") //$NON-NLS-1$
+                "list_subsystems synonym language: default first available.") //$NON-NLS-1$
             .build();
     }
 
